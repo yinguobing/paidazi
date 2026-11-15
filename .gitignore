@@ -3,3 +3,6 @@
 **/*.rs.bk
 # 打包产物
 /dist
+
+# 音效中间产物（tools/gen-sfx.mjs 生成 .ogg，wav 只是中间格式）
+assets/sfx/*.wav

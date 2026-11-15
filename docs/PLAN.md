@@ -285,12 +285,10 @@ claims/game/score 里那些手工搭牌局的用例搬了 13 条（抢杠窗口�
 但截图里每张牌**上角多出白色尖刺**（挤出盖的三角扇接错了轮廓点）。定位需要时间，
 先退回 `Cuboid`，代码思路留在 commit 之前的工作区里可重做 —— 别把带瑕疵的牌摆上去。
 
-音效素材已备好：`tools/gen-sfx.mjs` 合成四个 WAV（牌落桌/摸牌/洗牌/胡牌），电平自检过。
-
-**接线试过，退回了**：接上 AudioPlayer 后，这台没有声卡的机器上应用直接 panic
-（bevy_audio 打开输出设备失败）；关掉 AudioPlugin 又触发 asset server panic + 段错误（exit 139）。
-退回后应用恢复（截屏验证 101 fps）。结论：音频要么等真机验证，要么先做"没有输出设备就
-整体禁用音频子系统"的启动探测 —— 不能凭猜接线。
+音效接线完成：`tools/gen-sfx.mjs` 合成 WAV 再转 OGG（Bevy 默认只带 vorbis 解码器，
+wav 要开 feature —— 这就是之前 panic 的真因：`rodio::Decoder::build().unwrap()` 解不了 WAV）。
+`play::sound_for` 把事件映射到声音（draw→摸牌、discard/pong/kong→落桌、win→胡牌），
+开局与换局补一声洗牌；自播跑完整局（含胡牌与荒庄）无崩溃。**听感还没人耳验过。**
 
 ---
 

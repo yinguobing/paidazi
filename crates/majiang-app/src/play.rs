@@ -70,10 +70,10 @@ pub fn setup_game(
         return;
     };
     let bank = SoundBank {
-        tile: asset_server.load("sfx/tile.wav"),
-        draw: asset_server.load("sfx/draw.wav"),
-        shuffle: asset_server.load("sfx/shuffle.wav"),
-        win: asset_server.load("sfx/win.wav"),
+        tile: asset_server.load("sfx/tile.ogg"),
+        draw: asset_server.load("sfx/draw.ogg"),
+        shuffle: asset_server.load("sfx/shuffle.ogg"),
+        win: asset_server.load("sfx/win.ogg"),
     };
     // 开局先响一声洗牌
     commands.spawn((

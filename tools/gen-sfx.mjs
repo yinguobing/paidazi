@@ -13,8 +13,8 @@
  * 音色目标是"听着像那么回事"，不是录音级。真要更好听，换成 CC0 实录即可 ——
  * 文件名和用途不变，代码不用动。
  */
-import { writeFileSync, mkdirSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { writeFileSync, mkdirSync, statSync } from 'node:fs';
+import { basename, join, resolve } from 'node:path';
 
 const OUT = join(resolve('.'), 'assets/sfx');
 const RATE = 44100;
@@ -134,6 +134,10 @@ const files = {
   'win.wav': win(),
 };
 
+// Bevy 默认只带 vorbis 解码器（wav 要开 feature）。所以 WAV 只当中间产物，
+// 由 ffmpeg 转成 OGG 给运行时用 —— 这也是为什么代码里引用的是 .ogg。
+const { execFileSync } = await import('node:child_process');
+
 for (const [name, samples] of Object.entries(files)) {
   const data = wav(samples);
   writeFileSync(join(OUT, name), data);
@@ -142,5 +146,8 @@ for (const [name, samples] of Object.entries(files)) {
   console.log(
     `${name.padEnd(12)} ${(data.length / 1024).toFixed(1)} KB  peak ${s.peak.toFixed(2)}  rms ${s.rms.toFixed(3)}`,
   );
+  const ogg = join(OUT, name.replace(/\.wav$/, '.ogg'));
+  execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-i', join(OUT, name), '-c:a', 'libvorbis', '-q:a', '4', ogg]);
+  console.log(`  → ${basename(ogg)} ${(statSync(ogg).size / 1024).toFixed(1)} KB`);
 }
 console.log(`→ ${OUT}`);
