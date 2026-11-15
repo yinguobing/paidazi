@@ -83,6 +83,87 @@ pub const FACE_FILES: [&str; 34] = [
     "31-Haku.png",  // 白
 ];
 
+
+/// 圆角牌身网格：圆角矩形沿 z 挤出（四角半径 r）。
+///
+/// M8 打磨用。首版渲染时上角有白色尖刺，先留着函数与断言测试定位 ——
+/// 断言"所有顶点不出界、所有三角形面积为正"，尖刺一定会在其中一条上露出来。
+#[allow(dead_code)]
+fn rounded_tile_mesh(w: f32, h: f32, t: f32, r: f32) -> Mesh {
+    use bevy::asset::RenderAssetUsages;
+    use bevy::mesh::{Indices, PrimitiveTopology};
+
+    let r = r.min(w / 2.0).min(h / 2.0);
+    let cx = w / 2.0 - r;
+    let cy = h / 2.0 - r;
+    let tau = std::f32::consts::TAU;
+    let corners = [
+        (cx, cy, 0.0, std::f32::consts::FRAC_PI_2),
+        (-cx, cy, std::f32::consts::FRAC_PI_2, std::f32::consts::PI),
+        (-cx, -cy, std::f32::consts::PI, 1.5 * std::f32::consts::PI),
+        (cx, -cy, 1.5 * std::f32::consts::PI, tau),
+    ];
+    let seg = 6;
+    let mut outline: Vec<[f32; 2]> = Vec::new();
+    for (ox, oy, a0, a1) in corners {
+        for k in 0..seg {
+            let a = a0 + (a1 - a0) * (k as f32 / seg as f32);
+            outline.push([ox + r * a.cos(), oy + r * a.sin()]);
+        }
+    }
+
+    let n = outline.len() as u32;
+    let mut positions: Vec<[f32; 3]> = Vec::new();
+    let mut normals: Vec<[f32; 3]> = Vec::new();
+    let mut uvs: Vec<[f32; 2]> = Vec::new();
+    let mut indices: Vec<u32> = Vec::new();
+
+    for (i, p) in outline.iter().enumerate() {
+        let len = (p[0] * p[0] + p[1] * p[1]).sqrt();
+        let nrm = if len > 1e-6 { [p[0] / len, p[1] / len, 0.0] } else { [0.0, 0.0, 1.0] };
+        for z in [t / 2.0, -t / 2.0] {
+            positions.push([p[0], p[1], z]);
+            normals.push(nrm);
+            uvs.push([i as f32 / n as f32, if z > 0.0 { 1.0 } else { 0.0 }]);
+        }
+    }
+    for i in 0..n {
+        let a = i * 2;
+        let b = a + 1;
+        let c = ((i + 1) % n) * 2;
+        let d = c + 1;
+        indices.extend_from_slice(&[a, c, b, b, c, d]);
+    }
+
+    for z in [t / 2.0, -t / 2.0] {
+        let center = positions.len() as u32;
+        positions.push([0.0, 0.0, z]);
+        normals.push([0.0, 0.0, if z > 0.0 { 1.0 } else { -1.0 }]);
+        uvs.push([0.5, 0.5]);
+        let base = positions.len() as u32;
+        for p in &outline {
+            positions.push([p[0], p[1], z]);
+            normals.push([0.0, 0.0, if z > 0.0 { 1.0 } else { -1.0 }]);
+            uvs.push([(p[0] / w) + 0.5, (p[1] / h) + 0.5]);
+        }
+        for i in 0..n {
+            let a = base + i;
+            let b = base + (i + 1) % n;
+            if z > 0.0 {
+                indices.extend_from_slice(&[center, a, b]);
+            } else {
+                indices.extend_from_slice(&[center, b, a]);
+            }
+        }
+    }
+
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+        .with_inserted_indices(Indices::U32(indices))
+}
+
 /// 一张牌用到的共享资源。34 个牌面材质 + 两个基础材质 + 三个 mesh。
 #[derive(Resource)]
 pub struct TileAssets {
@@ -102,8 +183,10 @@ impl TileAssets {
     ) -> Self {
         let body_mesh = meshes.add(Cuboid::new(TILE_W, TILE_H, TILE_T));
         // 牌面/牌背比牌身小一点点，避免和侧面共面打架
-        let face_mesh = meshes.add(Rectangle::new(TILE_W * 0.97, TILE_H * 0.97));
-        let back_mesh = meshes.add(Rectangle::new(TILE_W * 0.97, TILE_H * 0.97));
+        // 牌面/牌背缩到 90%：直角矩形如果贴着牌身边缘，会在圆角处戳出尖刺
+        // （圆角把牌身剪掉了，矩形没剪）。缩进后留一圈 1.3 mm 象牙边，也更像真牌。
+        let face_mesh = meshes.add(Rectangle::new(TILE_W * 0.90, TILE_H * 0.90));
+        let back_mesh = meshes.add(Rectangle::new(TILE_W * 0.90, TILE_H * 0.90));
 
         let ivory = materials.add(StandardMaterial {
             base_color: Color::srgb(0.96, 0.94, 0.88),
@@ -501,5 +584,37 @@ pub fn camera_control(
     }
     if changed && let Ok(mut tf) = camera.single_mut() {
         *tf = camera_transform(rig.pitch_deg, rig.overhead);
+    }
+}
+
+#[cfg(test)]
+mod mesh_tests {
+    use super::*;
+
+    /// 圆角牌网格的两条硬约束：顶点不许出界，三角形不许退化/翻转。
+    #[test]
+    fn 圆角牌网格是干净的() {
+        let (w, h, t) = (TILE_W, TILE_H, TILE_T);
+        let mesh = rounded_tile_mesh(w, h, t, 0.002);
+        let positions = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap();
+        let bevy::mesh::VertexAttributeValues::Float32x3(pos) = positions else {
+            panic!("位置属性应当是 Float32x3");
+        };
+        let eps = 1e-5;
+        for p in pos {
+            assert!(p[0].abs() <= w / 2.0 + eps, "x 出界: {p:?}");
+            assert!(p[1].abs() <= h / 2.0 + eps, "y 出界: {p:?}");
+            assert!(p[2].abs() <= t / 2.0 + eps, "z 出界: {p:?}");
+        }
+        let bevy::mesh::Indices::U32(idx) = mesh.indices().unwrap() else {
+            panic!("应当是 u32 索引");
+        };
+        for tri in idx.chunks(3) {
+            let a = Vec3::from_array(pos[tri[0] as usize]);
+            let b = Vec3::from_array(pos[tri[1] as usize]);
+            let c = Vec3::from_array(pos[tri[2] as usize]);
+            let area = (b - a).cross(c - a).length() / 2.0;
+            assert!(area > 1e-9, "退化三角形: {tri:?}");
+        }
     }
 }
