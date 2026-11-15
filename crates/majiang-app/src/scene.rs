@@ -411,7 +411,7 @@ pub fn meld_pose(seat: usize, leading: usize, tile_index: usize, tiles: usize) -
     // 一组副露最多 4 张，加上组间 1 格空隙
     let slot = leading + tile_index;
     let offset = -0.20 + slot as f32 * 0.030;
-    let local = Vec3::new(offset, TILE_T / 2.0, TABLE_SIZE / 2.0 - HAND_INSET - 0.055);
+    let local = Vec3::new(offset, TILE_T / 2.0, TABLE_SIZE / 2.0 - WALL_INSET - 0.052);
     let pos = seat_facing(seat) * local;
     // 躺平、面朝上：绕 x 轴 -90°
     let rot = seat_facing(seat) * Quat::from_rotation_x(-PI / 2.0);
@@ -425,11 +425,11 @@ pub fn discard_pose(seat: usize, index: usize) -> Transform {
     let row = index / per_row;
     let col = index % per_row;
     let offset = (col as f32 - (per_row as f32 - 1.0) / 2.0) * 0.034;
-    let inward = row as f32 * 0.040;
+    let inward = row as f32 * 0.046;
     let local = Vec3::new(
         offset,
         TILE_T / 2.0,
-        TABLE_SIZE / 2.0 - HAND_INSET - 0.12 - inward,
+        TABLE_SIZE / 2.0 - HAND_INSET - 0.10 - inward,
     );
     let pos = seat_facing(seat) * local;
     let rot = seat_facing(seat) * Quat::from_rotation_x(-PI / 2.0);
