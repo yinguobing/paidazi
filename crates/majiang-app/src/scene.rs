@@ -688,9 +688,19 @@ pub fn camera_control(
     time: Res<Time>,
     mut rig: ResMut<CameraRig>,
     mut camera: Query<&mut Transform, With<MainCamera>>,
+    mut wheel: MessageReader<bevy::input::mouse::MouseWheel>,
 ) {
     let mut changed = false;
     let speed = 45.0 * time.delta_secs();
+    // 滚轮微调俯角 —— 挑角度时不用记按键
+    let mut scrolled = 0.0;
+    for event in wheel.read() {
+        scrolled += event.y;
+    }
+    if scrolled != 0.0 {
+        rig.pitch_deg = (rig.pitch_deg - scrolled * 1.5).clamp(15.0, 85.0);
+        changed = true;
+    }
     if keys.pressed(KeyCode::ArrowDown) {
         rig.pitch_deg = (rig.pitch_deg + speed).clamp(18.0, 70.0);
         changed = true;

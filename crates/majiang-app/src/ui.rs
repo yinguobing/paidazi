@@ -647,7 +647,11 @@ pub enum HudKind {
 pub struct HudText(pub HudKind);
 
 /// 牌墙剩余 + 四家分数。数字变了才改文字，免得每帧重建字形。
-pub fn sync_hud(table: Res<Table>, mut texts: Query<(&HudText, &mut Text)>) {
+pub fn sync_hud(
+    table: Res<Table>,
+    rig: Res<crate::scene::CameraRig>,
+    mut texts: Query<(&HudText, &mut Text)>,
+) {
     let wall = table.game.drawable();
     let names = ["你", "老炮", "苏苏", "老陈"];
     let mut scores = String::from("本局 ");
@@ -668,8 +672,14 @@ pub fn sync_hud(table: Res<Table>, mut texts: Query<(&HudText, &mut Text)>) {
     let status = status_line(&table);
     let rule_name = table.game.rules.name;
     let wanted = match (wall, scores, total, table.game.phase == Phase::Ended) {
-        (w, s, t, true) => (format!("{rule_name} · 牌墙 {w}"), format!("{s}   |   {t}")),
-        (w, s, _, false) => (format!("{rule_name} · 牌墙 {w}"), s),
+        (w, s, t, true) => (
+            format!("{rule_name} · 牌墙 {w} · 俯角 {:.0}°", rig.pitch_deg),
+            format!("{s}   |   {t}"),
+        ),
+        (w, s, _, false) => (
+            format!("{rule_name} · 牌墙 {w} · 俯角 {:.0}°", rig.pitch_deg),
+            s,
+        ),
     };
 
     for (kind, mut text) in &mut texts {
