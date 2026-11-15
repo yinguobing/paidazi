@@ -659,6 +659,10 @@ pub fn setup_table_scene(
                 clear_color: ClearColorConfig::None,
                 ..default()
             },
+            // 采样数必须跟主相机一致（都在 Msaa::Off）。不一致时这个"叠在主画面上、
+            // 不清屏"的相机会做 MSAA writeback：把上一帧的叠加内容带过来，
+            // 抬起来的牌落下去之后，抬起的位置会留一张一模一样的残影。
+            Msaa::Off,
             RenderLayers::layer(1),
             hand_camera_transform(view_h),
             HandCamera,
