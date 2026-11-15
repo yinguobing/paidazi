@@ -289,8 +289,11 @@ pub fn play_event_sounds(
 // --- 拾取 --------------------------------------------------------------
 
 /// 射线与一张牌（本地 ±13×18×10 mm，放 1.5 mm 命中盒）求交，返回命中距离。
-pub fn ray_hits_tile(ray: &Ray3d, transform: &Transform) -> Option<f32> {
-    let inv = transform.compute_affine().inverse();
+///
+/// 必须用 `GlobalTransform`：手牌层是相机的子实体，本地 Transform 是相对相机的，
+/// 和世界空间的射线不在一个坐标系里 —— 这就是"手牌选不中"的原因。
+pub fn ray_hits_tile(ray: &Ray3d, transform: &GlobalTransform) -> Option<f32> {
+    let inv = transform.affine().inverse();
     let origin = inv.transform_point3(ray.origin);
     let dir = inv.transform_vector3(*ray.direction);
     let half = Vec3::new(
@@ -332,7 +335,7 @@ pub fn ray_hits_tile(ray: &Ray3d, transform: &Transform) -> Option<f32> {
 pub fn pick_own_hand(
     windows: &Query<&Window, With<PrimaryWindow>>,
     cameras: &Query<(&Camera, &GlobalTransform), With<MainCamera>>,
-    tiles: &Query<(Entity, &TileView, &Transform)>,
+    tiles: &Query<(Entity, &TileView, &GlobalTransform)>,
 ) -> Option<Entity> {
     let window = windows.single().ok()?;
     let cursor = window.cursor_position()?;
@@ -356,7 +359,7 @@ pub fn pick_own_hand(
 pub fn update_hover(
     windows: Query<&Window, With<PrimaryWindow>>,
     cameras: Query<(&Camera, &GlobalTransform), With<MainCamera>>,
-    tiles: Query<(Entity, &TileView, &Transform)>,
+    tiles: Query<(Entity, &TileView, &GlobalTransform)>,
     mut table: ResMut<Table>,
 ) {
     table.hover = pick_own_hand(&windows, &cameras, &tiles);
@@ -632,8 +635,10 @@ pub fn settlement_lines(table: &Table) -> Vec<String> {
 mod tests {
     use super::*;
 
-    fn tile_at(pos: Vec3, yaw_deg: f32) -> Transform {
-        Transform::from_translation(pos).with_rotation(Quat::from_rotation_y(yaw_deg.to_radians()))
+    fn tile_at(pos: Vec3, yaw_deg: f32) -> GlobalTransform {
+        Transform::from_translation(pos)
+            .with_rotation(Quat::from_rotation_y(yaw_deg.to_radians()))
+            .into()
     }
 
     #[test]
