@@ -29,6 +29,8 @@ use crate::asset_root;
 /// 台面高度：场景里把桌面放在 y = 0，地板在 -0.72，省得给全世界加偏移。
 pub const TABLE_TOP_Y: f32 = 0.0;
 pub const TABLE_SIZE: f32 = 0.9;
+/// 台呢贴图的铺分倍数：一张 1k 绒布铺满 0.9 m 太糊，铺 4×4 才看得见纤维
+const FELT_UV_SCALE: f32 = 4.0;
 /// 牌的物理放大系数。
 ///
 /// 真牌是 26 × 36 × 20 mm，但在"半个身子俯视整张桌子"的视角下，牌在屏幕上只有
@@ -120,6 +122,133 @@ pub const FACE_FILES: [&str; 34] = [
     "32-Hatsu.png", // 发
     "31-Haku.png",  // 白
 ];
+
+/// 把牌身网格沿 z 切成前后两段（真实麻将牌是两层：前面象牙、后面深绿）。
+///
+/// 牌身网格只有侧身（正/背面是独立网格），这里用 Sutherland–Hodgman 把每个三角形
+/// 裁到切平面两侧，跨平面的三角形两边各留一份 —— 接缝严丝合缝，不会漏光。
+fn split_body_z(mesh: &Mesh, cut: f32) -> (Mesh, Mesh) {
+    use bevy::mesh::VertexAttributeValues;
+
+    #[derive(Clone, Copy)]
+    struct Vert {
+        p: [f32; 3],
+        uv: [f32; 2],
+        n: [f32; 3],
+    }
+    let mix = |a: Vert, b: Vert, t: f32| Vert {
+        p: [
+            a.p[0] + (b.p[0] - a.p[0]) * t,
+            a.p[1] + (b.p[1] - a.p[1]) * t,
+            a.p[2] + (b.p[2] - a.p[2]) * t,
+        ],
+        uv: [
+            a.uv[0] + (b.uv[0] - a.uv[0]) * t,
+            a.uv[1] + (b.uv[1] - a.uv[1]) * t,
+        ],
+        n: [
+            a.n[0] + (b.n[0] - a.n[0]) * t,
+            a.n[1] + (b.n[1] - a.n[1]) * t,
+            a.n[2] + (b.n[2] - a.n[2]) * t,
+        ],
+    };
+    // 保留 d >= 0（keep_front）或 d <= 0 的那一侧多边形
+    let clip = |poly: &[Vert], keep_front: bool| -> Vec<Vert> {
+        let mut out: Vec<Vert> = Vec::new();
+        let n = poly.len();
+        for i in 0..n {
+            let a = poly[i];
+            let b = poly[(i + 1) % n];
+            let da = a.p[2] - cut;
+            let db = b.p[2] - cut;
+            let (a_in, b_in) = if keep_front {
+                (da >= 0.0, db >= 0.0)
+            } else {
+                (da <= 0.0, db <= 0.0)
+            };
+            if a_in {
+                out.push(a);
+            }
+            if a_in != b_in {
+                let t = da / (da - db);
+                out.push(mix(a, b, t));
+            }
+        }
+        out
+    };
+
+    let Some(VertexAttributeValues::Float32x3(positions)) =
+        mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+    else {
+        panic!("牌身网格缺位置属性");
+    };
+    let uvs: Vec<[f32; 2]> = match mesh.attribute(Mesh::ATTRIBUTE_UV_0) {
+        Some(VertexAttributeValues::Float32x2(uv)) => uv.clone(),
+        _ => vec![[0.0, 0.0]; positions.len()],
+    };
+    let normals: Vec<[f32; 3]> = match mesh.attribute(Mesh::ATTRIBUTE_NORMAL) {
+        Some(VertexAttributeValues::Float32x3(n)) => n.clone(),
+        _ => vec![[0.0, 0.0, 1.0]; positions.len()],
+    };
+    let Some(bevy::mesh::Indices::U32(indices)) = mesh.indices() else {
+        panic!("牌身网格缺索引");
+    };
+
+    let mut front: Vec<Vert> = Vec::new();
+    let mut front_idx: Vec<u32> = Vec::new();
+    let mut back: Vec<Vert> = Vec::new();
+    let mut back_idx: Vec<u32> = Vec::new();
+
+    for tri in indices.chunks(3) {
+        let poly: Vec<Vert> = tri
+            .iter()
+            .map(|i| {
+                let i = *i as usize;
+                Vert {
+                    p: positions[i],
+                    uv: uvs[i],
+                    n: normals[i],
+                }
+            })
+            .collect();
+        for (target, target_idx, keep_front) in [
+            (&mut front, &mut front_idx, true),
+            (&mut back, &mut back_idx, false),
+        ] {
+            let clipped = clip(&poly, keep_front);
+            if clipped.len() < 3 {
+                continue;
+            }
+            let base = target.len() as u32;
+            target.extend_from_slice(&clipped);
+            for k in 1..clipped.len() - 1 {
+                target_idx.extend_from_slice(&[base, base + k as u32, base + k as u32 + 1]);
+            }
+        }
+    }
+
+    let build = |verts: Vec<Vert>, idx: Vec<u32>| {
+        let mut mesh = Mesh::new(
+            bevy::mesh::PrimitiveTopology::TriangleList,
+            RenderAssetUsages::default(),
+        );
+        mesh.insert_attribute(
+            Mesh::ATTRIBUTE_POSITION,
+            verts.iter().map(|v| v.p).collect::<Vec<_>>(),
+        );
+        mesh.insert_attribute(
+            Mesh::ATTRIBUTE_UV_0,
+            verts.iter().map(|v| v.uv).collect::<Vec<_>>(),
+        );
+        mesh.insert_attribute(
+            Mesh::ATTRIBUTE_NORMAL,
+            verts.iter().map(|v| v.n).collect::<Vec<_>>(),
+        );
+        mesh.insert_indices(bevy::mesh::Indices::U32(idx));
+        mesh
+    };
+    (build(front, front_idx), build(back, back_idx))
+}
 
 /// 把已经烘好的牌身网格等比放大到 `TILE_SCALE`。
 ///
@@ -287,11 +416,14 @@ fn rounded_tile_mesh(w: f32, h: f32, t: f32, r: f32) -> Mesh {
 /// 一张牌用到的共享资源。34 个牌面材质 + 两个基础材质 + 三个 mesh。
 #[derive(Resource)]
 pub struct TileAssets {
-    pub body_mesh: Handle<Mesh>,
+    pub body_front_mesh: Handle<Mesh>,
+    pub body_back_mesh: Handle<Mesh>,
     pub face_mesh: Handle<Mesh>,
     pub back_mesh: Handle<Mesh>,
     pub ivory: Handle<StandardMaterial>,
-    pub teal: Handle<StandardMaterial>,
+    pub green: Handle<StandardMaterial>,
+    /// 手牌层用的发光版牌背
+    pub green_overlay: Handle<StandardMaterial>,
     pub faces: Vec<Handle<StandardMaterial>>,
     /// 手牌层用的自发光版本（正交层不跟场景灯打交道，省得靠灯猜亮度）
     pub ivory_overlay: Handle<StandardMaterial>,
@@ -317,10 +449,14 @@ impl TileAssets {
         // 已按法线拆成 侧身 / 正面 / 背面，并旋转缩放到 26×36×20 mm、牌面朝 +z，
         // 再按 TILE_SCALE 放大成实际在桌上用的尺寸
         // 牌身/牌背等比放大；牌面只放大不改比例，横向再按图案比例收窄
-        let body_mesh = meshes.add(scaled_mesh(
-            crate::tile_mesh::body_mesh(),
-            Vec3::splat(TILE_SCALE),
-        ));
+        // 牌身是两层：前面 2/3 象牙色，后面 1/3 深绿（真牌就是这样，侧看能看到分界）
+        let body_scaled = scaled_mesh(crate::tile_mesh::body_mesh(), Vec3::splat(TILE_SCALE));
+        // 牌厚 24 mm，z ∈ [-T/2, +T/2]（+z 是牌面）。后面 1/3 是绿，前面 2/3 是象牙，
+        // 所以分界在 z = -T/6。
+        let cut = -TILE_T / 6.0;
+        let (body_front, body_back) = split_body_z(&body_scaled, cut);
+        let body_front_mesh = meshes.add(body_front);
+        let body_back_mesh = meshes.add(body_back);
         let raw_face = crate::tile_mesh::face_mesh();
         // 牌面网格保持整张脸的大小，比例交给 uv_transform（见该函数说明）
         let face_uv = face_uv_transform(&raw_face);
@@ -343,18 +479,24 @@ impl TileAssets {
             ..default()
         });
 
+        // 象牙：不光是白，要有一层清漆似的高光 —— 真实牌是抛光骨/塑料
         let ivory = materials.add(StandardMaterial {
-            base_color: Color::srgb(0.85, 0.82, 0.75),
-            perceptual_roughness: 0.38,
+            base_color: Color::srgb(0.88, 0.85, 0.77),
+            perceptual_roughness: 0.22,
+            clearcoat: 0.45,
+            clearcoat_perceptual_roughness: 0.18,
             ..default()
         });
         // 牌背青绿。注意 sRGB 转线性后会暗一大截：写 (0.09,0.33,0.28) 渲染出来接近黑，
         // 所以这里按"线性空间看着像青绿"来取值，再补一点点自发光当桌面反光。
-        let teal_color = Color::srgb(0.14, 0.50, 0.42);
-        let teal = materials.add(StandardMaterial {
-            base_color: teal_color,
-            emissive: LinearRgba::from(teal_color) * 0.06,
-            perceptual_roughness: 0.28,
+        // 牌背深绿（后半段那 1/3 + 背面）。比"青玉色"更沉，接近真牌
+        let green_color = Color::srgb(0.05, 0.26, 0.17);
+        let green = materials.add(StandardMaterial {
+            base_color: green_color,
+            emissive: LinearRgba::from(green_color) * 0.05,
+            perceptual_roughness: 0.34,
+            // 牌背是哑光塑料，清漆只留一点点，不然会被环境光洗成灰绿
+            clearcoat: 0.12,
             ..default()
         });
 
@@ -370,9 +512,17 @@ impl TileAssets {
             })
             .collect();
         let ivory_overlay = materials.add(StandardMaterial {
-            base_color: Color::srgb(0.96, 0.94, 0.88),
-            emissive: LinearRgba::rgb(0.30, 0.29, 0.27),
-            perceptual_roughness: 0.5,
+            base_color: Color::srgb(0.95, 0.92, 0.84),
+            emissive: LinearRgba::rgb(0.22, 0.21, 0.19),
+            perceptual_roughness: 0.28,
+            clearcoat: 0.45,
+            clearcoat_perceptual_roughness: 0.2,
+            ..default()
+        });
+        let green_overlay = materials.add(StandardMaterial {
+            base_color: green_color,
+            emissive: LinearRgba::from(green_color) * 0.9,
+            perceptual_roughness: 0.3,
             ..default()
         });
         let faces_overlay = FACE_FILES
@@ -393,14 +543,16 @@ impl TileAssets {
             .collect();
 
         TileAssets {
-            body_mesh,
+            body_front_mesh,
+            body_back_mesh,
             face_mesh,
             back_mesh,
             outline_mesh,
             outline,
             outline_scale: OUTLINE_SCALE,
             ivory,
-            teal,
+            green,
+            green_overlay,
             faces,
             ivory_overlay,
             faces_overlay,
@@ -468,13 +620,27 @@ pub fn spawn_tile(
         //     Transform::default(),
         // ));
         // ink.insert(NotShadowCaster);
-        let mut body = p.spawn((
-            Mesh3d(assets.body_mesh.clone()),
+        // 前半段（象牙）
+        let mut front = p.spawn((
+            Mesh3d(assets.body_front_mesh.clone()),
             MeshMaterial3d(body_material),
             layers.clone(),
         ));
         if !casts_shadow {
-            body.insert(NotShadowCaster);
+            front.insert(NotShadowCaster);
+        }
+        // 后半段（深绿）—— 侧看牌身能看到 2/3 象牙 + 1/3 绿的分界
+        let mut back_shell = p.spawn((
+            Mesh3d(assets.body_back_mesh.clone()),
+            MeshMaterial3d(if layer == 1 {
+                assets.green_overlay.clone()
+            } else {
+                assets.green.clone()
+            }),
+            layers.clone(),
+        ));
+        if !casts_shadow {
+            back_shell.insert(NotShadowCaster);
         }
         let mut face = if face_up && std::env::var("MJ3D_NO_FACE").is_err() {
             p.spawn((
@@ -489,7 +655,11 @@ pub fn spawn_tile(
         } else {
             p.spawn((
                 Mesh3d(assets.back_mesh.clone()),
-                MeshMaterial3d(assets.teal.clone()),
+                MeshMaterial3d(if layer == 1 {
+                    assets.green_overlay.clone()
+                } else {
+                    assets.green.clone()
+                }),
                 layers.clone(),
             ))
         };
@@ -548,8 +718,28 @@ pub fn setup_table_scene(
     let assets = TileAssets::load(&asset_server, &mut meshes, &mut materials);
 
     // 材质素材：CC0，来自 Poly Haven（见 assets/NOTICE.md）
-    let felt_diffuse: Handle<Image> = asset_server.load("textures/felt_diffuse.jpg");
-    let felt_normal: Handle<Image> = asset_server.load("textures/felt_normal.jpg");
+    let tex_root = asset_root();
+    let felt_diffuse = images.add(load_texture(
+        &format!("{tex_root}/textures/felt_diffuse.jpg"),
+        true,
+        true,
+    ));
+    let felt_normal = images.add(load_texture(
+        &format!("{tex_root}/textures/felt_normal.jpg"),
+        false,
+        true,
+    ));
+    // 临时诊断开关
+    let felt_test: u8 = std::env::var("MJ3D_FELT_TEST")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    let (felt_diffuse, felt_normal) = match felt_test {
+        1 => (None, None),
+        2 => (Some(felt_diffuse), None),
+        3 => (None, Some(felt_normal)),
+        _ => (Some(felt_diffuse), Some(felt_normal)),
+    };
     let wood_diffuse: Handle<Image> = asset_server.load("textures/wood_diffuse.jpg");
     let wood_normal: Handle<Image> = asset_server.load("textures/wood_normal.jpg");
 
@@ -613,10 +803,16 @@ pub fn setup_table_scene(
     commands.spawn((
         Mesh3d(meshes.add(Plane3d::default().mesh().size(TABLE_SIZE, TABLE_SIZE))),
         MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: Color::srgb(0.15, 0.45, 0.28),
-            base_color_texture: Some(felt_diffuse),
-            normal_map_texture: Some(felt_normal),
-            perceptual_roughness: 0.97,
+            base_color: Color::srgb(0.05, 0.33, 0.21),
+            base_color_texture: felt_diffuse.clone(),
+            normal_map_texture: felt_normal.clone(),
+            // 4×4 铺分：一张 1k 绒布铺满 0.9 m 太糊，铺开以后纤维才看得见
+            uv_transform: Affine2::from_scale_angle_translation(
+                Vec2::splat(env_f32("MJ3D_FELT_UV", FELT_UV_SCALE)),
+                0.0,
+                Vec2::ZERO,
+            ),
+            perceptual_roughness: 0.88,
             ..default()
         })),
         Transform::from_xyz(0.0, TABLE_TOP_Y, 0.0),
@@ -711,7 +907,7 @@ pub fn setup_table_scene(
             EnvironmentMapLight {
                 diffuse_map: env_diffuse,
                 specular_map: env_specular,
-                intensity: 4200.0,
+                intensity: 3000.0,
                 ..default()
             },
             // SSAO 要求 MSAA 关掉，锯齿交给 FXAA（牌边是长直线，够用）
@@ -767,7 +963,7 @@ pub fn setup_table_scene(
     // 用聚光而不是点光，是为了做出"光池"：台面亮、四周暗，画面立刻有重心。
     commands.spawn((
         SpotLight {
-            intensity: 330_000.0,
+            intensity: 380_000.0,
             color: Color::srgb(1.0, 0.87, 0.74),
             range: 4.0,
             radius: 0.25,
@@ -1033,6 +1229,31 @@ pub fn sync_hand_camera(
     }
 }
 
+/// 同步读一张贴图并指定采样方式。台呢要按 4×4 铺分才看得清绒布纹理，
+/// 而走 `asset_server.load` 拿到的图默认是 ClampToEdge（铺分会拉出条纹）。
+fn load_texture(path: &str, srgb: bool, repeat: bool) -> Image {
+    let bytes = std::fs::read(path).unwrap_or_else(|err| panic!("读不到贴图 {path}: {err}"));
+    let sampler = if repeat {
+        ImageSampler::Descriptor(bevy::image::ImageSamplerDescriptor {
+            address_mode_u: bevy::image::ImageAddressMode::Repeat,
+            address_mode_v: bevy::image::ImageAddressMode::Repeat,
+            address_mode_w: bevy::image::ImageAddressMode::Repeat,
+            ..Default::default()
+        })
+    } else {
+        ImageSampler::linear()
+    };
+    Image::from_buffer(
+        &bytes,
+        bevy::image::ImageType::Extension("jpg"),
+        bevy::image::CompressedImageFormats::NONE,
+        srgb,
+        sampler,
+        RenderAssetUsages::default(),
+    )
+    .unwrap_or_else(|err| panic!("解码贴图 {path} 失败: {err}"))
+}
+
 /// 从 `assets/ibl/*.bin` 装一张立方体贴图。
 ///
 /// 文件是我们自己的 `tools/gen-ibl.py` 烘的原始 RGBA8（6 面依次排列），
@@ -1293,6 +1514,35 @@ mod mesh_tests {
             );
             assert!(h >= HAND_VIEW.1 - 1e-6, "宽高比 {aspect}: 视口太矮 {h}");
         }
+    }
+
+    /// 牌身切成两段后：前段必须是"牌面这一侧 2/3"，后段是"背面 1/3"，接缝在 z = -T/6。
+    #[test]
+    fn 牌身前后两段切得对() {
+        let scaled = scaled_mesh(crate::tile_mesh::body_mesh(), Vec3::splat(TILE_SCALE));
+        let cut = -TILE_H * 0.0 - TILE_T / 6.0; // 牌厚的 -1/6
+        let (front, back) = split_body_z(&scaled, cut);
+        let range = |mesh: &Mesh| {
+            let Some(bevy::mesh::VertexAttributeValues::Float32x3(pos)) =
+                mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            else {
+                panic!("缺位置属性");
+            };
+            let mut lo = f32::MAX;
+            let mut hi = f32::MIN;
+            for p in pos {
+                lo = lo.min(p[2]);
+                hi = hi.max(p[2]);
+            }
+            (lo, hi)
+        };
+        let (flo, fhi) = range(&front);
+        let (blo, bhi) = range(&back);
+        let half = TILE_T / 2.0;
+        assert!((fhi - half).abs() < 1e-4, "前段顶部 {fhi} ≠ {half}");
+        assert!((flo - cut).abs() < 1e-4, "前段底部 {flo} ≠ {cut}");
+        assert!((bhi - cut).abs() < 1e-4, "后段顶部 {bhi} ≠ {cut}");
+        assert!((blo + half).abs() < 1e-4, "后段底部 {blo} ≠ {}", -half);
     }
 
     /// 牌面上的图案不能被拉变形：x / y 上"每毫米纹素数"必须相等。

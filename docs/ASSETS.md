@@ -123,3 +123,15 @@ node tools/bake-faces.mjs        # 输出 assets/faces/png/<name>.png
 `Image::new(..., 6 层, ...)` + `TextureViewDescriptor { dimension: Cube }` 装成
 立方体贴图，不需要 KTX2 工具链。挂在主相机的 `EnvironmentMapLight` 上，`intensity` 4200。
 环境光（`GlobalAmbientLight`）相应压到 140，主要光照交给 IBL + 聚光灯。
+
+## 牌的材质
+
+- **两段式牌身**：真实麻将是两层，前面 2/3 象牙、后面 1/3 深绿。牌身网格（只有侧身）
+  在加载时按 z 平面 `-T/6` 用 Sutherland–Hodgman 切成两段，配两套材质 —— 侧看能
+  看到分界线，跟真牌一致。断言在 `scene::mesh_tests::牌身前后两段切得对`。
+- **象牙**：`base_color 0.88/0.85/0.77`、`roughness 0.22`、`clearcoat 0.45`。
+  清漆这一层就是"抛光骨"的高光来源，没有它牌面会像粉笔。
+- **牌背深绿**：`0.05/0.26/0.17`，清漆只给 0.12 —— 给多了会被环境光洗成灰绿。
+- **台呢贴图铺 4×4**（`FELT_UV_SCALE`）：一张 1k 绒布铺满 0.9 m 会糊；铺开以后纤维
+  才看得见。为此贴图改成同步加载并设成 Repeat 采样（`asset_server.load` 默认是
+  ClampToEdge，铺分会拉出条纹）。
