@@ -592,6 +592,9 @@ mod mesh_tests {
     use super::*;
 
     /// 圆角牌网格的两条硬约束：顶点不许出界，三角形不许退化/翻转。
+    ///
+    /// 另加一条：三角形重心必须落在圆角矩形内部 —— 顶点都在界内但跨到圆角外侧的
+    /// 三角形，肉眼看就是角上一根白刺。
     #[test]
     fn 圆角牌网格是干净的() {
         let (w, h, t) = (TILE_W, TILE_H, TILE_T);
@@ -606,6 +609,13 @@ mod mesh_tests {
             assert!(p[1].abs() <= h / 2.0 + eps, "y 出界: {p:?}");
             assert!(p[2].abs() <= t / 2.0 + eps, "z 出界: {p:?}");
         }
+        let inside = |x: f32, y: f32| {
+            let cx = (w / 2.0 - 0.002).max(0.0);
+            let cy = (h / 2.0 - 0.002).max(0.0);
+            let dx = (x.abs() - cx).max(0.0);
+            let dy = (y.abs() - cy).max(0.0);
+            (dx * dx + dy * dy).sqrt() <= 0.002 + 1e-5
+        };
         let bevy::mesh::Indices::U32(idx) = mesh.indices().unwrap() else {
             panic!("应当是 u32 索引");
         };
@@ -615,6 +625,12 @@ mod mesh_tests {
             let c = Vec3::from_array(pos[tri[2] as usize]);
             let area = (b - a).cross(c - a).length() / 2.0;
             assert!(area > 1e-9, "退化三角形: {tri:?}");
+            let centroid = (a + b + c) / 3.0;
+            assert!(
+                inside(centroid.x, centroid.y),
+                "三角形跨出圆角外侧: {tri:?} 重心 {centroid:?}  顶点 {:?}{:?}{:?}",
+                a, b, c
+            );
         }
     }
 }
