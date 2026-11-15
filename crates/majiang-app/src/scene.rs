@@ -417,8 +417,8 @@ pub fn setup_table_scene(
     // 自己的手牌和近侧牌墙都在画面下沿之外 —— 这正是 PLAN §3 警告的那个坑。
     // 默认给 35°（坐下低头看牌），M6 用鼠标/按键在 18°~50° 之间调。
     // 视角只在这一处定义（camera_transform），启动与运行时调整共用
-    let pitch_deg = env_f32("MJ3D_PITCH", 60.0);
-    let initial_transform = camera_transform(pitch_deg, 1.5, 0.45, false);
+    let pitch_deg = env_f32("MJ3D_PITCH", 50.0);
+    let initial_transform = camera_transform(pitch_deg, 0.88, 0.38, false);
     // PLAN 的 58° 按水平视野理解；Bevy 的 fov 是垂直的，按 16:9 换算
     let hfov = env_f32("MJ3D_HFOV", 58.0).to_radians();
     let vfov = 2.0 * (hfov / 2.0).tan().atan2(16.0 / 9.0);
@@ -598,7 +598,8 @@ pub fn discard_pose(seat: usize, index: usize) -> Transform {
     let local = Vec3::new(
         offset,
         TILE_T / 2.0,
-        TABLE_SIZE / 2.0 - HAND_INSET - 0.155 - inward,
+        // 弃牌必须落在牌墙**内侧**：墙在 0.238，牌 36 mm 长，所以从 0.185 起
+        TABLE_SIZE / 2.0 - HAND_INSET - 0.235 - inward,
     );
     let pos = seat_facing(seat) * local;
     let rot = seat_facing(seat) * Quat::from_rotation_x(-PI / 2.0);
@@ -623,7 +624,7 @@ pub fn hand_overlay_pose(index: usize, count: usize) -> Transform {
     let pitch = TILE_PITCH * 1.05;
     let offset = (index as f32 - (count as f32 - 1.0) / 2.0) * pitch;
     // 手牌层放在桌面上方，由正交相机从正面拍；y 负值是画面下半部分
-    Transform::from_xyz(offset, HAND_OVERLAY_Y - 0.10, 0.0)
+    Transform::from_xyz(offset, HAND_OVERLAY_Y - 0.14, 0.0)
 }
 
 // --- 相机 --------------------------------------------------------------
@@ -666,9 +667,9 @@ pub struct CameraRig {
 impl Default for CameraRig {
     fn default() -> Self {
         CameraRig {
-            pitch_deg: env_f32("MJ3D_PITCH", 60.0),
-            height: env_f32("MJ3D_CAM_HEIGHT", 1.5),
-            back: env_f32("MJ3D_CAM_BACK", 0.45),
+            pitch_deg: env_f32("MJ3D_PITCH", 50.0),
+            height: env_f32("MJ3D_CAM_HEIGHT", 0.88),
+            back: env_f32("MJ3D_CAM_BACK", 0.38),
             overhead: false,
         }
     }
