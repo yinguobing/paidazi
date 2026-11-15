@@ -277,9 +277,12 @@ claims/game/score 里那些手工搭牌局的用例搬了 13 条（抢杠窗口�
 
 还没做：圆角牌、Windows/macOS 产物、GitHub Release、摸打动画。
 
-音效素材已备好但**还没接进应用**：`tools/gen-sfx.mjs` 用纯 JS 合成四个 WAV
-（牌落桌 / 摸牌 / 洗牌 / 胡牌），电平自检过，放在 `assets/sfx/`。下一步把引擎事件
-（discard / draw / kong / win）挂到 AudioPlayer 上。
+音效素材已备好：`tools/gen-sfx.mjs` 合成四个 WAV（牌落桌/摸牌/洗牌/胡牌），电平自检过。
+
+**接线试过，退回了**：接上 AudioPlayer 后，这台没有声卡的机器上应用直接 panic
+（bevy_audio 打开输出设备失败）；关掉 AudioPlugin 又触发 asset server panic + 段错误（exit 139）。
+退回后应用恢复（截屏验证 101 fps）。结论：音频要么等真机验证，要么先做"没有输出设备就
+整体禁用音频子系统"的启动探测 —— 不能凭猜接线。
 
 ---
 
