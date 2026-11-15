@@ -367,7 +367,13 @@ pub fn status_line(table: &Table) -> String {
             } else if !options.kong.is_empty() {
                 "轮到你了 · 可以杠".into()
             } else if options.declare {
-                "轮到你了 · 选一张牌，可以报听".into()
+                match table.selected_tile {
+                    // 选了一张打出去不听牌的：别让玩家以为按钮坏了
+                    Some(t) if !options.declare_tiles.contains(&t) => {
+                        format!("{} 打出去不听牌 · 换一张再报听", t.name())
+                    }
+                    _ => "轮到你了 · 选一张牌，可以报听".into(),
+                }
             } else {
                 "轮到你了 · 选一张牌打出".into()
             }
@@ -583,6 +589,28 @@ mod tests {
         let lines = play::settlement_lines(&t);
         assert!(lines[0].contains("荒庄"), "结算文案：{lines:?}");
         assert!(lines[1].contains("分数"), "结算文案：{lines:?}");
+    }
+
+    #[test]
+    fn 报听选了不听牌的牌会给出提示() {
+        let mut t = table();
+        t.game.pending = Some(Pending::Turn {
+            seat: 0,
+            drawn: None,
+            after_pong: false,
+            after_kong: false,
+            options: TurnOptions {
+                discard: true,
+                declare: true,
+                declare_tiles: vec![Tile::new(5)],
+                ..Default::default()
+            },
+        });
+        t.selected_tile = Some(Tile::new(5));
+        assert!(status_line(&t).contains("可以报听"));
+        t.selected_tile = Some(Tile::new(9));
+        let line = status_line(&t);
+        assert!(line.contains("不听牌"), "提示要说明原因：{line}");
     }
 
     #[test]

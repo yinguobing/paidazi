@@ -104,16 +104,18 @@ pub fn sync_scene(
     for (seat, p) in game.players.iter().enumerate() {
         let tiles = from_counts(&p.hand);
         let count = tiles.len();
+        // 刚摸进来的那张抬 3 mm：一眼看得出"新牌在这"
+        let drawn = match &game.pending {
+            Some(Pending::Turn { seat: 0, drawn, .. }) => *drawn,
+            _ => None,
+        };
         for (i, tile) in tiles.into_iter().enumerate() {
             spawned += 1;
-            spawn_tile(
-                &mut commands,
-                &assets,
-                tile,
-                scene::hand_pose(seat, i, count),
-                seat == 0,
-                Some(seat),
-            );
+            let mut pose = scene::hand_pose(seat, i, count);
+            if seat == 0 && drawn == Some(tile) {
+                pose.translation.y += 0.003;
+            }
+            spawn_tile(&mut commands, &assets, tile, pose, seat == 0, Some(seat));
         }
     }
 
