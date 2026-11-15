@@ -9,7 +9,9 @@
 use bevy::camera::ScalingMode;
 use bevy::camera::visibility::RenderLayers;
 use bevy::core_pipeline::tonemapping::Tonemapping;
+use bevy::light::NotShadowCaster;
 use bevy::math::{Affine2, Mat2};
+use bevy::pbr::{ContactShadows, ScreenSpaceAmbientOcclusion};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use std::f32::consts::PI;
@@ -21,7 +23,6 @@ use majiang_core::tile::Tile;
 /// 台面高度：场景里把桌面放在 y = 0，地板在 -0.72，省得给全世界加偏移。
 pub const TABLE_TOP_Y: f32 = 0.0;
 pub const TABLE_SIZE: f32 = 0.9;
-pub const TABLE_THICKNESS: f32 = 0.03;
 /// 牌的物理放大系数。
 ///
 /// 真牌是 26 × 36 × 20 mm，但在"半个身子俯视整张桌子"的视角下，牌在屏幕上只有
@@ -315,17 +316,17 @@ impl TileAssets {
         ));
 
         let ivory = materials.add(StandardMaterial {
-            base_color: Color::srgb(0.96, 0.94, 0.88),
-            perceptual_roughness: 0.4,
+            base_color: Color::srgb(0.94, 0.91, 0.84),
+            perceptual_roughness: 0.30,
             ..default()
         });
         // 牌背青绿。注意 sRGB 转线性后会暗一大截：写 (0.09,0.33,0.28) 渲染出来接近黑，
         // 所以这里按"线性空间看着像青绿"来取值，再补一点点自发光当桌面反光。
-        let teal_color = Color::srgb(0.13, 0.52, 0.42);
+        let teal_color = Color::srgb(0.11, 0.45, 0.37);
         let teal = materials.add(StandardMaterial {
             base_color: teal_color,
             emissive: LinearRgba::from(teal_color) * 0.06,
-            perceptual_roughness: 0.35,
+            perceptual_roughness: 0.28,
             ..default()
         });
 
@@ -418,18 +419,25 @@ pub fn spawn_tile(
             base,
         },
     ));
+    // 手牌层浮在桌面上方 1.6 m，正好在灯和桌子之间 —— 不排除的话，主光会把整排
+    // 手牌的影子投到台呢正中（画面里一块莫名其妙的暗矩形）。这一层只给正交相机看，
+    // 本来就不该参与桌面阴影。阴影标记要打在真正带网格的子实体上。
+    let casts_shadow = layer != 1;
     entity.with_children(move |p| {
         let body_material = if layer == 1 {
             assets.ivory_overlay.clone()
         } else {
             assets.ivory.clone()
         };
-        p.spawn((
+        let mut body = p.spawn((
             Mesh3d(assets.body_mesh.clone()),
             MeshMaterial3d(body_material),
             layers.clone(),
         ));
-        if face_up && std::env::var("MJ3D_NO_FACE").is_err() {
+        if !casts_shadow {
+            body.insert(NotShadowCaster);
+        }
+        let mut face = if face_up && std::env::var("MJ3D_NO_FACE").is_err() {
             p.spawn((
                 Mesh3d(assets.face_mesh.clone()),
                 MeshMaterial3d(if layer == 1 {
@@ -438,13 +446,16 @@ pub fn spawn_tile(
                     assets.faces[tile.id()].clone()
                 }),
                 layers.clone(),
-            ));
+            ))
         } else {
             p.spawn((
                 Mesh3d(assets.back_mesh.clone()),
                 MeshMaterial3d(assets.teal.clone()),
                 layers.clone(),
-            ));
+            ))
+        };
+        if !casts_shadow {
+            face.insert(NotShadowCaster);
         }
     });
     entity.id()
@@ -489,36 +500,102 @@ pub fn setup_table_scene(
 ) {
     let assets = TileAssets::load(&asset_server, &mut meshes, &mut materials);
 
+    // 材质素材：CC0，来自 Poly Haven（见 assets/NOTICE.md）
+    let felt_diffuse: Handle<Image> = asset_server.load("textures/felt_diffuse.jpg");
+    let felt_normal: Handle<Image> = asset_server.load("textures/felt_normal.jpg");
+    let wood_diffuse: Handle<Image> = asset_server.load("textures/wood_diffuse.jpg");
+    let wood_normal: Handle<Image> = asset_server.load("textures/wood_normal.jpg");
+
+    // 背景：远处一面很暗的"墙"。没有它，画面上半截是纯黑，桌子像飘在虚空里。
+    // 用 unlit + 生成好的渐变图，纯粹当背景板，不参与光照。
+    commands.spawn((
+        Mesh3d(meshes.add(Plane3d::default().mesh().size(16.0, 8.0))),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color_texture: Some(asset_server.load("textures/backdrop.png")),
+            unlit: true,
+            ..default()
+        })),
+        Transform::from_xyz(0.0, 2.2, -4.5)
+            .with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)),
+    ));
+
     // 地板：暗木色，给桌子一点"屋里"的落地感
     commands.spawn((
-        Mesh3d(meshes.add(Plane3d::default().mesh().size(6.0, 6.0))),
+        Mesh3d(meshes.add(Plane3d::default().mesh().size(8.0, 8.0))),
         MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: Color::srgb(0.09, 0.07, 0.06),
-            perceptual_roughness: 0.9,
+            base_color: Color::srgb(0.30, 0.22, 0.17),
+            perceptual_roughness: 0.85,
             ..default()
         })),
         Transform::from_xyz(0.0, FLOOR_Y, 0.0),
     ));
 
-    // 桌子：台面 + 一圈深色桌沿
+    // --- 桌子 ---------------------------------------------------------
+    //
+    // 欢乐麻将那种观感：深木框 + 一圈微微立起的桌沿 + 台呢。
+    // 原来的"一块绿板子"没有厚度感，牌像是贴在空中的。
+
+    // 台呢：0.90×0.90，绒布贴图（布纹本身偏中性，这里上绿）
     commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(TABLE_SIZE, TABLE_THICKNESS, TABLE_SIZE))),
+        Mesh3d(meshes.add(Plane3d::default().mesh().size(TABLE_SIZE, TABLE_SIZE))),
         MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: Color::srgb(0.07, 0.26, 0.16),
-            perceptual_roughness: 0.8,
+            base_color: Color::srgb(0.15, 0.45, 0.28),
+            base_color_texture: Some(felt_diffuse),
+            normal_map_texture: Some(felt_normal),
+            perceptual_roughness: 0.97,
             ..default()
         })),
-        Transform::from_xyz(0.0, TABLE_TOP_Y - TABLE_THICKNESS / 2.0, 0.0),
+        Transform::from_xyz(0.0, TABLE_TOP_Y, 0.0),
         TableRoot,
     ));
+
+    // 木料：桌面框、桌沿、桌身共用一套（胡桃木，颜色压深）
+    let wood = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.47, 0.34, 0.24),
+        base_color_texture: Some(wood_diffuse),
+        normal_map_texture: Some(wood_normal),
+        perceptual_roughness: 0.45,
+        ..default()
+    });
+
+    // 桌沿：四根压在台呢外圈、比台呢高 18 mm 的木条
+    let rim_h = 0.018;
+    let rim_w = 0.045;
+    let rim_len = TABLE_SIZE + rim_w * 2.0;
+    let rim_center = TABLE_SIZE / 2.0 + rim_w / 2.0;
+    for (translation, size) in [
+        (
+            Vec3::new(0.0, rim_h / 2.0, rim_center),
+            Vec3::new(rim_len, rim_h, rim_w),
+        ),
+        (
+            Vec3::new(0.0, rim_h / 2.0, -rim_center),
+            Vec3::new(rim_len, rim_h, rim_w),
+        ),
+        (
+            Vec3::new(rim_center, rim_h / 2.0, 0.0),
+            Vec3::new(rim_w, rim_h, rim_len),
+        ),
+        (
+            Vec3::new(-rim_center, rim_h / 2.0, 0.0),
+            Vec3::new(rim_w, rim_h, rim_len),
+        ),
+    ] {
+        commands.spawn((
+            Mesh3d(meshes.add(Cuboid::from_size(size))),
+            MeshMaterial3d(wood.clone()),
+            Transform::from_translation(translation),
+        ));
+    }
+
+    // 桌身：台呢底下那一坨，给厚度和落影。顶面故意比台呢低 1 mm ——
+    // 共面会跟台呢打架（z-fighting），整张桌子会看起来是木色。
+    let apron_h = 0.085;
+    let apron_top = TABLE_TOP_Y - 0.001;
     commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(TABLE_SIZE + 0.06, 0.02, TABLE_SIZE + 0.06))),
-        MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: Color::srgb(0.20, 0.13, 0.08),
-            perceptual_roughness: 0.6,
-            ..default()
-        })),
-        Transform::from_xyz(0.0, TABLE_TOP_Y - TABLE_THICKNESS - 0.01, 0.0),
+        Mesh3d(meshes.add(Cuboid::new(rim_len, apron_h, rim_len))),
+        MeshMaterial3d(wood),
+        Transform::from_xyz(0.0, apron_top - apron_h / 2.0, 0.0),
     ));
 
     // 相机：眼高 1200 mm（桌面在 720 mm，所以比桌面高 480 mm）、
@@ -542,6 +619,21 @@ pub fn setup_table_scene(
             }),
             // AgX 会把台呢和牌背压成灰绿；AcesFitted 更接近旧版那种饱和的桌面
             Tonemapping::AcesFitted,
+            // 屏幕空间环境光遮蔽 + 接触阴影：牌根、桌沿、牌与牌之间的缝会暗下去，
+            // 这是"贴在桌上"和"浮在桌上"的区别。半径按米来给（场景 1 m 量级）。
+            ScreenSpaceAmbientOcclusion {
+                radius: 0.075,
+                constant_object_thickness: 0.012,
+                ..default()
+            },
+            ContactShadows {
+                linear_steps: 14,
+                thickness: 0.018,
+                length: 0.06,
+            },
+            // SSAO 要求 MSAA 关掉，锯齿交给 FXAA（牌边是长直线，够用）
+            Msaa::Off,
+            bevy::anti_alias::fxaa::Fxaa::default(),
             initial_transform,
             MainCamera,
         ))
@@ -584,28 +676,38 @@ pub fn setup_table_scene(
             .looking_at(Vec3::new(0.0, HAND_OVERLAY_Y, 0.0), Vec3::Y),
     ));
 
-    // 主光：桌面正上方 2.2 m，暖白（≈3200K）
+    // 主光：台面上方一盏暖光灯（≈3000K）。
+    // 用聚光而不是点光，是为了做出"光池"：台面亮、四周暗，画面立刻有重心。
     commands.spawn((
-        PointLight {
-            intensity: 90_000.0,
-            color: Color::srgb(1.0, 0.86, 0.72),
+        SpotLight {
+            intensity: 280_000.0,
+            color: Color::srgb(1.0, 0.87, 0.74),
+            range: 4.0,
+            radius: 0.25,
             shadow_maps_enabled: true,
+            outer_angle: 0.78,
+            inner_angle: 0.46,
             ..default()
         },
-        Transform::from_xyz(0.0, 2.2, 0.0),
+        // 灯稍微往自己这侧偏 0.5 m、斜着照：牌和手都会在台呢上投出朝远的影子，
+        // 桌面才有方向感（正上方打下来是没有影子的，整张桌子会显得很平）
+        Transform::from_xyz(0.0, 1.80, 0.55).looking_at(Vec3::new(0.0, 0.0, -0.20), Vec3::Z),
     ));
+    // 冷色侧光：把牌背和桌沿的立体感勾出来，不投影（免得跟主光打两套影子）
     commands.spawn((
         DirectionalLight {
-            illuminance: 900.0,
+            illuminance: 220.0,
+            color: Color::srgb(0.78, 0.86, 1.0),
+            shadow_maps_enabled: false,
             ..default()
         },
-        Transform::from_xyz(2.0, 4.0, 3.0).looking_at(Vec3::ZERO, Vec3::Y),
+        Transform::from_xyz(2.4, 3.0, 2.2).looking_at(Vec3::ZERO, Vec3::Y),
     ));
     // 补光：从玩家这一侧往回照，专治三家牌背和牌墙侧面发黑。
     // 不投影 —— 它只负责把背板提亮，不该在桌上画出第二套影子。
     commands.spawn((
         DirectionalLight {
-            illuminance: 320.0,
+            illuminance: 170.0,
             shadow_maps_enabled: false,
             ..default()
         },

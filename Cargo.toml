@@ -18,7 +18,8 @@ majiang-core = { path = "crates/majiang-core" }
 # complex_script_segmentation → bevy_text → parley/complex-scripts：
 # 不开这个特性，中文换行时 ICU4X 找不到 CJ 分词模型，每次排版都往 stderr 打一条
 # "ICU4X data error: No segmentation model ..."（走 log + 直接写 stderr，过滤压不住）。
-bevy = { version = "0.20", features = ["complex_script_segmentation"] }
+# jpeg：台呢/木纹素材是 JPG（1k 每张 100~200 KB，比 PNG 省一半体积）
+bevy = { version = "0.20", features = ["complex_script_segmentation", "jpeg"] }
 serde_json = "1"
 sha2 = "0.10"
 

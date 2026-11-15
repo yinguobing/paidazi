@@ -51,10 +51,13 @@ fn main() {
                 ..default()
             }),
     )
-    .insert_resource(ClearColor(Color::srgb(0.015, 0.018, 0.022)))
+    // 锯齿交给 FXAA（相机上挂 Fxaa 组件即可，插件已在 DefaultPlugins 里）；
+    // MSAA 在相机上关掉 —— SSAO 要求
+    .insert_resource(ClearColor(Color::srgb(0.028, 0.032, 0.038)))
+    // 环境光压一点冷色、给足底子亮度：主光是聚光，没有环境光的话桌角和牌背会死黑
     .insert_resource(GlobalAmbientLight {
-        color: Color::srgb(0.75, 0.8, 0.9),
-        brightness: 600.0,
+        color: Color::srgb(0.78, 0.80, 0.88),
+        brightness: 1100.0,
         ..default()
     })
     .insert_resource(SceneMode::from_env())

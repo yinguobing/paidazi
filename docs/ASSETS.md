@@ -83,3 +83,18 @@ node tools/bake-faces.mjs        # 输出 assets/faces/png/<name>.png
 
 结论：**先不动**。现在的牌面是 FluffyStuff（CC0）彩色版；等美术方向定了再回来做，
 渲染脚本大致是"字体 → 1024×1536 PNG → 按花色着色"，`FACE_FILES` 映射不用改。
+
+## 桌面材质（3D 场景）
+
+| 用途 | 素材 | 授权 |
+|---|---|---|
+| 台呢（颜色 + 法线） | Poly Haven `polar_fleece` 1k | CC0 |
+| 桌框/桌身（颜色 + 法线） | Poly Haven `american_walnut_veneer` 1k | CC0 |
+| 远处背景渐变 | `tools/gen-textures.py` 生成 | 本项目 |
+
+- 台呢原图是米白的绒布，绿色由材质 `base_color` 乘上去 —— 所以只留一份贴身图，
+  换颜色只改一个常量。
+- 贴图重编码成 1024² quality 88，四张一共约 0.5 MB；JPG 需要 Bevy 的 `jpeg` 特性
+  （`Cargo.toml` 里已开）。
+- **别把贴图 UV 拉到 >1**：默认采样器是 ClampToEdge，铺分会变成边缘拉伸。
+  现在每张贴图正好覆盖它所在的整块面。

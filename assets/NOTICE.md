@@ -37,3 +37,16 @@ CC0 不要求署名，但来源记在这里，方便以后追溯和替换。
 只使用了其中的圆角牌几何（`production/3d/assets/tiles/riichi_default`），
 由 `tools/gen-tile-mesh.py` 按法线拆组、旋转并缩放到 26×36×20 mm；
 牌面图案仍用本项目自己的 CC0 素材。
+
+## 桌面材质（CC0）
+
+`assets/textures/felt_{diffuse,normal}.jpg` 与 `wood_{diffuse,normal}.jpg`
+截自 **Poly Haven**（CC0 1.0，可商用、可改、不要求署名）：
+
+- 台呢：<https://polyhaven.com/a/polar_fleece> —— Polar Fleece（1k JPG）
+- 木料：<https://polyhaven.com/a/american_walnut_veneer> —— American Walnut Veneer（1k JPG）
+
+原始 1k JPG 已重编码为 1024×1024 / quality 88，控制仓库体积（每张 60~170 KB）。
+台呢本身是米白色，绿色由材质的 `base_color` 乘上去，所以只留了一份贴身图。
+
+`assets/textures/backdrop.png` 由 `tools/gen-textures.py` 程序化生成（本项目所有）。
