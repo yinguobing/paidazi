@@ -27,3 +27,13 @@ CC0 不要求署名，但来源记在这里，方便以后追溯和替换。
 `assets/fonts/NotoSansSC-Medium.ttf` —— Noto Sans SC (Google/Adobe, **OFL 1.1**)。
 只用于界面文字（3D 场景里的牌面是烘好的图，不排字）。授权全文在
 `assets/fonts/LICENSE-NotoSansSC.txt`。
+
+## 三维牌模型（CC BY 4.0）
+
+`crates/majiang-app/src/tile_mesh.rs` 的牌身/牌面/牌背网格来自
+**amenoasa/mahjong_assets**（作者 gondolyr，CC BY 4.0）：
+<https://codeberg.org/amenoasa/mahjong_assets>
+
+只使用了其中的圆角牌几何（`production/3d/assets/tiles/riichi_default`），
+由 `tools/gen-tile-mesh.py` 按法线拆组、旋转并缩放到 26×36×20 mm；
+牌面图案仍用本项目自己的 CC0 素材。

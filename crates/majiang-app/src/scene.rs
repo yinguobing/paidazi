@@ -199,12 +199,11 @@ impl TileAssets {
         meshes: &mut Assets<Mesh>,
         materials: &mut Assets<StandardMaterial>,
     ) -> Self {
-        let body_mesh = meshes.add(Cuboid::new(TILE_W, TILE_H, TILE_T));
-        // 牌面/牌背比牌身小一点点，避免和侧面共面打架
-        // 牌面/牌背缩到 90%：直角矩形如果贴着牌身边缘，会在圆角处戳出尖刺
-        // （圆角把牌身剪掉了，矩形没剪）。缩进后留一圈 1.3 mm 象牙边，也更像真牌。
-        let face_mesh = meshes.add(Rectangle::new(TILE_W * 0.90, TILE_H * 0.90));
-        let back_mesh = meshes.add(Rectangle::new(TILE_W * 0.90, TILE_H * 0.90));
+        // 圆角牌身：amenoasa/mahjong_assets 的模型（CC BY 4.0，署名见 NOTICE），
+        // 已按法线拆成 侧身 / 正面 / 背面，并旋转缩放到 26×36×20 mm、牌面朝 +z
+        let body_mesh = meshes.add(crate::tile_mesh::body_mesh());
+        let face_mesh = meshes.add(crate::tile_mesh::face_mesh());
+        let back_mesh = meshes.add(crate::tile_mesh::back_mesh());
 
         let ivory = materials.add(StandardMaterial {
             base_color: Color::srgb(0.96, 0.94, 0.88),
@@ -307,7 +306,6 @@ pub fn spawn_tile(
             base,
         },
     ));
-    let face_offset = TILE_T / 2.0 + 0.0002;
     entity.with_children(move |p| {
         let body_material = if layer == 1 {
             assets.ivory_overlay.clone()
@@ -327,15 +325,12 @@ pub fn spawn_tile(
                 } else {
                     assets.faces[tile.id()].clone()
                 }),
-                Transform::from_xyz(0.0, 0.0, face_offset),
                 layers.clone(),
             ));
         } else {
             p.spawn((
                 Mesh3d(assets.back_mesh.clone()),
                 MeshMaterial3d(assets.teal.clone()),
-                Transform::from_xyz(0.0, 0.0, -face_offset)
-                    .with_rotation(Quat::from_rotation_y(PI)),
                 layers.clone(),
             ));
         }

@@ -14,12 +14,14 @@ def acc(i):
 pos=acc(0); nrm=acc(1); uv=acc(2); idx=[v[0] for v in acc(3)]
 W,H,T=0.026,0.036,0.020
 sx=W/0.021; sy=H/0.028; sz=T/0.0165
+# 绕 x 轴 +90°：(x,y,z) → (x, -z, y)。必须是**旋转**而不是交换轴，
+# 交换两个轴会让行列式为 -1（镜像），三角形绕序反过来，牌面就被背面剔除了。
 def tf(p):
     x,y,z=p
-    return (x*sx, z*sy, y*sz)      # 原 z 是长边 → 新 y；原 y 是厚度 → 新 z
+    return (x*sx, -z*sy, y*sz)      # 原 z 长边 → -y；原 y 厚度 → +z
 def tn(n):
     x,y,z=n
-    return (x, z, y)
+    return (x, -z, y)
 P=[tf(p) for p in pos]; N=[tn(n) for n in nrm]; UV=[list(u) for u in uv]
 body=[]; face=[]; back=[]
 for k in range(0,len(idx),3):
@@ -32,7 +34,7 @@ def emit(name, tris, remap_uv):
     vs=sorted({i for t in tris for i in t})
     remap={v:i for i,v in enumerate(vs)}
     ps=[P[i] for i in vs]; ns=[N[i] for i in vs]
-    us=[(0.5+(P[i][0]/W), 0.5+(P[i][1]/H)) if remap_uv else UV[i] for i in vs]
+    us=[(0.5+(P[i][0]/W), 0.5-(P[i][1]/H)) if remap_uv else UV[i] for i in vs]
     is_=[remap[i] for t in tris for i in t]
     def arr(vals, n):
         if n == 1:

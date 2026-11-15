@@ -13,6 +13,7 @@
 
 mod play;
 mod scene;
+mod tile_mesh;
 mod ui;
 
 /// 资源目录。开发时指向仓库里的 `assets/`，打包后留给 M8 处理。
