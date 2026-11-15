@@ -12,6 +12,9 @@ use majiang_core::engine::{Action, Pending, Phase};
 
 use crate::play::{self, Table};
 
+/// 顶部信息条的高度（含底下那条暗带）
+pub const HUD_BAR_H: f32 = 58.0;
+
 pub const BUTTON_W: f32 = 150.0;
 pub const BUTTON_H: f32 = 64.0;
 pub const BUTTON_GAP: f32 = 14.0;
@@ -199,14 +202,27 @@ pub fn setup_ui(mut commands: Commands, asset_server: Res<AssetServer>) {
     });
     commands.init_resource::<BarLayout>();
 
-    // 顶部信息条：左边牌墙还剩多少，右边四家的分数
+    // 顶部信息条：左边牌墙还剩多少，右边四家的分数。
+    // 底下垫一条半透明的暗带 —— 不然文字直接压在远处的牌墙上，读到一半就被牌打断。
+    commands.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            top: px(0),
+            left: px(0),
+            width: percent(100),
+            height: px(HUD_BAR_H),
+            ..default()
+        },
+        BackgroundColor(Color::srgba(0.02, 0.03, 0.04, 0.62)),
+    ));
     let hud_font = font.clone();
     commands.spawn((
         Node {
             position_type: PositionType::Absolute,
-            top: px(14),
+            top: px(10),
             left: px(0),
             width: percent(100),
+            height: px(HUD_BAR_H - 16.0),
             padding: UiRect::horizontal(px(22)),
             justify_content: JustifyContent::SpaceBetween,
             align_items: AlignItems::Center,
@@ -454,14 +470,19 @@ pub fn sync_settlement(
             Node {
                 position_type: PositionType::Absolute,
                 top: px(86),
-                left: px(0),
-                width: percent(100),
+                left: percent(50),
+                // 一块居中的半透明"结算卡"，压在台呢上也读得清
+                margin: UiRect::left(percent(-27)),
+                width: percent(54),
+                padding: UiRect::axes(px(28), px(18)),
                 justify_content: JustifyContent::Center,
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::Center,
-                row_gap: px(6),
+                row_gap: px(8),
+                border_radius: BorderRadius::all(px(18)),
                 ..default()
             },
+            BackgroundColor(Color::srgba(0.03, 0.04, 0.05, 0.72)),
         ))
         .with_children(|parent| {
             for (i, line) in lines.iter().enumerate() {
