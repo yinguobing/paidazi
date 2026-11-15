@@ -998,7 +998,8 @@ impl Default for PanoRig {
     fn default() -> Self {
         PanoRig {
             yaw_deg: env_f32("MJ3D_PANO_YAW", -66.0),
-            pitch_deg: env_f32("MJ3D_PANO_PITCH", -29.0),
+            // 玩家现场调出来的值：俯仰 90° 时照片的地平线正好落在桌子远端
+            pitch_deg: env_f32("MJ3D_PANO_PITCH", 90.0),
             roll_deg: env_f32("MJ3D_PANO_ROLL", 0.0),
         }
     }

@@ -90,7 +90,8 @@ node tools/bake-faces.mjs        # 输出 assets/faces/png/<name>.png
 |---|---|---|
 | 台呢（颜色 + 法线） | Poly Haven `polar_fleece` 1k | CC0 |
 | 桌框/桌身（颜色 + 法线） | Poly Haven `american_walnut_veneer` 1k | CC0 |
-| 远处背景渐变 | `tools/gen-textures.py` 生成 | 本项目 |
+| 房间全景背景 | Poly Haven `wooden_lounge` HDRI 4k | CC0 |
+| 木地板 | `tools/gen-textures.py` 生成 | 本项目 |
 
 - 台呢原图是米白的绒布，绿色由材质 `base_color` 乘上去 —— 所以只留一份贴身图，
   换颜色只改一个常量。
@@ -98,3 +99,13 @@ node tools/bake-faces.mjs        # 输出 assets/faces/png/<name>.png
   （`Cargo.toml` 里已开）。
 - **别把贴图 UV 拉到 >1**：默认采样器是 ClampToEdge，铺分会变成边缘拉伸。
   现在每张贴图正好覆盖它所在的整块面。
+
+### 房间背景怎么做出来的
+
+- 下载 Poly Haven 的 **4k** HDRI（`wooden_lounge_4k.hdr`）。1k 放大到 3k 会糊 —— 这是
+  第一次尝试失败的原因。
+- `tools/gen-hdri-backdrop.py` 自己解 Radiance RGBE（ffmpeg 解这个文件直接报错），
+  Reinhard 压到 0~1、gamma 转 sRGB，输出 4096×2048 的等距柱状图（`textures/room_pano.jpg`）。
+- 贴在一个半径 40 m、从内侧看的球上（unlit + 双面），球心在地面高度。
+- 姿态（yaw / pitch / roll）在游戏里实时调：`J`/`L`、`I`/`K`、`U`/`O`，Shift 慢速，
+  顶部 HUD 显示角度。当前定版：`-66° / 90° / 0°` —— pitch 90° 让照片的地平线压在桌子远端。
