@@ -36,6 +36,12 @@ pub struct Table {
     pub hover: Option<Entity>,
     /// 点选的牌（实体）
     pub selected: Option<Entity>,
+    /// 点选的是哪张
+    pub selected_tile: Option<Tile>,
+    /// 第几局（轮庄用）
+    pub round_no: u32,
+    /// 四家的累计分（跨局）
+    pub carry: [i32; 4],
     /// 引擎状态变了，需要重建桌上的牌
     pub dirty: bool,
     pub ai_timer: Timer,
@@ -62,6 +68,9 @@ pub fn setup_game(mut commands: Commands, assets: Option<Res<TileAssets>>) {
         game,
         hover: None,
         selected: None,
+        selected_tile: None,
+        round_no: 0,
+        carry: [0; 4],
         dirty: true,
         ai_timer: Timer::from_seconds(ai_delay_secs(), TimerMode::Once),
         autoplay: std::env::var("MJ3D_AUTOPLAY").is_ok(),
@@ -252,12 +261,12 @@ pub fn click_select(
     mouse: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
     windows: Query<&Window, With<PrimaryWindow>>,
+    layout: Res<crate::ui::BarLayout>,
     tiles: Query<&TileView>,
     mut table: ResMut<Table>,
 ) {
-    // 宁可多一次"没点到牌"，也别在按钮和牌之间来回误判
-    if mouse.just_pressed(MouseButton::Left) && crate::ui::cursor_on_button(&windows) {
-        discard_selected(&mut table, &tiles);
+    // 点在按钮上就交给按钮处理，别同时又去选牌
+    if mouse.just_pressed(MouseButton::Left) && crate::ui::cursor_on_bar(&windows, &layout) {
         return;
     }
     if mouse.just_pressed(MouseButton::Left) {
@@ -265,8 +274,14 @@ pub fn click_select(
             Some(entity) if table.selected == Some(entity) => {
                 discard_selected(&mut table, &tiles);
             }
-            Some(entity) => table.selected = Some(entity),
-            None => table.selected = None,
+            Some(entity) => {
+                table.selected = Some(entity);
+                table.selected_tile = tiles.get(entity).ok().map(|v| v.tile);
+            }
+            None => {
+                table.selected = None;
+                table.selected_tile = None;
+            }
         }
     }
     if keys.just_pressed(KeyCode::Enter) {
@@ -327,6 +342,7 @@ pub fn demo_select(mut table: ResMut<Table>, tiles: Query<(Entity, &TileView)>) 
     own.sort();
     if let Some(entity) = own.get(4) {
         table.selected = Some(*entity);
+        table.selected_tile = tiles.get(*entity).ok().map(|(_, v)| v.tile);
     }
 }
 
@@ -359,36 +375,8 @@ pub fn ai_driver(time: Res<Time>, mut table: ResMut<Table>) {
         return;
     };
     let seat = pending.seat();
-    let is_player = seat == 0;
-    if is_player && !table.autoplay {
-        // 玩家自己的回合：能自摸就自摸、能报听就报听，其余等鼠标
-        match pending {
-            Pending::Turn { .. } => {
-                if table.game.can_self_win(0) {
-                    let _ = table.game.act(0, Action::Win);
-                    table.dirty = true;
-                } else if let Some(tile) = best_declare_tile(&table.game, 0)
-                    && table.game.act(0, Action::declare(tile)).is_ok()
-                {
-                    table.dirty = true;
-                }
-            }
-            Pending::Claim { options, .. } => {
-                // 能胡就胡；碰杠留给 M7 的按钮，先过
-                table.ai_timer.tick(time.delta());
-                if table.ai_timer.is_finished() {
-                    table.ai_timer.reset();
-                    let action = if options.win {
-                        Action::Win
-                    } else {
-                        Action::Pass
-                    };
-                    if table.game.act(0, action).is_ok() {
-                        table.dirty = true;
-                    }
-                }
-            }
-        }
+    // 玩家自己的回合/响应：等底部按钮，不替他做决定（autoplay 除外）
+    if seat == 0 && !table.autoplay {
         return;
     }
 
@@ -410,6 +398,7 @@ pub fn ai_driver(time: Res<Time>, mut table: ResMut<Table>) {
 }
 
 /// 能报听的话挑一张打出（有效张最多的那张）。
+#[cfg_attr(not(test), allow(dead_code))]
 fn best_declare_tile(game: &Game, seat: usize) -> Option<Tile> {
     let opts = game.turn_options(seat);
     if !opts.declare {
@@ -444,6 +433,73 @@ pub fn log_result(mut table: ResMut<Table>) {
         );
     } else if matches!(table.game.result, Some(RoundResult::Draw)) {
         info!("荒庄");
+    }
+}
+
+/// 开下一局：庄家轮转，四家的累计分带过去。旧版在 `server.mjs` 的 `startRound`。
+pub fn next_round(table: &mut Table) {
+    for i in 0..4 {
+        table.carry[i] += table.game.players[i].score;
+    }
+    table.round_no += 1;
+
+    let seats = vec![
+        SeatSpec::new("你", true),
+        SeatSpec::new("老炮", false),
+        SeatSpec::new("苏苏", false),
+        SeatSpec::new("老陈", false),
+    ];
+    let dealer = (table.round_no as usize) % 4;
+    let mut game = Game::new(Rules::shanxi(), 1000 + table.round_no, seats, dealer);
+    game.start();
+    for (i, p) in game.players.iter_mut().enumerate() {
+        p.score = table.carry[i];
+    }
+
+    table.game = game;
+    table.selected = None;
+    table.selected_tile = None;
+    table.hover = None;
+    table.dirty = true;
+    table.result_logged = false;
+    table.ai_timer.reset();
+}
+
+/// 结算时该显示的一行字。纯函数，方便测。
+pub fn settlement_lines(table: &Table) -> Vec<String> {
+    match &table.game.result {
+        Some(RoundResult::Win(w)) => {
+            let who = ["你", "老炮", "苏苏", "老陈"][w.seat];
+            let mut lines = vec![format!(
+                "第 {} 局 · {who}{}，底分 {}",
+                table.round_no + 1,
+                if w.self_draw { "自摸" } else { "胡牌" },
+                w.base
+            )];
+            let fans: Vec<String> = w.fan.iter().map(|f| f.name.to_string()).collect();
+            if !fans.is_empty() {
+                lines.push(fans.join("、"));
+            }
+            lines.push(format!(
+                "分数  你 {} / 老炮 {} / 苏苏 {} / 老陈 {}",
+                table.game.players[0].score,
+                table.game.players[1].score,
+                table.game.players[2].score,
+                table.game.players[3].score
+            ));
+            lines
+        }
+        Some(RoundResult::Draw) => vec![
+            format!("第 {} 局 · 荒庄", table.round_no + 1),
+            format!(
+                "分数  你 {} / 老炮 {} / 苏苏 {} / 老陈 {}",
+                table.game.players[0].score,
+                table.game.players[1].score,
+                table.game.players[2].score,
+                table.game.players[3].score
+            ),
+        ],
+        _ => Vec::new(),
     }
 }
 
