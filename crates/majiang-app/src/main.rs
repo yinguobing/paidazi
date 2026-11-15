@@ -57,7 +57,7 @@ fn main() {
     // 环境光压一点冷色、给足底子亮度：主光是聚光，没有环境光的话桌角和牌背会死黑
     .insert_resource(GlobalAmbientLight {
         color: Color::srgb(0.78, 0.80, 0.88),
-        brightness: 1100.0,
+        brightness: 140.0,
         ..default()
     })
     .insert_resource(SceneMode::from_env())

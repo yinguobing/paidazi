@@ -6,17 +6,23 @@
 //! 牌的本地方向约定：x = 宽 26 mm，y = 高 36 mm，z = 厚 20 mm，牌面朝 +z。
 //! 立起来面向玩家 = 不转；躺下朝上 = 绕 x 轴转 -90°；背朝上 = 绕 x 轴转 +90°。
 
+use bevy::asset::RenderAssetUsages;
 use bevy::camera::ScalingMode;
 use bevy::camera::visibility::RenderLayers;
 use bevy::core_pipeline::tonemapping::Tonemapping;
+use bevy::image::ImageSampler;
 use bevy::light::NotShadowCaster;
 use bevy::math::{Affine2, Mat2};
 use bevy::pbr::{ContactShadows, ScreenSpaceAmbientOcclusion};
 use bevy::prelude::*;
+use bevy::render::render_resource::Face;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::window::PrimaryWindow;
 use std::f32::consts::PI;
 
 use majiang_core::tile::Tile;
+
+use crate::asset_root;
 
 // --- 尺寸（PLAN §3） ---------------------------------------------------
 
@@ -290,6 +296,15 @@ pub struct TileAssets {
     /// 手牌层用的自发光版本（正交层不跟场景灯打交道，省得靠灯猜亮度）
     pub ivory_overlay: Handle<StandardMaterial>,
     pub faces_overlay: Vec<Handle<StandardMaterial>>,
+    /// 卡通描边：牌身放大一圈的黑壳（正面剔除，只留轮廓）。
+    /// 现在走写实路线不挂它，切卡通时在 `spawn_tile` 里打开那段注释即可。
+    #[allow(dead_code)]
+    pub outline_mesh: Handle<Mesh>,
+    #[allow(dead_code)]
+    pub outline: Handle<StandardMaterial>,
+    /// 描边的放大系数
+    #[allow(dead_code)]
+    pub outline_scale: f32,
 }
 
 impl TileAssets {
@@ -314,6 +329,19 @@ impl TileAssets {
             crate::tile_mesh::back_mesh(),
             Vec3::splat(TILE_SCALE),
         ));
+        // 卡通描边：把牌身整体放大一点点，配一个"只画背面"的纯黑材质，
+        // 渲染出来就是一圈等宽的墨线（卡通 3D 的标准做法）。
+        const OUTLINE_SCALE: f32 = 1.07;
+        let outline_mesh = meshes.add(scaled_mesh(
+            crate::tile_mesh::body_mesh(),
+            Vec3::splat(TILE_SCALE * OUTLINE_SCALE),
+        ));
+        let outline = materials.add(StandardMaterial {
+            base_color: Color::srgb(0.06, 0.05, 0.05),
+            unlit: true,
+            cull_mode: Some(Face::Front),
+            ..default()
+        });
 
         let ivory = materials.add(StandardMaterial {
             base_color: Color::srgb(0.85, 0.82, 0.75),
@@ -368,6 +396,9 @@ impl TileAssets {
             body_mesh,
             face_mesh,
             back_mesh,
+            outline_mesh,
+            outline,
+            outline_scale: OUTLINE_SCALE,
             ivory,
             teal,
             faces,
@@ -429,6 +460,14 @@ pub fn spawn_tile(
         } else {
             assets.ivory.clone()
         };
+        // 卡通描边暂时不挂（现路线是写实）。要切卡通时把这段打开即可：
+        // let mut ink = p.spawn((
+        //     Mesh3d(assets.outline_mesh.clone()),
+        //     MeshMaterial3d(assets.outline.clone()),
+        //     layers.clone(),
+        //     Transform::default(),
+        // ));
+        // ink.insert(NotShadowCaster);
         let mut body = p.spawn((
             Mesh3d(assets.body_mesh.clone()),
             MeshMaterial3d(body_material),
@@ -490,15 +529,22 @@ fn hand_transform(seat: usize, index: usize, count: usize) -> Transform {
 
 // --- 场景搭建 ----------------------------------------------------------
 
+#[allow(clippy::too_many_arguments)]
 pub fn setup_table_scene(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     asset_server: Res<AssetServer>,
+    mut images: ResMut<Assets<Image>>,
     rig: Res<CameraRig>,
     pano: Res<PanoRig>,
     windows: Query<&Window, With<PrimaryWindow>>,
 ) {
+    // IBL：由 tools/gen-ibl.py 从 HDRI 烘出来的两张立方体贴图
+    let ibl_root = format!("{}/ibl", asset_root());
+    let env_diffuse = load_env_cube(&mut images, &format!("{ibl_root}/diffuse.bin"), 32);
+    let env_specular = load_env_cube(&mut images, &format!("{ibl_root}/specular.bin"), 64);
+
     let assets = TileAssets::load(&asset_server, &mut meshes, &mut materials);
 
     // 材质素材：CC0，来自 Poly Haven（见 assets/NOTICE.md）
@@ -660,6 +706,14 @@ pub fn setup_table_scene(
                 thickness: 0.018,
                 length: 0.06,
             },
+            // 环境光贴图：房间的真实光照信息（漫反射 + 柔和镜面），
+            // 让牌面、木框、台呢之间开始"互相照亮"，而不是靠一盏聚光烘出来
+            EnvironmentMapLight {
+                diffuse_map: env_diffuse,
+                specular_map: env_specular,
+                intensity: 4200.0,
+                ..default()
+            },
             // SSAO 要求 MSAA 关掉，锯齿交给 FXAA（牌边是长直线，够用）
             Msaa::Off,
             bevy::anti_alias::fxaa::Fxaa::default(),
@@ -713,7 +767,7 @@ pub fn setup_table_scene(
     // 用聚光而不是点光，是为了做出"光池"：台面亮、四周暗，画面立刻有重心。
     commands.spawn((
         SpotLight {
-            intensity: 210_000.0,
+            intensity: 330_000.0,
             color: Color::srgb(1.0, 0.87, 0.74),
             range: 4.0,
             radius: 0.25,
@@ -977,6 +1031,35 @@ pub fn sync_hand_camera(
     if transform.translation != want.translation {
         *transform = want;
     }
+}
+
+/// 从 `assets/ibl/*.bin` 装一张立方体贴图。
+///
+/// 文件是我们自己的 `tools/gen-ibl.py` 烘的原始 RGBA8（6 面依次排列），
+/// 读进来直接当 `TextureDimension::Cube` 用，不需要 KTX2 工具链。
+fn load_env_cube(images: &mut Assets<Image>, path: &str, size: u32) -> Handle<Image> {
+    let bytes = std::fs::read(path).unwrap_or_else(|err| panic!("读不到 IBL 贴图 {path}: {err}"));
+    let expected = (size * size * 4 * 6) as usize;
+    assert_eq!(bytes.len(), expected, "IBL 贴图尺寸对不上: {path}");
+
+    let mut image = Image::new(
+        Extent3d {
+            width: size,
+            height: size,
+            depth_or_array_layers: 6,
+        },
+        // 立方体贴图在 Bevy 里就是 6 层的 2D 数组 + 一个 Cube 的视图描述
+        TextureDimension::D2,
+        bytes,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::default(),
+    );
+    image.texture_view_descriptor = Some(bevy::render::render_resource::TextureViewDescriptor {
+        dimension: Some(bevy::render::render_resource::TextureViewDimension::Cube),
+        ..default()
+    });
+    image.sampler = ImageSampler::linear();
+    images.add(image)
 }
 
 /// 全景背景球的标记。

@@ -109,3 +109,17 @@ node tools/bake-faces.mjs        # 输出 assets/faces/png/<name>.png
 - 贴在一个半径 40 m、从内侧看的球上（unlit + 双面），球心在地面高度。
 - 姿态（yaw / pitch / roll）在游戏里实时调：`J`/`L`、`I`/`K`、`U`/`O`，Shift 慢速，
   顶部 HUD 显示角度。当前定版：`-66° / 90° / 0°` —— pitch 90° 让照片的地平线压在桌子远端。
+
+### IBL（环境光贴图）
+
+`assets/ibl/{diffuse,specular}.bin` 是 `tools/gen-ibl.py` 从同一张 4k HDRI 烘出来的：
+
+- `diffuse.bin`：32² × 6 面，球谐（SH L=2）投影 + 重建 —— 漫反射辐照度，天然无接缝
+- `specular.bin`：64² × 6 面，等距柱状图上先糊到"中等粗糙度"再投到六面。
+  Bevy 理论上要 6 级 mip 按粗糙度选层，但未压缩贴图的多 mip 上传在 0.20 里没走通，
+  这里直接给一张糊过的贴图 —— 房间很暗，要的就是柔和整体反光，不是镜面倒影
+
+两个文件都是**原始 RGBA8**（face 顺序 +X -X +Y -Y +Z -Z），Rust 侧用
+`Image::new(..., 6 层, ...)` + `TextureViewDescriptor { dimension: Cube }` 装成
+立方体贴图，不需要 KTX2 工具链。挂在主相机的 `EnvironmentMapLight` 上，`intensity` 4200。
+环境光（`GlobalAmbientLight`）相应压到 140，主要光照交给 IBL + 聚光灯。
