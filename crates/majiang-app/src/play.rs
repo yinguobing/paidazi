@@ -17,7 +17,7 @@ use majiang_core::hand::evaluate_discard;
 use majiang_core::rules::Rules;
 use majiang_core::tile::{Tile, from_counts};
 
-use crate::scene::{self, MainCamera, TILE_H, TILE_T, TILE_W, TileAssets, TileView, spawn_tile};
+use crate::scene::{self, TILE_H, TILE_T, TILE_W, TileAssets, TileView, spawn_tile};
 
 /// 规则预设：`MJ3D_RULE=shanxi|taiyuan|yuci|changzhi`，默认山西。
 ///
@@ -127,7 +127,7 @@ pub fn sync_scene(
     mut commands: Commands,
     mut table: ResMut<Table>,
     assets: Res<TileAssets>,
-    camera: Option<Res<scene::MainCameraEntity>>,
+    _camera: Option<Res<scene::MainCameraEntity>>,
     existing: Query<Entity, With<TileView>>,
 ) {
     if !table.dirty {
@@ -153,21 +153,30 @@ pub fn sync_scene(
         };
         for (i, tile) in tiles.into_iter().enumerate() {
             spawned += 1;
-            // 手牌层：挂到相机下，不跟桌面同一套透视（MJ3D_HAND_LAYER=1）
-            let hand_layer =
-                seat == 0 && camera.is_some() && std::env::var("MJ3D_HAND_LAYER").is_ok();
+            // 手牌层：正交相机单独一层，不跟桌面同一套透视（MJ3D_HAND_LAYER=1）
+            // 默认开；MJ3D_HAND_LAYER=0 可退回"手牌跟桌面同一套透视"
+            let hand_layer = seat == 0
+                && std::env::var("MJ3D_HAND_LAYER")
+                    .map(|v| v != "0")
+                    .unwrap_or(true);
             let mut pose = if hand_layer {
-                scene::hand_screen_pose(i, count)
+                scene::hand_overlay_pose(i, count)
             } else {
                 scene::hand_pose(seat, i, count)
             };
             if seat == 0 && drawn == Some(tile) {
                 pose.translation.y += 0.003;
             }
-            let entity = spawn_tile(&mut commands, &assets, tile, pose, seat == 0, Some(seat));
-            if hand_layer && let Some(camera) = &camera {
-                commands.entity(entity).insert(ChildOf(camera.0));
-            }
+            let layer = if hand_layer { 1 } else { 0 };
+            spawn_tile(
+                &mut commands,
+                &assets,
+                tile,
+                pose,
+                seat == 0,
+                Some(seat),
+                layer,
+            );
         }
     }
 
@@ -184,6 +193,7 @@ pub fn sync_scene(
                     scene::meld_pose(seat, leading, k, tiles),
                     true,
                     Some(seat),
+                    0,
                 );
             }
             leading += tiles + 1;
@@ -200,7 +210,7 @@ pub fn sync_scene(
             if is_last {
                 pose.translation.y += 0.006;
             }
-            let entity = spawn_tile(&mut commands, &assets, *tile, pose, true, Some(seat));
+            let entity = spawn_tile(&mut commands, &assets, *tile, pose, true, Some(seat), 0);
             if is_last {
                 commands.entity(entity).insert(Drop {
                     elapsed: 0.0,
@@ -241,6 +251,7 @@ pub fn sync_scene(
                     scene::wall_pose(side, i, count, layer),
                     false,
                     None,
+                    0,
                 );
             }
         }
@@ -334,23 +345,27 @@ pub fn ray_hits_tile(ray: &Ray3d, transform: &GlobalTransform) -> Option<f32> {
 /// 光标下的自己的手牌。只看 seat 0、牌面朝上的牌。
 pub fn pick_own_hand(
     windows: &Query<&Window, With<PrimaryWindow>>,
-    cameras: &Query<(&Camera, &GlobalTransform), With<MainCamera>>,
+    cameras: &Query<(&Camera, &GlobalTransform)>,
     tiles: &Query<(Entity, &TileView, &GlobalTransform)>,
 ) -> Option<Entity> {
     let window = windows.single().ok()?;
     let cursor = window.cursor_position()?;
-    let (camera, camera_tf) = cameras.single().ok()?;
-    let ray = camera.viewport_to_world(camera_tf, cursor).ok()?;
 
+    // 手牌是正交相机那一层，主相机的射线打不到它 —— 两台相机的射线都要试
     let mut best: Option<(f32, Entity)> = None;
-    for (entity, view, transform) in tiles {
-        if view.seat != Some(0) || !view.face_up {
+    for (camera, camera_tf) in cameras {
+        let Ok(ray) = camera.viewport_to_world(camera_tf, cursor) else {
             continue;
-        }
-        if let Some(t) = ray_hits_tile(&ray, transform)
-            && best.is_none_or(|(bt, _)| t < bt)
-        {
-            best = Some((t, entity));
+        };
+        for (entity, view, transform) in tiles {
+            if view.seat != Some(0) || !view.face_up {
+                continue;
+            }
+            if let Some(t) = ray_hits_tile(&ray, transform)
+                && best.is_none_or(|(bt, _)| t < bt)
+            {
+                best = Some((t, entity));
+            }
         }
     }
     best.map(|(_, e)| e)
@@ -358,7 +373,7 @@ pub fn pick_own_hand(
 
 pub fn update_hover(
     windows: Query<&Window, With<PrimaryWindow>>,
-    cameras: Query<(&Camera, &GlobalTransform), With<MainCamera>>,
+    cameras: Query<(&Camera, &GlobalTransform)>,
     tiles: Query<(Entity, &TileView, &GlobalTransform)>,
     mut table: ResMut<Table>,
 ) {

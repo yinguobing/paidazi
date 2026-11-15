@@ -6,6 +6,8 @@
 //! 牌的本地方向约定：x = 宽 26 mm，y = 高 36 mm，z = 厚 20 mm，牌面朝 +z。
 //! 立起来面向玩家 = 不转；躺下朝上 = 绕 x 轴转 -90°；背朝上 = 绕 x 轴转 +90°。
 
+use bevy::camera::ScalingMode;
+use bevy::camera::visibility::RenderLayers;
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::prelude::*;
 use std::f32::consts::PI;
@@ -184,6 +186,9 @@ pub struct TileAssets {
     pub ivory: Handle<StandardMaterial>,
     pub teal: Handle<StandardMaterial>,
     pub faces: Vec<Handle<StandardMaterial>>,
+    /// 手牌层用的自发光版本（正交层不跟场景灯打交道，省得靠灯猜亮度）
+    pub ivory_overlay: Handle<StandardMaterial>,
+    pub faces_overlay: Vec<Handle<StandardMaterial>>,
 }
 
 impl TileAssets {
@@ -214,12 +219,32 @@ impl TileAssets {
             ..default()
         });
 
-        let faces = FACE_FILES
+        let faces: Vec<_> = FACE_FILES
             .iter()
             .map(|file| {
                 materials.add(StandardMaterial {
                     base_color_texture: Some(asset_server.load(format!("faces/png/{file}"))),
                     perceptual_roughness: 0.45,
+                    ..default()
+                })
+            })
+            .collect();
+        let ivory_overlay = materials.add(StandardMaterial {
+            base_color: Color::srgb(0.96, 0.94, 0.88),
+            emissive: LinearRgba::rgb(0.30, 0.29, 0.27),
+            perceptual_roughness: 0.5,
+            ..default()
+        });
+        let faces_overlay = FACE_FILES
+            .iter()
+            .map(|file| {
+                let tex: Handle<Image> = asset_server.load(format!("faces/png/{file}"));
+                materials.add(StandardMaterial {
+                    base_color_texture: Some(tex.clone()),
+                    // 自发光用同一张图调制：既保证亮度，又不把牌面图案冲淡
+                    emissive_texture: Some(tex),
+                    emissive: LinearRgba::rgb(0.85, 0.85, 0.85),
+                    perceptual_roughness: 0.5,
                     ..default()
                 })
             })
@@ -232,6 +257,8 @@ impl TileAssets {
             ivory,
             teal,
             faces,
+            ivory_overlay,
+            faces_overlay,
         }
     }
 }
@@ -261,10 +288,13 @@ pub fn spawn_tile(
     transform: Transform,
     face_up: bool,
     seat: Option<usize>,
+    layer: u8,
 ) -> Entity {
     let base = transform.translation;
+    let layers = RenderLayers::layer(layer as usize);
     let mut entity = commands.spawn((
         transform,
+        layers.clone(),
         // 父实体也要有 Visibility：子网格带 Visibility，父实体没有的话
         // Bevy 会刷 B0004（"parent without Visibility"），一重建就刷几千条。
         Visibility::default(),
@@ -277,15 +307,26 @@ pub fn spawn_tile(
     ));
     let face_offset = TILE_T / 2.0 + 0.0002;
     entity.with_children(move |p| {
+        let body_material = if layer == 1 {
+            assets.ivory_overlay.clone()
+        } else {
+            assets.ivory.clone()
+        };
         p.spawn((
             Mesh3d(assets.body_mesh.clone()),
-            MeshMaterial3d(assets.ivory.clone()),
+            MeshMaterial3d(body_material),
+            layers.clone(),
         ));
         if face_up && std::env::var("MJ3D_NO_FACE").is_err() {
             p.spawn((
                 Mesh3d(assets.face_mesh.clone()),
-                MeshMaterial3d(assets.faces[tile.id()].clone()),
+                MeshMaterial3d(if layer == 1 {
+                    assets.faces_overlay[tile.id()].clone()
+                } else {
+                    assets.faces[tile.id()].clone()
+                }),
                 Transform::from_xyz(0.0, 0.0, face_offset),
+                layers.clone(),
             ));
         } else {
             p.spawn((
@@ -293,6 +334,7 @@ pub fn spawn_tile(
                 MeshMaterial3d(assets.teal.clone()),
                 Transform::from_xyz(0.0, 0.0, -face_offset)
                     .with_rotation(Quat::from_rotation_y(PI)),
+                layers.clone(),
             ));
         }
     });
@@ -399,6 +441,41 @@ pub fn setup_table_scene(
         .id();
     commands.insert_resource(MainCameraEntity(camera_entity));
 
+    // 手牌层相机：正交投影（没有灭点），只渲染第 1 层，叠在主画面上
+    let hand_camera = commands
+        .spawn((
+            Camera3d::default(),
+            Projection::Orthographic(OrthographicProjection {
+                scaling_mode: ScalingMode::Fixed {
+                    width: HAND_VIEW.0,
+                    height: HAND_VIEW.1,
+                },
+                ..OrthographicProjection::default_3d()
+            }),
+            Camera {
+                order: 1,
+                clear_color: ClearColorConfig::None,
+                ..default()
+            },
+            RenderLayers::layer(1),
+            Transform::from_xyz(0.0, HAND_OVERLAY_Y, 1.0)
+                .looking_at(Vec3::new(0.0, HAND_OVERLAY_Y, 0.0), Vec3::Y),
+            HandCamera,
+        ))
+        .id();
+    commands.insert_resource(HandCameraEntity(hand_camera));
+
+    // 手牌层专用补光：从正交相机方向平照，否则浮在桌上方的牌会发灰
+    commands.spawn((
+        DirectionalLight {
+            illuminance: 2200.0,
+            shadow_maps_enabled: false,
+            ..default()
+        },
+        Transform::from_xyz(0.0, HAND_OVERLAY_Y, 2.0)
+            .looking_at(Vec3::new(0.0, HAND_OVERLAY_Y, 0.0), Vec3::Y),
+    ));
+
     // 主光：桌面正上方 2.2 m，暖白（≈3200K）
     commands.spawn((
         PointLight {
@@ -470,6 +547,7 @@ pub fn setup_faces_scene(
             Transform::from_xyz(x, y, 0.0),
             true,
             None,
+            0,
         );
     }
 
@@ -544,10 +622,11 @@ pub fn wall_pose(side: usize, index: usize, count: usize, layer: usize) -> Trans
 
 /// 手牌在**相机本地坐标**里的位置：前方 0.42 m、下方 13 cm。
 /// 挂到相机下面，手牌就不参与桌面的透视 —— 欢乐麻将那种"手牌不严格透视"的观感。
-pub fn hand_screen_pose(index: usize, count: usize) -> Transform {
-    let pitch = TILE_PITCH * 1.1;
+pub fn hand_overlay_pose(index: usize, count: usize) -> Transform {
+    let pitch = TILE_PITCH * 1.05;
     let offset = (index as f32 - (count as f32 - 1.0) / 2.0) * pitch;
-    Transform::from_xyz(offset * 0.92, -0.062, -0.46)
+    // 手牌层放在桌面上方，由正交相机从正面拍；y 负值是画面下半部分
+    Transform::from_xyz(offset, HAND_OVERLAY_Y - 0.10, 0.0)
 }
 
 // --- 相机 --------------------------------------------------------------
@@ -555,9 +634,24 @@ pub fn hand_screen_pose(index: usize, count: usize) -> Transform {
 #[derive(Component)]
 pub struct MainCamera;
 
-/// 主相机实体，手牌层要挂到它下面。
+/// 主相机实体（留给后面的视角切换用）。
 #[derive(Resource)]
+#[allow(dead_code)]
 pub struct MainCameraEntity(pub Entity);
+
+/// 手牌层相机实体
+#[derive(Resource)]
+#[allow(dead_code)]
+pub struct HandCameraEntity(pub Entity);
+
+/// 手牌层相机：正交投影，只渲染 RenderLayers::layer(1)。
+#[derive(Component)]
+pub struct HandCamera;
+
+/// 手牌层的世界高度（放在桌面上方，专门给正交相机看）
+pub const HAND_OVERLAY_Y: f32 = 1.6;
+/// 手牌层可见范围（米）：宽 × 高
+pub const HAND_VIEW: (f32, f32) = (0.62, 0.34);
 
 /// 相机当前的俯角与视角模式。M6 用键调整，M7 换成鼠标/按钮。
 #[derive(Resource)]
