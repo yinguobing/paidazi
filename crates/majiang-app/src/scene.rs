@@ -9,6 +9,7 @@
 use bevy::camera::ScalingMode;
 use bevy::camera::visibility::RenderLayers;
 use bevy::core_pipeline::tonemapping::Tonemapping;
+use bevy::math::{Affine2, Mat2};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use std::f32::consts::PI;
@@ -147,12 +148,12 @@ fn mesh_extent(mesh: &Mesh) -> Vec2 {
     (hi - lo).max(Vec2::splat(1e-6))
 }
 
-/// 网格用掉的 UV 跨度（不是 0~1，生成器按牌身尺寸映射过一遍）。
-fn mesh_uv_extent(mesh: &Mesh) -> Vec2 {
+/// 网格用掉的 UV 范围（不是 0~1，生成器按牌身尺寸映射过一遍）：返回 (起点, 跨度)。
+fn mesh_uv_bounds(mesh: &Mesh) -> (Vec2, Vec2) {
     let Some(bevy::mesh::VertexAttributeValues::Float32x2(uv)) =
         mesh.attribute(Mesh::ATTRIBUTE_UV_0)
     else {
-        return Vec2::ONE;
+        return (Vec2::ZERO, Vec2::ONE);
     };
     let mut lo = Vec2::splat(f32::MAX);
     let mut hi = Vec2::splat(f32::MIN);
@@ -160,21 +161,33 @@ fn mesh_uv_extent(mesh: &Mesh) -> Vec2 {
         lo = lo.min(Vec2::from_array(*p));
         hi = hi.max(Vec2::from_array(*p));
     }
-    (hi - lo).max(Vec2::splat(1e-6))
+    (lo, (hi - lo).max(Vec2::splat(1e-6)))
 }
 
-/// 牌面网格的 x 缩放系数：让图案在 x / y 上"每毫米用到的纹素"一样多。
+/// 牌面的 UV 变换：让图案在 x / y 上"每毫米纹素数"一样，同时**不改变网格尺寸**。
 ///
-/// 直接铺满牌面会把图案横向拉宽约 8% —— 1 筒的圆就成椭圆。两边都要按实测算：
-/// 网格是 23.5×33.4 mm，UV 只用了 0.905×0.929 那么一块，两个比例不一样。
+/// 牌面网格的 UV 只用了 0.905 × 0.929 那么一块（生成器按牌身尺寸映射的），
+/// 直接贴会让图案横向多拉 8% —— 1 筒的圆就成了椭圆。
 ///
-/// k = 横向纹素密度 / 纵向纹素密度，收窄以后两侧各留不到 1 mm 象牙边。
-fn face_x_fit(mesh: &Mesh) -> f32 {
+/// 这里把 UV 横向铺满 0~1，纵向按纹素密度等比裁掉一点点（上下各 2.6%）。牌面网格
+/// 保持原来的大小铺在牌面正面，所以牌面上**不会**出现一条网格边界。
+/// 34 张牌面的图案四周留白最少也有 12.9%，裁 2.6% 碰不到任何笔画。
+fn face_uv_transform(mesh: &Mesh) -> Affine2 {
     let size = mesh_extent(mesh);
-    let uv = mesh_uv_extent(mesh);
-    let density_x = uv.x * FACE_IMG.0 / size.x;
-    let density_y = uv.y * FACE_IMG.1 / size.y;
-    (density_x / density_y).min(1.0)
+    let (lo, uv) = mesh_uv_bounds(mesh);
+    // 横向：UV 铺满整张图（变换后跨度 = 1）
+    let sx = 1.0 / uv.x;
+    // 纵向：变换后跨度要等于 "纹素密度对齐" 需要的那个值
+    //   want = (图宽/图高) × (网格高/网格宽)
+    let want_v = (FACE_IMG.0 / FACE_IMG.1) * (size.y / size.x);
+    let sv = want_v / uv.y;
+    let tx = -lo.x * sx;
+    // 纵向裁一点时上下对称，图案保持在正中
+    let ty = -lo.y * sv + (1.0 - want_v) / 2.0;
+    Affine2 {
+        matrix2: Mat2::from_cols(Vec2::new(sx, 0.0), Vec2::new(0.0, sv)),
+        translation: Vec2::new(tx, ty),
+    }
 }
 
 /// 圆角牌身网格：圆角矩形沿 z 挤出（四角半径 r）。
@@ -293,10 +306,9 @@ impl TileAssets {
             Vec3::splat(TILE_SCALE),
         ));
         let raw_face = crate::tile_mesh::face_mesh();
-        let face_mesh = meshes.add(scaled_mesh(
-            raw_face.clone(),
-            Vec3::new(TILE_SCALE * face_x_fit(&raw_face), TILE_SCALE, TILE_SCALE),
-        ));
+        // 牌面网格保持整张脸的大小，比例交给 uv_transform（见该函数说明）
+        let face_uv = face_uv_transform(&raw_face);
+        let face_mesh = meshes.add(scaled_mesh(raw_face, Vec3::splat(TILE_SCALE)));
         let back_mesh = meshes.add(scaled_mesh(
             crate::tile_mesh::back_mesh(),
             Vec3::splat(TILE_SCALE),
@@ -322,6 +334,7 @@ impl TileAssets {
             .map(|file| {
                 materials.add(StandardMaterial {
                     base_color_texture: Some(asset_server.load(format!("faces/png/{file}"))),
+                    uv_transform: face_uv,
                     perceptual_roughness: 0.45,
                     ..default()
                 })
@@ -339,9 +352,11 @@ impl TileAssets {
                 let tex: Handle<Image> = asset_server.load(format!("faces/png/{file}"));
                 materials.add(StandardMaterial {
                     base_color_texture: Some(tex.clone()),
-                    // 自发光用同一张图调制：既保证亮度，又不把牌面图案冲淡
+                    uv_transform: face_uv,
+                    // 自发光用同一张图调制，亮度**跟牌身对齐**（0.30）：
+                    // 比牌身亮的话，牌面贴图那块矩形会显成一圈亮边（看着像两条竖线）
                     emissive_texture: Some(tex),
-                    emissive: LinearRgba::rgb(0.85, 0.85, 0.85),
+                    emissive: LinearRgba::rgb(0.30, 0.29, 0.27),
                     perceptual_roughness: 0.5,
                     ..default()
                 })
@@ -983,22 +998,41 @@ mod mesh_tests {
     #[test]
     fn 牌面图案不会被拉成椭圆() {
         let raw = crate::tile_mesh::face_mesh();
-        let uv = mesh_uv_extent(&raw);
-        let fit = face_x_fit(&raw);
-        let mesh = scaled_mesh(raw, Vec3::new(TILE_SCALE * fit, TILE_SCALE, TILE_SCALE));
+        let (lo, uv) = mesh_uv_bounds(&raw);
+        let tf = face_uv_transform(&raw);
+        let face_only = mesh_extent(&raw);
+        let mesh = scaled_mesh(raw, Vec3::splat(TILE_SCALE));
         let size = mesh_extent(&mesh);
-        let texel_x = uv.x * FACE_IMG.0 / size.x;
-        let texel_y = uv.y * FACE_IMG.1 / size.y;
+
+        // 变换后的 UV 跨度
+        let a = tf.transform_point2(lo);
+        let b = tf.transform_point2(lo + uv);
+        let uv2 = b - a;
+
+        let texel_x = uv2.x * FACE_IMG.0 / size.x;
+        let texel_y = uv2.y * FACE_IMG.1 / size.y;
         assert!(
             (texel_x / texel_y - 1.0).abs() < 1e-3,
             "横向 {texel_x:.2} 纹素/mm ≠ 纵向 {texel_y:.2} 纹素/mm"
         );
-        // 收窄以后仍要落在牌身正面之内
+        // 横向必须把整张图用满（不漏边、不重复）
+        assert!((uv2.x - 1.0).abs() < 1e-4, "横向 UV 跨度 {:.4}", uv2.x);
+        // 纵向只裁一点点，而且必须留在 0~1 之内
         assert!(
-            size.x <= TILE_W + 1e-6,
-            "牌面比牌身还宽: {} > {}",
+            uv2.y > 0.94 && uv2.y <= 1.0 + 1e-6,
+            "纵向 UV 跨度 {:.4}",
+            uv2.y
+        );
+        assert!(
+            a.y >= -1e-4 && b.y <= 1.0 + 1e-4,
+            "纵向 UV 越界: {a:?} .. {b:?}"
+        );
+        // 牌面网格必须还是整张脸：一缩窄，牌面上就会多出两条网格边线
+        assert!(
+            (size.x - face_only.x * TILE_SCALE).abs() < 1e-6,
+            "牌面网格被改动过：{} ≠ {}",
             size.x,
-            TILE_W
+            face_only.x * TILE_SCALE
         );
     }
 
