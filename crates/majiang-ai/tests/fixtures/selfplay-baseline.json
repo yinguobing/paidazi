@@ -1,0 +1,13 @@
+{
+ "games": 100,
+ "draws": 2,
+ "wins": 98,
+ "selfDraws": 28,
+ "quemen": 50,
+ "qinglong": 0,
+ "baseSum": 349,
+ "declaredSeats": 196,
+ "declaredWon": 98,
+ "declaredDealtIn": 32,
+ "events": 9001
+}

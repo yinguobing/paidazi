@@ -3682,6 +3682,7 @@ name = "majiang-ai"
 version = "0.1.0"
 dependencies = [
  "majiang-core",
+ "serde_json",
 ]
 
 [[package]]
@@ -3689,8 +3690,6 @@ name = "majiang-app"
 version = "0.1.0"
 dependencies = [
  "bevy",
- "majiang-ai",
- "majiang-core",
 ]
 
 [[package]]

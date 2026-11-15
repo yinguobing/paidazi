@@ -472,7 +472,7 @@ impl Game {
     // --- 回合 -----------------------------------------------------------
 
     /// 进入某家的回合。`already_drew` 表示手上已经多一张（开局庄家）。
-    fn set_turn(&mut self, seat: usize, already_drew: bool) {
+    pub fn set_turn(&mut self, seat: usize, already_drew: bool) {
         self.turn = seat;
 
         if !already_drew {
@@ -498,7 +498,8 @@ impl Game {
                 return;
             }
             // 手牌锁定，只能把刚摸的这张打出去
-            self.do_discard(seat, drawn);
+            self.do_discard(seat, drawn)
+                .expect("报听之后自动打牌不该失败");
             return;
         }
 
@@ -596,7 +597,7 @@ impl Game {
     }
 
     /// 是否满足胡牌的全部条件（含缺门硬条件）。
-    fn satisfies_win_rules(&self, seat: usize, hand_counts: &Counts) -> bool {
+    pub fn satisfies_win_rules(&self, seat: usize, hand_counts: &Counts) -> bool {
         let p = &self.players[seat];
         !(self.rules.quemen == Quemen::Hard && !is_quemen(hand_counts, &p.melds))
     }
@@ -659,7 +660,7 @@ impl Game {
                 if declare {
                     self.declare(seat, tile)?;
                 } else {
-                    self.do_discard(seat, tile);
+                    self.do_discard(seat, tile)?;
                 }
                 Ok(())
             }
@@ -694,15 +695,17 @@ impl Game {
     }
 
     /// 打出一张牌。
-    fn do_discard(&mut self, seat: usize, tile: Tile) {
+    pub fn do_discard(&mut self, seat: usize, tile: Tile) -> Result<(), GameError> {
         let locked_on = self.rules.locked_tiles > 0;
-        let p = &mut self.players[seat];
-        assert!(p.hand[tile.id()] > 0, "{} 手里没有 {}", p.name, tile.name());
+        let p = &self.players[seat];
+        if p.hand[tile.id()] == 0 {
+            return Err(GameError(format!("{} 手里没有 {}", p.name, tile.name())));
+        }
         if locked_on && !p.declared && p.locked.contains(&tile) {
-            // 旧引擎这里报错；调用方（AI/UI）已经按 locked 过滤过，走到这里说明上层有 bug。
-            panic!("{} 是立牌，听牌前不能打", tile.name());
+            return Err(GameError(format!("{} 是立牌，听牌前不能打", tile.name())));
         }
 
+        let p = &mut self.players[seat];
         p.hand[tile.id()] -= 1;
         p.discards.push(tile);
         p.last_drawn = None;
@@ -710,6 +713,7 @@ impl Game {
         self.emit(Event::new(EventKind::Discard).at(seat).with_tile(tile));
 
         self.open_claims(seat, tile);
+        Ok(())
     }
 
     /// 报听：打出这张并宣布听牌。
@@ -722,12 +726,11 @@ impl Game {
         p.declared = true;
         p.declared_tile = Some(tile);
         self.emit(Event::new(EventKind::Declare).at(seat).with_tile(tile));
-        self.do_discard(seat, tile);
-        Ok(())
+        self.do_discard(seat, tile)
     }
 
     /// 打牌之后开启碰/杠/胡的响应窗口。
-    fn open_claims(&mut self, from_seat: usize, tile: Tile) {
+    pub fn open_claims(&mut self, from_seat: usize, tile: Tile) {
         let mut queue: Vec<ClaimEntry> = Vec::new();
 
         // 胡的优先级最高，按逆时针顺序
@@ -918,7 +921,7 @@ impl Game {
     }
 
     /// 补杠。补杠的那张牌可以被别人抢杠胡，所以先开一个只收胡的响应窗口。
-    fn added_kong(&mut self, seat: usize, tile: Tile) -> Result<(), GameError> {
+    pub fn added_kong(&mut self, seat: usize, tile: Tile) -> Result<(), GameError> {
         let has_meld = self.players[seat]
             .melds
             .iter()
@@ -1004,7 +1007,8 @@ impl Game {
                 self.win(seat, true, tile, None, true);
                 return;
             }
-            self.do_discard(seat, tile);
+            self.do_discard(seat, tile)
+                .expect("报听之后自动打牌不该失败");
             return;
         }
         self.phase = Phase::Turn;

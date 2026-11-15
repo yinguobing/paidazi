@@ -1,0 +1,91 @@
+//! 数值基线（M4 验收）：自播 100 局，关键计数必须与 JS 版逐项相同。
+//!
+//! 数据由 `tools/gen-selfplay-baseline.mjs` 从 JS 引擎生成。比百分比更严格 ——
+//! 这里比的是原始整数：少一局荒庄、少一次自摸都算分叉。
+//!
+//! PLAN §2 那两条基线（荒庄率、AI 成牌率）就是从这里长出来的。
+
+use majiang_ai::{Difficulty, Persona, auto_play};
+use majiang_core::engine::{Game, RoundResult, SeatSpec};
+use majiang_core::rules::{Rules, is_quemen};
+use serde_json::Value;
+
+#[test]
+fn 自播一百局与旧引擎逐项一致() {
+    let raw = include_str!("fixtures/selfplay-baseline.json");
+    let want: Value = serde_json::from_str(raw).expect("基线是合法 JSON");
+    let games = want["games"].as_u64().expect("有局数") as usize;
+
+    let mut draws = 0usize;
+    let mut wins = 0usize;
+    let mut self_draws = 0usize;
+    let mut quemen = 0usize;
+    let mut qinglong = 0usize;
+    let mut base_sum = 0i32;
+    let mut declared_seats = 0usize;
+    let mut declared_won = 0usize;
+    let mut declared_dealt_in = 0usize;
+    let mut events = 0usize;
+
+    for seed in 1..=games as u64 {
+        let mixed = ((seed.wrapping_mul(2_654_435_761)) & 0xffff_ffff) as u32;
+        let seats = ["A", "B", "C", "D"]
+            .iter()
+            .map(|n| SeatSpec::new(*n, false))
+            .collect();
+        let mut g = Game::new(Rules::shanxi(), mixed, seats, 0);
+        auto_play(&mut g, &|_| Persona::Laochen, Difficulty::Normal, 5000).expect("自播不应卡死");
+        events += g.log.len();
+
+        let declared: Vec<usize> = g
+            .players
+            .iter()
+            .filter(|p| p.declared)
+            .map(|p| p.seat)
+            .collect();
+        declared_seats += declared.len();
+
+        match &g.result {
+            Some(RoundResult::Draw) | None => draws += 1,
+            Some(RoundResult::Win(w)) => {
+                wins += 1;
+                base_sum += w.base;
+                if w.self_draw {
+                    self_draws += 1;
+                }
+                if declared.contains(&w.seat) {
+                    declared_won += 1;
+                }
+                if let Some(from) = w.from
+                    && declared.contains(&from)
+                {
+                    declared_dealt_in += 1;
+                }
+                let p = &g.players[w.seat];
+                if is_quemen(&p.hand, &p.melds) {
+                    quemen += 1;
+                }
+                for f in &w.fan {
+                    if f.name == "青龙" {
+                        qinglong += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    let got = serde_json::json!({
+        "games": games,
+        "draws": draws,
+        "wins": wins,
+        "selfDraws": self_draws,
+        "quemen": quemen,
+        "qinglong": qinglong,
+        "baseSum": base_sum,
+        "declaredSeats": declared_seats,
+        "declaredWon": declared_won,
+        "declaredDealtIn": declared_dealt_in,
+        "events": events,
+    });
+    assert_eq!(got, want, "自播统计与 JS 版不一致");
+}

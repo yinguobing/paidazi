@@ -1,0 +1,9205 @@
+{
+ "jsEngine": "majiang (JS)",
+ "cases": [
+  {
+   "rule": "taiyuan",
+   "mc": 3,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "added",
+     "tile": 1
+    },
+    {
+     "type": "added",
+     "tile": 26
+    },
+    {
+     "type": "pong",
+     "tile": 25
+    }
+   ],
+   "winTile": 8,
+   "selfDraw": true,
+   "seat": 1,
+   "dealer": 2,
+   "afterKong": false,
+   "expect": {
+    "base": 10,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "缺门",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "吊张",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "yuci",
+   "mc": 1,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    2,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "pong",
+     "tile": 8
+    }
+   ],
+   "winTile": 6,
+   "selfDraw": false,
+   "seat": 1,
+   "dealer": 0,
+   "afterKong": true,
+   "expect": {
+    "base": 5,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "缺门",
+      "value": 1
+     },
+     {
+      "name": "吊张",
+      "value": 1
+     },
+     {
+      "name": "杠上开花",
+      "value": 1
+     },
+     {
+      "name": "放铳",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "rule": "changzhi",
+   "mc": 3,
+   "counts": [
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "added",
+     "tile": 16
+    },
+    {
+     "type": "added",
+     "tile": 4
+    },
+    {
+     "type": "added",
+     "tile": 12
+    }
+   ],
+   "winTile": 0,
+   "selfDraw": true,
+   "seat": 2,
+   "dealer": 2,
+   "afterKong": true,
+   "expect": {
+    "base": 14,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "庄家",
+      "value": 1
+     },
+     {
+      "name": "吊张",
+      "value": 1
+     },
+     {
+      "name": "杠上开花",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "shanxi",
+   "mc": 3,
+   "counts": [
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "pong",
+     "tile": 24
+    },
+    {
+     "type": "kong",
+     "tile": 25
+    },
+    {
+     "type": "kong",
+     "tile": 12
+    }
+   ],
+   "winTile": 22,
+   "selfDraw": true,
+   "seat": 1,
+   "dealer": 2,
+   "afterKong": true,
+   "expect": {
+    "base": 10,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "夹张",
+      "value": 1
+     },
+     {
+      "name": "杠上开花",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "taiyuan",
+   "mc": 3,
+   "counts": [
+    0,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0
+   ],
+   "melds": [
+    {
+     "type": "kong",
+     "tile": 22
+    },
+    {
+     "type": "pong",
+     "tile": 9
+    },
+    {
+     "type": "added",
+     "tile": 31
+    }
+   ],
+   "winTile": 1,
+   "selfDraw": true,
+   "seat": 1,
+   "dealer": 2,
+   "afterKong": false,
+   "expect": {
+    "base": 6,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "yuci",
+   "mc": 0,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    1,
+    1,
+    4,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [],
+   "winTile": 24,
+   "selfDraw": false,
+   "seat": 3,
+   "dealer": 3,
+   "afterKong": false,
+   "expect": {
+    "base": 5,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "缺门",
+      "value": 1
+     },
+     {
+      "name": "庄家",
+      "value": 1
+     },
+     {
+      "name": "夹张",
+      "value": 1
+     },
+     {
+      "name": "放铳",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "rule": "changzhi",
+   "mc": 0,
+   "counts": [
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0
+   ],
+   "melds": [],
+   "winTile": 22,
+   "selfDraw": false,
+   "seat": 3,
+   "dealer": 1,
+   "afterKong": false,
+   "expect": {
+    "base": 3,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "夹张",
+      "value": 1
+     },
+     {
+      "name": "放铳",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "rule": "shanxi",
+   "mc": 3,
+   "counts": [
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "kong",
+     "tile": 12
+    },
+    {
+     "type": "added",
+     "tile": 26
+    },
+    {
+     "type": "added",
+     "tile": 33
+    }
+   ],
+   "winTile": 3,
+   "selfDraw": true,
+   "seat": 2,
+   "dealer": 3,
+   "afterKong": false,
+   "expect": {
+    "base": 10,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "吊张",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "taiyuan",
+   "mc": 2,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "added",
+     "tile": 31
+    },
+    {
+     "type": "ankong",
+     "tile": 18
+    }
+   ],
+   "winTile": 16,
+   "selfDraw": false,
+   "seat": 1,
+   "dealer": 3,
+   "afterKong": false,
+   "expect": {
+    "base": 5,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "暗杠",
+      "value": 2
+     },
+     {
+      "name": "放铳",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "rule": "yuci",
+   "mc": 0,
+   "counts": [
+    0,
+    1,
+    1,
+    1,
+    0,
+    1,
+    1,
+    1,
+    0,
+    1,
+    1,
+    1,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3
+   ],
+   "melds": [],
+   "winTile": 10,
+   "selfDraw": true,
+   "seat": 1,
+   "dealer": 3,
+   "afterKong": true,
+   "expect": {
+    "base": 8,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "缺门",
+      "value": 1
+     },
+     {
+      "name": "夹张",
+      "value": 1
+     },
+     {
+      "name": "杠上开花",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "changzhi",
+   "mc": 3,
+   "counts": [
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "kong",
+     "tile": 18
+    },
+    {
+     "type": "added",
+     "tile": 2
+    },
+    {
+     "type": "ankong",
+     "tile": 27
+    }
+   ],
+   "winTile": 13,
+   "selfDraw": true,
+   "seat": 1,
+   "dealer": 2,
+   "afterKong": false,
+   "expect": {
+    "base": 10,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "暗杠",
+      "value": 2
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "shanxi",
+   "mc": 2,
+   "counts": [
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "ankong",
+     "tile": 13
+    },
+    {
+     "type": "ankong",
+     "tile": 28
+    }
+   ],
+   "winTile": 10,
+   "selfDraw": false,
+   "seat": 2,
+   "dealer": 0,
+   "afterKong": false,
+   "expect": {
+    "base": 7,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "缺门",
+      "value": 1
+     },
+     {
+      "name": "暗杠",
+      "value": 2
+     },
+     {
+      "name": "暗杠",
+      "value": 2
+     },
+     {
+      "name": "放铳",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "rule": "taiyuan",
+   "mc": 2,
+   "counts": [
+    0,
+    1,
+    1,
+    1,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "ankong",
+     "tile": 14
+    },
+    {
+     "type": "ankong",
+     "tile": 9
+    }
+   ],
+   "winTile": 11,
+   "selfDraw": true,
+   "seat": 2,
+   "dealer": 3,
+   "afterKong": false,
+   "expect": {
+    "base": 12,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "缺门",
+      "value": 1
+     },
+     {
+      "name": "暗杠",
+      "value": 2
+     },
+     {
+      "name": "暗杠",
+      "value": 2
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "yuci",
+   "mc": 0,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0
+   ],
+   "melds": [],
+   "winTile": 23,
+   "selfDraw": true,
+   "seat": 2,
+   "dealer": 2,
+   "afterKong": false,
+   "expect": {
+    "base": 6,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "庄家",
+      "value": 1
+     },
+     {
+      "name": "夹张",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "changzhi",
+   "mc": 2,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "pong",
+     "tile": 8
+    },
+    {
+     "type": "added",
+     "tile": 30
+    }
+   ],
+   "winTile": 19,
+   "selfDraw": true,
+   "seat": 0,
+   "dealer": 0,
+   "afterKong": false,
+   "expect": {
+    "base": 8,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "庄家",
+      "value": 1
+     },
+     {
+      "name": "夹张",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "shanxi",
+   "mc": 1,
+   "counts": [
+    2,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3
+   ],
+   "melds": [
+    {
+     "type": "pong",
+     "tile": 28
+    }
+   ],
+   "winTile": 33,
+   "selfDraw": false,
+   "seat": 0,
+   "dealer": 3,
+   "afterKong": false,
+   "expect": {
+    "base": 3,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "缺门",
+      "value": 1
+     },
+     {
+      "name": "放铳",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "rule": "taiyuan",
+   "mc": 2,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    3,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "ankong",
+     "tile": 2
+    },
+    {
+     "type": "kong",
+     "tile": 16
+    }
+   ],
+   "winTile": 31,
+   "selfDraw": false,
+   "seat": 1,
+   "dealer": 1,
+   "afterKong": false,
+   "expect": {
+    "base": 6,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "暗杠",
+      "value": 2
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "庄家",
+      "value": 1
+     },
+     {
+      "name": "放铳",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "rule": "yuci",
+   "mc": 2,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    4,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "kong",
+     "tile": 0
+    },
+    {
+     "type": "ankong",
+     "tile": 4
+    }
+   ],
+   "winTile": 25,
+   "selfDraw": true,
+   "seat": 0,
+   "dealer": 3,
+   "afterKong": false,
+   "expect": {
+    "base": 10,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "缺门",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "暗杠",
+      "value": 2
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "changzhi",
+   "mc": 3,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "added",
+     "tile": 13
+    },
+    {
+     "type": "added",
+     "tile": 11
+    },
+    {
+     "type": "ankong",
+     "tile": 29
+    }
+   ],
+   "winTile": 24,
+   "selfDraw": true,
+   "seat": 2,
+   "dealer": 0,
+   "afterKong": true,
+   "expect": {
+    "base": 14,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "暗杠",
+      "value": 2
+     },
+     {
+      "name": "边张",
+      "value": 1
+     },
+     {
+      "name": "杠上开花",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "shanxi",
+   "mc": 2,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3
+   ],
+   "melds": [
+    {
+     "type": "ankong",
+     "tile": 8
+    },
+    {
+     "type": "ankong",
+     "tile": 3
+    }
+   ],
+   "winTile": 27,
+   "selfDraw": true,
+   "seat": 2,
+   "dealer": 1,
+   "afterKong": false,
+   "expect": {
+    "base": 14,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "缺门",
+      "value": 1
+     },
+     {
+      "name": "暗杠",
+      "value": 2
+     },
+     {
+      "name": "暗杠",
+      "value": 2
+     },
+     {
+      "name": "吊张",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "taiyuan",
+   "mc": 3,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "added",
+     "tile": 10
+    },
+    {
+     "type": "added",
+     "tile": 2
+    },
+    {
+     "type": "added",
+     "tile": 21
+    }
+   ],
+   "winTile": 16,
+   "selfDraw": true,
+   "seat": 1,
+   "dealer": 2,
+   "afterKong": true,
+   "expect": {
+    "base": 12,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "吊张",
+      "value": 1
+     },
+     {
+      "name": "杠上开花",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "yuci",
+   "mc": 0,
+   "counts": [
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0,
+    3
+   ],
+   "melds": [],
+   "winTile": 14,
+   "selfDraw": true,
+   "seat": 0,
+   "dealer": 2,
+   "afterKong": false,
+   "expect": {
+    "base": 6,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "缺门",
+      "value": 1
+     },
+     {
+      "name": "夹张",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "changzhi",
+   "mc": 1,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0,
+    0,
+    3,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "added",
+     "tile": 17
+    }
+   ],
+   "winTile": 23,
+   "selfDraw": false,
+   "seat": 1,
+   "dealer": 1,
+   "afterKong": false,
+   "expect": {
+    "base": 4,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "庄家",
+      "value": 1
+     },
+     {
+      "name": "放铳",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "rule": "shanxi",
+   "mc": 1,
+   "counts": [
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    3,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "kong",
+     "tile": 13
+    }
+   ],
+   "winTile": 2,
+   "selfDraw": true,
+   "seat": 3,
+   "dealer": 1,
+   "afterKong": false,
+   "expect": {
+    "base": 8,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "缺门",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "夹张",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "taiyuan",
+   "mc": 3,
+   "counts": [
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "added",
+     "tile": 22
+    },
+    {
+     "type": "added",
+     "tile": 30
+    },
+    {
+     "type": "ankong",
+     "tile": 5
+    }
+   ],
+   "winTile": 8,
+   "selfDraw": false,
+   "seat": 1,
+   "dealer": 0,
+   "afterKong": true,
+   "expect": {
+    "base": 8,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "缺门",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "暗杠",
+      "value": 2
+     },
+     {
+      "name": "杠上开花",
+      "value": 1
+     },
+     {
+      "name": "放铳",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "rule": "yuci",
+   "mc": 3,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "kong",
+     "tile": 21
+    },
+    {
+     "type": "kong",
+     "tile": 0
+    },
+    {
+     "type": "added",
+     "tile": 11
+    }
+   ],
+   "winTile": 16,
+   "selfDraw": true,
+   "seat": 2,
+   "dealer": 3,
+   "afterKong": false,
+   "expect": {
+    "base": 10,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "吊张",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "changzhi",
+   "mc": 1,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    3,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "kong",
+     "tile": 12
+    }
+   ],
+   "winTile": 24,
+   "selfDraw": true,
+   "seat": 2,
+   "dealer": 0,
+   "afterKong": false,
+   "expect": {
+    "base": 4,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "shanxi",
+   "mc": 1,
+   "counts": [
+    0,
+    3,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0
+   ],
+   "melds": [
+    {
+     "type": "ankong",
+     "tile": 24
+    }
+   ],
+   "winTile": 8,
+   "selfDraw": false,
+   "seat": 2,
+   "dealer": 0,
+   "afterKong": false,
+   "expect": {
+    "base": 6,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "缺门",
+      "value": 1
+     },
+     {
+      "name": "暗杠",
+      "value": 2
+     },
+     {
+      "name": "吊张",
+      "value": 1
+     },
+     {
+      "name": "放铳",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "rule": "taiyuan",
+   "mc": 1,
+   "counts": [
+    0,
+    1,
+    1,
+    2,
+    1,
+    1,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "added",
+     "tile": 10
+    }
+   ],
+   "winTile": 1,
+   "selfDraw": true,
+   "seat": 2,
+   "dealer": 3,
+   "afterKong": true,
+   "expect": {
+    "base": 6,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "杠上开花",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "yuci",
+   "mc": 2,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    3,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "pong",
+     "tile": 10
+    },
+    {
+     "type": "pong",
+     "tile": 3
+    }
+   ],
+   "winTile": 20,
+   "selfDraw": true,
+   "seat": 3,
+   "dealer": 1,
+   "afterKong": false,
+   "expect": {
+    "base": 2,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "changzhi",
+   "mc": 3,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3
+   ],
+   "melds": [
+    {
+     "type": "ankong",
+     "tile": 2
+    },
+    {
+     "type": "pong",
+     "tile": 5
+    },
+    {
+     "type": "ankong",
+     "tile": 3
+    }
+   ],
+   "winTile": 33,
+   "selfDraw": false,
+   "seat": 1,
+   "dealer": 3,
+   "afterKong": false,
+   "expect": {
+    "base": 6,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "暗杠",
+      "value": 2
+     },
+     {
+      "name": "暗杠",
+      "value": 2
+     },
+     {
+      "name": "放铳",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "rule": "shanxi",
+   "mc": 1,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    2,
+    1,
+    1,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "ankong",
+     "tile": 24
+    }
+   ],
+   "winTile": 19,
+   "selfDraw": true,
+   "seat": 0,
+   "dealer": 0,
+   "afterKong": false,
+   "expect": {
+    "base": 12,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "缺门",
+      "value": 1
+     },
+     {
+      "name": "暗杠",
+      "value": 2
+     },
+     {
+      "name": "庄家",
+      "value": 1
+     },
+     {
+      "name": "夹张",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "taiyuan",
+   "mc": 3,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "kong",
+     "tile": 18
+    },
+    {
+     "type": "kong",
+     "tile": 1
+    },
+    {
+     "type": "ankong",
+     "tile": 11
+    }
+   ],
+   "winTile": 15,
+   "selfDraw": true,
+   "seat": 2,
+   "dealer": 0,
+   "afterKong": false,
+   "expect": {
+    "base": 12,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "暗杠",
+      "value": 2
+     },
+     {
+      "name": "夹张",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "yuci",
+   "mc": 1,
+   "counts": [
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    3,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "pong",
+     "tile": 1
+    }
+   ],
+   "winTile": 7,
+   "selfDraw": true,
+   "seat": 2,
+   "dealer": 2,
+   "afterKong": false,
+   "expect": {
+    "base": 8,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "缺门",
+      "value": 1
+     },
+     {
+      "name": "庄家",
+      "value": 1
+     },
+     {
+      "name": "夹张",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "changzhi",
+   "mc": 3,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "kong",
+     "tile": 21
+    },
+    {
+     "type": "added",
+     "tile": 17
+    },
+    {
+     "type": "kong",
+     "tile": 20
+    }
+   ],
+   "winTile": 24,
+   "selfDraw": true,
+   "seat": 3,
+   "dealer": 3,
+   "afterKong": false,
+   "expect": {
+    "base": 10,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "庄家",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "shanxi",
+   "mc": 0,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    3,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    1,
+    1,
+    1,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [],
+   "winTile": 24,
+   "selfDraw": false,
+   "seat": 1,
+   "dealer": 0,
+   "afterKong": false,
+   "expect": {
+    "base": 4,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "缺门",
+      "value": 1
+     },
+     {
+      "name": "边张",
+      "value": 1
+     },
+     {
+      "name": "放铳",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "rule": "taiyuan",
+   "mc": 1,
+   "counts": [
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "kong",
+     "tile": 27
+    }
+   ],
+   "winTile": 22,
+   "selfDraw": false,
+   "seat": 3,
+   "dealer": 3,
+   "afterKong": true,
+   "expect": {
+    "base": 6,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "庄家",
+      "value": 1
+     },
+     {
+      "name": "夹张",
+      "value": 1
+     },
+     {
+      "name": "杠上开花",
+      "value": 1
+     },
+     {
+      "name": "放铳",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "rule": "yuci",
+   "mc": 2,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    3,
+    0,
+    3
+   ],
+   "melds": [
+    {
+     "type": "pong",
+     "tile": 23
+    },
+    {
+     "type": "pong",
+     "tile": 29
+    }
+   ],
+   "winTile": 33,
+   "selfDraw": false,
+   "seat": 3,
+   "dealer": 1,
+   "afterKong": false,
+   "expect": {
+    "base": 3,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "缺门",
+      "value": 1
+     },
+     {
+      "name": "放铳",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "rule": "changzhi",
+   "mc": 1,
+   "counts": [
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "added",
+     "tile": 24
+    }
+   ],
+   "winTile": 25,
+   "selfDraw": true,
+   "seat": 3,
+   "dealer": 2,
+   "afterKong": false,
+   "expect": {
+    "base": 4,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "shanxi",
+   "mc": 3,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "ankong",
+     "tile": 15
+    },
+    {
+     "type": "pong",
+     "tile": 21
+    },
+    {
+     "type": "ankong",
+     "tile": 14
+    }
+   ],
+   "winTile": 5,
+   "selfDraw": true,
+   "seat": 2,
+   "dealer": 3,
+   "afterKong": false,
+   "expect": {
+    "base": 10,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "暗杠",
+      "value": 2
+     },
+     {
+      "name": "暗杠",
+      "value": 2
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "taiyuan",
+   "mc": 2,
+   "counts": [
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "kong",
+     "tile": 4
+    },
+    {
+     "type": "added",
+     "tile": 15
+    }
+   ],
+   "winTile": 22,
+   "selfDraw": true,
+   "seat": 0,
+   "dealer": 1,
+   "afterKong": false,
+   "expect": {
+    "base": 6,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "yuci",
+   "mc": 1,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    2,
+    2,
+    2,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "added",
+     "tile": 5
+    }
+   ],
+   "winTile": 12,
+   "selfDraw": true,
+   "seat": 3,
+   "dealer": 1,
+   "afterKong": false,
+   "expect": {
+    "base": 6,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "夹张",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "changzhi",
+   "mc": 0,
+   "counts": [
+    1,
+    4,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [],
+   "winTile": 24,
+   "selfDraw": true,
+   "seat": 3,
+   "dealer": 3,
+   "afterKong": true,
+   "expect": {
+    "base": 6,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "庄家",
+      "value": 1
+     },
+     {
+      "name": "杠上开花",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "shanxi",
+   "mc": 2,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "added",
+     "tile": 28
+    },
+    {
+     "type": "ankong",
+     "tile": 19
+    }
+   ],
+   "winTile": 21,
+   "selfDraw": true,
+   "seat": 2,
+   "dealer": 3,
+   "afterKong": true,
+   "expect": {
+    "base": 12,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "缺门",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "暗杠",
+      "value": 2
+     },
+     {
+      "name": "杠上开花",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "taiyuan",
+   "mc": 2,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "pong",
+     "tile": 30
+    },
+    {
+     "type": "kong",
+     "tile": 17
+    }
+   ],
+   "winTile": 15,
+   "selfDraw": false,
+   "seat": 0,
+   "dealer": 0,
+   "afterKong": false,
+   "expect": {
+    "base": 6,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "缺门",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "庄家",
+      "value": 1
+     },
+     {
+      "name": "吊张",
+      "value": 1
+     },
+     {
+      "name": "放铳",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "rule": "yuci",
+   "mc": 1,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    3,
+    0
+   ],
+   "melds": [
+    {
+     "type": "kong",
+     "tile": 12
+    }
+   ],
+   "winTile": 31,
+   "selfDraw": true,
+   "seat": 2,
+   "dealer": 2,
+   "afterKong": false,
+   "expect": {
+    "base": 8,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "庄家",
+      "value": 1
+     },
+     {
+      "name": "吊张",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "changzhi",
+   "mc": 0,
+   "counts": [
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    1,
+    3,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3
+   ],
+   "melds": [],
+   "winTile": 15,
+   "selfDraw": true,
+   "seat": 0,
+   "dealer": 2,
+   "afterKong": false,
+   "expect": {
+    "base": 4,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "夹张",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "shanxi",
+   "mc": 1,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "added",
+     "tile": 18
+    }
+   ],
+   "winTile": 14,
+   "selfDraw": true,
+   "seat": 2,
+   "dealer": 2,
+   "afterKong": false,
+   "expect": {
+    "base": 8,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "庄家",
+      "value": 1
+     },
+     {
+      "name": "夹张",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "taiyuan",
+   "mc": 1,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    2,
+    2,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "kong",
+     "tile": 3
+    }
+   ],
+   "winTile": 12,
+   "selfDraw": true,
+   "seat": 3,
+   "dealer": 1,
+   "afterKong": false,
+   "expect": {
+    "base": 4,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "yuci",
+   "mc": 2,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0
+   ],
+   "melds": [
+    {
+     "type": "added",
+     "tile": 9
+    },
+    {
+     "type": "ankong",
+     "tile": 33
+    }
+   ],
+   "winTile": 32,
+   "selfDraw": false,
+   "seat": 0,
+   "dealer": 3,
+   "afterKong": false,
+   "expect": {
+    "base": 6,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "缺门",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "暗杠",
+      "value": 2
+     },
+     {
+      "name": "放铳",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "rule": "changzhi",
+   "mc": 0,
+   "counts": [
+    0,
+    0,
+    0,
+    1,
+    1,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [],
+   "winTile": 11,
+   "selfDraw": false,
+   "seat": 0,
+   "dealer": 0,
+   "afterKong": false,
+   "expect": {
+    "base": 3,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "庄家",
+      "value": 1
+     },
+     {
+      "name": "放铳",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "rule": "shanxi",
+   "mc": 1,
+   "counts": [
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "pong",
+     "tile": 16
+    }
+   ],
+   "winTile": 3,
+   "selfDraw": true,
+   "seat": 0,
+   "dealer": 0,
+   "afterKong": false,
+   "expect": {
+    "base": 6,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "庄家",
+      "value": 1
+     },
+     {
+      "name": "吊张",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "taiyuan",
+   "mc": 2,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "ankong",
+     "tile": 7
+    },
+    {
+     "type": "kong",
+     "tile": 17
+    }
+   ],
+   "winTile": 9,
+   "selfDraw": false,
+   "seat": 1,
+   "dealer": 1,
+   "afterKong": false,
+   "expect": {
+    "base": 6,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "暗杠",
+      "value": 2
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "庄家",
+      "value": 1
+     },
+     {
+      "name": "放铳",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "rule": "yuci",
+   "mc": 1,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "pong",
+     "tile": 13
+    }
+   ],
+   "winTile": 6,
+   "selfDraw": true,
+   "seat": 0,
+   "dealer": 0,
+   "afterKong": false,
+   "expect": {
+    "base": 8,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "缺门",
+      "value": 1
+     },
+     {
+      "name": "庄家",
+      "value": 1
+     },
+     {
+      "name": "边张",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "changzhi",
+   "mc": 2,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "ankong",
+     "tile": 33
+    },
+    {
+     "type": "kong",
+     "tile": 4
+    }
+   ],
+   "winTile": 11,
+   "selfDraw": true,
+   "seat": 0,
+   "dealer": 2,
+   "afterKong": false,
+   "expect": {
+    "base": 10,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "暗杠",
+      "value": 2
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "边张",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "shanxi",
+   "mc": 2,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    3,
+    0
+   ],
+   "melds": [
+    {
+     "type": "added",
+     "tile": 25
+    },
+    {
+     "type": "added",
+     "tile": 4
+    }
+   ],
+   "winTile": 32,
+   "selfDraw": true,
+   "seat": 2,
+   "dealer": 2,
+   "afterKong": true,
+   "expect": {
+    "base": 10,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "庄家",
+      "value": 1
+     },
+     {
+      "name": "杠上开花",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "taiyuan",
+   "mc": 2,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "ankong",
+     "tile": 14
+    },
+    {
+     "type": "ankong",
+     "tile": 33
+    }
+   ],
+   "winTile": 19,
+   "selfDraw": true,
+   "seat": 3,
+   "dealer": 2,
+   "afterKong": false,
+   "expect": {
+    "base": 12,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "暗杠",
+      "value": 2
+     },
+     {
+      "name": "暗杠",
+      "value": 2
+     },
+     {
+      "name": "夹张",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "yuci",
+   "mc": 3,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "kong",
+     "tile": 14
+    },
+    {
+     "type": "pong",
+     "tile": 28
+    },
+    {
+     "type": "pong",
+     "tile": 6
+    }
+   ],
+   "winTile": 6,
+   "selfDraw": true,
+   "seat": 3,
+   "dealer": 2,
+   "afterKong": false,
+   "expect": {
+    "base": 6,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "缺门",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "changzhi",
+   "mc": 1,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    2,
+    4,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "kong",
+     "tile": 12
+    }
+   ],
+   "winTile": 7,
+   "selfDraw": false,
+   "seat": 3,
+   "dealer": 3,
+   "afterKong": false,
+   "expect": {
+    "base": 5,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "庄家",
+      "value": 1
+     },
+     {
+      "name": "夹张",
+      "value": 1
+     },
+     {
+      "name": "放铳",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "rule": "shanxi",
+   "mc": 1,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "pong",
+     "tile": 1
+    }
+   ],
+   "winTile": 9,
+   "selfDraw": true,
+   "seat": 3,
+   "dealer": 0,
+   "afterKong": true,
+   "expect": {
+    "base": 4,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "杠上开花",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "taiyuan",
+   "mc": 1,
+   "counts": [
+    0,
+    2,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "kong",
+     "tile": 33
+    }
+   ],
+   "winTile": 9,
+   "selfDraw": true,
+   "seat": 0,
+   "dealer": 1,
+   "afterKong": false,
+   "expect": {
+    "base": 6,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "缺门",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "yuci",
+   "mc": 1,
+   "counts": [
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    3,
+    0
+   ],
+   "melds": [
+    {
+     "type": "pong",
+     "tile": 26
+    }
+   ],
+   "winTile": 32,
+   "selfDraw": false,
+   "seat": 0,
+   "dealer": 3,
+   "afterKong": false,
+   "expect": {
+    "base": 3,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "缺门",
+      "value": 1
+     },
+     {
+      "name": "放铳",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "rule": "changzhi",
+   "mc": 1,
+   "counts": [
+    1,
+    1,
+    1,
+    0,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "pong",
+     "tile": 22
+    }
+   ],
+   "winTile": 2,
+   "selfDraw": false,
+   "seat": 1,
+   "dealer": 0,
+   "afterKong": false,
+   "expect": {
+    "base": 3,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "边张",
+      "value": 1
+     },
+     {
+      "name": "放铳",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "rule": "shanxi",
+   "mc": 1,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    2,
+    2,
+    1,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "pong",
+     "tile": 23
+    }
+   ],
+   "winTile": 20,
+   "selfDraw": true,
+   "seat": 2,
+   "dealer": 1,
+   "afterKong": true,
+   "expect": {
+    "base": 8,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "缺门",
+      "value": 1
+     },
+     {
+      "name": "夹张",
+      "value": 1
+     },
+     {
+      "name": "杠上开花",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "taiyuan",
+   "mc": 0,
+   "counts": [
+    0,
+    0,
+    1,
+    1,
+    4,
+    1,
+    1,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [],
+   "winTile": 21,
+   "selfDraw": true,
+   "seat": 0,
+   "dealer": 3,
+   "afterKong": false,
+   "expect": {
+    "base": 2,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "yuci",
+   "mc": 1,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    3,
+    3,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "kong",
+     "tile": 27
+    }
+   ],
+   "winTile": 26,
+   "selfDraw": true,
+   "seat": 0,
+   "dealer": 0,
+   "afterKong": false,
+   "expect": {
+    "base": 10,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "缺门",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "庄家",
+      "value": 1
+     },
+     {
+      "name": "吊张",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "changzhi",
+   "mc": 1,
+   "counts": [
+    1,
+    3,
+    1,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "pong",
+     "tile": 0
+    }
+   ],
+   "winTile": 7,
+   "selfDraw": false,
+   "seat": 0,
+   "dealer": 3,
+   "afterKong": true,
+   "expect": {
+    "base": 3,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "杠上开花",
+      "value": 1
+     },
+     {
+      "name": "放铳",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "rule": "shanxi",
+   "mc": 1,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "added",
+     "tile": 1
+    }
+   ],
+   "winTile": 15,
+   "selfDraw": false,
+   "seat": 0,
+   "dealer": 1,
+   "afterKong": false,
+   "expect": {
+    "base": 3,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "放铳",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "rule": "taiyuan",
+   "mc": 2,
+   "counts": [
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "added",
+     "tile": 19
+    },
+    {
+     "type": "added",
+     "tile": 9
+    }
+   ],
+   "winTile": 2,
+   "selfDraw": true,
+   "seat": 1,
+   "dealer": 3,
+   "afterKong": false,
+   "expect": {
+    "base": 8,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "边张",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "yuci",
+   "mc": 0,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    3,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [],
+   "winTile": 4,
+   "selfDraw": true,
+   "seat": 3,
+   "dealer": 2,
+   "afterKong": true,
+   "expect": {
+    "base": 6,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "缺门",
+      "value": 1
+     },
+     {
+      "name": "杠上开花",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "changzhi",
+   "mc": 0,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    3,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    4,
+    1,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0
+   ],
+   "melds": [],
+   "winTile": 7,
+   "selfDraw": false,
+   "seat": 1,
+   "dealer": 1,
+   "afterKong": false,
+   "expect": {
+    "base": 3,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "庄家",
+      "value": 1
+     },
+     {
+      "name": "放铳",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "rule": "shanxi",
+   "mc": 3,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "added",
+     "tile": 33
+    },
+    {
+     "type": "kong",
+     "tile": 13
+    },
+    {
+     "type": "pong",
+     "tile": 6
+    }
+   ],
+   "winTile": 27,
+   "selfDraw": false,
+   "seat": 3,
+   "dealer": 0,
+   "afterKong": false,
+   "expect": {
+    "base": 5,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "缺门",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "放铳",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "rule": "taiyuan",
+   "mc": 1,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    2,
+    0,
+    3,
+    0
+   ],
+   "melds": [
+    {
+     "type": "ankong",
+     "tile": 1
+    }
+   ],
+   "winTile": 28,
+   "selfDraw": false,
+   "seat": 1,
+   "dealer": 1,
+   "afterKong": false,
+   "expect": {
+    "base": 6,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "缺门",
+      "value": 1
+     },
+     {
+      "name": "暗杠",
+      "value": 2
+     },
+     {
+      "name": "庄家",
+      "value": 1
+     },
+     {
+      "name": "放铳",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "rule": "yuci",
+   "mc": 0,
+   "counts": [
+    0,
+    3,
+    1,
+    1,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3
+   ],
+   "melds": [],
+   "winTile": 6,
+   "selfDraw": true,
+   "seat": 3,
+   "dealer": 3,
+   "afterKong": false,
+   "expect": {
+    "base": 8,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "缺门",
+      "value": 1
+     },
+     {
+      "name": "庄家",
+      "value": 1
+     },
+     {
+      "name": "夹张",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "changzhi",
+   "mc": 1,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0
+   ],
+   "melds": [
+    {
+     "type": "kong",
+     "tile": 14
+    }
+   ],
+   "winTile": 24,
+   "selfDraw": false,
+   "seat": 2,
+   "dealer": 2,
+   "afterKong": false,
+   "expect": {
+    "base": 4,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "庄家",
+      "value": 1
+     },
+     {
+      "name": "放铳",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "rule": "shanxi",
+   "mc": 3,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "ankong",
+     "tile": 22
+    },
+    {
+     "type": "pong",
+     "tile": 12
+    },
+    {
+     "type": "pong",
+     "tile": 32
+    }
+   ],
+   "winTile": 10,
+   "selfDraw": false,
+   "seat": 1,
+   "dealer": 2,
+   "afterKong": false,
+   "expect": {
+    "base": 5,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "暗杠",
+      "value": 2
+     },
+     {
+      "name": "夹张",
+      "value": 1
+     },
+     {
+      "name": "放铳",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "rule": "taiyuan",
+   "mc": 0,
+   "counts": [
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    3,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [],
+   "winTile": 3,
+   "selfDraw": false,
+   "seat": 2,
+   "dealer": 3,
+   "afterKong": false,
+   "expect": {
+    "base": 3,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "夹张",
+      "value": 1
+     },
+     {
+      "name": "放铳",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "rule": "yuci",
+   "mc": 2,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "added",
+     "tile": 29
+    },
+    {
+     "type": "kong",
+     "tile": 19
+    }
+   ],
+   "winTile": 21,
+   "selfDraw": false,
+   "seat": 1,
+   "dealer": 1,
+   "afterKong": false,
+   "expect": {
+    "base": 6,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "缺门",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "庄家",
+      "value": 1
+     },
+     {
+      "name": "放铳",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "rule": "changzhi",
+   "mc": 1,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "added",
+     "tile": 26
+    }
+   ],
+   "winTile": 14,
+   "selfDraw": false,
+   "seat": 3,
+   "dealer": 0,
+   "afterKong": false,
+   "expect": {
+    "base": 3,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "放铳",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "rule": "shanxi",
+   "mc": 1,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    2,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "added",
+     "tile": 18
+    }
+   ],
+   "winTile": 14,
+   "selfDraw": true,
+   "seat": 1,
+   "dealer": 3,
+   "afterKong": false,
+   "expect": {
+    "base": 6,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "缺门",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "taiyuan",
+   "mc": 3,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3
+   ],
+   "melds": [
+    {
+     "type": "added",
+     "tile": 30
+    },
+    {
+     "type": "ankong",
+     "tile": 4
+    },
+    {
+     "type": "added",
+     "tile": 27
+    }
+   ],
+   "winTile": 33,
+   "selfDraw": false,
+   "seat": 0,
+   "dealer": 2,
+   "afterKong": true,
+   "expect": {
+    "base": 8,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "缺门",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "暗杠",
+      "value": 2
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "杠上开花",
+      "value": 1
+     },
+     {
+      "name": "放铳",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "rule": "yuci",
+   "mc": 1,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    3,
+    0,
+    3,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "added",
+     "tile": 25
+    }
+   ],
+   "winTile": 29,
+   "selfDraw": true,
+   "seat": 1,
+   "dealer": 2,
+   "afterKong": true,
+   "expect": {
+    "base": 8,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "缺门",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "杠上开花",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "changzhi",
+   "mc": 1,
+   "counts": [
+    0,
+    0,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "pong",
+     "tile": 32
+    }
+   ],
+   "winTile": 20,
+   "selfDraw": false,
+   "seat": 1,
+   "dealer": 3,
+   "afterKong": false,
+   "expect": {
+    "base": 3,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "夹张",
+      "value": 1
+     },
+     {
+      "name": "放铳",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "rule": "shanxi",
+   "mc": 3,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    3,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "pong",
+     "tile": 15
+    },
+    {
+     "type": "kong",
+     "tile": 26
+    },
+    {
+     "type": "added",
+     "tile": 10
+    }
+   ],
+   "winTile": 12,
+   "selfDraw": false,
+   "seat": 1,
+   "dealer": 3,
+   "afterKong": false,
+   "expect": {
+    "base": 5,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "缺门",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "放铳",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "rule": "taiyuan",
+   "mc": 2,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "kong",
+     "tile": 28
+    },
+    {
+     "type": "pong",
+     "tile": 12
+    }
+   ],
+   "winTile": 7,
+   "selfDraw": true,
+   "seat": 3,
+   "dealer": 3,
+   "afterKong": false,
+   "expect": {
+    "base": 6,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "庄家",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "yuci",
+   "mc": 1,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "pong",
+     "tile": 2
+    }
+   ],
+   "winTile": 25,
+   "selfDraw": true,
+   "seat": 3,
+   "dealer": 0,
+   "afterKong": false,
+   "expect": {
+    "base": 2,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "changzhi",
+   "mc": 1,
+   "counts": [
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0
+   ],
+   "melds": [
+    {
+     "type": "added",
+     "tile": 29
+    }
+   ],
+   "winTile": 8,
+   "selfDraw": false,
+   "seat": 0,
+   "dealer": 3,
+   "afterKong": true,
+   "expect": {
+    "base": 4,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "杠上开花",
+      "value": 1
+     },
+     {
+      "name": "放铳",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "rule": "shanxi",
+   "mc": 3,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "added",
+     "tile": 22
+    },
+    {
+     "type": "pong",
+     "tile": 26
+    },
+    {
+     "type": "ankong",
+     "tile": 8
+    }
+   ],
+   "winTile": 13,
+   "selfDraw": false,
+   "seat": 0,
+   "dealer": 3,
+   "afterKong": false,
+   "expect": {
+    "base": 5,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "暗杠",
+      "value": 2
+     },
+     {
+      "name": "放铳",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "rule": "taiyuan",
+   "mc": 0,
+   "counts": [
+    0,
+    0,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    3,
+    0,
+    0,
+    0
+   ],
+   "melds": [],
+   "winTile": 28,
+   "selfDraw": false,
+   "seat": 0,
+   "dealer": 0,
+   "afterKong": false,
+   "expect": {
+    "base": 4,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "缺门",
+      "value": 1
+     },
+     {
+      "name": "庄家",
+      "value": 1
+     },
+     {
+      "name": "放铳",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "rule": "yuci",
+   "mc": 2,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "kong",
+     "tile": 11
+    },
+    {
+     "type": "added",
+     "tile": 7
+    }
+   ],
+   "winTile": 10,
+   "selfDraw": true,
+   "seat": 3,
+   "dealer": 1,
+   "afterKong": false,
+   "expect": {
+    "base": 10,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "缺门",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "吊张",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "changzhi",
+   "mc": 2,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "kong",
+     "tile": 5
+    },
+    {
+     "type": "kong",
+     "tile": 1
+    }
+   ],
+   "winTile": 27,
+   "selfDraw": false,
+   "seat": 1,
+   "dealer": 0,
+   "afterKong": false,
+   "expect": {
+    "base": 4,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "放铳",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "rule": "shanxi",
+   "mc": 2,
+   "counts": [
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "added",
+     "tile": 20
+    },
+    {
+     "type": "ankong",
+     "tile": 0
+    }
+   ],
+   "winTile": 12,
+   "selfDraw": true,
+   "seat": 3,
+   "dealer": 2,
+   "afterKong": true,
+   "expect": {
+    "base": 12,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "暗杠",
+      "value": 2
+     },
+     {
+      "name": "吊张",
+      "value": 1
+     },
+     {
+      "name": "杠上开花",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "taiyuan",
+   "mc": 3,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "added",
+     "tile": 15
+    },
+    {
+     "type": "kong",
+     "tile": 13
+    },
+    {
+     "type": "added",
+     "tile": 33
+    }
+   ],
+   "winTile": 28,
+   "selfDraw": true,
+   "seat": 0,
+   "dealer": 0,
+   "afterKong": true,
+   "expect": {
+    "base": 14,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "缺门",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "庄家",
+      "value": 1
+     },
+     {
+      "name": "杠上开花",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "yuci",
+   "mc": 3,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2
+   ],
+   "melds": [
+    {
+     "type": "kong",
+     "tile": 5
+    },
+    {
+     "type": "added",
+     "tile": 9
+    },
+    {
+     "type": "kong",
+     "tile": 25
+    }
+   ],
+   "winTile": 33,
+   "selfDraw": false,
+   "seat": 0,
+   "dealer": 3,
+   "afterKong": false,
+   "expect": {
+    "base": 6,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "吊张",
+      "value": 1
+     },
+     {
+      "name": "放铳",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "rule": "changzhi",
+   "mc": 3,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "added",
+     "tile": 31
+    },
+    {
+     "type": "added",
+     "tile": 27
+    },
+    {
+     "type": "ankong",
+     "tile": 18
+    }
+   ],
+   "winTile": 11,
+   "selfDraw": false,
+   "seat": 3,
+   "dealer": 3,
+   "afterKong": false,
+   "expect": {
+    "base": 8,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "暗杠",
+      "value": 2
+     },
+     {
+      "name": "庄家",
+      "value": 1
+     },
+     {
+      "name": "边张",
+      "value": 1
+     },
+     {
+      "name": "放铳",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "rule": "shanxi",
+   "mc": 3,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    3
+   ],
+   "melds": [
+    {
+     "type": "added",
+     "tile": 25
+    },
+    {
+     "type": "ankong",
+     "tile": 20
+    },
+    {
+     "type": "ankong",
+     "tile": 32
+    }
+   ],
+   "winTile": 29,
+   "selfDraw": true,
+   "seat": 2,
+   "dealer": 2,
+   "afterKong": false,
+   "expect": {
+    "base": 18,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "缺门",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "暗杠",
+      "value": 2
+     },
+     {
+      "name": "暗杠",
+      "value": 2
+     },
+     {
+      "name": "庄家",
+      "value": 1
+     },
+     {
+      "name": "吊张",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "taiyuan",
+   "mc": 2,
+   "counts": [
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "added",
+     "tile": 33
+    },
+    {
+     "type": "pong",
+     "tile": 17
+    }
+   ],
+   "winTile": 2,
+   "selfDraw": false,
+   "seat": 2,
+   "dealer": 0,
+   "afterKong": false,
+   "expect": {
+    "base": 3,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "放铳",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "rule": "yuci",
+   "mc": 2,
+   "counts": [
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "added",
+     "tile": 11
+    },
+    {
+     "type": "ankong",
+     "tile": 31
+    }
+   ],
+   "winTile": 22,
+   "selfDraw": false,
+   "seat": 2,
+   "dealer": 1,
+   "afterKong": false,
+   "expect": {
+    "base": 5,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "暗杠",
+      "value": 2
+     },
+     {
+      "name": "放铳",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "rule": "changzhi",
+   "mc": 1,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0
+   ],
+   "melds": [
+    {
+     "type": "kong",
+     "tile": 2
+    }
+   ],
+   "winTile": 13,
+   "selfDraw": true,
+   "seat": 2,
+   "dealer": 1,
+   "afterKong": false,
+   "expect": {
+    "base": 6,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "夹张",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "shanxi",
+   "mc": 2,
+   "counts": [
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "ankong",
+     "tile": 14
+    },
+    {
+     "type": "ankong",
+     "tile": 28
+    }
+   ],
+   "winTile": 2,
+   "selfDraw": true,
+   "seat": 0,
+   "dealer": 3,
+   "afterKong": false,
+   "expect": {
+    "base": 12,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "暗杠",
+      "value": 2
+     },
+     {
+      "name": "暗杠",
+      "value": 2
+     },
+     {
+      "name": "夹张",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "taiyuan",
+   "mc": 1,
+   "counts": [
+    0,
+    0,
+    1,
+    1,
+    2,
+    1,
+    1,
+    0,
+    2,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "pong",
+     "tile": 14
+    }
+   ],
+   "winTile": 5,
+   "selfDraw": false,
+   "seat": 0,
+   "dealer": 2,
+   "afterKong": false,
+   "expect": {
+    "base": 4,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "缺门",
+      "value": 1
+     },
+     {
+      "name": "夹张",
+      "value": 1
+     },
+     {
+      "name": "放铳",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "rule": "yuci",
+   "mc": 1,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2
+   ],
+   "melds": [
+    {
+     "type": "kong",
+     "tile": 12
+    }
+   ],
+   "winTile": 14,
+   "selfDraw": false,
+   "seat": 2,
+   "dealer": 1,
+   "afterKong": true,
+   "expect": {
+    "base": 5,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "缺门",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "杠上开花",
+      "value": 1
+     },
+     {
+      "name": "放铳",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "rule": "changzhi",
+   "mc": 2,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    3
+   ],
+   "melds": [
+    {
+     "type": "ankong",
+     "tile": 25
+    },
+    {
+     "type": "kong",
+     "tile": 14
+    }
+   ],
+   "winTile": 19,
+   "selfDraw": true,
+   "seat": 0,
+   "dealer": 2,
+   "afterKong": false,
+   "expect": {
+    "base": 10,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "暗杠",
+      "value": 2
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "夹张",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "shanxi",
+   "mc": 2,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "pong",
+     "tile": 0
+    },
+    {
+     "type": "added",
+     "tile": 23
+    }
+   ],
+   "winTile": 20,
+   "selfDraw": true,
+   "seat": 1,
+   "dealer": 0,
+   "afterKong": true,
+   "expect": {
+    "base": 10,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "缺门",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "边张",
+      "value": 1
+     },
+     {
+      "name": "杠上开花",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "taiyuan",
+   "mc": 1,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    3,
+    1,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "kong",
+     "tile": 31
+    }
+   ],
+   "winTile": 15,
+   "selfDraw": false,
+   "seat": 3,
+   "dealer": 0,
+   "afterKong": false,
+   "expect": {
+    "base": 5,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "缺门",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "吊张",
+      "value": 1
+     },
+     {
+      "name": "放铳",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "rule": "yuci",
+   "mc": 1,
+   "counts": [
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    1,
+    1,
+    2,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "added",
+     "tile": 7
+    }
+   ],
+   "winTile": 21,
+   "selfDraw": true,
+   "seat": 3,
+   "dealer": 0,
+   "afterKong": false,
+   "expect": {
+    "base": 6,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "夹张",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "changzhi",
+   "mc": 1,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    3,
+    0
+   ],
+   "melds": [
+    {
+     "type": "added",
+     "tile": 28
+    }
+   ],
+   "winTile": 24,
+   "selfDraw": false,
+   "seat": 3,
+   "dealer": 3,
+   "afterKong": false,
+   "expect": {
+    "base": 4,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "庄家",
+      "value": 1
+     },
+     {
+      "name": "放铳",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "rule": "shanxi",
+   "mc": 1,
+   "counts": [
+    0,
+    0,
+    1,
+    1,
+    1,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    3
+   ],
+   "melds": [
+    {
+     "type": "pong",
+     "tile": 16
+    }
+   ],
+   "winTile": 3,
+   "selfDraw": true,
+   "seat": 2,
+   "dealer": 0,
+   "afterKong": true,
+   "expect": {
+    "base": 8,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "缺门",
+      "value": 1
+     },
+     {
+      "name": "夹张",
+      "value": 1
+     },
+     {
+      "name": "杠上开花",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "taiyuan",
+   "mc": 2,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "pong",
+     "tile": 31
+    },
+    {
+     "type": "added",
+     "tile": 26
+    }
+   ],
+   "winTile": 13,
+   "selfDraw": true,
+   "seat": 0,
+   "dealer": 0,
+   "afterKong": true,
+   "expect": {
+    "base": 10,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "缺门",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "庄家",
+      "value": 1
+     },
+     {
+      "name": "杠上开花",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "yuci",
+   "mc": 2,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "added",
+     "tile": 3
+    },
+    {
+     "type": "kong",
+     "tile": 16
+    }
+   ],
+   "winTile": 21,
+   "selfDraw": false,
+   "seat": 0,
+   "dealer": 1,
+   "afterKong": false,
+   "expect": {
+    "base": 5,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "夹张",
+      "value": 1
+     },
+     {
+      "name": "放铳",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "rule": "changzhi",
+   "mc": 1,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    3,
+    0,
+    3
+   ],
+   "melds": [
+    {
+     "type": "ankong",
+     "tile": 15
+    }
+   ],
+   "winTile": 22,
+   "selfDraw": true,
+   "seat": 3,
+   "dealer": 2,
+   "afterKong": false,
+   "expect": {
+    "base": 8,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "暗杠",
+      "value": 2
+     },
+     {
+      "name": "夹张",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "shanxi",
+   "mc": 2,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    3,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "pong",
+     "tile": 9
+    },
+    {
+     "type": "pong",
+     "tile": 25
+    }
+   ],
+   "winTile": 21,
+   "selfDraw": true,
+   "seat": 1,
+   "dealer": 2,
+   "afterKong": false,
+   "expect": {
+    "base": 4,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "缺门",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "taiyuan",
+   "mc": 2,
+   "counts": [
+    0,
+    0,
+    2,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "kong",
+     "tile": 12
+    },
+    {
+     "type": "pong",
+     "tile": 25
+    }
+   ],
+   "winTile": 5,
+   "selfDraw": true,
+   "seat": 3,
+   "dealer": 1,
+   "afterKong": false,
+   "expect": {
+    "base": 4,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "yuci",
+   "mc": 2,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "pong",
+     "tile": 15
+    },
+    {
+     "type": "ankong",
+     "tile": 19
+    }
+   ],
+   "winTile": 24,
+   "selfDraw": false,
+   "seat": 1,
+   "dealer": 1,
+   "afterKong": false,
+   "expect": {
+    "base": 5,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "暗杠",
+      "value": 2
+     },
+     {
+      "name": "庄家",
+      "value": 1
+     },
+     {
+      "name": "放铳",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "rule": "changzhi",
+   "mc": 2,
+   "counts": [
+    0,
+    1,
+    1,
+    1,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "pong",
+     "tile": 8
+    },
+    {
+     "type": "ankong",
+     "tile": 22
+    }
+   ],
+   "winTile": 29,
+   "selfDraw": false,
+   "seat": 0,
+   "dealer": 1,
+   "afterKong": true,
+   "expect": {
+    "base": 6,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "暗杠",
+      "value": 2
+     },
+     {
+      "name": "吊张",
+      "value": 1
+     },
+     {
+      "name": "杠上开花",
+      "value": 1
+     },
+     {
+      "name": "放铳",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "rule": "shanxi",
+   "mc": 1,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2
+   ],
+   "melds": [
+    {
+     "type": "kong",
+     "tile": 30
+    }
+   ],
+   "winTile": 20,
+   "selfDraw": true,
+   "seat": 3,
+   "dealer": 3,
+   "afterKong": false,
+   "expect": {
+    "base": 10,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "缺门",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "庄家",
+      "value": 1
+     },
+     {
+      "name": "夹张",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "taiyuan",
+   "mc": 3,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "pong",
+     "tile": 7
+    },
+    {
+     "type": "added",
+     "tile": 29
+    },
+    {
+     "type": "added",
+     "tile": 32
+    }
+   ],
+   "winTile": 25,
+   "selfDraw": false,
+   "seat": 2,
+   "dealer": 2,
+   "afterKong": false,
+   "expect": {
+    "base": 6,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "庄家",
+      "value": 1
+     },
+     {
+      "name": "夹张",
+      "value": 1
+     },
+     {
+      "name": "放铳",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "rule": "yuci",
+   "mc": 2,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "pong",
+     "tile": 29
+    },
+    {
+     "type": "pong",
+     "tile": 20
+    }
+   ],
+   "winTile": 9,
+   "selfDraw": true,
+   "seat": 2,
+   "dealer": 0,
+   "afterKong": false,
+   "expect": {
+    "base": 2,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "changzhi",
+   "mc": 0,
+   "counts": [
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    3,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [],
+   "winTile": 17,
+   "selfDraw": true,
+   "seat": 2,
+   "dealer": 3,
+   "afterKong": true,
+   "expect": {
+    "base": 6,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "吊张",
+      "value": 1
+     },
+     {
+      "name": "杠上开花",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  },
+  {
+   "rule": "shanxi",
+   "mc": 1,
+   "counts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+    2,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0,
+    0
+   ],
+   "melds": [
+    {
+     "type": "added",
+     "tile": 19
+    }
+   ],
+   "winTile": 22,
+   "selfDraw": true,
+   "seat": 0,
+   "dealer": 1,
+   "afterKong": false,
+   "expect": {
+    "base": 6,
+    "fan": [
+     {
+      "name": "胡牌",
+      "value": 1
+     },
+     {
+      "name": "缺门",
+      "value": 1
+     },
+     {
+      "name": "明杠",
+      "value": 1
+     },
+     {
+      "name": "自摸",
+      "value": "×2"
+     }
+    ]
+   }
+  }
+ ]
+}
