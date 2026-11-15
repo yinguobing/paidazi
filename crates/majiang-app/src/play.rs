@@ -127,6 +127,7 @@ pub fn sync_scene(
     mut commands: Commands,
     mut table: ResMut<Table>,
     assets: Res<TileAssets>,
+    camera: Option<Res<scene::MainCameraEntity>>,
     existing: Query<Entity, With<TileView>>,
 ) {
     if !table.dirty {
@@ -152,11 +153,21 @@ pub fn sync_scene(
         };
         for (i, tile) in tiles.into_iter().enumerate() {
             spawned += 1;
-            let mut pose = scene::hand_pose(seat, i, count);
+            // 手牌层：挂到相机下，不跟桌面同一套透视（MJ3D_HAND_LAYER=1）
+            let hand_layer =
+                seat == 0 && camera.is_some() && std::env::var("MJ3D_HAND_LAYER").is_ok();
+            let mut pose = if hand_layer {
+                scene::hand_screen_pose(i, count)
+            } else {
+                scene::hand_pose(seat, i, count)
+            };
             if seat == 0 && drawn == Some(tile) {
                 pose.translation.y += 0.003;
             }
-            spawn_tile(&mut commands, &assets, tile, pose, seat == 0, Some(seat));
+            let entity = spawn_tile(&mut commands, &assets, tile, pose, seat == 0, Some(seat));
+            if hand_layer && let Some(camera) = &camera {
+                commands.entity(entity).insert(ChildOf(camera.0));
+            }
         }
     }
 

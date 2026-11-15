@@ -384,17 +384,20 @@ pub fn setup_table_scene(
     // 按 16:9 换算下来约 34.7°。
     let hfov = env_f32("MJ3D_HFOV", 58.0).to_radians();
     let vfov = 2.0 * (hfov / 2.0).tan().atan2(16.0 / 9.0);
-    commands.spawn((
-        Camera3d::default(),
-        Projection::Perspective(PerspectiveProjection {
-            fov: vfov,
-            ..default()
-        }),
-        // AgX 会把台呢和牌背压成灰绿；AcesFitted 更接近旧版那种饱和的桌面
-        Tonemapping::AcesFitted,
-        Transform::from_translation(eye).looking_at(eye + look_dir, Vec3::Y),
-        MainCamera,
-    ));
+    let camera_entity = commands
+        .spawn((
+            Camera3d::default(),
+            Projection::Perspective(PerspectiveProjection {
+                fov: vfov,
+                ..default()
+            }),
+            // AgX 会把台呢和牌背压成灰绿；AcesFitted 更接近旧版那种饱和的桌面
+            Tonemapping::AcesFitted,
+            Transform::from_translation(eye).looking_at(eye + look_dir, Vec3::Y),
+            MainCamera,
+        ))
+        .id();
+    commands.insert_resource(MainCameraEntity(camera_entity));
 
     // 主光：桌面正上方 2.2 m，暖白（≈3200K）
     commands.spawn((
@@ -539,10 +542,22 @@ pub fn wall_pose(side: usize, index: usize, count: usize, layer: usize) -> Trans
     Transform::from_translation(pos + Vec3::Y * TABLE_TOP_Y).with_rotation(rot)
 }
 
+/// 手牌在**相机本地坐标**里的位置：前方 0.42 m、下方 13 cm。
+/// 挂到相机下面，手牌就不参与桌面的透视 —— 欢乐麻将那种"手牌不严格透视"的观感。
+pub fn hand_screen_pose(index: usize, count: usize) -> Transform {
+    let pitch = TILE_PITCH * 1.1;
+    let offset = (index as f32 - (count as f32 - 1.0) / 2.0) * pitch;
+    Transform::from_xyz(offset * 0.92, -0.062, -0.46)
+}
+
 // --- 相机 --------------------------------------------------------------
 
 #[derive(Component)]
 pub struct MainCamera;
+
+/// 主相机实体，手牌层要挂到它下面。
+#[derive(Resource)]
+pub struct MainCameraEntity(pub Entity);
 
 /// 相机当前的俯角与视角模式。M6 用键调整，M7 换成鼠标/按钮。
 #[derive(Resource)]
