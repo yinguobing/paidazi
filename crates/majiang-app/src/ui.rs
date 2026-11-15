@@ -16,9 +16,12 @@ use crate::play::{self, Table};
 pub const HUD_BAR_H: f32 = 58.0;
 
 pub const BUTTON_W: f32 = 150.0;
-pub const BUTTON_H: f32 = 64.0;
+pub const BUTTON_H: f32 = 56.0;
 pub const BUTTON_GAP: f32 = 14.0;
-pub const BUTTON_BOTTOM: f32 = 42.0;
+/// 动作栏离窗口底边的距离（占窗口高度的百分比）。
+/// 手牌贴在最下沿，按钮放在手牌**上方**（欢乐麻将也是这么摆的），
+/// 否则六七十像素高的按钮会把手牌盖掉一半，点牌时看不见选的是哪张。
+pub const BUTTON_BOTTOM_PERCENT: f32 = 23.0;
 
 const COLOR_NEUTRAL: Color = Color::srgb(0.35, 0.35, 0.38);
 const COLOR_WARN: Color = Color::srgb(0.16, 0.45, 0.30);
@@ -266,7 +269,7 @@ pub fn setup_ui(mut commands: Commands, asset_server: Res<AssetServer>) {
         BarRoot,
         Node {
             position_type: PositionType::Absolute,
-            bottom: px(BUTTON_BOTTOM),
+            bottom: percent(BUTTON_BOTTOM_PERCENT),
             left: px(0),
             width: percent(100),
             height: px(BUTTON_H),
@@ -348,7 +351,8 @@ pub fn update_bar_layout(
     let n = buttons.len();
     let total = n as f32 * BUTTON_W + (n as f32 - 1.0).max(0.0) * BUTTON_GAP;
     let left = window.width() / 2.0 - total / 2.0;
-    let top = window.height() - BUTTON_BOTTOM - BUTTON_H;
+    let bottom = window.height() * BUTTON_BOTTOM_PERCENT / 100.0;
+    let top = window.height() - bottom - BUTTON_H;
 
     layout.rects.clear();
     for (i, button) in buttons.iter().enumerate() {
