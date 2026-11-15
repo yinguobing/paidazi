@@ -273,9 +273,13 @@ claims/game/score 里那些手工搭牌局的用例搬了 13 条（抢杠窗口�
 已完成：
 - Linux 打包脚本 `tools/package-linux.sh`：release 二进制 + 牌面图 + 字体 → `dist/majiang-3d/`，
   脚本自带验收（离开仓库运行并截图，找不到图就退出码非 0）
-- release 打开 strip（默认 176 MB → 预期几十 MB）
+- release 打开 strip：打包目录 **191 MB → 117 MB**（实测，含资源）
 
-还没做：音效、圆角牌、Windows/macOS 产物、GitHub Release、摸打动画。
+还没做：圆角牌、Windows/macOS 产物、GitHub Release、摸打动画。
+
+音效素材已备好但**还没接进应用**：`tools/gen-sfx.mjs` 用纯 JS 合成四个 WAV
+（牌落桌 / 摸牌 / 洗牌 / 胡牌），电平自检过，放在 `assets/sfx/`。下一步把引擎事件
+（discard / draw / kong / win）挂到 AudioPlayer 上。
 
 ---
 
