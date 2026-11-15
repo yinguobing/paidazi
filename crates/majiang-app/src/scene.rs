@@ -416,16 +416,13 @@ pub fn setup_table_scene(
     // 俯角：PLAN 写的是 18°（抬头看三家那一端）。实机摆下来会发现 18° 时
     // 自己的手牌和近侧牌墙都在画面下沿之外 —— 这正是 PLAN §3 警告的那个坑。
     // 默认给 35°（坐下低头看牌），M6 用鼠标/按键在 18°~50° 之间调。
-    let near_edge = TABLE_SIZE / 2.0;
-    let eye = Vec3::new(0.0, FLOOR_Y + 1.2, near_edge + 0.38);
-    let pitch_deg = env_f32("MJ3D_PITCH", 35.0);
-    let pitch = pitch_deg.to_radians();
-    let look_dir = Vec3::new(0.0, -pitch.sin(), -pitch.cos());
-
-    // PLAN 的 58° 按**水平**视野理解（第一人称游戏的惯例）。Bevy 的 fov 是垂直的，
-    // 按 16:9 换算下来约 34.7°。
+    // 视角只在这一处定义（camera_transform），启动与运行时调整共用
+    let pitch_deg = env_f32("MJ3D_PITCH", 60.0);
+    let initial_transform = camera_transform(pitch_deg, false);
+    // PLAN 的 58° 按水平视野理解；Bevy 的 fov 是垂直的，按 16:9 换算
     let hfov = env_f32("MJ3D_HFOV", 58.0).to_radians();
     let vfov = 2.0 * (hfov / 2.0).tan().atan2(16.0 / 9.0);
+
     let camera_entity = commands
         .spawn((
             Camera3d::default(),
@@ -435,7 +432,7 @@ pub fn setup_table_scene(
             }),
             // AgX 会把台呢和牌背压成灰绿；AcesFitted 更接近旧版那种饱和的桌面
             Tonemapping::AcesFitted,
-            Transform::from_translation(eye).looking_at(eye + look_dir, Vec3::Y),
+            initial_transform,
             MainCamera,
         ))
         .id();
@@ -665,7 +662,7 @@ pub struct CameraRig {
 impl Default for CameraRig {
     fn default() -> Self {
         CameraRig {
-            pitch_deg: env_f32("MJ3D_PITCH", 35.0),
+            pitch_deg: env_f32("MJ3D_PITCH", 60.0),
             overhead: false,
         }
     }
@@ -675,9 +672,9 @@ impl Default for CameraRig {
 pub fn camera_transform(pitch_deg: f32, overhead: bool) -> Transform {
     let near_edge = TABLE_SIZE / 2.0;
     let (eye_height, back) = if overhead {
-        (FLOOR_Y + 1.65, 0.45)
+        (FLOOR_Y + 2.6, 0.35)
     } else {
-        (FLOOR_Y + 1.2, 0.38)
+        (FLOOR_Y + 2.22, 0.45)
     };
     let eye = Vec3::new(0.0, eye_height, near_edge + back);
     let pitch = pitch_deg.to_radians();
