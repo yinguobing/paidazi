@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 打一个能直接双击运行的 Linux 目录：dist/majiang-3d/{majiang-app, assets/}
 #
-# 只带运行时要的东西：牌面图（png）、字体。SVG 原图是素材留档，不进包。
+# 带运行时真正会读的东西：assets/ 下除 SVG 原图外全部（牌面、字体、音效、桌面材质）。
 #
 #   tools/package-linux.sh
 #   dist/majiang-3d/majiang-app
@@ -15,11 +15,11 @@ cargo build --release -p majiang-app
 
 echo "==> 拷产物到 $OUT"
 rm -rf "$OUT"
-mkdir -p "$OUT/assets/faces/png" "$OUT/assets/fonts"
+mkdir -p "$OUT/assets"
+# 整份 assets 拷过去，再剔掉只在仓库里留档的 SVG 原图 —— 以后加素材不用再改这个脚本
+cp -r "$ROOT/assets/." "$OUT/assets/"
+rm -rf "$OUT/assets/faces/svg"
 cp "$ROOT/target/release/majiang-app" "$OUT/"
-cp "$ROOT"/assets/faces/png/*.png "$OUT/assets/faces/png/"
-cp "$ROOT"/assets/fonts/* "$OUT/assets/fonts/"
-cp "$ROOT/assets/NOTICE.md" "$OUT/assets/"
 
 echo "==> 验证资源能被找到（离仓库跑一次截屏）"
 rm -f "$OUT/verify.png"
