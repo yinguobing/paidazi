@@ -418,7 +418,7 @@ pub fn setup_table_scene(
     // 默认给 35°（坐下低头看牌），M6 用鼠标/按键在 18°~50° 之间调。
     // 视角只在这一处定义（camera_transform），启动与运行时调整共用
     let pitch_deg = env_f32("MJ3D_PITCH", 60.0);
-    let initial_transform = camera_transform(pitch_deg, false);
+    let initial_transform = camera_transform(pitch_deg, 1.5, 0.45, false);
     // PLAN 的 58° 按水平视野理解；Bevy 的 fov 是垂直的，按 16:9 换算
     let hfov = env_f32("MJ3D_HFOV", 58.0).to_radians();
     let vfov = 2.0 * (hfov / 2.0).tan().atan2(16.0 / 9.0);
@@ -653,8 +653,12 @@ pub const HAND_VIEW: (f32, f32) = (0.62, 0.34);
 /// 相机当前的俯角与视角模式。M6 用键调整，M7 换成鼠标/按钮。
 #[derive(Resource)]
 pub struct CameraRig {
-    /// 俯角（度）。18° 是"抬头看三家"，55°+ 是"低头看手牌"
+    /// 俯角（度）
     pub pitch_deg: f32,
+    /// 眼高（离桌面，米）
+    pub height: f32,
+    /// 相机离近边的距离（米）
+    pub back: f32,
     /// 备用斜俯视视角（给长辈用，F 切换）
     pub overhead: bool,
 }
@@ -663,18 +667,20 @@ impl Default for CameraRig {
     fn default() -> Self {
         CameraRig {
             pitch_deg: env_f32("MJ3D_PITCH", 60.0),
+            height: env_f32("MJ3D_CAM_HEIGHT", 1.5),
+            back: env_f32("MJ3D_CAM_BACK", 0.45),
             overhead: false,
         }
     }
 }
 
 /// 视角参数 → 相机变换。眼高和距近边的距离来自 PLAN §3。
-pub fn camera_transform(pitch_deg: f32, overhead: bool) -> Transform {
+pub fn camera_transform(pitch_deg: f32, height: f32, back: f32, overhead: bool) -> Transform {
     let near_edge = TABLE_SIZE / 2.0;
     let (eye_height, back) = if overhead {
-        (FLOOR_Y + 2.6, 0.35)
+        (FLOOR_Y + height + 0.9, back - 0.1)
     } else {
-        (FLOOR_Y + 2.22, 0.45)
+        (FLOOR_Y + 0.72 + height, back)
     };
     let eye = Vec3::new(0.0, eye_height, near_edge + back);
     let pitch = pitch_deg.to_radians();
@@ -702,11 +708,28 @@ pub fn camera_control(
         changed = true;
     }
     if keys.pressed(KeyCode::ArrowDown) {
-        rig.pitch_deg = (rig.pitch_deg + speed).clamp(18.0, 70.0);
+        rig.pitch_deg = (rig.pitch_deg + speed).clamp(15.0, 85.0);
         changed = true;
     }
     if keys.pressed(KeyCode::ArrowUp) {
-        rig.pitch_deg = (rig.pitch_deg - speed).clamp(18.0, 70.0);
+        rig.pitch_deg = (rig.pitch_deg - speed).clamp(15.0, 85.0);
+        changed = true;
+    }
+    // 左右键：相机离近边远近；W/S：眼高
+    if keys.pressed(KeyCode::ArrowRight) {
+        rig.back = (rig.back - 0.4 * time.delta_secs()).clamp(0.0, 1.5);
+        changed = true;
+    }
+    if keys.pressed(KeyCode::ArrowLeft) {
+        rig.back = (rig.back + 0.4 * time.delta_secs()).clamp(0.0, 1.5);
+        changed = true;
+    }
+    if keys.pressed(KeyCode::KeyW) {
+        rig.height = (rig.height + 0.5 * time.delta_secs()).clamp(0.3, 3.0);
+        changed = true;
+    }
+    if keys.pressed(KeyCode::KeyS) {
+        rig.height = (rig.height - 0.5 * time.delta_secs()).clamp(0.3, 3.0);
         changed = true;
     }
     if keys.just_pressed(KeyCode::KeyF) {
@@ -714,7 +737,7 @@ pub fn camera_control(
         changed = true;
     }
     if changed && let Ok(mut tf) = camera.single_mut() {
-        *tf = camera_transform(rig.pitch_deg, rig.overhead);
+        *tf = camera_transform(rig.pitch_deg, rig.height, rig.back, rig.overhead);
     }
 }
 

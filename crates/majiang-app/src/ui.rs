@@ -673,11 +673,17 @@ pub fn sync_hud(
     let rule_name = table.game.rules.name;
     let wanted = match (wall, scores, total, table.game.phase == Phase::Ended) {
         (w, s, t, true) => (
-            format!("{rule_name} · 牌墙 {w} · 俯角 {:.0}°", rig.pitch_deg),
+            format!(
+                "{rule_name} · 牌墙 {w} · 俯角 {:.0}° · 高 {:.2} · 距 {:.2}",
+                rig.pitch_deg, rig.height, rig.back
+            ),
             format!("{s}   |   {t}"),
         ),
         (w, s, _, false) => (
-            format!("{rule_name} · 牌墙 {w} · 俯角 {:.0}°", rig.pitch_deg),
+            format!(
+                "{rule_name} · 牌墙 {w} · 俯角 {:.0}° · 高 {:.2} · 距 {:.2}",
+                rig.pitch_deg, rig.height, rig.back
+            ),
             s,
         ),
     };
