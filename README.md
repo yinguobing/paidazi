@@ -2,7 +2,7 @@
 
 山西麻将的 3D 重制版：坐在牌桌边，用真人视角打牌。三个 AI 对手保留原来的脾气。
 
-**状态：M0–M5 完成（规则、状态机、算番、AI 与 JS 版逐位对齐；3D 场景能摆出真实开局局面）。**
+**状态：M0–M5 完成，M6 进行中（规则/AI 与 JS 版逐位对齐；3D 能走完整一局，鼠标能选牌打牌）。**
 计划见 [`docs/PLAN.md`](docs/PLAN.md)，规则验收表见 [`docs/RULES.md`](docs/RULES.md)。
 
 ![开局局面](docs/m5-table.png)
@@ -39,6 +39,8 @@ cargo run -p majiang-ai --example stats -- 400 # 四 AI 自播 400 局的牌力�
 | AI 决策与 JS 逐手对照 | `cargo test -p majiang-ai` | **563 个决策全部相同** |
 | 自播 100 局计数基线 | `--test selfplay_baseline` | 荒庄/自摸/番种/事件数逐项相同 |
 | 3D 场景 | `MJ3D_SHOT=... cargo run -p majiang-app` | 开局局面 + 34 种牌面各一张截图 |
+| 拾取几何 | `cargo test -p majiang-app` | 射线命中盒 5 例（正面/偏出/背面/转 90°） |
+| 自播一整局 | `MJ3D_AUTOPLAY=1 MJ3D_AI_DELAY_MS=5 cargo run -p majiang-app` | 跑到胡牌，130+ fps |
 
 两条数值基线（PLAN §2）的实测值：
 
@@ -76,5 +78,6 @@ docs/                  计划、规则、素材说明
 - `winEndsRound` 在旧引擎里只是个字段，引擎胡了就结束 —— 跟旧版行为一致，但字段本身没生效
 - 轮庄（`dealer = (roundNo - 1) % 4`）在旧版 `server.mjs` 里，还没搬到 Rust（M7）
 - 牌是硬边长方体：PLAN 要的 2 mm 圆角还没做（观感问题，M8 打磨）
-- 拾取、悬停、出牌、报听/碰杠按钮都还没有（M6–M7）
+- 「打出」按钮还没做（现在点两次同一张确认）；碰/杠/胡按钮、报听按钮在 M7
+- 副露/弃牌的摆位还糙，摸打动画没做
 - 音效、结算面板、打包（M7–M8）

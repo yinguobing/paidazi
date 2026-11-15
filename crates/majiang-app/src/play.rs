@@ -1,0 +1,469 @@
+//! 牌局驱动 + 交互：把引擎的 pending 变成屏幕上能点的牌。
+//!
+//! M6 的范围：
+//! - 座位 0 是玩家，1~3 是 AI（按时拖延迟回一步，别像机器人一样瞬发）
+//! - 悬停抬起 4 mm，点选抬起 8 mm；再点一次同一张 = 确认打出（两步操作，防误打）
+//! - 引擎每次动作后整桌重建（M6 先求正确；动画在 M7 挂事件做）
+//!
+//! 玩家能自摸就自摸、能报听就报听（报听按钮 M7 再做）；别人的牌能碰能胡时
+//! 自动过 —— 也是一样，M7 换成按钮。
+
+use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
+
+use majiang_ai::{Difficulty, Persona, choose_claim, choose_turn_action};
+use majiang_core::engine::{Action, Game, Pending, Phase, RoundResult, SeatSpec};
+use majiang_core::hand::evaluate_discard;
+use majiang_core::rules::Rules;
+use majiang_core::tile::{Tile, from_counts};
+
+use crate::scene::{self, MainCamera, TILE_H, TILE_T, TILE_W, TileAssets, TileView, spawn_tile};
+
+/// AI 想多久。默认 0.45 s（像在思考），验收脚本用 MJ3D_AI_DELAY_MS 拉到 0。
+fn ai_delay_secs() -> f32 {
+    std::env::var("MJ3D_AI_DELAY_MS")
+        .ok()
+        .and_then(|v| v.parse::<f32>().ok())
+        .map(|ms| ms / 1000.0)
+        .unwrap_or(0.45)
+}
+
+/// 整个牌局 + 交互状态。
+#[derive(Resource)]
+pub struct Table {
+    pub game: Game,
+    /// 鼠标悬停的牌（实体）
+    pub hover: Option<Entity>,
+    /// 点选的牌（实体）
+    pub selected: Option<Entity>,
+    /// 引擎状态变了，需要重建桌上的牌
+    pub dirty: bool,
+    pub ai_timer: Timer,
+    pub autoplay: bool,
+    pub result_logged: bool,
+}
+
+pub fn setup_game(mut commands: Commands, assets: Option<Res<TileAssets>>) {
+    let Some(_assets) = assets else {
+        warn!("TileAssets 还没准备好，开局跳过");
+        return;
+    };
+
+    let seats = vec![
+        SeatSpec::new("你", true),
+        SeatSpec::new("老炮", false),
+        SeatSpec::new("苏苏", false),
+        SeatSpec::new("老陈", false),
+    ];
+    let mut game = Game::new(Rules::shanxi(), 1000, seats, 0);
+    game.start();
+
+    commands.insert_resource(Table {
+        game,
+        hover: None,
+        selected: None,
+        dirty: true,
+        ai_timer: Timer::from_seconds(ai_delay_secs(), TimerMode::Once),
+        autoplay: std::env::var("MJ3D_AUTOPLAY").is_ok(),
+        result_logged: false,
+    });
+}
+
+/// 引擎状态一变就把桌上的牌重摆一遍。
+///
+/// 136 张牌重建一次只要几毫秒，M6 阶段这样最省事、也最不容易出现"屏幕和引擎不一致"。
+/// M7 会换成事件驱动的增量更新（留给动画的余地）。
+pub fn sync_scene(
+    mut commands: Commands,
+    mut table: ResMut<Table>,
+    assets: Res<TileAssets>,
+    existing: Query<Entity, With<TileView>>,
+) {
+    if !table.dirty {
+        return;
+    }
+    table.dirty = false;
+
+    for entity in &existing {
+        commands.entity(entity).despawn();
+    }
+
+    let game = &table.game;
+    let mut spawned = 0usize;
+
+    // 手牌
+    for (seat, p) in game.players.iter().enumerate() {
+        let tiles = from_counts(&p.hand);
+        let count = tiles.len();
+        for (i, tile) in tiles.into_iter().enumerate() {
+            spawned += 1;
+            spawn_tile(
+                &mut commands,
+                &assets,
+                tile,
+                scene::hand_pose(seat, i, count),
+                seat == 0,
+                Some(seat),
+            );
+        }
+    }
+
+    // 副露：每家躺平在自己手牌前面
+    for (seat, p) in game.players.iter().enumerate() {
+        let mut leading = 0usize;
+        for meld in &p.melds {
+            let tiles = meld.kind.visible_tiles() as usize;
+            for k in 0..tiles {
+                spawn_tile(
+                    &mut commands,
+                    &assets,
+                    meld.tile,
+                    scene::meld_pose(seat, leading, k, tiles),
+                    true,
+                    Some(seat),
+                );
+            }
+            leading += tiles + 1;
+        }
+    }
+
+    // 弃牌
+    for (seat, p) in game.players.iter().enumerate() {
+        for (i, tile) in p.discards.iter().enumerate() {
+            spawn_tile(
+                &mut commands,
+                &assets,
+                *tile,
+                scene::discard_pose(seat, i),
+                true,
+                Some(seat),
+            );
+        }
+    }
+
+    // 牌墙
+    let wall: Vec<Tile> = game.wall.iter().copied().collect();
+    if std::env::var("MJ3D_TRACE").is_ok() {
+        info!(
+            "rebuild: 手牌{spawned} 墙{} 阶段{:?} pending={:?}",
+            wall.len(),
+            game.phase,
+            game.pending.as_ref().map(|p| (p.kind_str(), p.seat()))
+        );
+    }
+    let per_side = wall.len() / 4;
+    let extra = wall.len() % 4;
+    let mut idx = 0;
+    for side in 0..4 {
+        let count = per_side + usize::from(side < extra);
+        for i in 0..count {
+            let tile = wall[idx];
+            idx += 1;
+            spawn_tile(
+                &mut commands,
+                &assets,
+                tile,
+                scene::wall_pose(side, i, count),
+                false,
+                None,
+            );
+        }
+    }
+}
+
+// --- 拾取 --------------------------------------------------------------
+
+/// 射线与一张牌（本地 ±13×18×10 mm，放 1.5 mm 命中盒）求交，返回命中距离。
+pub fn ray_hits_tile(ray: &Ray3d, transform: &Transform) -> Option<f32> {
+    let inv = transform.compute_affine().inverse();
+    let origin = inv.transform_point3(ray.origin);
+    let dir = inv.transform_vector3(*ray.direction);
+    let half = Vec3::new(
+        TILE_W / 2.0 + 0.0015,
+        TILE_H / 2.0 + 0.0015,
+        TILE_T / 2.0 + 0.0015,
+    );
+
+    let mut tmin = f32::NEG_INFINITY;
+    let mut tmax = f32::INFINITY;
+    for axis in 0..3 {
+        let o = origin[axis];
+        let d = dir[axis];
+        if d.abs() < 1e-6 {
+            if o < -half[axis] || o > half[axis] {
+                return None;
+            }
+            continue;
+        }
+        let mut t1 = (-half[axis] - o) / d;
+        let mut t2 = (half[axis] - o) / d;
+        if t1 > t2 {
+            std::mem::swap(&mut t1, &mut t2);
+        }
+        tmin = tmin.max(t1);
+        tmax = tmax.min(t2);
+        if tmin > tmax {
+            return None;
+        }
+    }
+    if tmax < 0.0 {
+        None
+    } else {
+        Some(tmin.max(0.0))
+    }
+}
+
+/// 光标下的自己的手牌。只看 seat 0、牌面朝上的牌。
+pub fn pick_own_hand(
+    windows: &Query<&Window, With<PrimaryWindow>>,
+    cameras: &Query<(&Camera, &GlobalTransform), With<MainCamera>>,
+    tiles: &Query<(Entity, &TileView, &Transform)>,
+) -> Option<Entity> {
+    let window = windows.single().ok()?;
+    let cursor = window.cursor_position()?;
+    let (camera, camera_tf) = cameras.single().ok()?;
+    let ray = camera.viewport_to_world(camera_tf, cursor).ok()?;
+
+    let mut best: Option<(f32, Entity)> = None;
+    for (entity, view, transform) in tiles {
+        if view.seat != Some(0) || !view.face_up {
+            continue;
+        }
+        if let Some(t) = ray_hits_tile(&ray, transform)
+            && best.is_none_or(|(bt, _)| t < bt)
+        {
+            best = Some((t, entity));
+        }
+    }
+    best.map(|(_, e)| e)
+}
+
+pub fn update_hover(
+    windows: Query<&Window, With<PrimaryWindow>>,
+    cameras: Query<(&Camera, &GlobalTransform), With<MainCamera>>,
+    tiles: Query<(Entity, &TileView, &Transform)>,
+    mut table: ResMut<Table>,
+) {
+    table.hover = pick_own_hand(&windows, &cameras, &tiles);
+}
+
+/// 点一下选中、再点一下同一张才打出。两步操作，防误打放铳。
+pub fn click_select(
+    mouse: Res<ButtonInput<MouseButton>>,
+    keys: Res<ButtonInput<KeyCode>>,
+    tiles: Query<&TileView>,
+    mut table: ResMut<Table>,
+) {
+    if mouse.just_pressed(MouseButton::Left) {
+        match table.hover {
+            Some(entity) if table.selected == Some(entity) => {
+                discard_selected(&mut table, &tiles);
+            }
+            Some(entity) => table.selected = Some(entity),
+            None => table.selected = None,
+        }
+    }
+    if keys.just_pressed(KeyCode::Enter) {
+        discard_selected(&mut table, &tiles);
+    }
+}
+
+fn discard_selected(table: &mut Table, tiles: &Query<&TileView>) {
+    let Some(entity) = table.selected else {
+        return;
+    };
+    // 只有轮到自己才能打牌
+    if !matches!(table.game.pending, Some(Pending::Turn { seat: 0, .. })) {
+        table.selected = None;
+        return;
+    }
+    let Ok(view) = tiles.get(entity) else {
+        table.selected = None;
+        return;
+    };
+    let tile = view.tile;
+    match table.game.act(0, Action::discard(tile)) {
+        Ok(_) => {
+            table.dirty = true;
+            table.selected = None;
+            table.hover = None;
+        }
+        Err(err) => {
+            warn!("打牌失败：{err}（{}）", tile.name());
+            table.selected = None;
+        }
+    }
+}
+
+/// 抬牌：悬停 4 mm、选中 8 mm（PLAN §5）。
+pub fn apply_lift(table: Res<Table>, mut tiles: Query<(Entity, &TileView, &mut Transform)>) {
+    for (entity, view, mut transform) in &mut tiles {
+        let lift = if table.selected == Some(entity) {
+            0.008
+        } else if table.hover == Some(entity) {
+            0.004
+        } else {
+            0.0
+        };
+        transform.translation = view.base + Vec3::Y * lift;
+    }
+}
+
+// --- AI ----------------------------------------------------------------
+
+fn persona_of(seat: usize) -> Persona {
+    Persona::for_seat(seat)
+}
+
+/// AI 的回合：等一小会儿再动手，别像机器一样瞬发。
+///
+/// 玩家（座位 0）的回合不自动打牌；但"能自摸"和"能报听"会自动做 ——
+/// 报听按钮在 M7，先让牌局能走通。
+pub fn ai_driver(time: Res<Time>, mut table: ResMut<Table>) {
+    let Some(pending) = table.game.pending.clone() else {
+        return;
+    };
+    let seat = pending.seat();
+    let is_player = seat == 0;
+    if is_player && !table.autoplay {
+        // 玩家自己的回合：能自摸就自摸、能报听就报听，其余等鼠标
+        match pending {
+            Pending::Turn { .. } => {
+                if table.game.can_self_win(0) {
+                    let _ = table.game.act(0, Action::Win);
+                    table.dirty = true;
+                } else if let Some(tile) = best_declare_tile(&table.game, 0)
+                    && table.game.act(0, Action::declare(tile)).is_ok()
+                {
+                    table.dirty = true;
+                }
+            }
+            Pending::Claim { options, .. } => {
+                // 能胡就胡；碰杠留给 M7 的按钮，先过
+                table.ai_timer.tick(time.delta());
+                if table.ai_timer.is_finished() {
+                    table.ai_timer.reset();
+                    let action = if options.win {
+                        Action::Win
+                    } else {
+                        Action::Pass
+                    };
+                    if table.game.act(0, action).is_ok() {
+                        table.dirty = true;
+                    }
+                }
+            }
+        }
+        return;
+    }
+
+    table.ai_timer.tick(time.delta());
+    if !table.ai_timer.is_finished() {
+        return;
+    }
+    table.ai_timer.reset();
+
+    let persona = persona_of(seat);
+    let action = match &pending {
+        Pending::Turn { .. } => choose_turn_action(&table.game, seat, persona, Difficulty::Normal),
+        Pending::Claim { .. } => choose_claim(&table.game, seat, persona),
+    };
+    match table.game.act(seat, action) {
+        Ok(_) => table.dirty = true,
+        Err(err) => warn!("座位 {seat} 动作失败：{err}"),
+    }
+}
+
+/// 能报听的话挑一张打出（有效张最多的那张）。
+fn best_declare_tile(game: &Game, seat: usize) -> Option<Tile> {
+    let opts = game.turn_options(seat);
+    if !opts.declare {
+        return None;
+    }
+    let p = &game.players[seat];
+    let seen = game.seen_by(seat);
+    let win_opts = game.win_opts();
+    let mut best: Option<(i32, Tile)> = None;
+    for tile in &opts.declare_tiles {
+        let ev = evaluate_discard(&p.hand, *tile, p.melds.len(), win_opts, Some(&seen), true);
+        if best.is_none_or(|(u, _)| ev.ukeire > u) {
+            best = Some((ev.ukeire, *tile));
+        }
+    }
+    best.map(|(_, t)| t)
+}
+
+/// 牌局结束后打一行结果，方便命令行验收。
+pub fn log_result(mut table: ResMut<Table>) {
+    if table.result_logged || table.game.phase != Phase::Ended {
+        return;
+    }
+    table.result_logged = true;
+    if let Some(RoundResult::Win(w)) = &table.game.result {
+        info!(
+            "胡牌：座位 {} {}（底分 {}，{} 番种）",
+            w.seat,
+            if w.self_draw { "自摸" } else { "点炮" },
+            w.base,
+            w.fan.len()
+        );
+    } else if matches!(table.game.result, Some(RoundResult::Draw)) {
+        info!("荒庄");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tile_at(pos: Vec3, yaw_deg: f32) -> Transform {
+        Transform::from_translation(pos).with_rotation(Quat::from_rotation_y(yaw_deg.to_radians()))
+    }
+
+    #[test]
+    fn 射线正对牌面能命中() {
+        let tf = tile_at(Vec3::new(0.0, 0.0, 0.0), 0.0);
+        // 从牌面正前方 10 cm 往 -z 打
+        let ray = Ray3d::new(Vec3::new(0.0, 0.0, 0.1), Dir3::NEG_Z);
+        assert!(ray_hits_tile(&ray, &tf).is_some());
+    }
+
+    #[test]
+    fn 偏出命中盒就落空() {
+        let tf = tile_at(Vec3::ZERO, 0.0);
+        // 牌宽 26 mm，横向偏 30 mm 打不到
+        let ray = Ray3d::new(Vec3::new(0.030, 0.0, 0.1), Dir3::NEG_Z);
+        assert!(ray_hits_tile(&ray, &tf).is_none());
+        // 偏 13 mm 还在盒里（半宽 13 + 1.5 命中余量）
+        let ray = Ray3d::new(Vec3::new(0.013, 0.0, 0.1), Dir3::NEG_Z);
+        assert!(ray_hits_tile(&ray, &tf).is_some());
+    }
+
+    #[test]
+    fn 命中盒比模型大_1_5_mm() {
+        let tf = tile_at(Vec3::ZERO, 0.0);
+        // 模型半宽 13 mm，命中盒半宽 14.5 mm：14 mm 处应该还能点到
+        let ray = Ray3d::new(Vec3::new(0.014, 0.0, 0.1), Dir3::NEG_Z);
+        assert!(ray_hits_tile(&ray, &tf).is_some());
+        let ray = Ray3d::new(Vec3::new(0.0148, 0.0, 0.1), Dir3::NEG_Z);
+        assert!(ray_hits_tile(&ray, &tf).is_none());
+    }
+
+    #[test]
+    fn 背后打过来也要能命中() {
+        let tf = tile_at(Vec3::ZERO, 0.0);
+        let ray = Ray3d::new(Vec3::new(0.0, 0.0, -0.1), Dir3::Z);
+        assert!(ray_hits_tile(&ray, &tf).is_some());
+    }
+
+    #[test]
+    fn 转过的牌按本地坐标判() {
+        // 牌绕 y 转 90°：本地 z 指向世界 x。从世界 +x 方向打才命中正中间
+        let tf = tile_at(Vec3::ZERO, 90.0);
+        let ray = Ray3d::new(Vec3::new(0.1, 0.0, 0.0), Dir3::NEG_X);
+        assert!(ray_hits_tile(&ray, &tf).is_some());
+        // 从世界 +z 方向打，是牌的窄边（半厚 10+1.5 mm），偏 13 mm 就落空
+        let ray = Ray3d::new(Vec3::new(0.013, 0.0, 0.1), Dir3::NEG_Z);
+        assert!(ray_hits_tile(&ray, &tf).is_none());
+    }
+}

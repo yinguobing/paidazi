@@ -8,4 +8,5 @@ license.workspace = true
 
 [dependencies]
 majiang-core = { workspace = true }
+majiang-ai = { path = "../majiang-ai" }
 bevy = { workspace = true }

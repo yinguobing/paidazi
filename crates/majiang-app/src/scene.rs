@@ -10,8 +10,6 @@ use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::prelude::*;
 use std::f32::consts::PI;
 
-use majiang_core::engine::{Game, SeatSpec};
-use majiang_core::rules::Rules;
 use majiang_core::tile::Tile;
 
 // --- 尺寸（PLAN §3） ---------------------------------------------------
@@ -147,11 +145,14 @@ impl TileAssets {
 /// 牌实体上的标记。M6 的拾取、M7 的动画都靠它找回牌 —— 现在只写不读，
 /// 等拾取接上就有主了。
 #[derive(Component, Debug)]
-#[allow(dead_code, reason = "M6 拾取与 M7 动画会读这两个字段")]
 pub struct TileView {
     pub tile: Tile,
     /// 牌面朝上（玩家自己的牌和弃牌）还是背朝上
     pub face_up: bool,
+    /// 属于哪家（牌墙上的是 None）
+    pub seat: Option<usize>,
+    /// 静止时的位置，抬牌/选中都在它上面叠偏移
+    pub base: Vec3,
 }
 
 /// 坐一桌的标记，M6 换相机视角时用。
@@ -165,8 +166,21 @@ pub fn spawn_tile(
     tile: Tile,
     transform: Transform,
     face_up: bool,
+    seat: Option<usize>,
 ) -> Entity {
-    let mut entity = commands.spawn((transform, TileView { tile, face_up }));
+    let base = transform.translation;
+    let mut entity = commands.spawn((
+        transform,
+        // 父实体也要有 Visibility：子网格带 Visibility，父实体没有的话
+        // Bevy 会刷 B0004（"parent without Visibility"），一重建就刷几千条。
+        Visibility::default(),
+        TileView {
+            tile,
+            face_up,
+            seat,
+            base,
+        },
+    ));
     let face_offset = TILE_T / 2.0 + 0.0002;
     entity.with_children(move |p| {
         p.spawn((
@@ -292,6 +306,7 @@ pub fn setup_table_scene(
         // AgX 会把台呢和牌背压成灰绿；AcesFitted 更接近旧版那种饱和的桌面
         Tonemapping::AcesFitted,
         Transform::from_translation(eye).looking_at(eye + look_dir, Vec3::Y),
+        MainCamera,
     ));
 
     // 主光：桌面正上方 2.2 m，暖白（≈3200K）
@@ -333,51 +348,6 @@ pub fn setup_table_scene(
         ));
     }
 
-    // 牌局：真引擎开局，摆出来的就是真手牌，不是摆拍
-    let seats = vec![
-        SeatSpec::new("你", true),
-        SeatSpec::new("老炮", false),
-        SeatSpec::new("苏苏", false),
-        SeatSpec::new("老陈", false),
-    ];
-    let mut game = Game::new(Rules::shanxi(), 1000, seats, 0);
-    game.start();
-
-    // 四家的手牌
-    for (seat, p) in game.players.iter().enumerate() {
-        let tiles = majiang_core::tile::from_counts(&p.hand);
-        let count = tiles.len();
-        for (i, t) in tiles.into_iter().enumerate() {
-            spawn_tile(
-                &mut commands,
-                &assets,
-                t,
-                hand_transform(seat, i, count),
-                seat == 0, // 只有自己的牌看得见
-            );
-        }
-    }
-
-    // 牌墙：剩下的牌躺平、背朝上，沿四条边摆一圈
-    let wall: Vec<Tile> = game.wall.iter().copied().collect();
-    let per_side = wall.len() / 4;
-    let extra = wall.len() % 4;
-    let mut idx = 0;
-    for side in 0..4 {
-        let count = per_side + if side < extra { 1 } else { 0 };
-        for i in 0..count {
-            let t = wall[idx];
-            idx += 1;
-            spawn_tile(
-                &mut commands,
-                &assets,
-                t,
-                wall_transform(side, i, count),
-                false,
-            );
-        }
-    }
-
     commands.insert_resource(assets);
 }
 
@@ -407,6 +377,7 @@ pub fn setup_faces_scene(
             Tile::new(id as u8),
             Transform::from_xyz(x, y, 0.0),
             true,
+            None,
         );
     }
 
@@ -426,4 +397,109 @@ pub fn setup_faces_scene(
         Transform::from_xyz(0.3, 0.6, 0.8).looking_at(Vec3::ZERO, Vec3::Y),
     ));
     commands.insert_resource(assets);
+}
+
+// --- 摆牌位置（play.rs 按牌局状态用） ---------------------------------
+
+/// 手牌第 `index` 张（共 `count` 张）的位姿。
+pub fn hand_pose(seat: usize, index: usize, count: usize) -> Transform {
+    hand_transform(seat, index, count)
+}
+
+/// 副露：躺平在自己手牌前面一行。`leading` 是这一组之前所有副露占的格数。
+pub fn meld_pose(seat: usize, leading: usize, tile_index: usize, tiles: usize) -> Transform {
+    // 一组副露最多 4 张，加上组间 1 格空隙
+    let slot = leading + tile_index;
+    let offset = -0.20 + slot as f32 * 0.030;
+    let local = Vec3::new(offset, TILE_T / 2.0, TABLE_SIZE / 2.0 - HAND_INSET - 0.055);
+    let pos = seat_facing(seat) * local;
+    // 躺平、面朝上：绕 x 轴 -90°
+    let rot = seat_facing(seat) * Quat::from_rotation_x(-PI / 2.0);
+    let _ = tiles;
+    Transform::from_translation(pos + Vec3::Y * TABLE_TOP_Y).with_rotation(rot)
+}
+
+/// 弃牌：每家 6 张一行，朝各自方向；行数够了往桌心方向再开一行。
+pub fn discard_pose(seat: usize, index: usize) -> Transform {
+    let per_row = 6usize;
+    let row = index / per_row;
+    let col = index % per_row;
+    let offset = (col as f32 - (per_row as f32 - 1.0) / 2.0) * 0.034;
+    let inward = row as f32 * 0.040;
+    let local = Vec3::new(
+        offset,
+        TILE_T / 2.0,
+        TABLE_SIZE / 2.0 - HAND_INSET - 0.12 - inward,
+    );
+    let pos = seat_facing(seat) * local;
+    let rot = seat_facing(seat) * Quat::from_rotation_x(-PI / 2.0);
+    Transform::from_translation(pos + Vec3::Y * TABLE_TOP_Y).with_rotation(rot)
+}
+
+/// 牌墙某一段：躺平、背朝上。
+pub fn wall_pose(side: usize, index: usize, count: usize) -> Transform {
+    wall_transform(side, index, count)
+}
+
+// --- 相机 --------------------------------------------------------------
+
+#[derive(Component)]
+pub struct MainCamera;
+
+/// 相机当前的俯角与视角模式。M6 用键调整，M7 换成鼠标/按钮。
+#[derive(Resource)]
+pub struct CameraRig {
+    /// 俯角（度）。18° 是"抬头看三家"，55°+ 是"低头看手牌"
+    pub pitch_deg: f32,
+    /// 备用斜俯视视角（给长辈用，F 切换）
+    pub overhead: bool,
+}
+
+impl Default for CameraRig {
+    fn default() -> Self {
+        CameraRig {
+            pitch_deg: env_f32("MJ3D_PITCH", 35.0),
+            overhead: false,
+        }
+    }
+}
+
+/// 视角参数 → 相机变换。眼高和距近边的距离来自 PLAN §3。
+pub fn camera_transform(pitch_deg: f32, overhead: bool) -> Transform {
+    let near_edge = TABLE_SIZE / 2.0;
+    let (eye_height, back) = if overhead {
+        (FLOOR_Y + 1.65, 0.45)
+    } else {
+        (FLOOR_Y + 1.2, 0.38)
+    };
+    let eye = Vec3::new(0.0, eye_height, near_edge + back);
+    let pitch = pitch_deg.to_radians();
+    let look_dir = Vec3::new(0.0, -pitch.sin(), -pitch.cos());
+    Transform::from_translation(eye).looking_at(eye + look_dir, Vec3::Y)
+}
+
+/// 键控抬头/低头 + F 切斜俯视。M6 的临时操作方式。
+pub fn camera_control(
+    keys: Res<ButtonInput<KeyCode>>,
+    time: Res<Time>,
+    mut rig: ResMut<CameraRig>,
+    mut camera: Query<&mut Transform, With<MainCamera>>,
+) {
+    let mut changed = false;
+    let speed = 45.0 * time.delta_secs();
+    if keys.pressed(KeyCode::ArrowDown) {
+        rig.pitch_deg = (rig.pitch_deg + speed).clamp(18.0, 70.0);
+        changed = true;
+    }
+    if keys.pressed(KeyCode::ArrowUp) {
+        rig.pitch_deg = (rig.pitch_deg - speed).clamp(18.0, 70.0);
+        changed = true;
+    }
+    if keys.just_pressed(KeyCode::KeyF) {
+        rig.overhead = !rig.overhead;
+        changed = true;
+    }
+    if changed && let Ok(mut tf) = camera.single_mut() {
+        *tf = camera_transform(rig.pitch_deg, rig.overhead);
+    }
 }

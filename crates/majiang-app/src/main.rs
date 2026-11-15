@@ -11,6 +11,7 @@
 //! MJ3D_FPS=1 cargo run -p majiang-app                       # 每秒打一行帧率
 //! ```
 
+mod play;
 mod scene;
 
 /// 资源目录。开发时指向仓库里的 `assets/`，打包后留给 M8 处理。
@@ -55,12 +56,29 @@ fn main() {
         ..default()
     })
     .insert_resource(SceneMode::from_env())
+    .init_resource::<scene::CameraRig>()
     .add_systems(
         Startup,
         (
-            scene::setup_table_scene.run_if(is_table),
+            (scene::setup_table_scene, play::setup_game)
+                .chain()
+                .run_if(is_table),
             scene::setup_faces_scene.run_if(is_faces),
         ),
+    )
+    .add_systems(
+        Update,
+        (
+            play::sync_scene,
+            play::ai_driver,
+            play::update_hover,
+            play::click_select,
+            play::apply_lift,
+            play::log_result,
+            scene::camera_control,
+        )
+            .chain()
+            .run_if(is_table),
     );
 
     if let Some(shot) = shot_from_env() {
