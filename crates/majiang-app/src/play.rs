@@ -299,7 +299,8 @@ pub fn play_event_sounds(
 
 // --- 拾取 --------------------------------------------------------------
 
-/// 射线与一张牌（本地 ±13×18×10 mm，放 1.5 mm 命中盒）求交，返回命中距离。
+/// 射线与一张牌（本地 ±TILE_W/2 × TILE_H/2 × TILE_T/2，四边各放 1.5 mm 命中盒）求交，
+/// 返回命中距离。
 ///
 /// 必须用 `GlobalTransform`：手牌层是相机的子实体，本地 Transform 是相对相机的，
 /// 和世界空间的射线不在一个坐标系里 —— 这就是"手牌选不中"的原因。
@@ -767,21 +768,24 @@ mod tests {
     #[test]
     fn 偏出命中盒就落空() {
         let tf = tile_at(Vec3::ZERO, 0.0);
-        // 牌宽 26 mm，横向偏 30 mm 打不到
-        let ray = Ray3d::new(Vec3::new(0.030, 0.0, 0.1), Dir3::NEG_Z);
+        let half = TILE_W / 2.0;
+        // 偏出牌宽一大截：打不到
+        let ray = Ray3d::new(Vec3::new(half + 0.02, 0.0, 0.1), Dir3::NEG_Z);
         assert!(ray_hits_tile(&ray, &tf).is_none());
-        // 偏 13 mm 还在盒里（半宽 13 + 1.5 命中余量）
-        let ray = Ray3d::new(Vec3::new(0.013, 0.0, 0.1), Dir3::NEG_Z);
+        // 稍微往里一点还在盒里
+        let ray = Ray3d::new(Vec3::new(half - 0.001, 0.0, 0.1), Dir3::NEG_Z);
         assert!(ray_hits_tile(&ray, &tf).is_some());
     }
 
     #[test]
     fn 命中盒比模型大_1_5_mm() {
         let tf = tile_at(Vec3::ZERO, 0.0);
-        // 模型半宽 13 mm，命中盒半宽 14.5 mm：14 mm 处应该还能点到
-        let ray = Ray3d::new(Vec3::new(0.014, 0.0, 0.1), Dir3::NEG_Z);
+        let edge = TILE_W / 2.0 + 0.0015;
+        // 刚好在余量里：还能点到
+        let ray = Ray3d::new(Vec3::new(edge - 0.0005, 0.0, 0.1), Dir3::NEG_Z);
         assert!(ray_hits_tile(&ray, &tf).is_some());
-        let ray = Ray3d::new(Vec3::new(0.0148, 0.0, 0.1), Dir3::NEG_Z);
+        // 再往外 0.5 mm：落空
+        let ray = Ray3d::new(Vec3::new(edge + 0.0005, 0.0, 0.1), Dir3::NEG_Z);
         assert!(ray_hits_tile(&ray, &tf).is_none());
     }
 
@@ -798,8 +802,8 @@ mod tests {
         let tf = tile_at(Vec3::ZERO, 90.0);
         let ray = Ray3d::new(Vec3::new(0.1, 0.0, 0.0), Dir3::NEG_X);
         assert!(ray_hits_tile(&ray, &tf).is_some());
-        // 从世界 +z 方向打，是牌的窄边（半厚 10+1.5 mm），偏 13 mm 就落空
-        let ray = Ray3d::new(Vec3::new(0.013, 0.0, 0.1), Dir3::NEG_Z);
+        // 从世界 +z 方向打，是牌的窄边（半厚 + 命中余量），稍微偏一点就落空
+        let ray = Ray3d::new(Vec3::new(TILE_T / 2.0 + 0.002, 0.0, 0.1), Dir3::NEG_Z);
         assert!(ray_hits_tile(&ray, &tf).is_none());
     }
 }

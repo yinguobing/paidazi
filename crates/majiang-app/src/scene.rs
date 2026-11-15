@@ -20,14 +20,30 @@ use majiang_core::tile::Tile;
 pub const TABLE_TOP_Y: f32 = 0.0;
 pub const TABLE_SIZE: f32 = 0.9;
 pub const TABLE_THICKNESS: f32 = 0.03;
-/// 牌：26 × 36 × 20 mm
-pub const TILE_W: f32 = 0.026;
-pub const TILE_H: f32 = 0.036;
-pub const TILE_T: f32 = 0.020;
+/// 牌的物理放大系数。
+///
+/// 真牌是 26 × 36 × 20 mm，但在"半个身子俯视整张桌子"的视角下，牌在屏幕上只有
+/// 4% 宽 —— 小屏根本看不清。整组牌（含牌与牌之间的间距）等比放大 1.2 倍到
+/// 31 × 43 × 24 mm，桌子尺寸和相机都不动。
+///
+/// 上限不是随手定的：牌墙四边角角相接，需要
+/// `17 墩的半长 + 半张牌长 ≤ WALL_RING`，1.2 倍时是 285.6 + 21.6 = 307 mm ≤ 315 mm。
+/// 再大就得把牌墙往外挪，会顶到自家手牌。
+pub const TILE_SCALE: f32 = 1.2;
+/// 牌：26 × 36 × 20 mm × TILE_SCALE
+pub const TILE_W: f32 = 0.026 * TILE_SCALE;
+pub const TILE_H: f32 = 0.036 * TILE_SCALE;
+pub const TILE_T: f32 = 0.020 * TILE_SCALE;
 /// 手牌后倾 8°
 pub const HAND_TILT_DEG: f32 = 8.0;
-/// 手牌之间的间距（牌宽 26 mm + 2 mm 缝）
-pub const TILE_PITCH: f32 = 0.028;
+/// 手牌之间的间距（牌宽 + 2 mm 缝，跟着 TILE_SCALE 一起放大）
+pub const TILE_PITCH: f32 = 0.028 * TILE_SCALE;
+/// 弃牌一行的列距（同样是牌宽 + 缝）
+const DISCARD_PITCH: f32 = 0.034 * TILE_SCALE;
+/// 弃牌换一行的进深（牌长 + 缝）
+const DISCARD_ROW: f32 = 0.046 * TILE_SCALE;
+/// 副露的格距（牌宽 + 缝）
+const MELD_PITCH: f32 = 0.030 * TILE_SCALE;
 /// 手牌离桌沿的距离
 pub const HAND_INSET: f32 = 0.03;
 /// 牌墙离桌沿的距离
@@ -91,6 +107,21 @@ pub const FACE_FILES: [&str; 34] = [
     "32-Hatsu.png", // 发
     "31-Haku.png",  // 白
 ];
+
+/// 把已经烘好的牌身网格等比放大到 `TILE_SCALE`。
+///
+/// 牌"变大"必须是物理尺寸变大 —— 网格放大 1.2 倍，桌子、相机、视口全都不动，
+/// 所以牌在画面里占的比例自然变大，透视关系也不变。
+fn scaled_mesh(mut mesh: Mesh, scale: f32) -> Mesh {
+    if let Some(bevy::mesh::VertexAttributeValues::Float32x3(pos)) =
+        mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION)
+    {
+        for p in pos.iter_mut() {
+            *p = [p[0] * scale, p[1] * scale, p[2] * scale];
+        }
+    }
+    mesh
+}
 
 /// 圆角牌身网格：圆角矩形沿 z 挤出（四角半径 r）。
 ///
@@ -200,10 +231,11 @@ impl TileAssets {
         materials: &mut Assets<StandardMaterial>,
     ) -> Self {
         // 圆角牌身：amenoasa/mahjong_assets 的模型（CC BY 4.0，署名见 NOTICE），
-        // 已按法线拆成 侧身 / 正面 / 背面，并旋转缩放到 26×36×20 mm、牌面朝 +z
-        let body_mesh = meshes.add(crate::tile_mesh::body_mesh());
-        let face_mesh = meshes.add(crate::tile_mesh::face_mesh());
-        let back_mesh = meshes.add(crate::tile_mesh::back_mesh());
+        // 已按法线拆成 侧身 / 正面 / 背面，并旋转缩放到 26×36×20 mm、牌面朝 +z，
+        // 再按 TILE_SCALE 放大成实际在桌上用的尺寸
+        let body_mesh = meshes.add(scaled_mesh(crate::tile_mesh::body_mesh(), TILE_SCALE));
+        let face_mesh = meshes.add(scaled_mesh(crate::tile_mesh::face_mesh(), TILE_SCALE));
+        let back_mesh = meshes.add(scaled_mesh(crate::tile_mesh::back_mesh(), TILE_SCALE));
 
         let ivory = materials.add(StandardMaterial {
             base_color: Color::srgb(0.96, 0.94, 0.88),
@@ -372,6 +404,7 @@ pub fn setup_table_scene(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     asset_server: Res<AssetServer>,
+    rig: Res<CameraRig>,
 ) {
     let assets = TileAssets::load(&asset_server, &mut meshes, &mut materials);
 
@@ -414,8 +447,7 @@ pub fn setup_table_scene(
     // 自己的手牌和近侧牌墙都在画面下沿之外 —— 这正是 PLAN §3 警告的那个坑。
     // 默认给 35°（坐下低头看牌），M6 用鼠标/按键在 18°~50° 之间调。
     // 视角只在这一处定义（camera_transform），启动与运行时调整共用
-    let pitch_deg = env_f32("MJ3D_PITCH", 50.0);
-    let initial_transform = camera_transform(pitch_deg, 0.88, 0.38, false);
+    let initial_transform = camera_transform(rig.pitch_deg, rig.height, rig.back, rig.overhead);
     // PLAN 的 58° 按水平视野理解；Bevy 的 fov 是垂直的，按 16:9 换算
     let hfov = env_f32("MJ3D_HFOV", 58.0).to_radians();
     let vfov = 2.0 * (hfov / 2.0).tan().atan2(16.0 / 9.0);
@@ -574,10 +606,13 @@ pub fn hand_pose(seat: usize, index: usize, count: usize) -> Transform {
 pub fn meld_pose(seat: usize, leading: usize, tile_index: usize, tiles: usize) -> Transform {
     // 一组副露最多 4 张，加上组间 1 格空隙
     let slot = leading + tile_index;
-    let offset = -0.40 + slot as f32 * 0.030;
-    // 副露摆在手牌与弃牌区之间：z 0.29，不压手牌（0.35）、也不碰弃牌（0.25）
-    // 副露躺平在手牌与牌墙之间的缝里（欢乐麻将也是压在自家手牌前方）
-    let local = Vec3::new(offset, TILE_T / 2.0, TABLE_SIZE / 2.0 - HAND_INSET - 0.035);
+    let offset = -0.40 + slot as f32 * MELD_PITCH;
+    // 副露躺在手牌与牌墙之间的那条缝里（欢乐麻将也是压在自家手牌前方）。
+    // 位置得跟着牌算：手牌前沿 - 一点缝 - 半张牌长，牌放大以后才不会被手牌压住。
+    let hand_front = TABLE_SIZE / 2.0
+        - HAND_INSET
+        - (TILE_T / 2.0 + TILE_H / 2.0 * HAND_TILT_DEG.to_radians().sin());
+    let local = Vec3::new(offset, TILE_T / 2.0, hand_front - 0.005 - TILE_H / 2.0);
     let pos = seat_facing(seat) * local;
     // 躺平、面朝上：绕 x 轴 -90°
     let rot = seat_facing(seat) * Quat::from_rotation_x(-PI / 2.0);
@@ -590,8 +625,8 @@ pub fn discard_pose(seat: usize, index: usize) -> Transform {
     let per_row = 6usize;
     let row = index / per_row;
     let col = index % per_row;
-    let offset = (col as f32 - (per_row as f32 - 1.0) / 2.0) * 0.034;
-    let inward = row as f32 * 0.046;
+    let offset = (col as f32 - (per_row as f32 - 1.0) / 2.0) * DISCARD_PITCH;
+    let inward = row as f32 * DISCARD_ROW;
     let local = Vec3::new(
         offset,
         TILE_T / 2.0,
@@ -645,7 +680,9 @@ pub struct HandCamera;
 
 /// 手牌层的世界高度（放在桌面上方，专门给正交相机看）
 pub const HAND_OVERLAY_Y: f32 = 1.6;
-/// 手牌层可见范围（米）：宽 × 高
+/// 手牌层可见范围（米）：宽 × 高。
+///
+/// 这是**相机**参数，不跟着牌的尺寸走 —— 牌放大以后，同样一片视口里牌自然就更大。
 pub const HAND_VIEW: (f32, f32) = (0.62, 0.34);
 
 /// 相机当前的俯角与视角模式。M6 用键调整，M7 换成鼠标/按钮。
@@ -742,6 +779,46 @@ pub fn camera_control(
 #[cfg(test)]
 mod mesh_tests {
     use super::*;
+
+    /// 牌在桌上到底多大 —— 这条断言就是"物理尺寸"的定义。
+    ///
+    /// 相机和桌子都不许跟着变，所以牌的大小只能由网格 + 摆位常量决定，
+    /// 万一哪天网格忘了缩放，这里会立刻红。
+    #[test]
+    fn 桌上的牌就是常量那么大() {
+        let mesh = scaled_mesh(crate::tile_mesh::body_mesh(), TILE_SCALE);
+        let Some(bevy::mesh::VertexAttributeValues::Float32x3(pos)) =
+            mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!("位置属性应当是 Float32x3");
+        };
+        let mut max = Vec3::ZERO;
+        for p in pos {
+            max = max.max(Vec3::new(p[0].abs(), p[1].abs(), p[2].abs()));
+        }
+        let eps = 2e-4;
+        assert!(
+            (max.x - TILE_W / 2.0).abs() < eps,
+            "宽 {} ≠ {}",
+            max.x * 2.0,
+            TILE_W
+        );
+        assert!(
+            (max.y - TILE_H / 2.0).abs() < eps,
+            "高 {} ≠ {}",
+            max.y * 2.0,
+            TILE_H
+        );
+        assert!(
+            (max.z - TILE_T / 2.0).abs() < eps,
+            "厚 {} ≠ {}",
+            max.z * 2.0,
+            TILE_T
+        );
+        // 顺带钉住比例：31.2 × 43.2 × 24 mm
+        assert!((TILE_W * 1000.0 - 31.2).abs() < 0.05);
+        assert!((TILE_H * 1000.0 - 43.2).abs() < 0.05);
+    }
 
     /// 圆角牌网格的两条硬约束：顶点不许出界，三角形不许退化/翻转。
     ///
