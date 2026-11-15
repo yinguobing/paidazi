@@ -47,19 +47,18 @@ const DISCARD_PITCH: f32 = TILE_W + 0.002;
 const DISCARD_ROW: f32 = TILE_H + 0.002;
 /// 副露的格距
 const MELD_PITCH: f32 = TILE_W + TILE_GAP;
-/// 牌墙的步距：牌墙要角角相接，缝由"17 墩铺满一环"倒算，比手牌宽一点
-pub const WALL_PITCH: f32 = 0.028 * TILE_SCALE;
 /// 手牌离桌沿的距离
 pub const HAND_INSET: f32 = 0.03;
-/// 牌墙离桌沿的距离
-/// 牌墙离桌心的距离。欢乐麻将的码法：牌墙是**紧贴手牌前方**的一圈长墙，
+/// 牌墙中心线离桌心的距离。欢乐麻将的码法：牌墙是**紧贴手牌前方**的一圈长墙，
 /// 弃牌在牌墙内侧（靠桌心），中心留一小块空。
-/// 牌墙离桌心的距离。调小 = 牌墙更靠外、离手牌更近，中间留出更大的牌河区。
+/// 调小 = 牌墙更靠外、离手牌更近，中间留出更大的牌河区。
 /// 注意：不能超过"手牌到桌沿 30 mm + 副露带"，否则墙会压到手牌。
 pub const WALL_RING: f32 = 0.315;
-/// 满墙（136 张 = 每边 17 墩）时，一侧墙的半长。四边就是在这个尺度上角角相接，
-/// 之后随着取牌，每边从同一头开始变短。
-pub const WALL_HALF_SIDE: f32 = 17.0 * WALL_PITCH / 2.0;
+/// 满墙（136 张 = 每边 17 墩）时，一侧墙的半长。牌被取走后每边从同一头开始变短。
+///
+/// 四角**不**追求相接：牌之间按统一的 `TILE_GAP` 贴紧以后，墙总长比锁定的这一环短，
+/// 角上自然会空出一截。牌墙贴紧比角上严丝合缝更像真牌。
+pub const WALL_HALF_SIDE: f32 = 17.0 * TILE_PITCH / 2.0;
 /// 地板高度（台面在 720 mm 高处）
 pub const FLOOR_Y: f32 = -0.72;
 
@@ -648,7 +647,7 @@ pub fn discard_pose(seat: usize, index: usize) -> Transform {
 pub fn wall_pose(side: usize, index: usize, count: usize, layer: usize) -> Transform {
     // 从 -半长 这一端排起：四边的角保持相接，牌被取走后从另一端缩短
     let _ = count;
-    let offset = -WALL_HALF_SIDE + index as f32 * WALL_PITCH;
+    let offset = -WALL_HALF_SIDE + index as f32 * TILE_PITCH;
     let local = Vec3::new(offset, TILE_T / 2.0 + layer as f32 * TILE_T, WALL_RING);
     let pos = seat_facing(side) * local;
     let rot = seat_facing(side) * Quat::from_rotation_x(PI / 2.0);
@@ -836,12 +835,19 @@ mod mesh_tests {
         assert!((0.0005..=0.0035).contains(&dgap), "弃牌列缝 {dgap} 不合理");
         let drow = DISCARD_ROW - TILE_H;
         assert!((0.0005..=0.0035).contains(&drow), "弃牌行缝 {drow} 不合理");
+        // 牌墙跟立牌用同一条缝（`WALL_HALF_SIDE` 就是按 TILE_PITCH 推的）
         assert!(
-            WALL_HALF_SIDE + TILE_H / 2.0 <= WALL_RING + 1e-4,
-            "牌墙角上会穿插：{} > {}",
-            WALL_HALF_SIDE + TILE_H / 2.0,
-            WALL_RING
+            (TILE_PITCH - TILE_W - TILE_GAP).abs() < 1e-6,
+            "步距不是牌宽加一条缝"
         );
+        // 四角不再相接，但墙不许顶出这一环（否则会压到副露/手牌）。
+        // 全常量表达式，放 const 块里编译期就查掉。
+        const {
+            assert!(
+                WALL_HALF_SIDE + TILE_H / 2.0 <= WALL_RING,
+                "牌墙会顶出 WALL_RING 这一环，压到副露/手牌"
+            )
+        };
     }
 
     /// 圆角牌网格的两条硬约束：顶点不许出界，三角形不许退化/翻转。
