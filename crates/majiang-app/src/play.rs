@@ -23,6 +23,26 @@ use crate::scene::{self, TILE_H, TILE_T, TILE_W, TileAssets, TileView, spawn_til
 ///
 /// 四套预设的差异（报听、缺门、七对、十三幺、立四锁牌）引擎里全都实现了，
 /// 之前只是开局写死成山西 —— 这一步把它接出来。
+/// 洗牌种子。
+///
+/// 引擎本身是确定的：同一个 seed 洗出同一副牌墙（corpus 重放靠这个）。但**开局**
+/// 不该确定 —— 以前这里写死 1000，每次启动都是同一副牌。
+/// 默认取系统时间，`MJ3D_SEED=12345` 可以固定下来复现某一副牌。
+fn shuffle_seed(round_no: u32) -> u32 {
+    let base = std::env::var("MJ3D_SEED")
+        .ok()
+        .and_then(|v| v.trim().parse::<u32>().ok())
+        .unwrap_or_else(|| {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default();
+            // 纳秒低位变得最快；混上秒，连续启动也不会撞
+            (now.as_secs() as u32).rotate_left(13) ^ now.subsec_nanos()
+        });
+    // 同一进程里换局也要换牌墙
+    base.wrapping_add(round_no)
+}
+
 fn rules_from_env() -> Rules {
     let key = std::env::var("MJ3D_RULE").unwrap_or_else(|_| "shanxi".into());
     Rules::preset(&key).unwrap_or_else(|| {
@@ -101,7 +121,9 @@ pub fn setup_game(
         SeatSpec::new("老陈", false),
     ];
     let rules = rules_from_env();
-    let mut game = Game::new(rules, 1000, seats, 0);
+    let seed = shuffle_seed(0);
+    info!("开局 · 洗牌种子 {seed}（MJ3D_SEED={seed} 可复现这一副牌）");
+    let mut game = Game::new(rules, seed, seats, 0);
     game.start();
 
     commands.insert_resource(Table {
@@ -593,7 +615,12 @@ pub fn next_round(table: &mut Table) {
     ];
     let dealer = (table.round_no as usize) % 4;
     let rules = table.game.rules.clone();
-    let mut game = Game::new(rules, 1000 + table.round_no, seats, dealer);
+    let seed = shuffle_seed(table.round_no);
+    info!(
+        "第 {} 局 · 洗牌种子 {seed}（MJ3D_SEED 可复现）",
+        table.round_no + 1
+    );
+    let mut game = Game::new(rules, seed, seats, dealer);
     game.start();
     for (i, p) in game.players.iter_mut().enumerate() {
         p.score = table.carry[i];

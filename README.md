@@ -22,6 +22,7 @@ MJ3D_SCENE=faces cargo run -p majiang-app      # 34 张牌面验收墙
 MJ3D_SHOT=/tmp/x.png cargo run -p majiang-app  # 渲染 240 帧后截屏退出（验收用）
 MJ3D_PITCH=18 MJ3D_FPS=1 cargo run -p majiang-app   # 抬头看三家 + 每秒打帧率
 MJ3D_RULE=yuci cargo run -p majiang-app                # 换规则：shanxi / taiyuan / yuci / changzhi
+MJ3D_SEED=42 cargo run -p majiang-app           # 固定洗牌种子（默认按时间随机，启动时会打印种子）
 cargo test --workspace                         # 全部 69 个测试
 tools/package-linux.sh                          # release 打包到 dist/majiang-3d（自带截屏自检）
 cargo run -p majiang-ai --example stats -- 400 # 四 AI 自播 400 局的牌力体检
