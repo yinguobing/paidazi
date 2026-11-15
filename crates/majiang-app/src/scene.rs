@@ -33,7 +33,9 @@ pub const HAND_INSET: f32 = 0.03;
 /// 牌墙离桌沿的距离
 /// 牌墙离桌心的距离。欢乐麻将的码法：牌墙是**紧贴手牌前方**的一圈长墙，
 /// 弃牌在牌墙内侧（靠桌心），中心留一小块空。
-pub const WALL_RING: f32 = WALL_HALF_SIDE;
+/// 牌墙离桌心的距离。调小 = 牌墙更靠外、离手牌更近，中间留出更大的牌河区。
+/// 注意：不能超过"手牌到桌沿 30 mm + 副露带"，否则墙会压到手牌。
+pub const WALL_RING: f32 = 0.315;
 /// 满墙（136 张 = 每边 17 墩）时，一侧墙的半长。四边就是在这个尺度上角角相接，
 /// 之后随着取牌，每边从同一头开始变短。
 pub const WALL_HALF_SIDE: f32 = 17.0 * TILE_PITCH / 2.0;
@@ -599,7 +601,7 @@ pub fn discard_pose(seat: usize, index: usize) -> Transform {
         offset,
         TILE_T / 2.0,
         // 弃牌必须落在牌墙**内侧**：墙在 0.238，牌 36 mm 长，所以从 0.185 起
-        TABLE_SIZE / 2.0 - HAND_INSET - 0.235 - inward,
+        TABLE_SIZE / 2.0 - HAND_INSET - 0.18 - inward,
     );
     let pos = seat_facing(seat) * local;
     let rot = seat_facing(seat) * Quat::from_rotation_x(-PI / 2.0);
