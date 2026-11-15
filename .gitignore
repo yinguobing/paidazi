@@ -1,6 +1,5 @@
 # Rust
 /target
 **/*.rs.bk
-Cargo.lock
 # 打包产物
 /dist

@@ -1,0 +1,1159 @@
+//! 牌局状态机。只管规则与流程，不含任何 AI 或界面逻辑。
+//!
+//! 驱动方式：引擎暴露 `pending`（现在等谁做什么），上层每拿到 pending 就
+//! 要么问玩家、要么问 AI，然后 `act(seat, action)`。这样 AI 和真人可以自由替换。
+//!
+//! 一次动作返回**事件数组**，渲染层只订阅事件 —— 3D 里这个模式更值钱，
+//! 动画、音效、AI 说话全部挂在事件上。
+
+use std::collections::VecDeque;
+
+use sha2::{Digest, Sha256};
+
+use crate::hand::{WinOpts, is_winning, winning_tiles};
+use crate::meld::{Meld, MeldKind};
+use crate::rng::{Rng, shuffle};
+use crate::rules::{Quemen, Rules, is_quemen, reserve_tiles};
+use crate::score::{Fan, score_win};
+use crate::tile::{Counts, TILE_TYPES, Tile, from_counts, full_wall, total};
+
+pub const SEAT_NAMES: [&str; 4] = ["东", "南", "西", "北"];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    Idle,
+    Turn,
+    Claim,
+    Ended,
+}
+
+impl Phase {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Phase::Idle => "idle",
+            Phase::Turn => "turn",
+            Phase::Claim => "claim",
+            Phase::Ended => "ended",
+        }
+    }
+}
+
+/// 杠的三种形态。明杠是从弃牌里拿的，暗杠是自己手里四张，补杠是"碰了再补一张"。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KongKind {
+    Open,
+    Concealed,
+    Added,
+}
+
+impl KongKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            KongKind::Open => "open",
+            KongKind::Concealed => "concealed",
+            KongKind::Added => "added",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EventKind {
+    Draw,
+    Discard,
+    Declare,
+    Pong,
+    Kong,
+    RobKongWindow,
+    Pass,
+    Win,
+    End,
+}
+
+impl EventKind {
+    /// 旧引擎里的事件名，corpus 指纹按这个拼。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            EventKind::Draw => "draw",
+            EventKind::Discard => "discard",
+            EventKind::Declare => "declare",
+            EventKind::Pong => "pong",
+            EventKind::Kong => "kong",
+            EventKind::RobKongWindow => "rob_kong_window",
+            EventKind::Pass => "pass",
+            EventKind::Win => "win",
+            EventKind::End => "end",
+        }
+    }
+}
+
+/// 一个事件。`kind` 决定它是什么，其余字段按类型填。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Event {
+    pub kind: EventKind,
+    pub seat: Option<usize>,
+    pub tile: Option<Tile>,
+    pub self_draw: bool,
+    pub replacement: bool,
+    pub kong_kind: Option<KongKind>,
+    pub from: Option<usize>,
+    pub reason: Option<&'static str>,
+}
+
+impl Event {
+    fn new(kind: EventKind) -> Self {
+        Event {
+            kind,
+            seat: None,
+            tile: None,
+            self_draw: false,
+            replacement: false,
+            kong_kind: None,
+            from: None,
+            reason: None,
+        }
+    }
+
+    fn at(mut self, seat: usize) -> Self {
+        self.seat = Some(seat);
+        self
+    }
+
+    fn with_tile(mut self, tile: Tile) -> Self {
+        self.tile = Some(tile);
+        self
+    }
+
+    fn with_from(mut self, from: usize) -> Self {
+        self.from = Some(from);
+        self
+    }
+
+    /// 指纹里每个事件压成一段，例如 "discard05" / "win05z"。
+    pub fn hash_segment(&self) -> String {
+        format!(
+            "{}{}{}{}",
+            self.kind.as_str(),
+            self.seat.map(|s| s.to_string()).unwrap_or_default(),
+            self.tile.map(|t| t.id().to_string()).unwrap_or_default(),
+            if self.self_draw { "z" } else { "" }
+        )
+    }
+}
+
+/// 一家。`hand` 是 34 长度计数（不含副露），`locked` 是立四里起手锁定的牌。
+#[derive(Clone, Debug)]
+pub struct Player {
+    pub seat: usize,
+    pub name: String,
+    pub human: bool,
+    pub hand: Counts,
+    pub melds: Vec<Meld>,
+    pub discards: Vec<Tile>,
+    /// 报听（上架）
+    pub declared: bool,
+    /// 报听时扣倒的那张
+    pub declared_tile: Option<Tile>,
+    /// 立四：起手锁定、听牌前不可打出的牌
+    pub locked: Vec<Tile>,
+    pub score: i32,
+    pub last_drawn: Option<Tile>,
+}
+
+impl Player {
+    pub fn hand_size(&self) -> usize {
+        total(&self.hand)
+    }
+}
+
+/// 轮到自己时可以做什么。`options` 决定 UI 上出现哪些按钮。
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TurnOptions {
+    pub discard: bool,
+    pub win: bool,
+    /// 牌已经成了，但没报听不能胡 —— UI 要说明这一点
+    pub win_undeclared: bool,
+    pub declare: bool,
+    pub declare_tiles: Vec<Tile>,
+    pub kong: Vec<KongOption>,
+    /// 碰之后不摸牌
+    pub draw: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KongOption {
+    pub tile: Tile,
+    pub kind: KongKind,
+}
+
+/// 别人打牌之后，自己能做什么。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClaimOptions {
+    pub win: bool,
+    pub pong: bool,
+    pub kong: bool,
+}
+
+/// 现在等谁、等什么。
+#[derive(Clone, Debug, PartialEq)]
+pub enum Pending {
+    Turn {
+        seat: usize,
+        drawn: Option<Tile>,
+        after_pong: bool,
+        after_kong: bool,
+        options: TurnOptions,
+    },
+    Claim {
+        seat: usize,
+        from: usize,
+        tile: Tile,
+        rob_kong: bool,
+        options: ClaimOptions,
+    },
+}
+
+impl Pending {
+    pub fn seat(&self) -> usize {
+        match self {
+            Pending::Turn { seat, .. } | Pending::Claim { seat, .. } => *seat,
+        }
+    }
+
+    pub fn kind_str(&self) -> &'static str {
+        match self {
+            Pending::Turn { .. } => "turn",
+            Pending::Claim { .. } => "claim",
+        }
+    }
+}
+
+/// 上层交给引擎的动作。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    /// 打出一张；`declare` = 同时报听
+    Discard {
+        tile: Tile,
+        declare: bool,
+    },
+    /// 胡（自摸或点炮）
+    Win,
+    /// 杠。牌和对子由引擎推断（旧版踩过"客户端只发 type 和 tile"的坑）。
+    Kong {
+        tile: Option<Tile>,
+        kind: Option<KongKind>,
+    },
+    Pong,
+    Pass,
+}
+
+impl Action {
+    pub fn discard(tile: Tile) -> Self {
+        Action::Discard {
+            tile,
+            declare: false,
+        }
+    }
+
+    pub fn declare(tile: Tile) -> Self {
+        Action::Discard {
+            tile,
+            declare: true,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WinResult {
+    pub seat: usize,
+    pub self_draw: bool,
+    pub from: Option<usize>,
+    pub tile: Tile,
+    pub hand: Vec<Tile>,
+    pub melds: Vec<Meld>,
+    pub after_kong: bool,
+    pub base: i32,
+    pub fan: Vec<Fan>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RoundResult {
+    Win(WinResult),
+    Draw,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GameError(pub String);
+
+impl std::fmt::Display for GameError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for GameError {}
+
+#[derive(Clone, Debug)]
+struct ClaimEntry {
+    seat: usize,
+    options: ClaimOptions,
+}
+
+#[derive(Clone, Debug)]
+pub struct SeatSpec {
+    pub name: String,
+    pub human: bool,
+}
+
+impl SeatSpec {
+    pub fn new(name: impl Into<String>, human: bool) -> Self {
+        SeatSpec {
+            name: name.into(),
+            human,
+        }
+    }
+}
+
+/// 一局牌。
+pub struct Game {
+    pub rules: Rules,
+    pub seats: Vec<SeatSpec>,
+    pub wall: VecDeque<Tile>,
+    pub dealer: usize,
+    pub turn: usize,
+    pub phase: Phase,
+    pub pending: Option<Pending>,
+    pub last_discard: Option<(usize, Tile)>,
+    pub log: Vec<Event>,
+    pub result: Option<RoundResult>,
+    pub round_ended: bool,
+    pub players: Vec<Player>,
+    claim_queue: Vec<ClaimEntry>,
+    claim_index: usize,
+    rob_kong: Option<(usize, Tile)>,
+}
+
+impl Game {
+    /// 造一局。`seed` 决定洗牌，与旧引擎同 seed 同牌墙。
+    pub fn new(rules: Rules, seed: u32, seats: Vec<SeatSpec>, dealer: usize) -> Self {
+        let mut wall = full_wall();
+        let mut rng = Rng::new(seed);
+        shuffle(&mut wall, &mut rng);
+
+        let players = seats
+            .iter()
+            .enumerate()
+            .map(|(i, s)| Player {
+                seat: i,
+                name: s.name.clone(),
+                human: s.human,
+                hand: [0u8; TILE_TYPES],
+                melds: Vec::new(),
+                discards: Vec::new(),
+                declared: false,
+                declared_tile: None,
+                locked: Vec::new(),
+                score: 0,
+                last_drawn: None,
+            })
+            .collect();
+
+        Game {
+            rules,
+            seats,
+            wall: wall.into(),
+            dealer,
+            turn: dealer,
+            phase: Phase::Idle,
+            pending: None,
+            last_discard: None,
+            log: Vec::new(),
+            result: None,
+            round_ended: false,
+            players,
+            claim_queue: Vec::new(),
+            claim_index: 0,
+            rob_kong: None,
+        }
+    }
+
+    /// 默认的四家：玩家在东，三个 AI。
+    pub fn default_seats() -> Vec<SeatSpec> {
+        vec![
+            SeatSpec::new("你", true),
+            SeatSpec::new("下家", false),
+            SeatSpec::new("对家", false),
+            SeatSpec::new("上家", false),
+        ]
+    }
+
+    // --- 工具 -----------------------------------------------------------
+
+    pub fn kong_count_total(&self) -> usize {
+        self.players
+            .iter()
+            .map(|p| p.melds.iter().filter(|m| m.kind.is_kong()).count())
+            .sum()
+    }
+
+    pub fn reserve(&self) -> usize {
+        reserve_tiles(&self.rules, self.kong_count_total())
+    }
+
+    pub fn wall_remain(&self) -> usize {
+        self.wall.len()
+    }
+
+    /// 摸牌区还能摸几张（扣除牌尾保留）。
+    pub fn drawable(&self) -> usize {
+        self.wall.len().saturating_sub(self.reserve())
+    }
+
+    pub fn win_opts(&self) -> WinOpts {
+        WinOpts {
+            seven_pairs: self.rules.seven_pairs,
+            thirteen_orphans: self.rules.thirteen_orphans,
+        }
+    }
+
+    fn emit(&mut self, ev: Event) {
+        self.log.push(ev);
+    }
+
+    /// 某家手牌 + 副露 + 场上可见牌，给 AI 与界面共用。
+    ///
+    /// 注意：与旧引擎一致，这里不区分"谁在看" —— 只统计已经打出来和亮出来的牌。
+    pub fn seen_by(&self, _seat: usize) -> Counts {
+        let mut seen = [0u8; TILE_TYPES];
+        for p in &self.players {
+            for t in &p.discards {
+                seen[t.id()] += 1;
+            }
+            for m in &p.melds {
+                seen[m.tile.id()] += m.kind.visible_tiles();
+            }
+        }
+        seen
+    }
+
+    pub fn hand_size(&self, seat: usize) -> usize {
+        self.players[seat].hand_size()
+    }
+
+    // --- 开局 -----------------------------------------------------------
+
+    pub fn start(&mut self) {
+        for _ in 0..self.rules.deal_count {
+            for k in 0..4 {
+                let p = (self.dealer + k) % 4;
+                let tile = self.wall.pop_front().expect("牌墙不够发牌");
+                self.players[p].hand[tile.id()] += 1;
+            }
+        }
+        // 庄家多摸一张
+        let tile = self.wall.pop_front().expect("牌墙不够发牌");
+        self.players[self.dealer].hand[tile.id()] += 1;
+
+        // 立四：起手四张锁定
+        if self.rules.locked_tiles > 0 {
+            for p in self.players.iter_mut() {
+                let tiles = from_counts(&p.hand);
+                p.locked = tiles
+                    .into_iter()
+                    .take(self.rules.locked_tiles as usize)
+                    .collect();
+            }
+        }
+
+        self.phase = Phase::Turn;
+        self.turn = self.dealer;
+        self.set_turn(self.dealer, true);
+    }
+
+    // --- 回合 -----------------------------------------------------------
+
+    /// 进入某家的回合。`already_drew` 表示手上已经多一张（开局庄家）。
+    fn set_turn(&mut self, seat: usize, already_drew: bool) {
+        self.turn = seat;
+
+        if !already_drew {
+            if self.drawable() == 0 {
+                self.end_draw();
+                return;
+            }
+            let tile = self.wall.pop_front().expect("牌墙空了");
+            self.players[seat].hand[tile.id()] += 1;
+            self.players[seat].last_drawn = Some(tile);
+            self.emit(Event::new(EventKind::Draw).at(seat).with_tile(tile));
+        }
+
+        // 报听之后自动打牌
+        if self.players[seat].declared {
+            let drawn = self.players[seat].last_drawn.unwrap_or_else(|| {
+                *from_counts(&self.players[seat].hand)
+                    .last()
+                    .expect("空手牌")
+            });
+            if self.can_self_win(seat) {
+                self.win(seat, true, drawn, None, false);
+                return;
+            }
+            // 手牌锁定，只能把刚摸的这张打出去
+            self.do_discard(seat, drawn);
+            return;
+        }
+
+        self.phase = Phase::Turn;
+        let options = self.turn_options(seat);
+        self.pending = Some(Pending::Turn {
+            seat,
+            drawn: self.players[seat].last_drawn,
+            after_pong: false,
+            after_kong: false,
+            options,
+        });
+    }
+
+    /// 该家此刻可以做什么。
+    pub fn turn_options(&self, seat: usize) -> TurnOptions {
+        let p = &self.players[seat];
+        let mut opts = TurnOptions {
+            discard: true,
+            ..Default::default()
+        };
+
+        if self.can_self_win(seat) {
+            opts.win = true;
+        } else if self.rules.must_declare_tenpai
+            && !p.declared
+            && p.hand_size() % 3 == 2
+            && is_winning(&p.hand, p.melds.len(), self.win_opts())
+        {
+            // 牌已经成了，但这套规矩要先报听才能胡 —— 界面上得说明白，
+            // 否则玩家只会看到"我有胡牌的样子，却只能报听"。
+            opts.win_undeclared = true;
+        }
+
+        // 报听：选一张打出去之后听牌
+        let declare_tiles = self.declare_candidates(seat);
+        if !declare_tiles.is_empty() {
+            opts.declare = true;
+            opts.declare_tiles = declare_tiles;
+        }
+
+        // 杠（手上四张或补杠）
+        if self.rules.allow_kong {
+            for (t, &n) in p.hand.iter().enumerate() {
+                if n == 4 {
+                    opts.kong.push(KongOption {
+                        tile: Tile::new(t as u8),
+                        kind: KongKind::Concealed,
+                    });
+                }
+            }
+            for m in &p.melds {
+                if m.kind == MeldKind::Pong && p.hand[m.tile.id()] >= 1 {
+                    opts.kong.push(KongOption {
+                        tile: m.tile,
+                        kind: KongKind::Added,
+                    });
+                }
+            }
+        }
+        opts
+    }
+
+    /// 现在能报听的话，可以从手里打哪几张。
+    pub fn declare_candidates(&self, seat: usize) -> Vec<Tile> {
+        if !self.rules.must_declare_tenpai {
+            return Vec::new();
+        }
+        let p = &self.players[seat];
+        if p.declared {
+            return Vec::new();
+        }
+        if p.hand_size() % 3 != 2 {
+            return Vec::new(); // 必须是 3n+2
+        }
+
+        let meld_count = p.melds.len();
+        let mut out = Vec::new();
+        let mut c = p.hand;
+        for t in 0..TILE_TYPES {
+            if c[t] == 0 {
+                continue;
+            }
+            // 立四：报听必须从锁定牌里打出一张
+            if self.rules.locked_tiles > 0 && !p.locked.iter().any(|x| x.id() == t) {
+                continue;
+            }
+            c[t] -= 1;
+            if !winning_tiles(&c, meld_count, self.win_opts(), None).is_empty() {
+                out.push(Tile::new(t as u8));
+            }
+            c[t] += 1;
+        }
+        out
+    }
+
+    /// 是否满足胡牌的全部条件（含缺门硬条件）。
+    fn satisfies_win_rules(&self, seat: usize, hand_counts: &Counts) -> bool {
+        let p = &self.players[seat];
+        !(self.rules.quemen == Quemen::Hard && !is_quemen(hand_counts, &p.melds))
+    }
+
+    pub fn can_self_win(&self, seat: usize) -> bool {
+        let p = &self.players[seat];
+        if p.hand_size() % 3 != 2 {
+            return false;
+        }
+        if self.rules.must_declare_tenpai && !p.declared {
+            return false;
+        }
+        if !is_winning(&p.hand, p.melds.len(), self.win_opts()) {
+            return false;
+        }
+        self.satisfies_win_rules(seat, &p.hand)
+    }
+
+    /// 别人打出 tile，seat 能不能胡。
+    pub fn can_win_on(&self, seat: usize, tile: Tile) -> bool {
+        let p = &self.players[seat];
+        if self.rules.must_declare_tenpai && !p.declared {
+            return false;
+        }
+        if p.hand[tile.id()] >= 4 {
+            return false;
+        }
+
+        let mut c = p.hand;
+        c[tile.id()] += 1;
+        if !is_winning(&c, p.melds.len(), self.win_opts()) {
+            return false;
+        }
+        self.satisfies_win_rules(seat, &c)
+    }
+
+    // --- 动作 -----------------------------------------------------------
+
+    /// 执行一个动作。返回这次动作产生的事件；出错返回 GameError。
+    pub fn act(&mut self, seat: usize, action: Action) -> Result<Vec<Event>, GameError> {
+        let pending = self
+            .pending
+            .as_ref()
+            .ok_or_else(|| GameError("当前没有等待中的操作".into()))?;
+        if pending.seat() != seat {
+            return Err(GameError(format!("轮到 {}，不是 {}", pending.seat(), seat)));
+        }
+
+        let start_len = self.log.len();
+        match pending.clone() {
+            Pending::Turn { .. } => self.act_turn(seat, action)?,
+            Pending::Claim { .. } => self.act_claim(seat, action)?,
+        }
+        Ok(self.log[start_len..].to_vec())
+    }
+
+    fn act_turn(&mut self, seat: usize, action: Action) -> Result<(), GameError> {
+        match action {
+            Action::Discard { tile, declare } => {
+                if declare {
+                    self.declare(seat, tile)?;
+                } else {
+                    self.do_discard(seat, tile);
+                }
+                Ok(())
+            }
+            Action::Win => {
+                let tile = self.players[seat]
+                    .last_drawn
+                    .ok_or_else(|| GameError("自摸时没有摸到的牌".into()))?;
+                self.win(seat, true, tile, None, false);
+                Ok(())
+            }
+            Action::Kong { tile, kind } => {
+                // 补杠还是暗杠，能推断就别指望调用方传对 ——
+                // 旧版客户端曾经只发 {type:'kong', tile}，于是补杠被当成暗杠，
+                // 按钮点了没反应。有这门牌的碰、手里还剩一张，那只能是补杠。
+                let tile = tile.ok_or_else(|| GameError("杠的动作缺少牌".into()))?;
+                let p = &self.players[seat];
+                let can_add = p
+                    .melds
+                    .iter()
+                    .any(|m| m.kind == MeldKind::Pong && m.tile == tile)
+                    && p.hand[tile.id()] >= 1;
+                if kind == Some(KongKind::Added) || (kind.is_none() && can_add) {
+                    self.added_kong(seat, tile)?;
+                } else {
+                    self.concealed_kong(seat, tile)?;
+                }
+                Ok(())
+            }
+            Action::Pass => Err(GameError("自己回合不能过".into())),
+            Action::Pong => Err(GameError("自己回合不能碰".into())),
+        }
+    }
+
+    /// 打出一张牌。
+    fn do_discard(&mut self, seat: usize, tile: Tile) {
+        let locked_on = self.rules.locked_tiles > 0;
+        let p = &mut self.players[seat];
+        assert!(p.hand[tile.id()] > 0, "{} 手里没有 {}", p.name, tile.name());
+        if locked_on && !p.declared && p.locked.contains(&tile) {
+            // 旧引擎这里报错；调用方（AI/UI）已经按 locked 过滤过，走到这里说明上层有 bug。
+            panic!("{} 是立牌，听牌前不能打", tile.name());
+        }
+
+        p.hand[tile.id()] -= 1;
+        p.discards.push(tile);
+        p.last_drawn = None;
+        self.last_discard = Some((seat, tile));
+        self.emit(Event::new(EventKind::Discard).at(seat).with_tile(tile));
+
+        self.open_claims(seat, tile);
+    }
+
+    /// 报听：打出这张并宣布听牌。
+    fn declare(&mut self, seat: usize, tile: Tile) -> Result<(), GameError> {
+        let allowed = self.declare_candidates(seat);
+        if !allowed.contains(&tile) {
+            return Err(GameError(format!("{} 报听之后不听牌", tile.name())));
+        }
+        let p = &mut self.players[seat];
+        p.declared = true;
+        p.declared_tile = Some(tile);
+        self.emit(Event::new(EventKind::Declare).at(seat).with_tile(tile));
+        self.do_discard(seat, tile);
+        Ok(())
+    }
+
+    /// 打牌之后开启碰/杠/胡的响应窗口。
+    fn open_claims(&mut self, from_seat: usize, tile: Tile) {
+        let mut queue: Vec<ClaimEntry> = Vec::new();
+
+        // 胡的优先级最高，按逆时针顺序
+        for k in 1..=3 {
+            let seat = (from_seat + k) % 4;
+            if self.can_win_on(seat, tile) {
+                queue.push(ClaimEntry {
+                    seat,
+                    options: ClaimOptions {
+                        win: true,
+                        pong: false,
+                        kong: false,
+                    },
+                });
+            }
+        }
+
+        // 碰、杠（报听之后不能碰杠）
+        if self.rules.allow_pong || self.rules.allow_kong {
+            for k in 1..=3 {
+                let seat = (from_seat + k) % 4;
+                let p = &self.players[seat];
+                if p.declared {
+                    continue;
+                }
+                let pong = self.rules.allow_pong && p.hand[tile.id()] >= 2;
+                let kong = self.rules.allow_kong && p.hand[tile.id()] >= 3;
+                if !pong && !kong {
+                    continue;
+                }
+                // 胡优先：已经在队列里的同一家不再重复问碰
+                if let Some(existing) = queue.iter_mut().find(|q| q.seat == seat) {
+                    existing.options.pong = pong;
+                    existing.options.kong = kong;
+                    continue;
+                }
+                queue.push(ClaimEntry {
+                    seat,
+                    options: ClaimOptions {
+                        win: false,
+                        pong,
+                        kong,
+                    },
+                });
+            }
+        }
+
+        if queue.is_empty() {
+            self.set_turn((from_seat + 1) % 4, false);
+            return;
+        }
+
+        self.phase = Phase::Claim;
+        self.claim_queue = queue;
+        self.claim_index = 0;
+        let first = &self.claim_queue[0];
+        self.pending = Some(Pending::Claim {
+            seat: first.seat,
+            from: from_seat,
+            tile,
+            rob_kong: false,
+            options: first.options,
+        });
+    }
+
+    fn act_claim(&mut self, seat: usize, action: Action) -> Result<(), GameError> {
+        let (from, tile, options) = match self.pending.clone() {
+            Some(Pending::Claim {
+                from,
+                tile,
+                options,
+                ..
+            }) => (from, tile, options),
+            _ => return Err(GameError("当前不是响应阶段".into())),
+        };
+
+        match action {
+            Action::Pass => {
+                self.emit(Event::new(EventKind::Pass).at(seat));
+                self.next_claim();
+                Ok(())
+            }
+            Action::Win => {
+                self.win(seat, false, tile, Some(from), false);
+                Ok(())
+            }
+            Action::Pong if options.pong => {
+                let p = &mut self.players[seat];
+                p.hand[tile.id()] -= 2;
+                p.melds.push(Meld::new(MeldKind::Pong, tile, from));
+                // 牌从弃牌堆里拿走
+                let src = &mut self.players[from].discards;
+                if src.last() == Some(&tile) {
+                    src.pop();
+                }
+                self.emit(
+                    Event::new(EventKind::Pong)
+                        .at(seat)
+                        .with_tile(tile)
+                        .with_from(from),
+                );
+                self.last_discard = None;
+                self.set_turn_for_pong(seat);
+                Ok(())
+            }
+            Action::Kong { .. } if options.kong => {
+                let p = &mut self.players[seat];
+                p.hand[tile.id()] -= 3;
+                p.melds.push(Meld::new(MeldKind::Kong, tile, from));
+                let src = &mut self.players[from].discards;
+                if src.last() == Some(&tile) {
+                    src.pop();
+                }
+                let mut ev = Event::new(EventKind::Kong)
+                    .at(seat)
+                    .with_tile(tile)
+                    .with_from(from);
+                ev.kong_kind = Some(KongKind::Open);
+                self.emit(ev);
+                self.last_discard = None;
+                self.kong_replacement(seat);
+                Ok(())
+            }
+            other => Err(GameError(format!("非法响应: {:?}", other))),
+        }
+    }
+
+    fn next_claim(&mut self) {
+        let was_rob = match &self.pending {
+            Some(Pending::Claim { rob_kong, .. }) => *rob_kong,
+            _ => false,
+        };
+        let (from, tile) = match &self.pending {
+            Some(Pending::Claim { from, tile, .. }) => (*from, *tile),
+            _ => return,
+        };
+
+        self.claim_index += 1;
+        if self.claim_index >= self.claim_queue.len() {
+            if was_rob {
+                // 没人抢杠，杠继续
+                if let Some((seat, tile)) = self.rob_kong.take() {
+                    self.finish_added_kong(seat, tile).ok();
+                }
+            } else {
+                self.set_turn((from + 1) % 4, false);
+            }
+            return;
+        }
+        let next = self.claim_queue[self.claim_index].clone();
+        self.pending = Some(Pending::Claim {
+            seat: next.seat,
+            from,
+            tile,
+            rob_kong: was_rob,
+            options: next.options,
+        });
+    }
+
+    /// 碰之后直接进入自己的出牌，不再摸牌。
+    fn set_turn_for_pong(&mut self, seat: usize) {
+        self.phase = Phase::Turn;
+        self.turn = seat;
+        self.players[seat].last_drawn = None;
+        let mut options = self.turn_options(seat);
+        options.draw = false;
+        self.pending = Some(Pending::Turn {
+            seat,
+            drawn: None,
+            after_pong: true,
+            after_kong: false,
+            options,
+        });
+    }
+
+    fn concealed_kong(&mut self, seat: usize, tile: Tile) -> Result<(), GameError> {
+        let p = &mut self.players[seat];
+        if p.hand[tile.id()] != 4 {
+            return Err(GameError("不是四张，不能暗杠".into()));
+        }
+        p.hand[tile.id()] -= 4;
+        p.melds.push(Meld::new(MeldKind::Ankong, tile, seat));
+        let mut ev = Event::new(EventKind::Kong).at(seat).with_tile(tile);
+        ev.kong_kind = Some(KongKind::Concealed);
+        self.emit(ev);
+        self.kong_replacement(seat);
+        Ok(())
+    }
+
+    /// 补杠。补杠的那张牌可以被别人抢杠胡，所以先开一个只收胡的响应窗口。
+    fn added_kong(&mut self, seat: usize, tile: Tile) -> Result<(), GameError> {
+        let has_meld = self.players[seat]
+            .melds
+            .iter()
+            .any(|m| m.kind == MeldKind::Pong && m.tile == tile);
+        if !has_meld {
+            return Err(GameError("没有这组碰".into()));
+        }
+        if self.players[seat].hand[tile.id()] < 1 {
+            return Err(GameError("手里没有这张，不能补杠".into()));
+        }
+
+        let mut queue: Vec<ClaimEntry> = Vec::new();
+        for k in 1..=3 {
+            let s = (seat + k) % 4;
+            if self.can_win_on(s, tile) {
+                queue.push(ClaimEntry {
+                    seat: s,
+                    options: ClaimOptions {
+                        win: true,
+                        pong: false,
+                        kong: false,
+                    },
+                });
+            }
+        }
+
+        if !queue.is_empty() {
+            self.phase = Phase::Claim;
+            self.rob_kong = Some((seat, tile));
+            self.claim_queue = queue;
+            self.claim_index = 0;
+            let first = &self.claim_queue[0];
+            self.pending = Some(Pending::Claim {
+                seat: first.seat,
+                from: seat,
+                tile,
+                rob_kong: true,
+                options: first.options,
+            });
+            self.emit(
+                Event::new(EventKind::RobKongWindow)
+                    .at(seat)
+                    .with_tile(tile),
+            );
+            return Ok(());
+        }
+
+        self.finish_added_kong(seat, tile)
+    }
+
+    /// 没人抢杠，补杠生效。
+    fn finish_added_kong(&mut self, seat: usize, tile: Tile) -> Result<(), GameError> {
+        let p = &mut self.players[seat];
+        p.hand[tile.id()] -= 1;
+        let meld = p
+            .melds
+            .iter_mut()
+            .find(|m| m.kind == MeldKind::Pong && m.tile == tile)
+            .ok_or_else(|| GameError("补杠状态丢失".into()))?;
+        meld.kind = MeldKind::Added;
+        let mut ev = Event::new(EventKind::Kong).at(seat).with_tile(tile);
+        ev.kong_kind = Some(KongKind::Added);
+        self.emit(ev);
+        self.kong_replacement(seat);
+        Ok(())
+    }
+
+    /// 杠之后从牌尾补一张。
+    fn kong_replacement(&mut self, seat: usize) {
+        if self.wall.is_empty() {
+            self.end_draw();
+            return;
+        }
+        let tile = self.wall.pop_back().expect("牌墙空了");
+        self.players[seat].hand[tile.id()] += 1;
+        self.players[seat].last_drawn = Some(tile);
+        let mut ev = Event::new(EventKind::Draw).at(seat).with_tile(tile);
+        ev.replacement = true;
+        self.emit(ev);
+
+        if self.players[seat].declared {
+            if self.can_self_win(seat) {
+                self.win(seat, true, tile, None, true);
+                return;
+            }
+            self.do_discard(seat, tile);
+            return;
+        }
+        self.phase = Phase::Turn;
+        self.turn = seat;
+        let options = self.turn_options(seat);
+        self.pending = Some(Pending::Turn {
+            seat,
+            drawn: Some(tile),
+            after_pong: false,
+            after_kong: true,
+            options,
+        });
+    }
+
+    // --- 结束 -----------------------------------------------------------
+
+    fn win(
+        &mut self,
+        seat: usize,
+        self_draw: bool,
+        tile: Tile,
+        from: Option<usize>,
+        after_kong: bool,
+    ) {
+        if !self_draw {
+            self.players[seat].hand[tile.id()] += 1;
+            let from_seat = from.expect("放铳必须有放铳的人");
+            let src = &mut self.players[from_seat].discards;
+            if src.last() == Some(&tile) {
+                src.pop();
+            }
+        }
+        self.phase = Phase::Ended;
+        self.round_ended = true;
+        self.pending = None;
+
+        let counts = self.players[seat].hand;
+        let melds = self.players[seat].melds.clone();
+        let detail = score_win(
+            &counts,
+            &melds,
+            Some(tile),
+            self_draw,
+            seat,
+            self.dealer,
+            after_kong,
+            &self.rules,
+        );
+        let result = WinResult {
+            seat,
+            self_draw,
+            from: if self_draw { None } else { from },
+            tile,
+            hand: from_counts(&counts),
+            melds,
+            after_kong,
+            base: detail.base,
+            fan: detail.fan,
+        };
+        let mut ev = Event::new(EventKind::Win).at(seat).with_tile(tile);
+        ev.self_draw = self_draw;
+        self.emit(ev);
+        self.result = Some(RoundResult::Win(result));
+        self.apply_scores();
+    }
+
+    fn end_draw(&mut self) {
+        self.phase = Phase::Ended;
+        self.round_ended = true;
+        self.pending = None;
+        let mut ev = Event::new(EventKind::End);
+        ev.reason = Some("荒庄");
+        self.emit(ev);
+        self.result = Some(RoundResult::Draw);
+    }
+
+    fn apply_scores(&mut self) {
+        let result = match &self.result {
+            Some(RoundResult::Win(w)) => w.clone(),
+            _ => return,
+        };
+        let (seat, base, self_draw, from) =
+            (result.seat, result.base, result.self_draw, result.from);
+
+        if self_draw {
+            // 自摸：三家各付一份
+            for i in 0..4 {
+                if i == seat {
+                    continue;
+                }
+                self.players[i].score -= base;
+                self.players[seat].score += base;
+            }
+        } else if let Some(from) = from {
+            // 点炮或抢杠：放铳的那家一个人付
+            self.players[from].score -= base;
+            self.players[seat].score += base;
+        }
+    }
+
+    // --- 指纹 -----------------------------------------------------------
+
+    /// 整局状态的 SHA256 前 12 位。与旧引擎 `export-corpus.mjs` 的 `stateHash` 逐字节一致。
+    ///
+    /// 覆盖：牌墙张数、四家的手牌计数、副露、弃牌、报听状态，加上最近 8 个事件。
+    pub fn state_hash(&self) -> String {
+        let mut parts: Vec<String> = Vec::new();
+        parts.push(self.wall.len().to_string());
+        parts.push(total(&self.players[0].hand).to_string());
+        for p in &self.players {
+            parts.push(
+                p.hand
+                    .iter()
+                    .map(|n| n.to_string())
+                    .collect::<Vec<_>>()
+                    .join(","),
+            );
+            parts.push(
+                p.melds
+                    .iter()
+                    .map(|m| format!("{}{}", m.kind.type_str(), m.tile.id()))
+                    .collect::<Vec<_>>()
+                    .join("|"),
+            );
+            parts.push(
+                p.discards
+                    .iter()
+                    .map(|t| t.id().to_string())
+                    .collect::<Vec<_>>()
+                    .join(","),
+            );
+            parts.push(if p.declared { "T" } else { "F" }.to_string());
+        }
+        let tail = if self.log.len() > 8 {
+            &self.log[self.log.len() - 8..]
+        } else {
+            &self.log[..]
+        };
+        let evs = tail
+            .iter()
+            .map(|e| e.hash_segment())
+            .collect::<Vec<_>>()
+            .join(";");
+        let payload = format!("{}##{}", parts.join("#"), evs);
+        let digest = Sha256::digest(payload.as_bytes());
+        let hex = digest
+            .iter()
+            .map(|b| format!("{:02x}", b))
+            .collect::<String>();
+        hex[..12].to_string()
+    }
+}

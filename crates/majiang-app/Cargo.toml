@@ -1,0 +1,12 @@
+[package]
+name = "majiang-app"
+description = "Bevy 应用：3D 场景、交互、音频。"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+majiang-core = { workspace = true }
+majiang-ai = { workspace = true }
+bevy = { workspace = true }

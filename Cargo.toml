@@ -1,0 +1,29 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/majiang-core",
+    "crates/majiang-ai",
+    "crates/majiang-app",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "MIT"
+
+[workspace.dependencies]
+majiang-core = { path = "crates/majiang-core" }
+majiang-ai = { path = "crates/majiang-ai" }
+
+bevy = "0.20"
+serde_json = "1"
+sha2 = "0.10"
+
+# 依赖用 opt-level 3 编，自己用 1 —— Bevy 的 debug 版慢到没法测手感，
+# 全量 opt 又让每次改代码都要等链接。
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

@@ -1,0 +1,13 @@
+[package]
+name = "majiang-core"
+description = "山西麻将规则引擎：牌、胡牌判定、对局状态机、算番。不依赖 Bevy。"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+sha2 = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

@@ -1,0 +1,10 @@
+[package]
+name = "majiang-ai"
+description = "AI 决策：向听、有效张、危险度、三种性格。"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+majiang-core = { workspace = true }
