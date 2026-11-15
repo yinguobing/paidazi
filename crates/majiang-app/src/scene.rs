@@ -270,7 +270,7 @@ pub fn spawn_tile(
             Mesh3d(assets.body_mesh.clone()),
             MeshMaterial3d(assets.ivory.clone()),
         ));
-        if face_up {
+        if face_up && std::env::var("MJ3D_NO_FACE").is_err() {
             p.spawn((
                 Mesh3d(assets.face_mesh.clone()),
                 MeshMaterial3d(assets.faces[tile.id()].clone()),
