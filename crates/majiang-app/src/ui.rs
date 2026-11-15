@@ -217,6 +217,7 @@ pub fn setup_ui(mut commands: Commands, asset_server: Res<AssetServer>) {
             width: percent(100),
             padding: UiRect::horizontal(px(22)),
             justify_content: JustifyContent::SpaceBetween,
+            align_items: AlignItems::Center,
             ..default()
         },
         children![
@@ -229,6 +230,16 @@ pub fn setup_ui(mut commands: Commands, asset_server: Res<AssetServer>) {
                     ..default()
                 },
                 TextColor(Color::srgb(0.92, 0.9, 0.82)),
+            ),
+            (
+                HudText(HudKind::Status),
+                Text::new(""),
+                TextFont {
+                    font: hud_font.clone().into(),
+                    font_size: FontSize::Px(28.0),
+                    ..default()
+                },
+                TextColor(Color::srgb(1.0, 0.92, 0.78)),
             ),
             (
                 HudText(HudKind::Scores),
@@ -337,6 +348,49 @@ pub fn update_bar_layout(
             button.action,
             Rect::from_corners(Vec2::new(x, top), Vec2::new(x + BUTTON_W, top + BUTTON_H)),
         ));
+    }
+}
+
+pub const NAMES: [&str; 4] = ["你", "老炮", "苏苏", "老陈"];
+
+/// 顶部那行状态提示：轮到谁、能做什么、AI 在想什么。纯函数，能测。
+pub fn status_line(table: &Table) -> String {
+    if table.game.phase == Phase::Ended {
+        return "本局结束".into();
+    }
+    match &table.game.pending {
+        Some(Pending::Turn {
+            seat: 0, options, ..
+        }) => {
+            if options.win {
+                "你可以自摸胡牌 —— 按「胡」".into()
+            } else if !options.kong.is_empty() {
+                "轮到你了 · 可以杠".into()
+            } else if options.declare {
+                "轮到你了 · 选一张牌，可以报听".into()
+            } else {
+                "轮到你了 · 选一张牌打出".into()
+            }
+        }
+        Some(Pending::Claim {
+            seat: 0, options, ..
+        }) => {
+            let mut s = String::from("你可以");
+            if options.win {
+                s.push('胡');
+            }
+            if options.pong {
+                s.push('碰');
+            }
+            if options.kong {
+                s.push('杠');
+            }
+            s.push_str(" —— 不想要就按「过」");
+            s
+        }
+        Some(Pending::Turn { seat, .. }) => format!("{} 出牌中…", NAMES[*seat]),
+        Some(Pending::Claim { seat, .. }) => format!("{} 在决定要不要碰…", NAMES[*seat]),
+        None => String::new(),
     }
 }
 
@@ -557,6 +611,7 @@ mod tests {
 pub enum HudKind {
     Wall,
     Scores,
+    Status,
 }
 
 #[derive(Component)]
@@ -581,6 +636,7 @@ pub fn sync_hud(table: Res<Table>, mut texts: Query<(&HudText, &mut Text)>) {
         let n = table.carry[i] + table.game.players[i].score;
         total.push_str(&format!("{name} {n}"));
     }
+    let status = status_line(&table);
     let wanted = match (wall, scores, total, table.game.phase == Phase::Ended) {
         (w, s, t, true) => (format!("牌墙 {w}"), format!("{s}   |   {t}")),
         (w, s, _, false) => (format!("牌墙 {w}"), s),
@@ -590,6 +646,7 @@ pub fn sync_hud(table: Res<Table>, mut texts: Query<(&HudText, &mut Text)>) {
         let want = match kind.0 {
             HudKind::Wall => &wanted.0,
             HudKind::Scores => &wanted.1,
+            HudKind::Status => &status,
         };
         if text.0 != *want {
             text.0 = want.clone();

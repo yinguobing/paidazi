@@ -139,14 +139,14 @@ pub fn sync_scene(
     // 弃牌
     for (seat, p) in game.players.iter().enumerate() {
         for (i, tile) in p.discards.iter().enumerate() {
-            spawn_tile(
-                &mut commands,
-                &assets,
-                *tile,
-                scene::discard_pose(seat, i),
-                true,
-                Some(seat),
-            );
+            let mut pose = scene::discard_pose(seat, i);
+            // 最后一张打出的牌抬 6 mm，一眼能看出"刚才打的是哪张"
+            let is_last = i + 1 == p.discards.len()
+                && game.last_discard.map(|(s, t)| s == seat && t == *tile) == Some(true);
+            if is_last {
+                pose.translation.y += 0.006;
+            }
+            spawn_tile(&mut commands, &assets, *tile, pose, true, Some(seat));
         }
     }
 

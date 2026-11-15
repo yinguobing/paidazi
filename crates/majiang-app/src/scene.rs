@@ -83,7 +83,6 @@ pub const FACE_FILES: [&str; 34] = [
     "31-Haku.png",  // 白
 ];
 
-
 /// 圆角牌身网格：圆角矩形沿 z 挤出（四角半径 r）。
 ///
 /// M8 打磨用。首版渲染时上角有白色尖刺，先留着函数与断言测试定位 ——
@@ -120,7 +119,11 @@ fn rounded_tile_mesh(w: f32, h: f32, t: f32, r: f32) -> Mesh {
 
     for (i, p) in outline.iter().enumerate() {
         let len = (p[0] * p[0] + p[1] * p[1]).sqrt();
-        let nrm = if len > 1e-6 { [p[0] / len, p[1] / len, 0.0] } else { [0.0, 0.0, 1.0] };
+        let nrm = if len > 1e-6 {
+            [p[0] / len, p[1] / len, 0.0]
+        } else {
+            [0.0, 0.0, 1.0]
+        };
         for z in [t / 2.0, -t / 2.0] {
             positions.push([p[0], p[1], z]);
             normals.push(nrm);
@@ -157,11 +160,14 @@ fn rounded_tile_mesh(w: f32, h: f32, t: f32, r: f32) -> Mesh {
         }
     }
 
-    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
-        .with_inserted_indices(Indices::U32(indices))
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+    .with_inserted_indices(Indices::U32(indices))
 }
 
 /// 一张牌用到的共享资源。34 个牌面材质 + 两个基础材质 + 三个 mesh。
@@ -634,13 +640,17 @@ mod mesh_tests {
             assert!(
                 same_z || pair_xy(a, b) || pair_xy(b, c) || pair_xy(a, c),
                 "跨部件连点的三角形: {tri:?} 顶点 {:?}{:?}{:?}",
-                a, b, c
+                a,
+                b,
+                c
             );
             let centroid = (a + b + c) / 3.0;
             assert!(
                 inside(centroid.x, centroid.y),
                 "三角形跨出圆角外侧: {tri:?} 重心 {centroid:?}  顶点 {:?}{:?}{:?}",
-                a, b, c
+                a,
+                b,
+                c
             );
         }
     }
