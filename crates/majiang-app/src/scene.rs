@@ -29,8 +29,9 @@ pub const TILE_PITCH: f32 = 0.028;
 /// 手牌离桌沿的距离
 pub const HAND_INSET: f32 = 0.03;
 /// 牌墙离桌沿的距离
-/// 牌墙离桌心的距离（牌墙是围着桌心的一圈，不是贴着桌沿）
-pub const WALL_RING: f32 = 0.155;
+/// 牌墙离桌心的距离。欢乐麻将的码法：牌墙是**紧贴手牌前方**的一圈长墙，
+/// 弃牌在牌墙内侧（靠桌心），中心留一小块空。
+pub const WALL_RING: f32 = 0.355;
 /// 地板高度（台面在 720 mm 高处）
 pub const FLOOR_Y: f32 = -0.72;
 
@@ -493,7 +494,8 @@ pub fn meld_pose(seat: usize, leading: usize, tile_index: usize, tiles: usize) -
     let slot = leading + tile_index;
     let offset = -0.40 + slot as f32 * 0.030;
     // 副露摆在手牌与弃牌区之间：z 0.29，不压手牌（0.35）、也不碰弃牌（0.25）
-    let local = Vec3::new(offset, TILE_T / 2.0, TABLE_SIZE / 2.0 - HAND_INSET - 0.065);
+    // 副露躺平在手牌与牌墙之间的缝里（欢乐麻将也是压在自家手牌前方）
+    let local = Vec3::new(offset, TILE_T / 2.0, TABLE_SIZE / 2.0 - HAND_INSET - 0.035);
     let pos = seat_facing(seat) * local;
     // 躺平、面朝上：绕 x 轴 -90°
     let rot = seat_facing(seat) * Quat::from_rotation_x(-PI / 2.0);
@@ -511,7 +513,7 @@ pub fn discard_pose(seat: usize, index: usize) -> Transform {
     let local = Vec3::new(
         offset,
         TILE_T / 2.0,
-        TABLE_SIZE / 2.0 - HAND_INSET - 0.13 - inward,
+        TABLE_SIZE / 2.0 - HAND_INSET - 0.155 - inward,
     );
     let pos = seat_facing(seat) * local;
     let rot = seat_facing(seat) * Quat::from_rotation_x(-PI / 2.0);
