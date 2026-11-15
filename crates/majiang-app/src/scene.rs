@@ -36,14 +36,19 @@ pub const TILE_H: f32 = 0.036 * TILE_SCALE;
 pub const TILE_T: f32 = 0.020 * TILE_SCALE;
 /// 手牌后倾 8°
 pub const HAND_TILT_DEG: f32 = 8.0;
-/// 手牌之间的间距（牌宽 + 2 mm 缝，跟着 TILE_SCALE 一起放大）
-pub const TILE_PITCH: f32 = 0.028 * TILE_SCALE;
-/// 弃牌一行的列距（同样是牌宽 + 缝）
-const DISCARD_PITCH: f32 = 0.034 * TILE_SCALE;
-/// 弃牌换一行的进深（牌长 + 缝）
-const DISCARD_ROW: f32 = 0.046 * TILE_SCALE;
-/// 副露的格距（牌宽 + 缝）
-const MELD_PITCH: f32 = 0.030 * TILE_SCALE;
+/// 牌与牌之间的缝：真牌搓起来 1 mm 上下，桌上摆开大概就这个量。
+/// 缝按**绝对值**给，不按比例 —— 牌放大以后缝跟着放大，看着就散了。
+pub const TILE_GAP: f32 = 0.0012;
+/// 立牌（手牌、副露）的步距：牌宽 + 一条缝
+pub const TILE_PITCH: f32 = TILE_W + TILE_GAP;
+/// 弃牌一行的列距：弃牌比手牌再松一点点，方便数
+const DISCARD_PITCH: f32 = TILE_W + 0.002;
+/// 弃牌换一行的进深
+const DISCARD_ROW: f32 = TILE_H + 0.002;
+/// 副露的格距
+const MELD_PITCH: f32 = TILE_W + TILE_GAP;
+/// 牌墙的步距：牌墙要角角相接，缝由"17 墩铺满一环"倒算，比手牌宽一点
+pub const WALL_PITCH: f32 = 0.028 * TILE_SCALE;
 /// 手牌离桌沿的距离
 pub const HAND_INSET: f32 = 0.03;
 /// 牌墙离桌沿的距离
@@ -54,7 +59,7 @@ pub const HAND_INSET: f32 = 0.03;
 pub const WALL_RING: f32 = 0.315;
 /// 满墙（136 张 = 每边 17 墩）时，一侧墙的半长。四边就是在这个尺度上角角相接，
 /// 之后随着取牌，每边从同一头开始变短。
-pub const WALL_HALF_SIDE: f32 = 17.0 * TILE_PITCH / 2.0;
+pub const WALL_HALF_SIDE: f32 = 17.0 * WALL_PITCH / 2.0;
 /// 地板高度（台面在 720 mm 高处）
 pub const FLOOR_Y: f32 = -0.72;
 
@@ -643,7 +648,7 @@ pub fn discard_pose(seat: usize, index: usize) -> Transform {
 pub fn wall_pose(side: usize, index: usize, count: usize, layer: usize) -> Transform {
     // 从 -半长 这一端排起：四边的角保持相接，牌被取走后从另一端缩短
     let _ = count;
-    let offset = -WALL_HALF_SIDE + index as f32 * TILE_PITCH;
+    let offset = -WALL_HALF_SIDE + index as f32 * WALL_PITCH;
     let local = Vec3::new(offset, TILE_T / 2.0 + layer as f32 * TILE_T, WALL_RING);
     let pos = seat_facing(side) * local;
     let rot = seat_facing(side) * Quat::from_rotation_x(PI / 2.0);
@@ -653,8 +658,7 @@ pub fn wall_pose(side: usize, index: usize, count: usize, layer: usize) -> Trans
 /// 手牌在**相机本地坐标**里的位置：前方 0.42 m、下方 13 cm。
 /// 挂到相机下面，手牌就不参与桌面的透视 —— 欢乐麻将那种"手牌不严格透视"的观感。
 pub fn hand_overlay_pose(index: usize, count: usize) -> Transform {
-    let pitch = TILE_PITCH * 1.05;
-    let offset = (index as f32 - (count as f32 - 1.0) / 2.0) * pitch;
+    let offset = (index as f32 - (count as f32 - 1.0) / 2.0) * TILE_PITCH;
     // 手牌层放在桌面上方，由正交相机从正面拍；y 负值是画面下半部分
     Transform::from_xyz(offset, HAND_OVERLAY_Y - 0.14, 0.0)
 }
@@ -818,6 +822,26 @@ mod mesh_tests {
         // 顺带钉住比例：31.2 × 43.2 × 24 mm
         assert!((TILE_W * 1000.0 - 31.2).abs() < 0.05);
         assert!((TILE_H * 1000.0 - 43.2).abs() < 0.05);
+    }
+
+    /// 缝的硬约束：牌与牌之间要贴着。
+    ///
+    /// 缝按绝对值给（`TILE_GAP`），不能按牌宽的比例 —— 牌一放大，比例缝就散开了。
+    /// 同时牌墙还得角角相接：17 墩半长 + 半张牌长 ≤ WALL_RING。
+    #[test]
+    fn 牌缝是贴着的() {
+        let gap = TILE_PITCH - TILE_W;
+        assert!((0.0005..=0.003).contains(&gap), "立牌缝 {gap} 太大或穿模");
+        let dgap = DISCARD_PITCH - TILE_W;
+        assert!((0.0005..=0.0035).contains(&dgap), "弃牌列缝 {dgap} 不合理");
+        let drow = DISCARD_ROW - TILE_H;
+        assert!((0.0005..=0.0035).contains(&drow), "弃牌行缝 {drow} 不合理");
+        assert!(
+            WALL_HALF_SIDE + TILE_H / 2.0 <= WALL_RING + 1e-4,
+            "牌墙角上会穿插：{} > {}",
+            WALL_HALF_SIDE + TILE_H / 2.0,
+            WALL_RING
+        );
     }
 
     /// 圆角牌网格的两条硬约束：顶点不许出界，三角形不许退化/翻转。
