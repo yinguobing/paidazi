@@ -201,11 +201,47 @@ pub struct SettlementPanel;
 pub fn setup_ui(mut commands: Commands, asset_server: Res<AssetServer>) {
     let font: Handle<Font> = asset_server.load("fonts/NotoSansSC-Medium.ttf");
     commands.insert_resource(UiAssets {
-        font,
+        font: font.clone(),
         last_actions: Vec::new(),
         last_lines: Vec::new(),
     });
     commands.init_resource::<BarLayout>();
+
+    // 顶部信息条：左边牌墙还剩多少，右边四家的分数
+    let hud_font = font.clone();
+    commands.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            top: px(14),
+            left: px(0),
+            width: percent(100),
+            padding: UiRect::horizontal(px(22)),
+            justify_content: JustifyContent::SpaceBetween,
+            ..default()
+        },
+        children![
+            (
+                HudText(HudKind::Wall),
+                Text::new("牌墙 —"),
+                TextFont {
+                    font: hud_font.clone().into(),
+                    font_size: FontSize::Px(26.0),
+                    ..default()
+                },
+                TextColor(Color::srgb(0.92, 0.9, 0.82)),
+            ),
+            (
+                HudText(HudKind::Scores),
+                Text::new(""),
+                TextFont {
+                    font: hud_font.into(),
+                    font_size: FontSize::Px(26.0),
+                    ..default()
+                },
+                TextColor(Color::srgb(0.92, 0.9, 0.82)),
+            ),
+        ],
+    ));
 
     commands.spawn((
         BarRoot,
@@ -368,7 +404,7 @@ pub fn sync_settlement(
             SettlementPanel,
             Node {
                 position_type: PositionType::Absolute,
-                top: px(36),
+                top: px(86),
                 left: px(0),
                 width: percent(100),
                 justify_content: JustifyContent::Center,
@@ -513,5 +549,50 @@ mod tests {
             Some(ButtonAction::Pong)
         );
         assert_eq!(layout.hit(Vec2::new(20.0, 930.0)), None);
+    }
+}
+
+/// 顶部信息条上的两段文字。
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+pub enum HudKind {
+    Wall,
+    Scores,
+}
+
+#[derive(Component)]
+pub struct HudText(pub HudKind);
+
+/// 牌墙剩余 + 四家分数。数字变了才改文字，免得每帧重建字形。
+pub fn sync_hud(table: Res<Table>, mut texts: Query<(&HudText, &mut Text)>) {
+    let wall = table.game.drawable();
+    let names = ["你", "老炮", "苏苏", "老陈"];
+    let mut scores = String::from("本局 ");
+    for (i, name) in names.iter().enumerate() {
+        if i > 0 {
+            scores.push_str("  ");
+        }
+        scores.push_str(&format!("{name} {}", table.game.players[i].score));
+    }
+    let mut total = String::from("累计 ");
+    for (i, name) in names.iter().enumerate() {
+        if i > 0 {
+            total.push_str("  ");
+        }
+        let n = table.carry[i] + table.game.players[i].score;
+        total.push_str(&format!("{name} {n}"));
+    }
+    let wanted = match (wall, scores, total, table.game.phase == Phase::Ended) {
+        (w, s, t, true) => (format!("牌墙 {w}"), format!("{s}   |   {t}")),
+        (w, s, _, false) => (format!("牌墙 {w}"), s),
+    };
+
+    for (kind, mut text) in &mut texts {
+        let want = match kind.0 {
+            HudKind::Wall => &wanted.0,
+            HudKind::Scores => &wanted.1,
+        };
+        if text.0 != *want {
+            text.0 = want.clone();
+        }
     }
 }

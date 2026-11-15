@@ -79,6 +79,7 @@ fn main() {
             play::click_select,
             play::apply_lift,
             ui::sync_settlement,
+            ui::sync_hud,
             play::demo_select,
             play::log_result,
             scene::camera_control,
