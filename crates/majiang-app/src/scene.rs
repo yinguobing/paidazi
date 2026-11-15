@@ -10,6 +10,7 @@ use bevy::camera::ScalingMode;
 use bevy::camera::visibility::RenderLayers;
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
 use std::f32::consts::PI;
 
 use majiang_core::tile::Tile;
@@ -116,15 +117,64 @@ pub const FACE_FILES: [&str; 34] = [
 ///
 /// 牌"变大"必须是物理尺寸变大 —— 网格放大 1.2 倍，桌子、相机、视口全都不动，
 /// 所以牌在画面里占的比例自然变大，透视关系也不变。
-fn scaled_mesh(mut mesh: Mesh, scale: f32) -> Mesh {
+fn scaled_mesh(mut mesh: Mesh, scale: Vec3) -> Mesh {
     if let Some(bevy::mesh::VertexAttributeValues::Float32x3(pos)) =
         mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION)
     {
         for p in pos.iter_mut() {
-            *p = [p[0] * scale, p[1] * scale, p[2] * scale];
+            *p = [p[0] * scale.x, p[1] * scale.y, p[2] * scale.z];
         }
     }
     mesh
+}
+
+/// 牌面图是 512×768（2:3）。
+pub const FACE_IMG: (f32, f32) = (512.0, 768.0);
+
+/// 网格在 x / y 方向的跨度（牌面网格是按法线拆出来的一块平面）。
+fn mesh_extent(mesh: &Mesh) -> Vec2 {
+    let Some(bevy::mesh::VertexAttributeValues::Float32x3(pos)) =
+        mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+    else {
+        return Vec2::ONE;
+    };
+    let mut lo = Vec2::splat(f32::MAX);
+    let mut hi = Vec2::splat(f32::MIN);
+    for p in pos {
+        lo = lo.min(Vec2::new(p[0], p[1]));
+        hi = hi.max(Vec2::new(p[0], p[1]));
+    }
+    (hi - lo).max(Vec2::splat(1e-6))
+}
+
+/// 网格用掉的 UV 跨度（不是 0~1，生成器按牌身尺寸映射过一遍）。
+fn mesh_uv_extent(mesh: &Mesh) -> Vec2 {
+    let Some(bevy::mesh::VertexAttributeValues::Float32x2(uv)) =
+        mesh.attribute(Mesh::ATTRIBUTE_UV_0)
+    else {
+        return Vec2::ONE;
+    };
+    let mut lo = Vec2::splat(f32::MAX);
+    let mut hi = Vec2::splat(f32::MIN);
+    for p in uv {
+        lo = lo.min(Vec2::from_array(*p));
+        hi = hi.max(Vec2::from_array(*p));
+    }
+    (hi - lo).max(Vec2::splat(1e-6))
+}
+
+/// 牌面网格的 x 缩放系数：让图案在 x / y 上"每毫米用到的纹素"一样多。
+///
+/// 直接铺满牌面会把图案横向拉宽约 8% —— 1 筒的圆就成椭圆。两边都要按实测算：
+/// 网格是 23.5×33.4 mm，UV 只用了 0.905×0.929 那么一块，两个比例不一样。
+///
+/// k = 横向纹素密度 / 纵向纹素密度，收窄以后两侧各留不到 1 mm 象牙边。
+fn face_x_fit(mesh: &Mesh) -> f32 {
+    let size = mesh_extent(mesh);
+    let uv = mesh_uv_extent(mesh);
+    let density_x = uv.x * FACE_IMG.0 / size.x;
+    let density_y = uv.y * FACE_IMG.1 / size.y;
+    (density_x / density_y).min(1.0)
 }
 
 /// 圆角牌身网格：圆角矩形沿 z 挤出（四角半径 r）。
@@ -237,9 +287,20 @@ impl TileAssets {
         // 圆角牌身：amenoasa/mahjong_assets 的模型（CC BY 4.0，署名见 NOTICE），
         // 已按法线拆成 侧身 / 正面 / 背面，并旋转缩放到 26×36×20 mm、牌面朝 +z，
         // 再按 TILE_SCALE 放大成实际在桌上用的尺寸
-        let body_mesh = meshes.add(scaled_mesh(crate::tile_mesh::body_mesh(), TILE_SCALE));
-        let face_mesh = meshes.add(scaled_mesh(crate::tile_mesh::face_mesh(), TILE_SCALE));
-        let back_mesh = meshes.add(scaled_mesh(crate::tile_mesh::back_mesh(), TILE_SCALE));
+        // 牌身/牌背等比放大；牌面只放大不改比例，横向再按图案比例收窄
+        let body_mesh = meshes.add(scaled_mesh(
+            crate::tile_mesh::body_mesh(),
+            Vec3::splat(TILE_SCALE),
+        ));
+        let raw_face = crate::tile_mesh::face_mesh();
+        let face_mesh = meshes.add(scaled_mesh(
+            raw_face.clone(),
+            Vec3::new(TILE_SCALE * face_x_fit(&raw_face), TILE_SCALE, TILE_SCALE),
+        ));
+        let back_mesh = meshes.add(scaled_mesh(
+            crate::tile_mesh::back_mesh(),
+            Vec3::splat(TILE_SCALE),
+        ));
 
         let ivory = materials.add(StandardMaterial {
             base_color: Color::srgb(0.96, 0.94, 0.88),
@@ -409,6 +470,7 @@ pub fn setup_table_scene(
     mut materials: ResMut<Assets<StandardMaterial>>,
     asset_server: Res<AssetServer>,
     rig: Res<CameraRig>,
+    windows: Query<&Window, With<PrimaryWindow>>,
 ) {
     let assets = TileAssets::load(&asset_server, &mut meshes, &mut materials);
 
@@ -471,14 +533,16 @@ pub fn setup_table_scene(
         .id();
     commands.insert_resource(MainCameraEntity(camera_entity));
 
-    // 手牌层相机：正交投影（没有灭点），只渲染第 1 层，叠在主画面上
+    // 手牌层相机：正交投影（没有灭点），只渲染第 1 层，叠在主画面上。
+    // 视口按窗口宽高比算（见 hand_view），不然图案会被拉成椭圆。
+    let (view_w, view_h) = hand_view(window_aspect(&windows));
     let hand_camera = commands
         .spawn((
             Camera3d::default(),
             Projection::Orthographic(OrthographicProjection {
                 scaling_mode: ScalingMode::Fixed {
-                    width: HAND_VIEW.0,
-                    height: HAND_VIEW.1,
+                    width: view_w,
+                    height: view_h,
                 },
                 ..OrthographicProjection::default_3d()
             }),
@@ -488,8 +552,7 @@ pub fn setup_table_scene(
                 ..default()
             },
             RenderLayers::layer(1),
-            Transform::from_xyz(0.0, HAND_OVERLAY_Y, 1.0)
-                .looking_at(Vec3::new(0.0, HAND_OVERLAY_Y, 0.0), Vec3::Y),
+            hand_camera_transform(view_h),
             HandCamera,
         ))
         .id();
@@ -686,7 +749,73 @@ pub const HAND_OVERLAY_Y: f32 = 1.6;
 /// 手牌层可见范围（米）：宽 × 高。
 ///
 /// 这是**相机**参数，不跟着牌的尺寸走 —— 牌放大以后，同样一片视口里牌自然就更大。
+/// 宽是基准：手牌行（14 张）必须放得下；高是下限，超宽屏时才用得上。
 pub const HAND_VIEW: (f32, f32) = (0.62, 0.34);
+
+/// 手牌行中心离画面中心的距离（按视口高度归一）= 原来的 0.14 m / 0.34 m。
+/// 这样窗口怎么变，手牌都贴在同一条线上。
+const HAND_ROW_DROP: f32 = 0.14 / 0.34;
+
+/// 手牌层视口尺寸（米）：**永远等比**，牌不会被拉成椭圆。
+///
+/// 以前用的是 `ScalingMode::Fixed { width, height }` —— 它把这片世界尺寸硬拉满整个
+/// 窗口，窗口一改宽高比，图案（比如 1 筒的圆）就跟着变成椭圆。改成按比例算：
+/// 宽度先满足手牌行，不够高再按高度下限补。
+fn hand_view(aspect: f32) -> (f32, f32) {
+    let aspect = aspect.max(0.1);
+    let mut w = HAND_VIEW.0;
+    let mut h = w / aspect;
+    if h < HAND_VIEW.1 {
+        h = HAND_VIEW.1;
+        w = h * aspect;
+    }
+    (w, h)
+}
+
+/// 手牌层相机的位姿：y 跟着视口高度走，手牌行永远贴在画面下方同一条线上。
+pub fn hand_camera_transform(view_h: f32) -> Transform {
+    let center_y = HAND_OVERLAY_Y - 0.14 + view_h * HAND_ROW_DROP;
+    Transform::from_xyz(0.0, center_y, 1.0).looking_at(Vec3::new(0.0, center_y, 0.0), Vec3::Y)
+}
+
+/// 窗口宽高比；拿不到窗口就按 16:9 算。
+pub fn window_aspect(windows: &Query<&Window, With<PrimaryWindow>>) -> f32 {
+    windows
+        .single()
+        .map(|w| (w.width() / w.height().max(1.0)).max(0.1))
+        .unwrap_or(16.0 / 9.0)
+}
+
+/// 窗口一变，手牌层的视口和相机位姿就跟着重算（只在真的变了时写）。
+pub fn sync_hand_camera(
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut hand: Query<(&mut Projection, &mut Transform), With<HandCamera>>,
+) {
+    let aspect = window_aspect(&windows);
+    let (w, h) = hand_view(aspect);
+    let want = hand_camera_transform(h);
+    let Ok((mut projection, mut transform)) = hand.single_mut() else {
+        return;
+    };
+    if let Projection::Orthographic(o) = &mut *projection {
+        let stale = match o.scaling_mode {
+            ScalingMode::Fixed {
+                width: cw,
+                height: ch,
+            } => (cw - w).abs() > 1e-6 || (ch - h).abs() > 1e-6,
+            _ => true,
+        };
+        if stale {
+            o.scaling_mode = ScalingMode::Fixed {
+                width: w,
+                height: h,
+            };
+        }
+    }
+    if transform.translation != want.translation {
+        *transform = want;
+    }
+}
 
 /// 相机当前的俯角与视角模式。M6 用键调整，M7 换成鼠标/按钮。
 #[derive(Resource)]
@@ -789,7 +918,7 @@ mod mesh_tests {
     /// 万一哪天网格忘了缩放，这里会立刻红。
     #[test]
     fn 桌上的牌就是常量那么大() {
-        let mesh = scaled_mesh(crate::tile_mesh::body_mesh(), TILE_SCALE);
+        let mesh = scaled_mesh(crate::tile_mesh::body_mesh(), Vec3::splat(TILE_SCALE));
         let Some(bevy::mesh::VertexAttributeValues::Float32x3(pos)) =
             mesh.attribute(Mesh::ATTRIBUTE_POSITION)
         else {
@@ -821,6 +950,56 @@ mod mesh_tests {
         // 顺带钉住比例：31.2 × 43.2 × 24 mm
         assert!((TILE_W * 1000.0 - 31.2).abs() < 0.05);
         assert!((TILE_H * 1000.0 - 43.2).abs() < 0.05);
+    }
+
+    /// 手牌层视口永远等比：窗口怎么改都会把牌拉成椭圆的老问题，这里是回归测试。
+    #[test]
+    fn 手牌视口不跟窗口宽高比变形() {
+        let hand_row = 14.0 * TILE_PITCH; // 14 张手牌排开要多宽
+        for aspect in [
+            16.0 / 9.0,
+            16.0 / 10.0,
+            4.0 / 3.0,
+            21.0 / 9.0,
+            1.0,
+            3.0 / 4.0,
+        ] {
+            let (w, h) = hand_view(aspect);
+            assert!(
+                (w / h - aspect).abs() < 1e-4,
+                "宽高比 {aspect}: 视口 {w}×{h} 不是等比"
+            );
+            assert!(
+                w >= hand_row,
+                "宽高比 {aspect}: 手牌会被截断 {w} < {hand_row}"
+            );
+            assert!(h >= HAND_VIEW.1 - 1e-6, "宽高比 {aspect}: 视口太矮 {h}");
+        }
+    }
+
+    /// 牌面上的图案不能被拉变形：x / y 上"每毫米纹素数"必须相等。
+    ///
+    /// 这条是"1 筒的圆看起来像椭圆"的回归测试 —— 直接量密度，不靠肉眼。
+    #[test]
+    fn 牌面图案不会被拉成椭圆() {
+        let raw = crate::tile_mesh::face_mesh();
+        let uv = mesh_uv_extent(&raw);
+        let fit = face_x_fit(&raw);
+        let mesh = scaled_mesh(raw, Vec3::new(TILE_SCALE * fit, TILE_SCALE, TILE_SCALE));
+        let size = mesh_extent(&mesh);
+        let texel_x = uv.x * FACE_IMG.0 / size.x;
+        let texel_y = uv.y * FACE_IMG.1 / size.y;
+        assert!(
+            (texel_x / texel_y - 1.0).abs() < 1e-3,
+            "横向 {texel_x:.2} 纹素/mm ≠ 纵向 {texel_y:.2} 纹素/mm"
+        );
+        // 收窄以后仍要落在牌身正面之内
+        assert!(
+            size.x <= TILE_W + 1e-6,
+            "牌面比牌身还宽: {} > {}",
+            size.x,
+            TILE_W
+        );
     }
 
     /// 缝的硬约束：牌与牌之间要贴着。

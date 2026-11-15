@@ -85,6 +85,7 @@ fn main() {
             play::demo_select,
             play::log_result,
             scene::camera_control,
+            scene::sync_hand_camera,
         )
             .chain()
             .run_if(is_table),
