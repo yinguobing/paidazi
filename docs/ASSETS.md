@@ -66,3 +66,16 @@ node tools/bake-faces.mjs        # 输出 assets/faces/png/<name>.png
 引擎编码是 `27 东 28 南 29 西 30 北 31 中 32 发 33 白`。
 **所以 31 和 33 两张要反着取**，否则中板会显示成白板、白板显示成红中。
 映射写死在 `crates/majiang-app/src/scene.rs` 的 `FACE_FILES`，改之前先看那张图。
+
+## 备选：I.Mahjong 广东牌面（已评估，暂不采用）
+
+<https://github.com/SyaoranHinata/I.Mahjong> ——「一點麻雀」**字体**，不是图片素材：
+
+- 四款：`I.MahjongCAN.otf`（广东）、HK / JP / TW；牌面就是 Unicode 麻将字符（U+1F000–1F02B）
+- **单色轮廓**：OTF 里没有 COLR/CPAL/SVG 彩色表，所以字形没有颜色 —— 这就是"看起来没颜色"的原因
+- 授权：M+ 字型授权（免费、可改、可商用、无担保），署名即可
+- 上色只有两条路：① 保持墨线单色；② 按花色整张染色（万红/筒蓝/索绿）；**逐元素上色**（万字红、数字黑）
+  需要给 34 张牌手做遮罩，工作量不划算
+
+结论：**先不动**。现在的牌面是 FluffyStuff（CC0）彩色版；等美术方向定了再回来做，
+渲染脚本大致是"字体 → 1024×1536 PNG → 按花色着色"，`FACE_FILES` 映射不用改。
