@@ -137,8 +137,8 @@ fn is_faces(mode: Res<SceneMode>) -> bool {
 /// 截图模式：`MJ3D_SHOT=/tmp/xx.png` 时渲染若干帧、截屏存盘、退出。
 ///
 /// 这是验收脚本的眼睛 —— 没有截图，"窗口开起来了"就只能靠嘴说。
-/// 帧数可用 `MJ3D_SHOT_FRAMES` 调，默认 240 —— 实测前一两百帧窗口还没真正出图，
-/// 截早了会得到一张全黑的 PNG。
+/// 帧数可用 `MJ3D_SHOT_FRAMES` 调，默认 320 —— 实测前一两百帧窗口还没真正出图，
+/// 加了 SSAO/FXAA 之后首次编译着色器更慢，截早了会得到一张全黑的 PNG。
 #[derive(Resource)]
 pub struct Shot {
     path: String,
@@ -174,7 +174,7 @@ fn shot_from_env() -> Option<Shot> {
     let delay = std::env::var("MJ3D_SHOT_FRAMES")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(240);
+        .unwrap_or(320);
     Some(Shot {
         path,
         delay,
