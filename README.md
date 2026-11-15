@@ -2,21 +2,27 @@
 
 山西麻将的 3D 重制版：坐在牌桌边，用真人视角打牌。三个 AI 对手保留原来的脾气。
 
-**状态：M0–M4 完成（规则、状态机、算番、AI 全部与 JS 版逐位对齐），M5（场景）刚起步。**
+**状态：M0–M5 完成（规则、状态机、算番、AI 与 JS 版逐位对齐；3D 场景能摆出真实开局局面）。**
 计划见 [`docs/PLAN.md`](docs/PLAN.md)，规则验收表见 [`docs/RULES.md`](docs/RULES.md)。
 
-![M0 场景](docs/m0-scene.png)
+![开局局面](docs/m5-table.png)
 
-> 这是 M0 的空场景：按 PLAN §3 的尺寸摆的桌面、相机（眼高 1200 mm、俯角 18°、FOV 58°）和主光。
-> 牌面、牌墙、弃牌区和交互在 M5–M6。
+> 坐下视角的开局：牌是真引擎发的（不是摆拍）—— 自己的 14 张看得见，三家的牌背、牌墙、
+> 桌面尺寸都按 PLAN §3。2560×1440 下实测 150+ fps。
+
+34 张牌面的验收图（`MJ3D_SCENE=faces`）：牌面全认得出，字牌顺序也跟引擎编码一致。
+
+![34 张牌面](docs/m5-faces.png)
 
 ## 现在能跑什么
 
 ```bash
-cargo run -p majiang-app                                  # 空场景
-MJ3D_SHOT=/tmp/x.png cargo run -p majiang-app             # 渲染 90 帧后截屏退出（验收用）
-cargo test --workspace                                    # 全部 56 个测试
-cargo run -p majiang-ai --example stats -- 400            # 四 AI 自播 400 局的牌力体检
+cargo run -p majiang-app                       # 开局局面（坐下视角）
+MJ3D_SCENE=faces cargo run -p majiang-app      # 34 张牌面验收墙
+MJ3D_SHOT=/tmp/x.png cargo run -p majiang-app  # 渲染 240 帧后截屏退出（验收用）
+MJ3D_PITCH=18 MJ3D_FPS=1 cargo run -p majiang-app   # 抬头看三家 + 每秒打帧率
+cargo test --workspace                         # 全部 56 个测试
+cargo run -p majiang-ai --example stats -- 400 # 四 AI 自播 400 局的牌力体检
 ```
 
 ## 已验证（全部可复现）
@@ -32,6 +38,7 @@ cargo run -p majiang-ai --example stats -- 400            # 四 AI 自播 400 �
 | **corpus 12 局逐手重放** | `--test replay` | **563 手指纹逐字节一致** |
 | AI 决策与 JS 逐手对照 | `cargo test -p majiang-ai` | **563 个决策全部相同** |
 | 自播 100 局计数基线 | `--test selfplay_baseline` | 荒庄/自摸/番种/事件数逐项相同 |
+| 3D 场景 | `MJ3D_SHOT=... cargo run -p majiang-app` | 开局局面 + 34 种牌面各一张截图 |
 
 两条数值基线（PLAN §2）的实测值：
 
@@ -68,5 +75,6 @@ docs/                  计划、规则、素材说明
 
 - `winEndsRound` 在旧引擎里只是个字段，引擎胡了就结束 —— 跟旧版行为一致，但字段本身没生效
 - 轮庄（`dealer = (roundNo - 1) % 4`）在旧版 `server.mjs` 里，还没搬到 Rust（M7）
-- 场景只有桌子和灯：牌面图集、牌墙、弃牌区、拾取交互都还没上（M5–M6）
+- 牌是硬边长方体：PLAN 要的 2 mm 圆角还没做（观感问题，M8 打磨）
+- 拾取、悬停、出牌、报听/碰杠按钮都还没有（M6–M7）
 - 音效、结算面板、打包（M7–M8）

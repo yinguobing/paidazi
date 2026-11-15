@@ -1,50 +1,141 @@
 //! 麻将 3D · Bevy 应用入口。
 //!
-//! M0 的验收：一个能打开、能跑、能关的场景 —— 桌子、灯、一台坐在桌边的相机。
-//! 真正的场景规格（尺寸、俯角、手牌排布）在 `docs/PLAN.md` §3，等 M5 再往上叠。
+//! M5 的验收是"静态摆出一个开局局面，1080p 60fps，截图里 34 种牌面都能一眼认出"。
+//! 场景由环境变量切换：
+//!
+//! ```text
+//! cargo run -p majiang-app                                  # 开局局面
+//! MJ3D_SCENE=faces cargo run -p majiang-app                 # 34 张牌面验收墙
+//! MJ3D_SHOT=/tmp/x.png cargo run -p majiang-app             # 渲染若干帧后截屏退出
+//! MJ3D_PITCH=45 MJ3D_SHOT=/tmp/x.png cargo run -p majiang-app   # 换个俯角
+//! MJ3D_FPS=1 cargo run -p majiang-app                       # 每秒打一行帧率
+//! ```
+
+mod scene;
+
+/// 资源目录。开发时指向仓库里的 `assets/`，打包后留给 M8 处理。
+fn asset_root() -> String {
+    if let Ok(p) = std::env::var("MJ3D_ASSETS") {
+        return p;
+    }
+    if cfg!(debug_assertions) {
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets").to_string()
+    } else {
+        "assets".to_string()
+    }
+}
 
 use bevy::{
     prelude::*,
-    render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
+    render::view::screenshot::{Capturing, Screenshot, ScreenshotCaptured, save_to_disk},
 };
 
 fn main() {
     let mut app = App::new();
-    app.add_plugins(DefaultPlugins.set(WindowPlugin {
-        primary_window: Some(Window {
-            title: "麻将 3D".into(),
-            resolution: (1920u32, 1080u32).into(),
-            ..default()
-        }),
+    app.add_plugins(
+        DefaultPlugins
+            .set(AssetPlugin {
+                // 开发时资源在仓库根目录；打包后跟可执行文件放一起（M8 再改布局）。
+                file_path: asset_root(),
+                ..default()
+            })
+            .set(WindowPlugin {
+                primary_window: Some(Window {
+                    title: "麻将 3D".into(),
+                    resolution: (1920u32, 1080u32).into(),
+                    ..default()
+                }),
+                ..default()
+            }),
+    )
+    .insert_resource(ClearColor(Color::srgb(0.015, 0.018, 0.022)))
+    .insert_resource(GlobalAmbientLight {
+        color: Color::srgb(0.75, 0.8, 0.9),
+        brightness: 600.0,
         ..default()
-    }))
-    .insert_resource(ClearColor(Color::srgb(0.15, 0.35, 0.55)))
-    .add_systems(Startup, setup);
+    })
+    .insert_resource(SceneMode::from_env())
+    .add_systems(
+        Startup,
+        (
+            scene::setup_table_scene.run_if(is_table),
+            scene::setup_faces_scene.run_if(is_faces),
+        ),
+    );
 
     if let Some(shot) = shot_from_env() {
         app.insert_resource(shot)
             .init_resource::<ShotState>()
             .add_systems(Update, shot_driver);
     }
+    app.init_resource::<FpsMeter>()
+        .add_systems(Update, measure_fps);
+    if std::env::var("MJ3D_FPS").is_ok() {
+        app.add_systems(Update, fps_log);
+    }
 
     app.run();
 }
 
+/// 场景选择：`MJ3D_SCENE=faces` 是牌面验收墙，默认是开局局面。
+#[derive(Resource, Clone, Copy, PartialEq, Eq)]
+pub enum SceneMode {
+    Table,
+    Faces,
+}
+
+impl SceneMode {
+    fn from_env() -> Self {
+        match std::env::var("MJ3D_SCENE").as_deref() {
+            Ok("faces") => SceneMode::Faces,
+            _ => SceneMode::Table,
+        }
+    }
+}
+
+fn is_table(mode: Res<SceneMode>) -> bool {
+    *mode == SceneMode::Table
+}
+
+fn is_faces(mode: Res<SceneMode>) -> bool {
+    *mode == SceneMode::Faces
+}
+
+// --- 截图与帧率 --------------------------------------------------------
+
 /// 截图模式：`MJ3D_SHOT=/tmp/xx.png` 时渲染若干帧、截屏存盘、退出。
 ///
 /// 这是验收脚本的眼睛 —— 没有截图，"窗口开起来了"就只能靠嘴说。
-/// 帧数可用 `MJ3D_SHOT_FRAMES` 调，默认 30（等资产和光照都稳定下来）。
+/// 帧数可用 `MJ3D_SHOT_FRAMES` 调，默认 240 —— 实测前一两百帧窗口还没真正出图，
+/// 截早了会得到一张全黑的 PNG。
 #[derive(Resource)]
-struct Shot {
+pub struct Shot {
     path: String,
     delay: u32,
     frame: u32,
     requested: bool,
+    /// 从第一帧到存档的耗时，用来算平均帧率
+    elapsed: f64,
 }
 
 #[derive(Resource, Default)]
-struct ShotState {
+pub struct ShotState {
     saved: bool,
+}
+
+/// 帧率计：前 1 秒是预热（编译着色器、传贴图），不算数；之后才是稳态帧率。
+#[derive(Resource, Default)]
+pub struct FpsMeter {
+    since_start: f64,
+    total_frames: u32,
+    steady_frames: u32,
+    steady_time: f64,
+}
+
+impl FpsMeter {
+    pub fn steady_fps(&self) -> Option<f64> {
+        (self.steady_time > 0.1).then(|| self.steady_frames as f64 / self.steady_time)
+    }
 }
 
 fn shot_from_env() -> Option<Shot> {
@@ -52,25 +143,57 @@ fn shot_from_env() -> Option<Shot> {
     let delay = std::env::var("MJ3D_SHOT_FRAMES")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(30);
+        .unwrap_or(240);
     Some(Shot {
         path,
         delay,
         frame: 0,
         requested: false,
+        elapsed: 0.0,
     })
 }
 
+fn measure_fps(time: Res<Time>, mut meter: ResMut<FpsMeter>) {
+    let dt = time.delta_secs_f64();
+    meter.since_start += dt;
+    meter.total_frames += 1;
+    if meter.since_start > 1.0 {
+        meter.steady_frames += 1;
+        meter.steady_time += dt;
+    }
+}
+
+fn fps_log(meter: Res<FpsMeter>) {
+    if let Some(fps) = meter.steady_fps()
+        && meter.total_frames.is_multiple_of(60)
+    {
+        info!("fps ≈ {fps:.0}");
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn shot_driver(
     mut commands: Commands,
     shot: Option<ResMut<Shot>>,
     state: Option<Res<ShotState>>,
-    capturing: Query<Entity, With<bevy::render::view::screenshot::Capturing>>,
+    time: Res<Time>,
+    meter: Res<FpsMeter>,
+    capturing: Query<Entity, With<Capturing>>,
 ) {
     let (Some(mut shot), Some(state)) = (shot, state) else {
         return;
     };
+    shot.elapsed += time.delta_secs_f64();
+
     if state.saved {
+        let steady = meter
+            .steady_fps()
+            .map(|f| format!("{f:.0} fps"))
+            .unwrap_or_else(|| "—".into());
+        info!(
+            "截图完成：{} 帧 / {:.2} s，稳态帧率 {steady}",
+            shot.frame, shot.elapsed
+        );
         commands.write_message(AppExit::Success);
         return;
     }
@@ -87,58 +210,9 @@ fn shot_driver(
         }
         return;
     }
-    // 截屏请求丢出去但还没开始抓：再等，别提前退出。
-    if capturing.is_empty() && shot.frame > shot.delay + 120 {
+    // 截屏请求丢出去了但一直没存下来：别无限等，直接退出让脚本发现没图。
+    if capturing.is_empty() && shot.elapsed > 30.0 {
+        warn!("截图没有存下来，放弃等待");
         commands.write_message(AppExit::Success);
     }
-}
-
-fn setup(
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-) {
-    // 桌面：900 × 900 mm 的正方形。Bevy 里 1 单位 = 1 米，所以是 0.9。
-    // 台面在 720 mm 高处 —— 先按"桌面在原点、相机相对搬"来搭，省掉抬地板的麻烦。
-    commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(0.9, 0.03, 0.9))),
-        MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: Color::srgb(0.16, 0.36, 0.24),
-            perceptual_roughness: 0.7,
-            ..default()
-        })),
-        Transform::from_xyz(0.0, 0.0, 0.0),
-    ));
-
-    // 相机：眼高 1200 mm（桌面在 720 mm，所以相机比桌面高 480 mm）、
-    // 距近边 380 mm、俯角 18°、FOV 58°（PLAN §3）。
-    // 俯角 18° 意味着往前看 0.48 / tan(18°) ≈ 1.48 m 处落在桌面高度上。
-    let eye = Vec3::new(0.0, 0.48, 0.83);
-    let target = Vec3::new(0.0, 0.0, 0.83 - 0.48 / 18f32.to_radians().tan());
-    commands.spawn((
-        Camera3d::default(),
-        Projection::Perspective(PerspectiveProjection {
-            fov: 58f32.to_radians(),
-            ..default()
-        }),
-        Transform::from_translation(eye).looking_at(target, Vec3::Y),
-    ));
-
-    // 主光：桌面正上方 2.2 m，暖白（≈3200K）。
-    commands.spawn((
-        DirectionalLight {
-            illuminance: 4000.0,
-            ..default()
-        },
-        Transform::from_xyz(2.0, 4.0, 3.0).looking_at(Vec3::ZERO, Vec3::Y),
-    ));
-    commands.spawn((
-        PointLight {
-            intensity: 900_000.0,
-            color: Color::srgb(1.0, 0.86, 0.72),
-            shadow_maps_enabled: true,
-            ..default()
-        },
-        Transform::from_xyz(0.0, 2.2, 0.0),
-    ));
 }

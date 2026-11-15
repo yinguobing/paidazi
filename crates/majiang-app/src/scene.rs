@@ -1,0 +1,429 @@
+//! 场景：桌子、牌、牌墙、灯、相机。
+//!
+//! 尺寸全部来自 `docs/PLAN.md` §3，写死在这里 —— 不写死就会每一版都"看着差不多"。
+//! 1 Bevy 单位 = 1 米，所以 900 mm 的桌子是 0.9。
+//!
+//! 牌的本地方向约定：x = 宽 26 mm，y = 高 36 mm，z = 厚 20 mm，牌面朝 +z。
+//! 立起来面向玩家 = 不转；躺下朝上 = 绕 x 轴转 -90°；背朝上 = 绕 x 轴转 +90°。
+
+use bevy::core_pipeline::tonemapping::Tonemapping;
+use bevy::prelude::*;
+use std::f32::consts::PI;
+
+use majiang_core::engine::{Game, SeatSpec};
+use majiang_core::rules::Rules;
+use majiang_core::tile::Tile;
+
+// --- 尺寸（PLAN §3） ---------------------------------------------------
+
+/// 台面高度：场景里把桌面放在 y = 0，地板在 -0.72，省得给全世界加偏移。
+pub const TABLE_TOP_Y: f32 = 0.0;
+pub const TABLE_SIZE: f32 = 0.9;
+pub const TABLE_THICKNESS: f32 = 0.03;
+/// 牌：26 × 36 × 20 mm
+pub const TILE_W: f32 = 0.026;
+pub const TILE_H: f32 = 0.036;
+pub const TILE_T: f32 = 0.020;
+/// 手牌后倾 8°
+pub const HAND_TILT_DEG: f32 = 8.0;
+/// 手牌之间的间距（牌宽 26 mm + 2 mm 缝）
+pub const TILE_PITCH: f32 = 0.028;
+/// 手牌离桌沿的距离
+pub const HAND_INSET: f32 = 0.10;
+/// 牌墙离桌沿的距离
+pub const WALL_INSET: f32 = 0.035;
+/// 地板高度（台面在 720 mm 高处）
+pub const FLOOR_Y: f32 = -0.72;
+
+/// 从环境变量读一个 f32，读不到就用默认值。
+fn env_f32(key: &str, default: f32) -> f32 {
+    std::env::var(key)
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(default)
+}
+
+/// 牌面图文件名，按**引擎牌 id 顺序**排，不是按素材文件名排。
+///
+/// 素材是立直麻将的命名（东南西北**白发中**），引擎是 `27=东 … 31=中 32=发 33=白`，
+/// 所以 31/33 两个位置跟文件名是反的 —— 这一行就是那张对照表，改之前先看
+/// `docs/ASSETS.md` 和 `assets/faces/png/`。
+pub const FACE_FILES: [&str; 34] = [
+    "00-Man1.png",
+    "01-Man2.png",
+    "02-Man3.png",
+    "03-Man4.png",
+    "04-Man5.png",
+    "05-Man6.png",
+    "06-Man7.png",
+    "07-Man8.png",
+    "08-Man9.png",
+    "09-Pin1.png",
+    "10-Pin2.png",
+    "11-Pin3.png",
+    "12-Pin4.png",
+    "13-Pin5.png",
+    "14-Pin6.png",
+    "15-Pin7.png",
+    "16-Pin8.png",
+    "17-Pin9.png",
+    "18-Sou1.png",
+    "19-Sou2.png",
+    "20-Sou3.png",
+    "21-Sou4.png",
+    "22-Sou5.png",
+    "23-Sou6.png",
+    "24-Sou7.png",
+    "25-Sou8.png",
+    "26-Sou9.png",
+    "27-Ton.png",
+    "28-Nan.png",
+    "29-Shaa.png",
+    "30-Pei.png",
+    "33-Chun.png",  // 中
+    "32-Hatsu.png", // 发
+    "31-Haku.png",  // 白
+];
+
+/// 一张牌用到的共享资源。34 个牌面材质 + 两个基础材质 + 三个 mesh。
+#[derive(Resource)]
+pub struct TileAssets {
+    pub body_mesh: Handle<Mesh>,
+    pub face_mesh: Handle<Mesh>,
+    pub back_mesh: Handle<Mesh>,
+    pub ivory: Handle<StandardMaterial>,
+    pub teal: Handle<StandardMaterial>,
+    pub faces: Vec<Handle<StandardMaterial>>,
+}
+
+impl TileAssets {
+    pub fn load(
+        asset_server: &AssetServer,
+        meshes: &mut Assets<Mesh>,
+        materials: &mut Assets<StandardMaterial>,
+    ) -> Self {
+        let body_mesh = meshes.add(Cuboid::new(TILE_W, TILE_H, TILE_T));
+        // 牌面/牌背比牌身小一点点，避免和侧面共面打架
+        let face_mesh = meshes.add(Rectangle::new(TILE_W * 0.97, TILE_H * 0.97));
+        let back_mesh = meshes.add(Rectangle::new(TILE_W * 0.97, TILE_H * 0.97));
+
+        let ivory = materials.add(StandardMaterial {
+            base_color: Color::srgb(0.96, 0.94, 0.88),
+            perceptual_roughness: 0.4,
+            ..default()
+        });
+        // 牌背青绿。注意 sRGB 转线性后会暗一大截：写 (0.09,0.33,0.28) 渲染出来接近黑，
+        // 所以这里按"线性空间看着像青绿"来取值，再补一点点自发光当桌面反光。
+        let teal_color = Color::srgb(0.13, 0.52, 0.42);
+        let teal = materials.add(StandardMaterial {
+            base_color: teal_color,
+            emissive: LinearRgba::from(teal_color) * 0.06,
+            perceptual_roughness: 0.35,
+            ..default()
+        });
+
+        let faces = FACE_FILES
+            .iter()
+            .map(|file| {
+                materials.add(StandardMaterial {
+                    base_color_texture: Some(asset_server.load(format!("faces/png/{file}"))),
+                    perceptual_roughness: 0.45,
+                    ..default()
+                })
+            })
+            .collect();
+
+        TileAssets {
+            body_mesh,
+            face_mesh,
+            back_mesh,
+            ivory,
+            teal,
+            faces,
+        }
+    }
+}
+
+/// 牌实体上的标记。M6 的拾取、M7 的动画都靠它找回牌 —— 现在只写不读，
+/// 等拾取接上就有主了。
+#[derive(Component, Debug)]
+#[allow(dead_code, reason = "M6 拾取与 M7 动画会读这两个字段")]
+pub struct TileView {
+    pub tile: Tile,
+    /// 牌面朝上（玩家自己的牌和弃牌）还是背朝上
+    pub face_up: bool,
+}
+
+/// 坐一桌的标记，M6 换相机视角时用。
+#[derive(Component)]
+pub struct TableRoot;
+
+/// 生成一张牌。`transform` 决定位置与朝向，牌面始终朝实体本地 +z。
+pub fn spawn_tile(
+    commands: &mut Commands,
+    assets: &TileAssets,
+    tile: Tile,
+    transform: Transform,
+    face_up: bool,
+) -> Entity {
+    let mut entity = commands.spawn((transform, TileView { tile, face_up }));
+    let face_offset = TILE_T / 2.0 + 0.0002;
+    entity.with_children(move |p| {
+        p.spawn((
+            Mesh3d(assets.body_mesh.clone()),
+            MeshMaterial3d(assets.ivory.clone()),
+        ));
+        if face_up {
+            p.spawn((
+                Mesh3d(assets.face_mesh.clone()),
+                MeshMaterial3d(assets.faces[tile.id()].clone()),
+                Transform::from_xyz(0.0, 0.0, face_offset),
+            ));
+        } else {
+            p.spawn((
+                Mesh3d(assets.back_mesh.clone()),
+                MeshMaterial3d(assets.teal.clone()),
+                Transform::from_xyz(0.0, 0.0, -face_offset)
+                    .with_rotation(Quat::from_rotation_y(PI)),
+            ));
+        }
+    });
+    entity.id()
+}
+
+// --- 座位几何 ----------------------------------------------------------
+
+/// 某个座位在桌面上的朝向（本地 +z 指向该座位外侧）。
+fn seat_facing(seat: usize) -> Quat {
+    match seat {
+        0 => Quat::IDENTITY,
+        1 => Quat::from_rotation_y(PI / 2.0),
+        2 => Quat::from_rotation_y(PI),
+        _ => Quat::from_rotation_y(-PI / 2.0),
+    }
+}
+
+/// 排一行牌的位置（立起来、面向该座位）。
+fn hand_transform(seat: usize, index: usize, count: usize) -> Transform {
+    let offset = (index as f32 - (count as f32 - 1.0) / 2.0) * TILE_PITCH;
+    let inset = TABLE_SIZE / 2.0 - HAND_INSET;
+    // 座位本地坐标：+x 是右手边，+z 是朝外
+    let local = Vec3::new(offset, TILE_H / 2.0, inset);
+    let pos = seat_facing(seat) * local;
+    let rot = seat_facing(seat) * Quat::from_rotation_x(-HAND_TILT_DEG.to_radians());
+    Transform::from_translation(pos + Vec3::Y * TABLE_TOP_Y).with_rotation(rot)
+}
+
+/// 排一行牌墙（躺平、背朝上）。
+fn wall_transform(seat: usize, index: usize, count: usize) -> Transform {
+    let offset = (index as f32 - (count as f32 - 1.0) / 2.0) * TILE_PITCH;
+    let inset = TABLE_SIZE / 2.0 - WALL_INSET;
+    let local = Vec3::new(offset, TILE_T / 2.0, inset);
+    let pos = seat_facing(seat) * local;
+    // 绕 x 轴 +90°：本地 +z（牌面）转向 -y，也就是牌面朝下、牌背朝上
+    let rot = seat_facing(seat) * Quat::from_rotation_x(PI / 2.0);
+    Transform::from_translation(pos + Vec3::Y * TABLE_TOP_Y).with_rotation(rot)
+}
+
+// --- 场景搭建 ----------------------------------------------------------
+
+pub fn setup_table_scene(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    asset_server: Res<AssetServer>,
+) {
+    let assets = TileAssets::load(&asset_server, &mut meshes, &mut materials);
+
+    // 地板：暗木色，给桌子一点"屋里"的落地感
+    commands.spawn((
+        Mesh3d(meshes.add(Plane3d::default().mesh().size(6.0, 6.0))),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color: Color::srgb(0.09, 0.07, 0.06),
+            perceptual_roughness: 0.9,
+            ..default()
+        })),
+        Transform::from_xyz(0.0, FLOOR_Y, 0.0),
+    ));
+
+    // 桌子：台面 + 一圈深色桌沿
+    commands.spawn((
+        Mesh3d(meshes.add(Cuboid::new(TABLE_SIZE, TABLE_THICKNESS, TABLE_SIZE))),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color: Color::srgb(0.07, 0.26, 0.16),
+            perceptual_roughness: 0.8,
+            ..default()
+        })),
+        Transform::from_xyz(0.0, TABLE_TOP_Y - TABLE_THICKNESS / 2.0, 0.0),
+        TableRoot,
+    ));
+    commands.spawn((
+        Mesh3d(meshes.add(Cuboid::new(TABLE_SIZE + 0.06, 0.02, TABLE_SIZE + 0.06))),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color: Color::srgb(0.20, 0.13, 0.08),
+            perceptual_roughness: 0.6,
+            ..default()
+        })),
+        Transform::from_xyz(0.0, TABLE_TOP_Y - TABLE_THICKNESS - 0.01, 0.0),
+    ));
+
+    // 相机：眼高 1200 mm（桌面在 720 mm，所以比桌面高 480 mm）、
+    // 距近边 380 mm、FOV 58°（PLAN §3）。
+    //
+    // 俯角：PLAN 写的是 18°（抬头看三家那一端）。实机摆下来会发现 18° 时
+    // 自己的手牌和近侧牌墙都在画面下沿之外 —— 这正是 PLAN §3 警告的那个坑。
+    // 默认给 35°（坐下低头看牌），M6 用鼠标/按键在 18°~50° 之间调。
+    let near_edge = TABLE_SIZE / 2.0;
+    let eye = Vec3::new(0.0, FLOOR_Y + 1.2, near_edge + 0.38);
+    let pitch_deg = env_f32("MJ3D_PITCH", 35.0);
+    let pitch = pitch_deg.to_radians();
+    let look_dir = Vec3::new(0.0, -pitch.sin(), -pitch.cos());
+
+    // PLAN 的 58° 按**水平**视野理解（第一人称游戏的惯例）。Bevy 的 fov 是垂直的，
+    // 按 16:9 换算下来约 34.7°。
+    let hfov = env_f32("MJ3D_HFOV", 58.0).to_radians();
+    let vfov = 2.0 * (hfov / 2.0).tan().atan2(16.0 / 9.0);
+    commands.spawn((
+        Camera3d::default(),
+        Projection::Perspective(PerspectiveProjection {
+            fov: vfov,
+            ..default()
+        }),
+        // AgX 会把台呢和牌背压成灰绿；AcesFitted 更接近旧版那种饱和的桌面
+        Tonemapping::AcesFitted,
+        Transform::from_translation(eye).looking_at(eye + look_dir, Vec3::Y),
+    ));
+
+    // 主光：桌面正上方 2.2 m，暖白（≈3200K）
+    commands.spawn((
+        PointLight {
+            intensity: 90_000.0,
+            color: Color::srgb(1.0, 0.86, 0.72),
+            shadow_maps_enabled: true,
+            ..default()
+        },
+        Transform::from_xyz(0.0, 2.2, 0.0),
+    ));
+    commands.spawn((
+        DirectionalLight {
+            illuminance: 900.0,
+            ..default()
+        },
+        Transform::from_xyz(2.0, 4.0, 3.0).looking_at(Vec3::ZERO, Vec3::Y),
+    ));
+    // 补光：从玩家这一侧往回照，专治三家牌背和牌墙侧面发黑。
+    // 不投影 —— 它只负责把背板提亮，不该在桌上画出第二套影子。
+    commands.spawn((
+        DirectionalLight {
+            illuminance: 320.0,
+            shadow_maps_enabled: false,
+            ..default()
+        },
+        Transform::from_xyz(0.4, 2.2, 3.5).looking_at(Vec3::new(0.0, 0.0, -0.3), Vec3::Y),
+    ));
+    // 左右两侧各补一盏低角度的光：专治侧家牌背（竖面）发黑。
+    for x in [-3.0f32, 3.0] {
+        commands.spawn((
+            DirectionalLight {
+                illuminance: 260.0,
+                shadow_maps_enabled: false,
+                ..default()
+            },
+            Transform::from_xyz(x, 1.4, 0.6).looking_at(Vec3::ZERO, Vec3::Y),
+        ));
+    }
+
+    // 牌局：真引擎开局，摆出来的就是真手牌，不是摆拍
+    let seats = vec![
+        SeatSpec::new("你", true),
+        SeatSpec::new("老炮", false),
+        SeatSpec::new("苏苏", false),
+        SeatSpec::new("老陈", false),
+    ];
+    let mut game = Game::new(Rules::shanxi(), 1000, seats, 0);
+    game.start();
+
+    // 四家的手牌
+    for (seat, p) in game.players.iter().enumerate() {
+        let tiles = majiang_core::tile::from_counts(&p.hand);
+        let count = tiles.len();
+        for (i, t) in tiles.into_iter().enumerate() {
+            spawn_tile(
+                &mut commands,
+                &assets,
+                t,
+                hand_transform(seat, i, count),
+                seat == 0, // 只有自己的牌看得见
+            );
+        }
+    }
+
+    // 牌墙：剩下的牌躺平、背朝上，沿四条边摆一圈
+    let wall: Vec<Tile> = game.wall.iter().copied().collect();
+    let per_side = wall.len() / 4;
+    let extra = wall.len() % 4;
+    let mut idx = 0;
+    for side in 0..4 {
+        let count = per_side + if side < extra { 1 } else { 0 };
+        for i in 0..count {
+            let t = wall[idx];
+            idx += 1;
+            spawn_tile(
+                &mut commands,
+                &assets,
+                t,
+                wall_transform(side, i, count),
+                false,
+            );
+        }
+    }
+
+    commands.insert_resource(assets);
+}
+
+/// 牌面验收场景：34 张牌排成一堵墙，正面朝相机。
+///
+/// M5 的验收要求"截图里 34 种牌面都能一眼认出"。这是那张图。
+pub fn setup_faces_scene(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    asset_server: Res<AssetServer>,
+) {
+    let assets = TileAssets::load(&asset_server, &mut meshes, &mut materials);
+
+    let cols = 9usize;
+    let rows = 4usize;
+    let pitch_x = 0.030;
+    let pitch_y = 0.040;
+    for id in 0..34usize {
+        let col = id % cols;
+        let row = id / cols;
+        let x = (col as f32 - (cols as f32 - 1.0) / 2.0) * pitch_x;
+        let y = ((rows as f32 - 1.0) / 2.0 - row as f32) * pitch_y + 0.1;
+        spawn_tile(
+            &mut commands,
+            &assets,
+            Tile::new(id as u8),
+            Transform::from_xyz(x, y, 0.0),
+            true,
+        );
+    }
+
+    commands.spawn((
+        Camera3d::default(),
+        Projection::Perspective(PerspectiveProjection {
+            fov: 58f32.to_radians(),
+            ..default()
+        }),
+        Transform::from_xyz(0.0, 0.1, 0.30).looking_at(Vec3::new(0.0, 0.1, 0.0), Vec3::Y),
+    ));
+    commands.spawn((
+        DirectionalLight {
+            illuminance: 6000.0,
+            ..default()
+        },
+        Transform::from_xyz(0.3, 0.6, 0.8).looking_at(Vec3::ZERO, Vec3::Y),
+    ));
+    commands.insert_resource(assets);
+}

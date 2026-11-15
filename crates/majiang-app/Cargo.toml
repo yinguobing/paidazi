@@ -7,4 +7,5 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+majiang-core = { workspace = true }
 bevy = { workspace = true }
