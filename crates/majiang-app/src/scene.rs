@@ -316,13 +316,13 @@ impl TileAssets {
         ));
 
         let ivory = materials.add(StandardMaterial {
-            base_color: Color::srgb(0.94, 0.91, 0.84),
-            perceptual_roughness: 0.30,
+            base_color: Color::srgb(0.85, 0.82, 0.75),
+            perceptual_roughness: 0.38,
             ..default()
         });
         // 牌背青绿。注意 sRGB 转线性后会暗一大截：写 (0.09,0.33,0.28) 渲染出来接近黑，
         // 所以这里按"线性空间看着像青绿"来取值，再补一点点自发光当桌面反光。
-        let teal_color = Color::srgb(0.11, 0.45, 0.37);
+        let teal_color = Color::srgb(0.14, 0.50, 0.42);
         let teal = materials.add(StandardMaterial {
             base_color: teal_color,
             emissive: LinearRgba::from(teal_color) * 0.06,
@@ -617,8 +617,9 @@ pub fn setup_table_scene(
                 fov: vfov,
                 ..default()
             }),
-            // AgX 会把台呢和牌背压成灰绿；AcesFitted 更接近旧版那种饱和的桌面
-            Tonemapping::AcesFitted,
+            // AcesFitted 会把正对灯光的牌面顶到纯白（牌顶、弃牌正面一片惨白）；
+            // TonyMcMapface 的高光过渡柔和得多，台呢的饱和度也还在。
+            Tonemapping::TonyMcMapface,
             // 屏幕空间环境光遮蔽 + 接触阴影：牌根、桌沿、牌与牌之间的缝会暗下去，
             // 这是"贴在桌上"和"浮在桌上"的区别。半径按米来给（场景 1 m 量级）。
             ScreenSpaceAmbientOcclusion {
@@ -680,7 +681,7 @@ pub fn setup_table_scene(
     // 用聚光而不是点光，是为了做出"光池"：台面亮、四周暗，画面立刻有重心。
     commands.spawn((
         SpotLight {
-            intensity: 280_000.0,
+            intensity: 210_000.0,
             color: Color::srgb(1.0, 0.87, 0.74),
             range: 4.0,
             radius: 0.25,
@@ -707,7 +708,7 @@ pub fn setup_table_scene(
     // 不投影 —— 它只负责把背板提亮，不该在桌上画出第二套影子。
     commands.spawn((
         DirectionalLight {
-            illuminance: 170.0,
+            illuminance: 240.0,
             shadow_maps_enabled: false,
             ..default()
         },
