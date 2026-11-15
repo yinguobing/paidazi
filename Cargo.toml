@@ -26,3 +26,7 @@ opt-level = 1
 
 [profile.dev.package."*"]
 opt-level = 3
+
+# 打包体积：release 默认带 debug 信息，Bevy 能到 180MB+；strip 之后几十 MB。
+[profile.release]
+strip = true

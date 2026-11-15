@@ -265,10 +265,17 @@ claims/game/score 里那些手工搭牌局的用例搬了 13 条（抢杠窗口�
 - 副露/弃牌摆位还糙；摸打动画没有
 - 真鼠标点按钮还没在人手上验过（按钮逻辑有单测，画面有截图）
 
-### M8 · 打磨与打包
+### M8 · 打磨与打包（进行中）
 - 音效、动画细节、结算动效
 - Windows（MSI/exe）与 macOS（app）产物，GitHub Release
 - 验收：一个没装过 Rust 的人能双击打开并打完一局
+
+已完成：
+- Linux 打包脚本 `tools/package-linux.sh`：release 二进制 + 牌面图 + 字体 → `dist/majiang-3d/`，
+  脚本自带验收（离开仓库运行并截图，找不到图就退出码非 0）
+- release 打开 strip（默认 176 MB → 预期几十 MB）
+
+还没做：音效、圆角牌、Windows/macOS 产物、GitHub Release、摸打动画。
 
 ---
 

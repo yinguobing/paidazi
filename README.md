@@ -21,7 +21,8 @@ cargo run -p majiang-app                       # 开局局面（坐下视角）
 MJ3D_SCENE=faces cargo run -p majiang-app      # 34 张牌面验收墙
 MJ3D_SHOT=/tmp/x.png cargo run -p majiang-app  # 渲染 240 帧后截屏退出（验收用）
 MJ3D_PITCH=18 MJ3D_FPS=1 cargo run -p majiang-app   # 抬头看三家 + 每秒打帧率
-cargo test --workspace                         # 全部 56 个测试
+cargo test --workspace                         # 全部 69 个测试
+tools/package-linux.sh                          # release 打包到 dist/majiang-3d（自带截屏自检）
 cargo run -p majiang-ai --example stats -- 400 # 四 AI 自播 400 局的牌力体检
 ```
 
@@ -41,6 +42,7 @@ cargo run -p majiang-ai --example stats -- 400 # 四 AI 自播 400 局的牌力�
 | 3D 场景 | `MJ3D_SHOT=... cargo run -p majiang-app` | 开局局面 + 34 种牌面各一张截图 |
 | 拾取与玩家路径 | `cargo test -p majiang-app` | 命中盒 5 例 + 玩家路径打完一整局 |
 | 自播一整局 | `MJ3D_AUTOPLAY=1 MJ3D_AI_DELAY_MS=5 cargo run -p majiang-app` | 跑到胡牌，130+ fps |
+| Linux 打包 | `tools/package-linux.sh` | release 产物离开仓库能跑、能截图 |
 
 两条数值基线（PLAN §2）的实测值：
 
