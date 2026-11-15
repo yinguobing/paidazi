@@ -19,6 +19,18 @@ use majiang_core::tile::{Tile, from_counts};
 
 use crate::scene::{self, MainCamera, TILE_H, TILE_T, TILE_W, TileAssets, TileView, spawn_tile};
 
+/// 规则预设：`MJ3D_RULE=shanxi|taiyuan|yuci|changzhi`，默认山西。
+///
+/// 四套预设的差异（报听、缺门、七对、十三幺、立四锁牌）引擎里全都实现了，
+/// 之前只是开局写死成山西 —— 这一步把它接出来。
+fn rules_from_env() -> Rules {
+    let key = std::env::var("MJ3D_RULE").unwrap_or_else(|_| "shanxi".into());
+    Rules::preset(&key).unwrap_or_else(|| {
+        warn!("未知规则 {key}，用山西");
+        Rules::shanxi()
+    })
+}
+
 /// AI 想多久。默认 0.45 s（像在思考），验收脚本用 MJ3D_AI_DELAY_MS 拉到 0。
 fn ai_delay_secs() -> f32 {
     std::env::var("MJ3D_AI_DELAY_MS")
@@ -88,7 +100,8 @@ pub fn setup_game(
         SeatSpec::new("苏苏", false),
         SeatSpec::new("老陈", false),
     ];
-    let mut game = Game::new(Rules::shanxi(), 1000, seats, 0);
+    let rules = rules_from_env();
+    let mut game = Game::new(rules, 1000, seats, 0);
     game.start();
 
     commands.insert_resource(Table {
@@ -516,14 +529,15 @@ pub fn log_result(mut table: ResMut<Table>) {
     table.result_logged = true;
     if let Some(RoundResult::Win(w)) = &table.game.result {
         info!(
-            "胡牌：座位 {} {}（底分 {}，{} 番种）",
+            "第 {} 局 胡牌：座位 {} {}（底分 {}，{} 番种）",
+            table.round_no + 1,
             w.seat,
             if w.self_draw { "自摸" } else { "点炮" },
             w.base,
             w.fan.len()
         );
     } else if matches!(table.game.result, Some(RoundResult::Draw)) {
-        info!("荒庄");
+        info!("第 {} 局 荒庄", table.round_no + 1);
     }
 }
 
@@ -541,7 +555,8 @@ pub fn next_round(table: &mut Table) {
         SeatSpec::new("老陈", false),
     ];
     let dealer = (table.round_no as usize) % 4;
-    let mut game = Game::new(Rules::shanxi(), 1000 + table.round_no, seats, dealer);
+    let rules = table.game.rules.clone();
+    let mut game = Game::new(rules, 1000 + table.round_no, seats, dealer);
     game.start();
     for (i, p) in game.players.iter_mut().enumerate() {
         p.score = table.carry[i];

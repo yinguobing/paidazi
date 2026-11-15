@@ -666,9 +666,10 @@ pub fn sync_hud(table: Res<Table>, mut texts: Query<(&HudText, &mut Text)>) {
         total.push_str(&format!("{name} {n}"));
     }
     let status = status_line(&table);
+    let rule_name = table.game.rules.name;
     let wanted = match (wall, scores, total, table.game.phase == Phase::Ended) {
-        (w, s, t, true) => (format!("牌墙 {w}"), format!("{s}   |   {t}")),
-        (w, s, _, false) => (format!("牌墙 {w}"), s),
+        (w, s, t, true) => (format!("{rule_name} · 牌墙 {w}"), format!("{s}   |   {t}")),
+        (w, s, _, false) => (format!("{rule_name} · 牌墙 {w}"), s),
     };
 
     for (kind, mut text) in &mut texts {
