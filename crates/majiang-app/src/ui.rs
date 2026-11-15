@@ -454,6 +454,7 @@ mod tests {
             ai_timer: Timer::from_seconds(0.45, TimerMode::Once),
             autoplay: false,
             result_logged: false,
+            shuffle_pending: false,
             round_no: 0,
             carry: [0; 4],
         }

@@ -12,7 +12,7 @@ use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
 use majiang_ai::{Difficulty, Persona, choose_claim, choose_turn_action};
-use majiang_core::engine::{Action, Game, Pending, Phase, RoundResult, SeatSpec};
+use majiang_core::engine::{Action, Event, EventKind, Game, Pending, Phase, RoundResult, SeatSpec};
 use majiang_core::hand::evaluate_discard;
 use majiang_core::rules::Rules;
 use majiang_core::tile::{Tile, from_counts};
@@ -47,13 +47,40 @@ pub struct Table {
     pub ai_timer: Timer,
     pub autoplay: bool,
     pub result_logged: bool,
+    /// 刚开局/换局，欠一声洗牌
+    pub shuffle_pending: bool,
 }
 
-pub fn setup_game(mut commands: Commands, assets: Option<Res<TileAssets>>) {
+/// 四个音效的句柄。素材由 `tools/gen-sfx.mjs` 合成，见 assets/sfx。
+#[derive(Resource, Clone)]
+pub struct SoundBank {
+    pub tile: Handle<AudioSource>,
+    pub draw: Handle<AudioSource>,
+    pub shuffle: Handle<AudioSource>,
+    pub win: Handle<AudioSource>,
+}
+
+pub fn setup_game(
+    mut commands: Commands,
+    assets: Option<Res<TileAssets>>,
+    asset_server: Res<AssetServer>,
+) {
     let Some(_assets) = assets else {
         warn!("TileAssets 还没准备好，开局跳过");
         return;
     };
+    let bank = SoundBank {
+        tile: asset_server.load("sfx/tile.wav"),
+        draw: asset_server.load("sfx/draw.wav"),
+        shuffle: asset_server.load("sfx/shuffle.wav"),
+        win: asset_server.load("sfx/win.wav"),
+    };
+    // 开局先响一声洗牌
+    commands.spawn((
+        AudioPlayer::new(bank.shuffle.clone()),
+        PlaybackSettings::DESPAWN,
+    ));
+    commands.insert_resource(bank);
 
     let seats = vec![
         SeatSpec::new("你", true),
@@ -75,6 +102,7 @@ pub fn setup_game(mut commands: Commands, assets: Option<Res<TileAssets>>) {
         ai_timer: Timer::from_seconds(ai_delay_secs(), TimerMode::Once),
         autoplay: std::env::var("MJ3D_AUTOPLAY").is_ok(),
         result_logged: false,
+        shuffle_pending: true,
     });
 }
 
@@ -178,6 +206,45 @@ pub fn sync_scene(
             );
         }
     }
+}
+
+/// 一个引擎事件该配哪个声音。纯函数，能直接测。
+pub fn sound_for(event: &Event) -> Option<&'static str> {
+    match event.kind {
+        EventKind::Draw => Some("draw"),
+        EventKind::Discard | EventKind::Pong | EventKind::Kong => Some("tile"),
+        EventKind::Win => Some("win"),
+        _ => None,
+    }
+}
+
+/// 引擎日志新增一条事件就播一个声音。用日志长度做游标，不碰动作路径。
+pub fn play_event_sounds(
+    mut commands: Commands,
+    table: Res<Table>,
+    bank: Option<Res<SoundBank>>,
+    mut cursor: Local<usize>,
+) {
+    let Some(bank) = bank else {
+        return;
+    };
+    let log = &table.game.log;
+    // 换局时日志从头开始
+    if log.len() < *cursor {
+        *cursor = 0;
+    }
+    for event in &log[*cursor..] {
+        let Some(name) = sound_for(event) else {
+            continue;
+        };
+        let source = match name {
+            "draw" => bank.draw.clone(),
+            "win" => bank.win.clone(),
+            _ => bank.tile.clone(),
+        };
+        commands.spawn((AudioPlayer::new(source), PlaybackSettings::DESPAWN));
+    }
+    *cursor = log.len();
 }
 
 // --- 拾取 --------------------------------------------------------------
@@ -462,6 +529,7 @@ pub fn next_round(table: &mut Table) {
     table.hover = None;
     table.dirty = true;
     table.result_logged = false;
+    table.shuffle_pending = true;
     table.ai_timer.reset();
 }
 
@@ -562,6 +630,44 @@ mod tests {
             }
         }
         assert!(game.result.is_some(), "一局应当以胡牌或荒庄结束");
+    }
+
+    #[test]
+    fn 事件都该有对应的声音() {
+        use majiang_core::engine::EventKind;
+        use std::collections::BTreeSet;
+
+        let kinds = [
+            EventKind::Draw,
+            EventKind::Discard,
+            EventKind::Declare,
+            EventKind::Pong,
+            EventKind::Kong,
+            EventKind::RobKongWindow,
+            EventKind::Pass,
+            EventKind::Win,
+            EventKind::End,
+        ];
+        let mut mapped = BTreeSet::new();
+        for kind in kinds {
+            let event = Event {
+                kind,
+                seat: None,
+                tile: None,
+                self_draw: false,
+                replacement: false,
+                kong_kind: None,
+                from: None,
+                reason: None,
+            };
+            if let Some(name) = sound_for(&event) {
+                mapped.insert(name);
+            }
+        }
+        // 四个动作必须有声音；纯信息类事件（pass/declare/end）可以没有
+        assert!(mapped.contains("tile"), "落桌/碰/杠要响");
+        assert!(mapped.contains("draw"), "摸牌要响");
+        assert!(mapped.contains("win"), "胡牌要响");
     }
 
     #[test]
