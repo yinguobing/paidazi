@@ -163,29 +163,39 @@ pub fn sync_scene(
 
     // 手牌
     for (seat, p) in game.players.iter().enumerate() {
-        let tiles = from_counts(&p.hand);
-        let count = tiles.len();
-        // 刚摸进来的那张抬 3 mm：一眼看得出"新牌在这"
+        let mut tiles = from_counts(&p.hand);
+        // 手牌层：正交相机单独一层，不跟桌面同一套透视（MJ3D_HAND_LAYER=1）
+        // 默认开；MJ3D_HAND_LAYER=0 可退回"手牌跟桌面同一套透视"
+        let hand_layer = seat == 0
+            && std::env::var("MJ3D_HAND_LAYER")
+                .map(|v| v != "0")
+                .unwrap_or(true);
+        // 刚摸进来的那张：从手牌里抽出来，隔一条缝放到最右边（欢乐麻将的排法）。
+        // 不再靠"抬高 3 mm"标记 —— 抬高这个动作只留给报听候选。
         let drawn = match &game.pending {
             Some(Pending::Turn { seat: 0, drawn, .. }) => *drawn,
             _ => None,
         };
+        let drawn = drawn.filter(|t| tiles.contains(t)).and_then(|t| {
+            let pos = tiles.iter().position(|x| *x == t)?;
+            Some(tiles.remove(pos))
+        });
+        if let Some(t) = drawn {
+            tiles.push(t);
+        }
+        let count = tiles.len();
         for (i, tile) in tiles.into_iter().enumerate() {
             spawned += 1;
-            // 手牌层：正交相机单独一层，不跟桌面同一套透视（MJ3D_HAND_LAYER=1）
-            // 默认开；MJ3D_HAND_LAYER=0 可退回"手牌跟桌面同一套透视"
-            let hand_layer = seat == 0
-                && std::env::var("MJ3D_HAND_LAYER")
-                    .map(|v| v != "0")
-                    .unwrap_or(true);
-            let mut pose = if hand_layer {
-                scene::hand_overlay_pose(i, count)
+            let pose = if hand_layer {
+                let gap = if drawn.is_some() {
+                    scene::HAND_DRAWN_GAP
+                } else {
+                    0.0
+                };
+                scene::hand_overlay_pose(i, count, gap)
             } else {
                 scene::hand_pose(seat, i, count)
             };
-            if seat == 0 && drawn == Some(tile) {
-                pose.translation.y += 0.003;
-            }
             let layer = if hand_layer { 1 } else { 0 };
             spawn_tile(
                 &mut commands,

@@ -734,11 +734,22 @@ pub fn wall_pose(side: usize, index: usize, count: usize, layer: usize) -> Trans
 
 /// 手牌在**相机本地坐标**里的位置：前方 0.42 m、下方 13 cm。
 /// 挂到相机下面，手牌就不参与桌面的透视 —— 欢乐麻将那种"手牌不严格透视"的观感。
-pub fn hand_overlay_pose(index: usize, count: usize) -> Transform {
-    let offset = (index as f32 - (count as f32 - 1.0) / 2.0) * TILE_PITCH;
+pub fn hand_overlay_pose(index: usize, count: usize, gap_before_last: f32) -> Transform {
+    // 最后一张（刚摸的那张）前面多留一条缝，按整行宽度居中：
+    // 13 张按序排好、摸进来的那张隔开一点放在最右边 —— 欢乐麻将的排法
+    let width = (count as f32 - 1.0) * TILE_PITCH + gap_before_last;
+    let gap = if count > 0 && index + 1 == count {
+        gap_before_last
+    } else {
+        0.0
+    };
+    let offset = -width / 2.0 + index as f32 * TILE_PITCH + gap;
     // 手牌层放在桌面上方，由正交相机从正面拍；y 负值是画面下半部分
     Transform::from_xyz(offset, HAND_OVERLAY_Y - 0.14, 0.0)
 }
+
+/// 摸进来那张跟手牌之间的空档（约 0.8 张牌宽）。
+pub const HAND_DRAWN_GAP: f32 = TILE_PITCH * 0.8;
 
 // --- 相机 --------------------------------------------------------------
 
@@ -1033,6 +1044,33 @@ mod mesh_tests {
             "牌面网格被改动过：{} ≠ {}",
             size.x,
             face_only.x * TILE_SCALE
+        );
+    }
+
+    /// 手牌行：摸进来的那张前面要多一条缝，整行仍然居中。
+    #[test]
+    fn 摸进来的那张单独排在最右边() {
+        let n = 14;
+        let gap = HAND_DRAWN_GAP;
+        let first = hand_overlay_pose(0, n, gap).translation.x;
+        let second_last = hand_overlay_pose(n - 2, n, gap).translation.x;
+        let last = hand_overlay_pose(n - 1, n, gap).translation.x;
+        // 最后一张前的步距 = 常规步距 + 那条缝
+        assert!(
+            (last - second_last - (TILE_PITCH + gap)).abs() < 1e-6,
+            "摸牌缝没生效：{second_last} → {last}"
+        );
+        // 整行左右对称（居中）
+        assert!((first + last).abs() < 1e-6, "整行没居中：{first} .. {last}");
+        // 没有摸牌时步距就是常规步距
+        let a = hand_overlay_pose(n - 2, n, 0.0).translation.x;
+        let b = hand_overlay_pose(n - 1, n, 0.0).translation.x;
+        assert!((b - a - TILE_PITCH).abs() < 1e-6);
+        // 整行放得进视口（13 张 + 缝也不能顶出去）
+        assert!(
+            last + TILE_W / 2.0 <= HAND_VIEW.0 / 2.0,
+            "手牌行超出视口：{}",
+            last + TILE_W / 2.0
         );
     }
 

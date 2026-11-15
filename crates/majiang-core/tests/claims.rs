@@ -535,3 +535,39 @@ fn 杠上开花_暗杠补的牌正好自摸() {
         other => panic!("应该自摸胡了，实际 {other:?}"),
     }
 }
+
+/// 开局庄家多摸的那张要记成"刚摸到的"。
+///
+/// 界面靠它把多出来的那张单独摆到最右边（不再靠抬高 3 mm 区分）；
+/// 天胡也要靠它拿到自摸的牌 —— 以前这里是 None，`Action::Win` 会直接报错。
+#[test]
+fn 开局庄家多摸的那张算刚摸到的() {
+    let game = {
+        let seats = vec![
+            SeatSpec::new("庄", true),
+            SeatSpec::new("南", false),
+            SeatSpec::new("西", false),
+            SeatSpec::new("北", false),
+        ];
+        let mut g = Game::new(Rules::shanxi(), 5, seats, 0);
+        g.start();
+        g
+    };
+    let drawn = game.players[0]
+        .last_drawn
+        .expect("庄家开局那张没记成刚摸到的");
+    // 三家里只有庄家有 14 张，其余 13 张
+    assert_eq!(game.players[0].hand_size(), 14);
+    assert_eq!(game.players[1].hand_size(), 13);
+    // pending 里带出来的也是这张
+    match game.pending {
+        Some(Pending::Turn {
+            seat: 0,
+            drawn: Some(d),
+            ..
+        }) => assert_eq!(d, drawn),
+        other => panic!("开局应该轮到庄家出牌：{other:?}"),
+    }
+    // 其余三家没有"刚摸到的"
+    assert!(game.players[1].last_drawn.is_none());
+}

@@ -449,9 +449,12 @@ impl Game {
                 self.players[p].hand[tile.id()] += 1;
             }
         }
-        // 庄家多摸一张
+        // 庄家多摸一张。这张也算"刚摸到的"：界面靠它把多出来的那张单独摆到最右边，
+        // 另外天胡时 `Action::Win` 要用 `last_drawn`（以前这里是 None，天胡会报错）。
         let tile = self.wall.pop_front().expect("牌墙不够发牌");
-        self.players[self.dealer].hand[tile.id()] += 1;
+        let dealer = self.dealer;
+        self.players[dealer].hand[tile.id()] += 1;
+        self.players[dealer].last_drawn = Some(tile);
 
         // 立四：起手四张锁定
         if self.rules.locked_tiles > 0 {
