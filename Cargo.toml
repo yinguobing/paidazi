@@ -15,7 +15,10 @@ license = "MIT"
 [workspace.dependencies]
 majiang-core = { path = "crates/majiang-core" }
 
-bevy = "0.20"
+# complex_script_segmentation → bevy_text → parley/complex-scripts：
+# 不开这个特性，中文换行时 ICU4X 找不到 CJ 分词模型，每次排版都往 stderr 打一条
+# "ICU4X data error: No segmentation model ..."（走 log + 直接写 stderr，过滤压不住）。
+bevy = { version = "0.20", features = ["complex_script_segmentation"] }
 serde_json = "1"
 sha2 = "0.10"
 

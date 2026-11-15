@@ -80,8 +80,19 @@ docs/                  计划、规则、素材说明
 
 - `winEndsRound` 在旧引擎里只是个字段，引擎胡了就结束 —— 跟旧版行为一致，但字段本身没生效
 - 轮庄（`dealer = (roundNo - 1) % 4`）在旧版 `server.mjs` 里，还没搬到 Rust（M7）
-- 牌是硬边长方体：PLAN 要的 2 mm 圆角还没做（观感问题，M8 打磨）
-- 副露/弃牌摆位糙；摸打动画没做
+- 摸打没有过渡动画（只有落牌那一下）
 - 真鼠标点按钮还没在人手上验过（按钮逻辑有单测，几何与路径有测试）
-- 副露/弃牌的摆位还糙，摸打动画没做
-- 音效、结算面板、打包（M7–M8）
+- 桌心风向块；牌面图案要不要再留一圈象牙边
+- 音效只在代码里接好了，还没戴上耳机听过
+- Windows / macOS 打包
+
+## 踩过的坑
+
+- **中文换行的 ICU4X 警告**：parley 默认走 `new_for_non_complex_scripts`，中文每次
+  排版都往 stderr 打一条 `ICU4X data error: No segmentation model ...`。它写的是裸
+  stderr，改 tracing / `RUST_LOG` 过滤压不住（实测 `RUST_LOG=off` 也照打）。
+  正解是在工作区的 `Cargo.toml` 里打开 bevy 官方特性
+  `bevy = { features = ["complex_script_segmentation"] }`（→ `bevy_text` → `parley/complex-scripts`），
+  中文改走词典分词，警告自然没了。
+- **牌的物理尺寸**：`TILE_SCALE = 1.2`，改它要同时看牌墙角的约束和副露那一行的位置。
+- **牌面比例**：比例靠 `uv_transform` 校正，**不要**缩窄牌面网格（牌面上会多两条边线）。
