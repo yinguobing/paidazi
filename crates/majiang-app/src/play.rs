@@ -146,7 +146,13 @@ pub fn sync_scene(
             if is_last {
                 pose.translation.y += 0.006;
             }
-            spawn_tile(&mut commands, &assets, *tile, pose, true, Some(seat));
+            let entity = spawn_tile(&mut commands, &assets, *tile, pose, true, Some(seat));
+            if is_last {
+                commands.entity(entity).insert(Drop {
+                    elapsed: 0.0,
+                    height: 0.045,
+                });
+            }
         }
     }
 
@@ -346,16 +352,32 @@ pub fn demo_select(mut table: ResMut<Table>, tiles: Query<(Entity, &TileView)>) 
     }
 }
 
-/// 抬牌：悬停 4 mm、选中 8 mm（PLAN §5）。
-pub fn apply_lift(table: Res<Table>, mut tiles: Query<(Entity, &TileView, &mut Transform)>) {
-    for (entity, view, mut transform) in &mut tiles {
-        let lift = if table.selected == Some(entity) {
+/// 刚落下的牌：从 `height` 高度掉下来，0.18 s 落定。
+#[derive(Component)]
+pub struct Drop {
+    pub elapsed: f32,
+    pub height: f32,
+}
+
+/// 抬牌：悬停 4 mm、选中 8 mm（PLAN §5）；顺带把刚落下的牌落定。
+pub fn apply_lift(
+    table: Res<Table>,
+    time: Res<Time>,
+    mut tiles: Query<(Entity, &TileView, &mut Transform, Option<&mut Drop>)>,
+) {
+    for (entity, view, mut transform, drop) in &mut tiles {
+        let mut lift = if table.selected == Some(entity) {
             0.008
         } else if table.hover == Some(entity) {
             0.004
         } else {
             0.0
         };
+        if let Some(mut drop) = drop {
+            drop.elapsed += time.delta_secs();
+            let k = (drop.elapsed / 0.18).clamp(0.0, 1.0);
+            lift += drop.height * (1.0 - k * k);
+        }
         transform.translation = view.base + Vec3::Y * lift;
     }
 }
