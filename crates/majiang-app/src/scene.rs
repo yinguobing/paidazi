@@ -27,9 +27,10 @@ pub const HAND_TILT_DEG: f32 = 8.0;
 /// 手牌之间的间距（牌宽 26 mm + 2 mm 缝）
 pub const TILE_PITCH: f32 = 0.028;
 /// 手牌离桌沿的距离
-pub const HAND_INSET: f32 = 0.10;
+pub const HAND_INSET: f32 = 0.03;
 /// 牌墙离桌沿的距离
-pub const WALL_INSET: f32 = 0.035;
+/// 牌墙离桌心的距离（牌墙是围着桌心的一圈，不是贴着桌沿）
+pub const WALL_RING: f32 = 0.155;
 /// 地板高度（台面在 720 mm 高处）
 pub const FLOOR_Y: f32 = -0.72;
 
@@ -317,17 +318,6 @@ fn hand_transform(seat: usize, index: usize, count: usize) -> Transform {
     Transform::from_translation(pos + Vec3::Y * TABLE_TOP_Y).with_rotation(rot)
 }
 
-/// 排一行牌墙（躺平、背朝上）。
-fn wall_transform(seat: usize, index: usize, count: usize) -> Transform {
-    let offset = (index as f32 - (count as f32 - 1.0) / 2.0) * TILE_PITCH;
-    let inset = TABLE_SIZE / 2.0 - WALL_INSET;
-    let local = Vec3::new(offset, TILE_T / 2.0, inset);
-    let pos = seat_facing(seat) * local;
-    // 绕 x 轴 +90°：本地 +z（牌面）转向 -y，也就是牌面朝下、牌背朝上
-    let rot = seat_facing(seat) * Quat::from_rotation_x(PI / 2.0);
-    Transform::from_translation(pos + Vec3::Y * TABLE_TOP_Y).with_rotation(rot)
-}
-
 // --- 场景搭建 ----------------------------------------------------------
 
 pub fn setup_table_scene(
@@ -503,7 +493,7 @@ pub fn meld_pose(seat: usize, leading: usize, tile_index: usize, tiles: usize) -
     let slot = leading + tile_index;
     let offset = -0.40 + slot as f32 * 0.030;
     // 副露摆在手牌与弃牌区之间：z 0.29，不压手牌（0.35）、也不碰弃牌（0.25）
-    let local = Vec3::new(offset, TILE_T / 2.0, TABLE_SIZE / 2.0 - HAND_INSET - 0.06);
+    let local = Vec3::new(offset, TILE_T / 2.0, TABLE_SIZE / 2.0 - HAND_INSET - 0.065);
     let pos = seat_facing(seat) * local;
     // 躺平、面朝上：绕 x 轴 -90°
     let rot = seat_facing(seat) * Quat::from_rotation_x(-PI / 2.0);
@@ -521,16 +511,21 @@ pub fn discard_pose(seat: usize, index: usize) -> Transform {
     let local = Vec3::new(
         offset,
         TILE_T / 2.0,
-        TABLE_SIZE / 2.0 - HAND_INSET - 0.10 - inward,
+        TABLE_SIZE / 2.0 - HAND_INSET - 0.13 - inward,
     );
     let pos = seat_facing(seat) * local;
     let rot = seat_facing(seat) * Quat::from_rotation_x(-PI / 2.0);
     Transform::from_translation(pos + Vec3::Y * TABLE_TOP_Y).with_rotation(rot)
 }
 
-/// 牌墙某一段：躺平、背朝上。
-pub fn wall_pose(side: usize, index: usize, count: usize) -> Transform {
-    wall_transform(side, index, count)
+/// 牌墙某一段：躺平、背朝上，围着桌心一圈。
+/// `layer` = 0 是下层，1 是上层（真牌墙是两墩叠起来的）。
+pub fn wall_pose(side: usize, index: usize, count: usize, layer: usize) -> Transform {
+    let offset = (index as f32 - (count as f32 - 1.0) / 2.0) * TILE_PITCH;
+    let local = Vec3::new(offset, TILE_T / 2.0 + layer as f32 * TILE_T, WALL_RING);
+    let pos = seat_facing(side) * local;
+    let rot = seat_facing(side) * Quat::from_rotation_x(PI / 2.0);
+    Transform::from_translation(pos + Vec3::Y * TABLE_TOP_Y).with_rotation(rot)
 }
 
 // --- 相机 --------------------------------------------------------------

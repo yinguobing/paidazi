@@ -209,22 +209,29 @@ pub fn sync_scene(
             game.pending.as_ref().map(|p| (p.kind_str(), p.seat()))
         );
     }
-    let per_side = wall.len() / 4;
-    let extra = wall.len() % 4;
+    // 两张一墩，围着桌心一圈
+    let stacks_total = wall.len().div_ceil(2);
+    let per_side = stacks_total / 4;
+    let extra = stacks_total % 4;
     let mut idx = 0;
     for side in 0..4 {
         let count = per_side + usize::from(side < extra);
         for i in 0..count {
-            let tile = wall[idx];
-            idx += 1;
-            spawn_tile(
-                &mut commands,
-                &assets,
-                tile,
-                scene::wall_pose(side, i, count),
-                false,
-                None,
-            );
+            for layer in 0..2 {
+                if idx >= wall.len() {
+                    break;
+                }
+                let tile = wall[idx];
+                idx += 1;
+                spawn_tile(
+                    &mut commands,
+                    &assets,
+                    tile,
+                    scene::wall_pose(side, i, count, layer),
+                    false,
+                    None,
+                );
+            }
         }
     }
 }
