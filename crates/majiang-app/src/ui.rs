@@ -18,13 +18,11 @@ pub const BUTTON_GAP: f32 = 14.0;
 pub const BUTTON_BOTTOM: f32 = 42.0;
 
 const COLOR_NEUTRAL: Color = Color::srgb(0.35, 0.35, 0.38);
-const COLOR_PRIMARY: Color = Color::srgb(0.62, 0.10, 0.10);
 const COLOR_WARN: Color = Color::srgb(0.16, 0.45, 0.30);
 
 /// 一颗按钮代表什么动作。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ButtonAction {
-    Discard,
     Declare,
     Pong,
     Kong,
@@ -42,7 +40,6 @@ pub struct BarButton {
 impl BarButton {
     fn color(self) -> Color {
         match self.action {
-            ButtonAction::Discard => COLOR_PRIMARY,
             ButtonAction::Hu => Color::srgb(0.75, 0.45, 0.06),
             ButtonAction::Pong | ButtonAction::Kong | ButtonAction::Declare => COLOR_WARN,
             _ => COLOR_NEUTRAL,
@@ -69,17 +66,16 @@ pub fn buttons_for(table: &Table) -> Vec<BarButton> {
                     label: "杠",
                 });
             }
-            if let Some(tile) = table.selected_tile {
+            // 出牌靠点牌（单击），不用按钮；报听要先按一下进模式，再点牌
+            if options.declare {
                 out.push(BarButton {
-                    action: ButtonAction::Discard,
-                    label: "打出",
+                    action: ButtonAction::Declare,
+                    label: if table.declare_mode {
+                        "取消报听"
+                    } else {
+                        "报听"
+                    },
                 });
-                if options.declare && options.declare_tiles.contains(&tile) {
-                    out.push(BarButton {
-                        action: ButtonAction::Declare,
-                        label: "报听",
-                    });
-                }
             }
         }
         Some(Pending::Claim {
@@ -123,13 +119,10 @@ pub fn buttons_for(table: &Table) -> Vec<BarButton> {
 pub fn resolve(table: &mut Table, action: ButtonAction) -> Result<(), String> {
     let game = &mut table.game;
     match action {
-        ButtonAction::Discard => {
-            let tile = table.selected_tile.ok_or("先选一张牌")?;
-            play::player_discard(game, tile)?;
-        }
         ButtonAction::Declare => {
-            let tile = table.selected_tile.ok_or("先选一张报听要打的牌")?;
-            game.act(0, Action::declare(tile)).map_err(|e| e.0)?;
+            // 不是引擎动作，只是开/关"下一张点牌用来报听"的模式
+            table.declare_mode = !table.declare_mode;
+            return Ok(());
         }
         ButtonAction::Hu => {
             game.act(0, Action::Win).map_err(|e| e.0)?;
@@ -163,8 +156,6 @@ pub fn resolve(table: &mut Table, action: ButtonAction) -> Result<(), String> {
         }
     }
     table.dirty = true;
-    table.selected = None;
-    table.selected_tile = None;
     Ok(())
 }
 
@@ -173,7 +164,8 @@ pub fn resolve(table: &mut Table, action: ButtonAction) -> Result<(), String> {
 #[derive(Resource)]
 pub struct UiAssets {
     pub font: Handle<Font>,
-    pub last_actions: Vec<ButtonAction>,
+    /// 上次建出来的按钮（动作 + 文案）。文案也会变（报听 ↔ 取消报听），所以一起比。
+    pub last_buttons: Vec<(ButtonAction, &'static str)>,
     pub last_lines: Vec<String>,
 }
 
@@ -202,7 +194,7 @@ pub fn setup_ui(mut commands: Commands, asset_server: Res<AssetServer>) {
     let font: Handle<Font> = asset_server.load("fonts/NotoSansSC-Medium.ttf");
     commands.insert_resource(UiAssets {
         font: font.clone(),
-        last_actions: Vec::new(),
+        last_buttons: Vec::new(),
         last_lines: Vec::new(),
     });
     commands.init_resource::<BarLayout>();
@@ -280,12 +272,13 @@ pub fn sync_bar(
     let Some(mut ui) = ui else {
         return;
     };
-    let wanted: Vec<ButtonAction> = buttons_for(&table).iter().map(|b| b.action).collect();
     let buttons = buttons_for(&table);
-    if wanted == ui.last_actions {
+    let wanted: Vec<(ButtonAction, &'static str)> =
+        buttons.iter().map(|b| (b.action, b.label)).collect();
+    if wanted == ui.last_buttons {
         return;
     }
-    ui.last_actions = wanted;
+    ui.last_buttons = wanted;
 
     let Ok(root) = roots.single() else {
         return;
@@ -366,16 +359,12 @@ pub fn status_line(table: &Table) -> String {
                 "你可以自摸胡牌 —— 按「胡」".into()
             } else if !options.kong.is_empty() {
                 "轮到你了 · 可以杠".into()
+            } else if table.declare_mode {
+                "报听：点一张牌打出去（抬起来的牌才能听牌）".into()
             } else if options.declare {
-                match table.selected_tile {
-                    // 选了一张打出去不听牌的：别让玩家以为按钮坏了
-                    Some(t) if !options.declare_tiles.contains(&t) => {
-                        format!("{} 打出去不听牌 · 换一张再报听", t.name())
-                    }
-                    _ => "轮到你了 · 选一张牌，可以报听".into(),
-                }
+                "轮到你了 · 点一张牌打出；想报听就先按「报听」".into()
             } else {
-                "轮到你了 · 选一张牌打出".into()
+                "轮到你了 · 点一张牌打出".into()
             }
         }
         Some(Pending::Claim {
@@ -508,8 +497,7 @@ mod tests {
         Table {
             game,
             hover: None,
-            selected: None,
-            selected_tile: None,
+            declare_mode: false,
             dirty: false,
             ai_timer: Timer::from_seconds(0.45, TimerMode::Once),
             autoplay: false,
@@ -525,7 +513,7 @@ mod tests {
     }
 
     #[test]
-    fn 轮到自己选中牌才出现打出() {
+    fn 轮到自己不出现打出按钮() {
         let mut t = table();
         t.game.pending = Some(Pending::Turn {
             seat: 0,
@@ -537,13 +525,12 @@ mod tests {
                 ..Default::default()
             },
         });
+        // 出牌靠单击牌面，按钮栏此时是空的
         assert!(labels(&buttons_for(&t)).is_empty());
-        t.selected_tile = Some(Tile::new(3));
-        assert_eq!(labels(&buttons_for(&t)), vec!["打出"]);
     }
 
     #[test]
-    fn 选中的牌能报听才出现报听按钮() {
+    fn 能报听就出现报听按钮() {
         let mut t = table();
         t.game.pending = Some(Pending::Turn {
             seat: 0,
@@ -557,11 +544,13 @@ mod tests {
                 ..Default::default()
             },
         });
-        t.selected_tile = Some(Tile::new(5));
-        assert_eq!(labels(&buttons_for(&t)), vec!["打出", "报听"]);
-        // 选了别的牌，报听按钮就不该出现
-        t.selected_tile = Some(Tile::new(6));
-        assert_eq!(labels(&buttons_for(&t)), vec!["打出"]);
+        assert_eq!(labels(&buttons_for(&t)), vec!["报听"]);
+        // 按下去变成"取消报听"，再按一次回到原样
+        assert!(resolve(&mut t, ButtonAction::Declare).is_ok());
+        assert!(t.declare_mode);
+        assert_eq!(labels(&buttons_for(&t)), vec!["取消报听"]);
+        assert!(resolve(&mut t, ButtonAction::Declare).is_ok());
+        assert!(!t.declare_mode);
     }
 
     #[test]
@@ -593,7 +582,7 @@ mod tests {
     }
 
     #[test]
-    fn 报听选了不听牌的牌会给出提示() {
+    fn 报听模式在状态栏说清楚() {
         let mut t = table();
         t.game.pending = Some(Pending::Turn {
             seat: 0,
@@ -607,17 +596,15 @@ mod tests {
                 ..Default::default()
             },
         });
-        t.selected_tile = Some(Tile::new(5));
-        assert!(status_line(&t).contains("可以报听"));
-        t.selected_tile = Some(Tile::new(9));
+        // 没进模式：告诉玩家可以按报听
+        assert!(status_line(&t).contains("报听"));
+        // 进了模式：提示点哪张、抬起来的才能报
+        t.declare_mode = true;
         let line = status_line(&t);
-        assert!(line.contains("不听牌"), "提示要说明原因：{line}");
-    }
-
-    #[test]
-    fn 没选牌就打不出() {
-        let mut t = table();
-        assert!(resolve(&mut t, ButtonAction::Discard).is_err());
+        assert!(
+            line.contains("报听") && line.contains("点一张"),
+            "提示：{line}"
+        );
     }
 
     #[test]

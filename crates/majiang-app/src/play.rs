@@ -66,10 +66,8 @@ pub struct Table {
     pub game: Game,
     /// 鼠标悬停的牌（实体）
     pub hover: Option<Entity>,
-    /// 点选的牌（实体）
-    pub selected: Option<Entity>,
-    /// 点选的是哪张
-    pub selected_tile: Option<Tile>,
+    /// 报听模式：先按「报听」，下一次点牌就是用这张报听，而不是直接打出
+    pub declare_mode: bool,
     /// 第几局（轮庄用）
     pub round_no: u32,
     /// 四家的累计分（跨局）
@@ -129,8 +127,7 @@ pub fn setup_game(
     commands.insert_resource(Table {
         game,
         hover: None,
-        selected: None,
-        selected_tile: None,
+        declare_mode: false,
         round_no: 0,
         carry: [0; 4],
         dirty: true,
@@ -403,59 +400,114 @@ pub fn update_hover(
     table.hover = pick_own_hand(&windows, &cameras, &tiles);
 }
 
-/// 点一下选中、再点一下同一张才打出。两步操作，防误打放铳。
+/// 点自己的手牌 = 直接打出（单击，不再两步）。
+///
+/// 报听要点牌，所以做成一个模式：先按「报听」，下一次点牌就是用那张报听，
+/// 这时牌会提前抬起来提示哪几张可行；点错牌就取消模式，不会误打。
 pub fn click_select(
     mouse: Res<ButtonInput<MouseButton>>,
-    keys: Res<ButtonInput<KeyCode>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     layout: Res<crate::ui::BarLayout>,
     tiles: Query<&TileView>,
     mut table: ResMut<Table>,
 ) {
-    // 点在按钮上就交给按钮处理，别同时又去选牌
-    if mouse.just_pressed(MouseButton::Left) && crate::ui::cursor_on_bar(&windows, &layout) {
+    // 报听模式只在"轮到自己、还没出牌"时有意义；回合过去就自动关掉，
+    // 免得下一轮点牌莫名变成报听
+    if table.declare_mode && !matches!(table.game.pending, Some(Pending::Turn { seat: 0, .. })) {
+        table.declare_mode = false;
+    }
+    if !mouse.just_pressed(MouseButton::Left) {
         return;
     }
-    if mouse.just_pressed(MouseButton::Left) {
-        match table.hover {
-            Some(entity) if table.selected == Some(entity) => {
-                discard_selected(&mut table, &tiles);
-            }
-            Some(entity) => {
-                table.selected = Some(entity);
-                table.selected_tile = tiles.get(entity).ok().map(|v| v.tile);
-            }
-            None => {
-                table.selected = None;
-                table.selected_tile = None;
-            }
-        }
+    // 点在按钮上就交给按钮处理，别同时又去点牌
+    if crate::ui::cursor_on_bar(&windows, &layout) {
+        return;
     }
-    if keys.just_pressed(KeyCode::Enter) {
-        discard_selected(&mut table, &tiles);
-    }
-}
-
-fn discard_selected(table: &mut Table, tiles: &Query<&TileView>) {
-    let Some(entity) = table.selected else {
+    let Some(entity) = table.hover else {
         return;
     };
     let Ok(view) = tiles.get(entity) else {
-        table.selected = None;
         return;
     };
-    let tile = view.tile;
-    match player_discard(&mut table.game, tile) {
-        Ok(_) => {
-            table.dirty = true;
-            table.selected = None;
-            table.hover = None;
-        }
-        Err(err) => {
-            warn!("打牌失败：{err}（{}）", tile.name());
-            table.selected = None;
-        }
+    // 只认自己的手牌（牌墙、弃牌、别人手牌都不响应）
+    if view.seat != Some(0) || !view.face_up {
+        return;
     }
+    match click_outcome(&table, view.seat, view.face_up, view.tile) {
+        ClickOutcome::Ignore => {}
+        ClickOutcome::DeclareRefused(tile) => {
+            warn!("{} 打出去不听牌，报听已取消", tile.name());
+            table.declare_mode = false;
+        }
+        ClickOutcome::Declare(tile) => match player_declare(&mut table.game, tile) {
+            Ok(()) => {
+                table.dirty = true;
+                table.declare_mode = false;
+                table.hover = None;
+            }
+            Err(err) => {
+                warn!("报听失败：{err}");
+                table.declare_mode = false;
+            }
+        },
+        ClickOutcome::Discard(tile) => match player_discard(&mut table.game, tile) {
+            Ok(()) => {
+                table.dirty = true;
+                table.hover = None;
+            }
+            Err(err) => warn!("打牌失败：{err}（{}）", tile.name()),
+        },
+    }
+}
+
+/// 单击一张牌该发生什么。抽成纯函数，好在测试里把每种情形都走一遍。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClickOutcome {
+    /// 直接打出这张
+    Discard(Tile),
+    /// 用这张报听（打完就听）
+    Declare(Tile),
+    /// 报听模式下点了不听牌的牌：取消模式，不打出
+    DeclareRefused(Tile),
+    /// 不是你的手牌 / 不是你的回合
+    Ignore,
+}
+
+/// 单击判定：只认自己的手牌，且必须轮到自己。
+pub fn click_outcome(
+    table: &Table,
+    seat: Option<usize>,
+    face_up: bool,
+    tile: Tile,
+) -> ClickOutcome {
+    if seat != Some(0) || !face_up {
+        return ClickOutcome::Ignore;
+    }
+    let Some(Pending::Turn {
+        seat: 0, options, ..
+    }) = &table.game.pending
+    else {
+        return ClickOutcome::Ignore;
+    };
+    if table.declare_mode {
+        if options.declare_tiles.contains(&tile) {
+            ClickOutcome::Declare(tile)
+        } else {
+            ClickOutcome::DeclareRefused(tile)
+        }
+    } else {
+        ClickOutcome::Discard(tile)
+    }
+}
+
+/// 报听：把 `tile` 打出去并报听。跟 `player_discard` 一样，只在引擎里检查一次。
+pub fn player_declare(game: &mut Game, tile: Tile) -> Result<(), String> {
+    if !matches!(game.pending, Some(Pending::Turn { seat: 0, .. })) {
+        return Err("还没轮到你".into());
+    }
+    game.act(0, Action::declare(tile))
+        .map(|_| ())
+        .map_err(|e| e.0)
 }
 
 /// 玩家打一张牌的统一入口：双击、Enter、界面按钮都走这里。
@@ -473,9 +525,10 @@ pub fn player_discard(game: &mut Game, tile: Tile) -> Result<(), String> {
         .map_err(|e| e.0)
 }
 
-/// 验收用：`MJ3D_DEMO_SELECT=1` 时自动选中一张手牌，好把「打出」按钮截进图里。
+/// 验收用：`MJ3D_DEMO_SELECT=1` 时自动把光标"放"在一张手牌上，
+/// 好把悬停抬牌（以及报听模式的提示抬牌）截进图里。
 pub fn demo_select(mut table: ResMut<Table>, tiles: Query<(Entity, &TileView)>) {
-    if std::env::var("MJ3D_DEMO_SELECT").is_err() || table.selected.is_some() {
+    if std::env::var("MJ3D_DEMO_SELECT").is_err() || table.hover.is_some() {
         return;
     }
     if !matches!(table.game.pending, Some(Pending::Turn { seat: 0, .. })) {
@@ -488,8 +541,7 @@ pub fn demo_select(mut table: ResMut<Table>, tiles: Query<(Entity, &TileView)>) 
         .collect();
     own.sort();
     if let Some(entity) = own.get(4) {
-        table.selected = Some(*entity);
-        table.selected_tile = tiles.get(*entity).ok().map(|(_, v)| v.tile);
+        table.hover = Some(*entity);
     }
 }
 
@@ -500,17 +552,25 @@ pub struct Drop {
     pub height: f32,
 }
 
-/// 抬牌：悬停 4 mm、选中 8 mm（PLAN §5）；顺带把刚落下的牌落定。
+/// 抬牌：悬停 4 mm；报听模式下把"点了就能报听"的牌抬 6 mm；顺带把刚落下的牌落定。
 pub fn apply_lift(
     table: Res<Table>,
     time: Res<Time>,
     mut tiles: Query<(Entity, &TileView, &mut Transform, Option<&mut Drop>)>,
 ) {
+    let declare_tiles: Vec<Tile> = match &table.game.pending {
+        Some(Pending::Turn {
+            seat: 0, options, ..
+        }) if table.declare_mode => options.declare_tiles.clone(),
+        _ => Vec::new(),
+    };
     for (entity, view, mut transform, drop) in &mut tiles {
-        let mut lift = if table.selected == Some(entity) {
-            0.008
-        } else if table.hover == Some(entity) {
+        let declare_hint =
+            view.seat == Some(0) && view.face_up && declare_tiles.contains(&view.tile);
+        let mut lift = if table.hover == Some(entity) {
             0.004
+        } else if declare_hint {
+            0.006
         } else {
             0.0
         };
@@ -627,8 +687,7 @@ pub fn next_round(table: &mut Table) {
     }
 
     table.game = game;
-    table.selected = None;
-    table.selected_tile = None;
+    table.declare_mode = false;
     table.hover = None;
     table.dirty = true;
     table.result_logged = false;
@@ -677,11 +736,97 @@ pub fn settlement_lines(table: &Table) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use majiang_core::engine::TurnOptions;
 
     fn tile_at(pos: Vec3, yaw_deg: f32) -> GlobalTransform {
         Transform::from_translation(pos)
             .with_rotation(Quat::from_rotation_y(yaw_deg.to_radians()))
             .into()
+    }
+
+    /// 造一个"轮到玩家出牌"的表，用来量单击判定。
+    fn my_turn(declare_tiles: Vec<Tile>) -> Table {
+        let seats = vec![
+            SeatSpec::new("你", true),
+            SeatSpec::new("老炮", false),
+            SeatSpec::new("苏苏", false),
+            SeatSpec::new("老陈", false),
+        ];
+        let mut game = Game::new(Rules::shanxi(), 7, seats, 0);
+        game.pending = Some(Pending::Turn {
+            seat: 0,
+            drawn: None,
+            after_pong: false,
+            after_kong: false,
+            options: TurnOptions {
+                discard: true,
+                declare: !declare_tiles.is_empty(),
+                declare_tiles,
+                ..Default::default()
+            },
+        });
+        Table {
+            game,
+            hover: None,
+            declare_mode: false,
+            round_no: 0,
+            carry: [0; 4],
+            dirty: false,
+            ai_timer: Timer::from_seconds(0.45, TimerMode::Once),
+            autoplay: false,
+            result_logged: false,
+            shuffle_pending: false,
+        }
+    }
+
+    #[test]
+    fn 单击手牌就是打出() {
+        let t = my_turn(vec![]);
+        let tile = Tile::new(3);
+        assert_eq!(
+            click_outcome(&t, Some(0), true, tile),
+            ClickOutcome::Discard(tile)
+        );
+    }
+
+    #[test]
+    fn 别人的牌和没轮到自己都不响应() {
+        let t = my_turn(vec![]);
+        let tile = Tile::new(3);
+        // 别人的手牌
+        assert_eq!(click_outcome(&t, Some(2), true, tile), ClickOutcome::Ignore);
+        // 牌背（不是自己的明牌）
+        assert_eq!(
+            click_outcome(&t, Some(0), false, tile),
+            ClickOutcome::Ignore
+        );
+        // 不是自己回合
+        let mut idle = my_turn(vec![]);
+        idle.game.pending = None;
+        assert_eq!(
+            click_outcome(&idle, Some(0), true, tile),
+            ClickOutcome::Ignore
+        );
+    }
+
+    #[test]
+    fn 报听模式点合法牌走报听点别的取消() {
+        let mut t = my_turn(vec![Tile::new(5)]);
+        t.declare_mode = true;
+        assert_eq!(
+            click_outcome(&t, Some(0), true, Tile::new(5)),
+            ClickOutcome::Declare(Tile::new(5))
+        );
+        assert_eq!(
+            click_outcome(&t, Some(0), true, Tile::new(9)),
+            ClickOutcome::DeclareRefused(Tile::new(9))
+        );
+        // 没进报听模式，点同一张牌就是普通打出
+        t.declare_mode = false;
+        assert_eq!(
+            click_outcome(&t, Some(0), true, Tile::new(5)),
+            ClickOutcome::Discard(Tile::new(5))
+        );
     }
 
     #[test]
