@@ -62,6 +62,7 @@ fn main() {
     })
     .insert_resource(SceneMode::from_env())
     .init_resource::<scene::CameraRig>()
+    .init_resource::<scene::PanoRig>()
     .add_systems(
         Startup,
         (
@@ -88,6 +89,7 @@ fn main() {
             play::demo_select,
             play::log_result,
             scene::camera_control,
+            scene::pano_control,
             scene::sync_hand_camera,
         )
             .chain()

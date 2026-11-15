@@ -496,6 +496,7 @@ pub fn setup_table_scene(
     mut materials: ResMut<Assets<StandardMaterial>>,
     asset_server: Res<AssetServer>,
     rig: Res<CameraRig>,
+    pano: Res<PanoRig>,
     windows: Query<&Window, With<PrimaryWindow>>,
 ) {
     let assets = TileAssets::load(&asset_server, &mut meshes, &mut materials);
@@ -506,28 +507,55 @@ pub fn setup_table_scene(
     let wood_diffuse: Handle<Image> = asset_server.load("textures/wood_diffuse.jpg");
     let wood_normal: Handle<Image> = asset_server.load("textures/wood_normal.jpg");
 
-    // 背景：远处一面很暗的"墙"。没有它，画面上半截是纯黑，桌子像飘在虚空里。
-    // 用 unlit + 生成好的渐变图，纯粹当背景板，不参与光照。
+    // --- 房间 ---------------------------------------------------------
+    //
+    // 以前桌子底下只有一块平地和纯黑背景，像飘在虚空里。这里给一间屋子：
+    // 木地板（10 m 见方）、桌子底下的一块地毯、四面墙。
+    // 相机俯角 50° 时墙基本在画面外，但调高俯角、或按 F 切斜俯视就能看到。
+
+    // 背景：一间真实房间的全景照片（Poly Haven CC0 的 wooden_lounge，经
+    // tools/gen-hdri-backdrop.py 从 HDRI 转成 LDR 等距柱状图），做成一个
+    // 从内侧看的大球。桌子和近处地面仍是 3D，远处直接交给这张实拍全景。
     commands.spawn((
-        Mesh3d(meshes.add(Plane3d::default().mesh().size(16.0, 8.0))),
+        Mesh3d(meshes.add(Sphere::new(40.0).mesh().uv(48, 24))),
         MeshMaterial3d(materials.add(StandardMaterial {
-            base_color_texture: Some(asset_server.load("textures/backdrop.png")),
+            base_color_texture: Some(asset_server.load("textures/room_pano.jpg")),
+            // Bevy 的 UV 球 v 轴是从下往上，等距柱状图是从上往下（上天、下地），
+            // 不翻的话照片里的地面会跑到墙上
+            uv_transform: StandardMaterial::FLIP_VERTICAL,
             unlit: true,
+            double_sided: true,
+            cull_mode: None,
             ..default()
         })),
-        Transform::from_xyz(0.0, 2.2, -4.5)
-            .with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)),
+        pano_transform(&pano),
+        PanoSphere,
     ));
 
-    // 地板：暗木色，给桌子一点"屋里"的落地感
+    // 屋子里的灯：挂在**画面能看到的那一侧**（桌子远端上方）。
+    // 放玩家身后的话，照亮的地板全在画面外，等于没加。
     commands.spawn((
-        Mesh3d(meshes.add(Plane3d::default().mesh().size(8.0, 8.0))),
-        MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: Color::srgb(0.30, 0.22, 0.17),
-            perceptual_roughness: 0.85,
+        PointLight {
+            intensity: 70_000.0,
+            color: Color::srgb(1.0, 0.84, 0.66),
+            range: 12.0,
+            shadow_maps_enabled: false,
             ..default()
-        })),
-        Transform::from_xyz(0.0, FLOOR_Y, 0.0),
+        },
+        Transform::from_xyz(-2.2, FLOOR_Y + 2.4, -2.6),
+    ));
+
+    // 屋子里的灯：挂在**画面能看到的那一侧**（桌子远端上方）。
+    // 放玩家身后的话，照亮的地板全在画面外，等于没加。
+    commands.spawn((
+        PointLight {
+            intensity: 70_000.0,
+            color: Color::srgb(1.0, 0.84, 0.66),
+            range: 12.0,
+            shadow_maps_enabled: false,
+            ..default()
+        },
+        Transform::from_xyz(-2.2, FLOOR_Y + 2.4, -2.6),
     ));
 
     // --- 桌子 ---------------------------------------------------------
@@ -948,6 +976,78 @@ pub fn sync_hand_camera(
     }
     if transform.translation != want.translation {
         *transform = want;
+    }
+}
+
+/// 全景背景球的标记。
+#[derive(Component)]
+pub struct PanoSphere;
+
+/// 全景背景的姿态（**角度**，方便现场调完直接报数）。
+///
+/// 球心在地板高度、半径 40 m，相机在球内：转它等于"转整个房间"。
+/// 调法见 `pano_control`：J/L 左右、I/K 上下、U/O 侧倾，HUD 上实时显示角度。
+#[derive(Resource, Clone, Copy, Debug)]
+pub struct PanoRig {
+    pub yaw_deg: f32,
+    pub pitch_deg: f32,
+    pub roll_deg: f32,
+}
+
+impl Default for PanoRig {
+    fn default() -> Self {
+        PanoRig {
+            yaw_deg: env_f32("MJ3D_PANO_YAW", -66.0),
+            pitch_deg: env_f32("MJ3D_PANO_PITCH", -29.0),
+            roll_deg: env_f32("MJ3D_PANO_ROLL", 0.0),
+        }
+    }
+}
+
+/// 全景球的位姿：先侧倾、再俯仰、最后绕竖轴转。
+pub fn pano_transform(rig: &PanoRig) -> Transform {
+    let rot = Quat::from_rotation_y(rig.yaw_deg.to_radians())
+        * Quat::from_rotation_x(rig.pitch_deg.to_radians())
+        * Quat::from_rotation_z(rig.roll_deg.to_radians());
+    Transform::from_xyz(0.0, FLOOR_Y, 0.0).with_rotation(rot)
+}
+
+/// 现场调全景：J/L 左右转、I/K 上下俯仰、U/O 侧倾。按住 Shift 慢速微调。
+pub fn pano_control(
+    keys: Res<ButtonInput<KeyCode>>,
+    time: Res<Time>,
+    mut rig: ResMut<PanoRig>,
+    mut sphere: Query<&mut Transform, With<PanoSphere>>,
+    mut last_log: Local<f32>,
+) {
+    let fast = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+    let speed = if fast { 4.0 } else { 25.0 } * time.delta_secs();
+    let mut changed = false;
+    let mut turn = |value: &mut f32, dir: f32| {
+        if dir != 0.0 {
+            *value += dir * speed;
+            changed = true;
+        }
+    };
+    let dir =
+        |pos: KeyCode, neg: KeyCode| (keys.pressed(pos) as i32 - keys.pressed(neg) as i32) as f32;
+    turn(&mut rig.yaw_deg, dir(KeyCode::KeyJ, KeyCode::KeyL));
+    turn(&mut rig.pitch_deg, dir(KeyCode::KeyI, KeyCode::KeyK));
+    turn(&mut rig.roll_deg, dir(KeyCode::KeyU, KeyCode::KeyO));
+    if !changed {
+        return;
+    }
+    // 每 0.3 s 往日志里报一次，方便把数值抄回来固化
+    let now = time.elapsed_secs();
+    if now - *last_log > 0.3 {
+        *last_log = now;
+        info!(
+            "全景 yaw {:.0}° pitch {:.0}° roll {:.0}°",
+            rig.yaw_deg, rig.pitch_deg, rig.roll_deg
+        );
+    }
+    for mut tf in &mut sphere {
+        *tf = pano_transform(&rig);
     }
 }
 

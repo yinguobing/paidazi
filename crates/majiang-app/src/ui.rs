@@ -662,6 +662,7 @@ pub struct HudText(pub HudKind);
 pub fn sync_hud(
     table: Res<Table>,
     rig: Res<crate::scene::CameraRig>,
+    pano: Res<crate::scene::PanoRig>,
     mut texts: Query<(&HudText, &mut Text)>,
 ) {
     let wall = table.game.drawable();
@@ -686,15 +687,15 @@ pub fn sync_hud(
     let wanted = match (wall, scores, total, table.game.phase == Phase::Ended) {
         (w, s, t, true) => (
             format!(
-                "{rule_name} · 牌墙 {w} · 俯角 {:.0}° · 高 {:.2} · 距 {:.2}",
-                rig.pitch_deg, rig.height, rig.back
+                "{rule_name} · 牌墙 {w} · 俯角 {:.0}° · 高 {:.2} · 距 {:.2} · 全景 {:.0}°/{:.0}°/{:.0}°",
+                rig.pitch_deg, rig.height, rig.back, pano.yaw_deg, pano.pitch_deg, pano.roll_deg
             ),
             format!("{s}   |   {t}"),
         ),
         (w, s, _, false) => (
             format!(
-                "{rule_name} · 牌墙 {w} · 俯角 {:.0}° · 高 {:.2} · 距 {:.2}",
-                rig.pitch_deg, rig.height, rig.back
+                "{rule_name} · 牌墙 {w} · 俯角 {:.0}° · 高 {:.2} · 距 {:.2} · 全景 {:.0}°/{:.0}°/{:.0}°",
+                rig.pitch_deg, rig.height, rig.back, pano.yaw_deg, pano.pitch_deg, pano.roll_deg
             ),
             s,
         ),
