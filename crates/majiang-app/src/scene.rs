@@ -445,11 +445,13 @@ pub fn setup_faces_scene(
 ) {
     let assets = TileAssets::load(&asset_server, &mut meshes, &mut materials);
 
-    let cols = 9usize;
-    let rows = 4usize;
+    let single = std::env::var("MJ3D_SINGLE").is_ok();
+    let cols = if single { 1 } else { 9 };
+    let rows = if single { 1 } else { 4 };
     let pitch_x = 0.030;
     let pitch_y = 0.040;
-    for id in 0..34usize {
+    let tile_count = if single { 1 } else { 34 };
+    for id in 0..tile_count {
         let col = id % cols;
         let row = id / cols;
         let x = (col as f32 - (cols as f32 - 1.0) / 2.0) * pitch_x;
@@ -625,6 +627,15 @@ mod mesh_tests {
             let c = Vec3::from_array(pos[tri[2] as usize]);
             let area = (b - a).cross(c - a).length() / 2.0;
             assert!(area > 1e-9, "退化三角形: {tri:?}");
+            // 结构断言：要么三点同一个 z（盖的三角扇），要么其中两点共享 (x,y)
+            // （侧墙的两个前/后顶点）。任何"跨部件连点"的三角形都会在这里露出来。
+            let same_z = (a.z - b.z).abs() < 1e-6 && (b.z - c.z).abs() < 1e-6;
+            let pair_xy = |u: Vec3, v: Vec3| (u.x - v.x).abs() < 1e-6 && (u.y - v.y).abs() < 1e-6;
+            assert!(
+                same_z || pair_xy(a, b) || pair_xy(b, c) || pair_xy(a, c),
+                "跨部件连点的三角形: {tri:?} 顶点 {:?}{:?}{:?}",
+                a, b, c
+            );
             let centroid = (a + b + c) / 3.0;
             assert!(
                 inside(centroid.x, centroid.y),
