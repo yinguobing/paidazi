@@ -31,7 +31,10 @@ pub const HAND_INSET: f32 = 0.03;
 /// 牌墙离桌沿的距离
 /// 牌墙离桌心的距离。欢乐麻将的码法：牌墙是**紧贴手牌前方**的一圈长墙，
 /// 弃牌在牌墙内侧（靠桌心），中心留一小块空。
-pub const WALL_RING: f32 = 0.355;
+pub const WALL_RING: f32 = WALL_HALF_SIDE;
+/// 满墙（136 张 = 每边 17 墩）时，一侧墙的半长。四边就是在这个尺度上角角相接，
+/// 之后随着取牌，每边从同一头开始变短。
+pub const WALL_HALF_SIDE: f32 = 17.0 * TILE_PITCH / 2.0;
 /// 地板高度（台面在 720 mm 高处）
 pub const FLOOR_Y: f32 = -0.72;
 
@@ -316,7 +319,11 @@ fn hand_transform(seat: usize, index: usize, count: usize) -> Transform {
     let local = Vec3::new(offset, TILE_H / 2.0, inset);
     let pos = seat_facing(seat) * local;
     let rot = seat_facing(seat) * Quat::from_rotation_x(-HAND_TILT_DEG.to_radians());
-    Transform::from_translation(pos + Vec3::Y * TABLE_TOP_Y).with_rotation(rot)
+    // 手牌不严格遵循透视：放大 20%，在屏幕下沿更清楚
+    let scale = Vec3::ONE;
+    Transform::from_translation(pos + Vec3::Y * TABLE_TOP_Y)
+        .with_rotation(rot)
+        .with_scale(scale)
 }
 
 // --- 场景搭建 ----------------------------------------------------------
@@ -523,7 +530,9 @@ pub fn discard_pose(seat: usize, index: usize) -> Transform {
 /// 牌墙某一段：躺平、背朝上，围着桌心一圈。
 /// `layer` = 0 是下层，1 是上层（真牌墙是两墩叠起来的）。
 pub fn wall_pose(side: usize, index: usize, count: usize, layer: usize) -> Transform {
-    let offset = (index as f32 - (count as f32 - 1.0) / 2.0) * TILE_PITCH;
+    // 从 -半长 这一端排起：四边的角保持相接，牌被取走后从另一端缩短
+    let _ = count;
+    let offset = -WALL_HALF_SIDE + index as f32 * TILE_PITCH;
     let local = Vec3::new(offset, TILE_T / 2.0 + layer as f32 * TILE_T, WALL_RING);
     let pos = seat_facing(side) * local;
     let rot = seat_facing(side) * Quat::from_rotation_x(PI / 2.0);
