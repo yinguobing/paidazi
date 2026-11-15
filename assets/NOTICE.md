@@ -18,4 +18,12 @@ CC0 不要求署名，但来源记在这里，方便以后追溯和替换。
 
 ## 字体
 
-牌面已烘成图片，运行时不加载字体。旧 2D 版用的霞鹜文楷（OFL）不随本项目分发。
+牌面已烘成图片，3D 场景里不排中文字。旧 2D 版用的霞鹜文楷（OFL）不随本项目分发；
+界面文字用的是下面的 Noto Sans SC。
+
+
+## 字体
+
+`assets/fonts/NotoSansSC-Medium.ttf` —— Noto Sans SC (Google/Adobe, **OFL 1.1**)。
+只用于界面文字（3D 场景里的牌面是烘好的图，不排字）。授权全文在
+`assets/fonts/LICENSE-NotoSansSC.txt`。

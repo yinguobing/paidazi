@@ -13,6 +13,7 @@
 
 mod play;
 mod scene;
+mod ui;
 
 /// 资源目录。开发时指向仓库里的 `assets/`，打包后留给 M8 处理。
 fn asset_root() -> String {
@@ -60,7 +61,7 @@ fn main() {
     .add_systems(
         Startup,
         (
-            (scene::setup_table_scene, play::setup_game)
+            (scene::setup_table_scene, play::setup_game, ui::setup_ui)
                 .chain()
                 .run_if(is_table),
             scene::setup_faces_scene.run_if(is_faces),
@@ -74,6 +75,8 @@ fn main() {
             play::update_hover,
             play::click_select,
             play::apply_lift,
+            ui::update_button,
+            play::demo_select,
             play::log_result,
             scene::camera_control,
         )

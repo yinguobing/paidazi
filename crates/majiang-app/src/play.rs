@@ -251,9 +251,15 @@ pub fn update_hover(
 pub fn click_select(
     mouse: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
     tiles: Query<&TileView>,
     mut table: ResMut<Table>,
 ) {
+    // 宁可多一次"没点到牌"，也别在按钮和牌之间来回误判
+    if mouse.just_pressed(MouseButton::Left) && crate::ui::cursor_on_button(&windows) {
+        discard_selected(&mut table, &tiles);
+        return;
+    }
     if mouse.just_pressed(MouseButton::Left) {
         match table.hover {
             Some(entity) if table.selected == Some(entity) => {
@@ -272,17 +278,12 @@ fn discard_selected(table: &mut Table, tiles: &Query<&TileView>) {
     let Some(entity) = table.selected else {
         return;
     };
-    // 只有轮到自己才能打牌
-    if !matches!(table.game.pending, Some(Pending::Turn { seat: 0, .. })) {
-        table.selected = None;
-        return;
-    }
     let Ok(view) = tiles.get(entity) else {
         table.selected = None;
         return;
     };
     let tile = view.tile;
-    match table.game.act(0, Action::discard(tile)) {
+    match player_discard(&mut table.game, tile) {
         Ok(_) => {
             table.dirty = true;
             table.selected = None;
@@ -292,6 +293,40 @@ fn discard_selected(table: &mut Table, tiles: &Query<&TileView>) {
             warn!("打牌失败：{err}（{}）", tile.name());
             table.selected = None;
         }
+    }
+}
+
+/// 玩家打一张牌的统一入口：双击、Enter、界面按钮都走这里。
+///
+/// 比起散在三个地方各自判一遍"轮到我了吗"，不如只有一处做检查。
+pub fn player_discard(game: &mut Game, tile: Tile) -> Result<(), String> {
+    if !matches!(game.pending, Some(Pending::Turn { seat: 0, .. })) {
+        return Err("还没轮到你".into());
+    }
+    if game.players[0].hand[tile.id()] == 0 {
+        return Err(format!("手里没有 {}", tile.name()));
+    }
+    game.act(0, Action::discard(tile))
+        .map(|_| ())
+        .map_err(|e| e.0)
+}
+
+/// 验收用：`MJ3D_DEMO_SELECT=1` 时自动选中一张手牌，好把「打出」按钮截进图里。
+pub fn demo_select(mut table: ResMut<Table>, tiles: Query<(Entity, &TileView)>) {
+    if std::env::var("MJ3D_DEMO_SELECT").is_err() || table.selected.is_some() {
+        return;
+    }
+    if !matches!(table.game.pending, Some(Pending::Turn { seat: 0, .. })) {
+        return;
+    }
+    let mut own: Vec<Entity> = tiles
+        .iter()
+        .filter(|(_, view)| view.seat == Some(0) && view.face_up)
+        .map(|(entity, _)| entity)
+        .collect();
+    own.sort();
+    if let Some(entity) = own.get(4) {
+        table.selected = Some(*entity);
     }
 }
 
@@ -418,6 +453,68 @@ mod tests {
 
     fn tile_at(pos: Vec3, yaw_deg: f32) -> Transform {
         Transform::from_translation(pos).with_rotation(Quat::from_rotation_y(yaw_deg.to_radians()))
+    }
+
+    #[test]
+    fn 玩家路径能打完一整局() {
+        // 用界面上那套逻辑（player_discard + 能胡就胡/能报听就报听）把一局走完，
+        // 证明"轮到谁"的判断不会把玩家的动作吃掉。
+        let seats = vec![
+            majiang_core::engine::SeatSpec::new("你", true),
+            majiang_core::engine::SeatSpec::new("老炮", false),
+            majiang_core::engine::SeatSpec::new("苏苏", false),
+            majiang_core::engine::SeatSpec::new("老陈", false),
+        ];
+        let mut game = Game::new(Rules::shanxi(), 11, seats, 0);
+        game.start();
+
+        let mut steps = 0;
+        while let Some(pending) = game.pending.clone() {
+            steps += 1;
+            assert!(steps < 3000, "牌局卡住了");
+            let seat = pending.seat();
+            if seat == 0 {
+                match &pending {
+                    Pending::Turn { .. } => {
+                        if game.can_self_win(0) {
+                            game.act(0, Action::Win).unwrap();
+                        } else if let Some(tile) = best_declare_tile(&game, 0) {
+                            game.act(0, Action::declare(tile)).unwrap();
+                        } else {
+                            let tile = from_counts(&game.players[0].hand)[0];
+                            player_discard(&mut game, tile).unwrap();
+                        }
+                    }
+                    Pending::Claim { options, .. } => {
+                        let action = if options.win {
+                            Action::Win
+                        } else {
+                            Action::Pass
+                        };
+                        game.act(0, action).unwrap();
+                    }
+                }
+            } else {
+                let persona = Persona::for_seat(seat);
+                let action = match &pending {
+                    Pending::Turn { .. } => {
+                        choose_turn_action(&game, seat, persona, Difficulty::Normal)
+                    }
+                    Pending::Claim { .. } => choose_claim(&game, seat, persona),
+                };
+                game.act(seat, action).unwrap();
+            }
+        }
+        assert!(game.result.is_some(), "一局应当以胡牌或荒庄结束");
+    }
+
+    #[test]
+    fn 没轮到自己就打不出牌() {
+        let seats = vec![majiang_core::engine::SeatSpec::new("你", true)];
+        let mut game = Game::new(Rules::shanxi(), 3, seats, 0);
+        // 直接打牌：pending 为空，应当被拦下
+        let tile = Tile::new(0);
+        assert!(player_discard(&mut game, tile).is_err());
     }
 
     #[test]
