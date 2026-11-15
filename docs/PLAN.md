@@ -277,9 +277,9 @@ claims/game/score 里那些手工搭牌局的用例搬了 13 条（抢杠窗口�
 
 还没做：圆角牌、Windows/macOS 产物、GitHub Release、摸打动画。
 
-音效已接线：`tools/gen-sfx.mjs` 合成四个 WAV；`play::sound_for` 把引擎事件映射到声音
-（draw→摸牌，discard/kong/pong→落桌，win→胡牌），开局和换局各补一声洗牌。
-事件→声音的映射有单测；实际听感还没人耳验过（环境里没放音）。
+音效素材已备好但**还没接进应用**：`tools/gen-sfx.mjs` 用纯 JS 合成四个 WAV
+（牌落桌 / 摸牌 / 洗牌 / 胡牌），电平自检过，放在 `assets/sfx/`。下一步把引擎事件
+（discard / draw / kong / win）挂到 AudioPlayer 上。
 
 ---
 
