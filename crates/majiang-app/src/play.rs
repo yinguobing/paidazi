@@ -722,9 +722,14 @@ fn apply_anim(
                     elapsed: 0.0,
                 });
             }
-            layout::Anim::Declare { delay } => {
-                commands.entity(entity).insert(Square {
+            layout::Anim::Declare { from, delay } => {
+                // 扣倒：位置和朝向都从"立着"插值到"躺平"
+                commands.entity(entity).insert(Appear {
+                    offset: from.translation - p.pose.translation,
+                    from_rot: Some(from.rotation),
+                    arc: 0.0,
                     delay: delay * scale,
+                    dur: 0.30 * scale,
                     elapsed: 0.0,
                 });
             }
@@ -871,13 +876,6 @@ pub fn nameplate_tint(is_dealer: bool, declared: bool, active: f32, breathe: f32
         base
     };
     from.mix(&lit, t)
-}
-
-/// 报听时整排手牌"立正"一下：轻抬 8 mm 再落回，0.28 s。像人把牌推齐。
-#[derive(Component)]
-pub struct Square {
-    delay: f32,
-    elapsed: f32,
 }
 
 /// 胡的那张牌：抬起来、轻轻跳。纯靠位移/缩放，不换材质 ——
@@ -1829,7 +1827,6 @@ type TileLiftQuery<'w, 's> = Query<
         &'static mut scene::Pose,
         Option<&'static mut Drop>,
         Option<&'static mut Highlight>,
-        Option<&'static mut Square>,
     ),
 >;
 
@@ -1844,7 +1841,7 @@ pub fn animate_lift(table: Res<Table>, time: Res<Time>, mut tiles: TileLiftQuery
         _ => Vec::new(),
     };
     let dt = time.delta_secs();
-    for (entity, view, mut pose, drop, highlight, square) in &mut tiles {
+    for (entity, view, mut pose, drop, highlight) in &mut tiles {
         let declare_hint =
             view.seat == Some(0) && view.face_up && declare_tiles.contains(&view.tile);
         let mut lift = if table.hover == Some(entity) {
@@ -1867,13 +1864,6 @@ pub fn animate_lift(table: Res<Table>, time: Res<Time>, mut tiles: TileLiftQuery
             drop.elapsed += dt;
             let k = (drop.elapsed / 0.18).clamp(0.0, 1.0);
             lift += drop.height * (1.0 - k * k);
-        }
-        if let Some(mut square) = square {
-            square.elapsed += dt;
-            let t = ((square.elapsed - square.delay) / 0.28).clamp(0.0, 1.0);
-            if square.elapsed > square.delay {
-                lift += 0.008 * (t * std::f32::consts::PI).sin();
-            }
         }
         // 值没变就不写：静止的牌不该每帧标记"改过"
         if pose.lift != lift {

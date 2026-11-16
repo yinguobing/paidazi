@@ -94,8 +94,8 @@ pub enum Anim {
     MeldFly { from: Vec3, delay: f32 },
     /// 发牌时还留在墙上，到点消失
     WallTaken { at: f32 },
-    /// 报听：整排手牌同时"立正"一下（轻抬再落回），像人把牌推齐
-    Declare { delay: f32 },
+    /// 报听：把整排手牌扣倒（躺平、背朝上）
+    Declare { from: Transform, delay: f32 },
 }
 
 /// 一张牌：摆在哪、长什么样、要演什么。
@@ -316,7 +316,9 @@ fn layout_hands(
             };
             *n += 1;
 
-            let pose = if hand_layer {
+            // 报听了就把手牌扣倒（背面朝上）：玩家等的是那张牌，不是再看自己的牌
+            let declared = game.players[seat].declared;
+            let standing = if hand_layer {
                 let gap = if drawn.is_some() {
                     scene::HAND_DRAWN_GAP
                 } else {
@@ -326,10 +328,23 @@ fn layout_hands(
             } else {
                 scene::hand_pose(seat, i, count)
             };
+            let pose = match (declared, hand_layer) {
+                // 自己那手在正交手牌层里：立着，但把背面朝外（躺平只剩一条边）
+                (true, true) => scene::hand_overlay_hidden_pose(i, count, 0.0),
+                // 别家：真躺平，背朝上
+                (true, false) => scene::hand_lay_pose(seat, i, count),
+                _ => standing,
+            };
             let reveal = game.phase == Phase::Ended && seat != 0;
             let spec = if reveal {
                 // 摊牌：别家那手也把牌面贴上（立着时背对我们，倒下才翻出来）
                 TileSpec::face_up(Some(seat))
+            } else if declared {
+                if hand_layer {
+                    TileSpec::hand_overlay_hidden(seat)
+                } else {
+                    TileSpec::hand_lay(seat)
+                }
             } else if hand_layer {
                 TileSpec::hand_overlay(seat)
             } else {
@@ -379,14 +394,15 @@ fn layout_hands(
                     .push(enter_anim(hand_layer, i, count, src, delay));
             }
 
-            // 报听：这一手整排"立正"一下（只演一次）
+            // 报听：整排扣倒（只演一次）—— 从立牌转到躺平，一张接一张
             if let Some((idx, who)) = last_declare(game)
                 && who == seat
                 && mem.declare_shown != Some(idx)
             {
                 mem.declare_shown = Some(idx);
                 placement.anims.push(Anim::Declare {
-                    delay: 0.02 * i as f32,
+                    from: standing,
+                    delay: 0.03 * i as f32,
                 });
             }
 
@@ -973,9 +989,9 @@ mod tests {
         assert!(entry.count() > 0, "新一局的摸牌动画被上一局的记忆挡掉了");
     }
 
-    /// 报听要有个"立正"：整排手牌轻抬一下，而且只演一次。
+    /// 报听要把手牌扣倒（背面朝上、躺平），而且只演一次。
     #[test]
-    fn 报听演一次立正() {
+    fn 报听把手牌扣倒() {
         // 找一个"起手就能报听"的种子（不是每个种子都天听）
         let mut game = None;
         'search: for seed in 1..300u32 {
@@ -1007,7 +1023,16 @@ mod tests {
         };
         let mut mem = SceneMemory::default();
         let ps = layout(&game, 0, None, &mut mem, Cfg::default());
-        assert!(declares(&ps) > 0, "报听那家的手牌要立正");
+        assert!(declares(&ps) > 0, "报听那家的手牌要扣倒");
+        // 扣倒 = 背面朝上（自己那手在正交手牌层里立着、背朝外）
+        let own: Vec<&Placement> = ps
+            .iter()
+            .filter(|p| p.role == Role::Hand && p.spec.seat == Some(0))
+            .collect();
+        assert!(!own.is_empty());
+        for p in &own {
+            assert!(!p.spec.face_up, "报听以后自己的手牌也该只看得到牌背");
+        }
         // 只落在报听那家身上
         assert!(
             ps.iter()
@@ -1018,7 +1043,13 @@ mod tests {
 
         // 同局面重建：不该再演一遍
         let ps = layout(&game, 0, None, &mut mem, Cfg::default());
-        assert_eq!(declares(&ps), 0, "立正只演一次");
+        assert_eq!(declares(&ps), 0, "扣倒只演一次");
+        // 而且第二遍仍然保持扣倒的姿态（不是又翻回来）
+        assert!(
+            ps.iter()
+                .filter(|p| p.role == Role::Hand && p.spec.seat == Some(0))
+                .all(|p| !p.spec.face_up)
+        );
     }
 
     /// 弃牌的"落下"只演一次：中间别人点"过"再重建，不该又落一遍（用户报的瑕疵）。

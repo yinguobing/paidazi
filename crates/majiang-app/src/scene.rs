@@ -847,6 +847,24 @@ impl TileSpec {
         }
     }
 
+    /// 报听后扣倒的手牌（世界层）：背面朝上。
+    pub fn hand_lay(seat: usize) -> Self {
+        Self {
+            face_up: false,
+            seat: Some(seat),
+            layer: Layer::World,
+        }
+    }
+
+    /// 报听后扣倒的自己的手牌：手牌层 + 牌背朝外。
+    pub fn hand_overlay_hidden(seat: usize) -> Self {
+        Self {
+            face_up: false,
+            seat: Some(seat),
+            layer: Layer::HandOverlay,
+        }
+    }
+
     /// 弃牌、副露、摊开的牌：牌面朝上，在桌面上。
     pub fn face_up(seat: Option<usize>) -> Self {
         Self {
@@ -1483,6 +1501,26 @@ pub fn setup_faces_scene(
 /// 手牌第 `index` 张（共 `count` 张）在桌面上的位姿（立着、面向该座位）。
 pub fn hand_pose(seat: usize, index: usize, count: usize) -> Transform {
     hand_transform(seat, index, count)
+}
+
+/// 报听后扣倒的手牌：躺平、背朝上，还摆在自己手牌那一行。
+///
+/// 朝向跟牌墙一样（绕 X 转 +90°），所以看到的就是一片牌背 —— 真牌桌上
+/// 报了听就把牌扣下，等那张牌来。
+pub fn hand_lay_pose(seat: usize, index: usize, count: usize) -> Transform {
+    let offset = hand_row_offset(index, count, 0.0);
+    let inset = TABLE_SIZE / 2.0 - HAND_INSET;
+    let local = Vec3::new(offset, TILE_T / 2.0, inset);
+    let pos = seat_facing(seat) * local;
+    let rot = seat_facing(seat) * Quat::from_rotation_x(PI / 2.0);
+    Transform::from_translation(pos + Vec3::Y * TABLE_TOP_Y).with_rotation(rot)
+}
+
+/// 玩家自己扣倒的手牌：手牌层里立着，但把背面朝外（不躺平 —— 正交相机从正面看，
+/// 躺平就只剩一条边了）。
+pub fn hand_overlay_hidden_pose(index: usize, count: usize, gap_before_last: f32) -> Transform {
+    let offset = hand_row_offset(index, count, gap_before_last);
+    Transform::from_xyz(offset, HAND_OVERLAY_Y - 0.14, 0.0)
 }
 
 /// 副露：躺平在自己手牌前面一行。`leading` 是这一组之前所有副露占的格数。
@@ -2366,6 +2404,24 @@ mod mesh_tests {
             ..Pose::default()
         };
         assert_eq!(pose.settled(base, base_rot).0, base + Vec3::Y * 0.004);
+    }
+
+    /// 报听后扣倒的手牌：躺平、背朝上 —— 朝向必须跟牌墙一致（那是"背朝上"的定义）。
+    #[test]
+    fn 扣倒的手牌和牌墙同朝向() {
+        let lay = hand_lay_pose(1, 0, 13);
+        let wall = wall_pose(1, 0, 17, 0);
+        // 用点积比：两个相同的四元数取 angle_between 时 acos 可能吃到 1.0000001 → NaN
+        assert!(
+            lay.rotation.dot(wall.rotation).abs() > 1.0 - 1e-4,
+            "扣倒应当跟牌墙一样：背面朝上"
+        );
+        // 躺平了：中心高度是一张牌的半厚，不再是立牌的一半高
+        assert!((lay.translation.y - TABLE_TOP_Y - TILE_T / 2.0).abs() < 1e-5);
+        assert!(lay.translation.y < hand_pose(1, 0, 13).translation.y);
+        // 自己那手在正交手牌层里立着（躺平会只剩一条边）
+        let own = hand_overlay_hidden_pose(0, 13, 0.0);
+        assert!((own.translation.y - (HAND_OVERLAY_Y - 0.14)).abs() < 1e-6);
     }
 
     /// 两种手牌摆法（桌面立牌 / 正交手牌层）共用同一条排法：
