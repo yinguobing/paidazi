@@ -1,0 +1,775 @@
+//! 桌面上的牌该摆成什么样 —— 纯函数。
+//!
+//! 这些逻辑原来长在 `play::sync_scene` 里（351 行），既读牌局、又调 ECS、又决定动画。
+//! 想验证"这副牌该摆成什么样"只能开着窗口看。现在拆成两步：
+//!
+//! 1. `layout()`：牌局状态 + 场景记忆 → 一批 [`Placement`]（每张牌的位置、样子、动画）
+//! 2. `play::sync_scene`：把 `Placement` 落地成实体
+//!
+//! `layout()` **不碰 ECS、不读环境变量**，所以能直接在测试里断言：这副牌有几张、
+//! 手牌谁排第几、哪些牌该演动画。
+
+use std::collections::{HashMap, VecDeque};
+
+use bevy::prelude::*;
+use majiang_core::engine::{EventKind, Game, Pending, Phase, Player, RoundResult};
+use majiang_core::meld::MeldKind;
+use majiang_core::tile::{Tile, from_counts};
+
+use crate::deal::DealPlan;
+use crate::scene::{self, TileSpec};
+
+/// 一张牌的身份：用来跟上一帧对齐。
+///
+/// 手牌必须按**牌面 + 同种牌里的第几张**认，不能按"第几格" —— 摸牌整排让位、
+/// 出牌后重排，格子号全变了，按格子认会得到"所有牌都在动"。
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum PlaceKey {
+    Hand {
+        seat: usize,
+        tile: Tile,
+        /// 同一种牌里的第几张（0 起）
+        nth: u8,
+    },
+    Meld {
+        seat: usize,
+        group: usize,
+        index: usize,
+    },
+    Discard {
+        seat: usize,
+        index: usize,
+    },
+    Wall {
+        slot: usize,
+    },
+    /// 发牌时"还挂在墙上、等自己那一手才消失"的牌
+    DealOverlay {
+        step: usize,
+    },
+}
+
+/// 牌的角色。落地时只用来挂标记（手牌要 `InHand`、副露要 `MeldTile`）。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Role {
+    Hand,
+    Meld,
+    Discard,
+    Wall,
+    DealOverlay,
+}
+
+/// 要演的动画。一张牌可以同时有几种（最后一张弃牌是"飞过来 + 落下"）。
+///
+/// 时间都是**没缩放**的秒；`MJ3D_ANIM_SCALE` 由落地那边统一乘。
+#[derive(Clone, Debug, PartialEq)]
+pub enum Anim {
+    /// 从牌墙那一格飞过来（发牌、摸牌、杠后补张）：桌面上的手牌和发牌都走这条
+    Fly { src: Transform, delay: f32 },
+    /// 玩家自己的手牌：世界里飞一段（幽灵），手牌层从画面下方升上来
+    Rise {
+        ghost_from: Transform,
+        ghost_to: Vec3,
+        delay: f32,
+    },
+    /// 在牌列里挪位置（摸牌让位、出牌后重排）
+    Slide { from: Vec3 },
+    /// 摊牌：绕底边倒下
+    Fall { delay: f32 },
+    /// 胡的那张：抬起来跳
+    Highlight,
+    /// 刚打出的那张：从打牌那家的右手侧飞过来，落下
+    DiscardDrop { offset: Vec3, height: f32 },
+    /// 副露：一张一张从手里（或别人那张弃牌）飞过来
+    MeldFly { from: Vec3, delay: f32 },
+    /// 发牌时还留在墙上，到点消失
+    WallTaken { at: f32 },
+}
+
+/// 一张牌：摆在哪、长什么样、要演什么。
+#[derive(Clone, Debug)]
+pub struct Placement {
+    pub key: PlaceKey,
+    pub tile: Tile,
+    pub pose: Transform,
+    pub spec: TileSpec,
+    pub role: Role,
+    pub anims: Vec<Anim>,
+}
+
+impl Placement {
+    fn new(key: PlaceKey, tile: Tile, pose: Transform, spec: TileSpec, role: Role) -> Self {
+        Self {
+            key,
+            tile,
+            pose,
+            spec,
+            role,
+            anims: Vec::new(),
+        }
+    }
+}
+
+/// 上一手看到的场景。动画的连续性全靠它 —— 以前散在 4 个 `Local` 里，
+/// 现在只有这一份，加新动画时在 `layout()` 里读/写，不会再有"第 5 个快照"。
+#[derive(Default)]
+pub struct SceneMemory {
+    /// 上一手是哪一局：换局时上一局的格子位置全部作废
+    round_no: Option<u32>,
+    /// 上一手每张手牌摆在哪（挪位置的起点）
+    hand_pos: HashMap<PlaceKey, Vec3>,
+    /// 世界里的飞行体只演一次：`(日志长度, 牌)`
+    ghost_seen: Option<(usize, Tile)>,
+    /// 上一帧看到的副露
+    meld: MeldSnapshot,
+}
+
+/// 布局要用到的开关。环境变量由调用方读一次，纯函数里不碰环境。
+#[derive(Clone, Copy, Debug)]
+pub struct Cfg {
+    /// 玩家自己的手牌放在独立的正交图层（`MJ3D_HAND_LAYER=0` 时退回桌面透视）
+    pub hand_layer: bool,
+}
+
+impl Default for Cfg {
+    fn default() -> Self {
+        Cfg { hand_layer: true }
+    }
+}
+
+/// 牌墙两个口子各取走多少张：`(队头, 队尾)`。
+///
+/// 牌墙是一条线（`Game::wall` 是队列）：发牌、摸牌一律 `pop_front`，
+/// 只有杠后补张是从队尾取（`replacement` 的那些 Draw 事件）。
+pub fn wall_eaten(game: &Game) -> (usize, usize) {
+    let from_back = game
+        .log
+        .iter()
+        .filter(|e| e.kind == EventKind::Draw && e.replacement)
+        .count();
+    (
+        scene::WALL_TOTAL.saturating_sub(game.wall.len() + from_back),
+        from_back,
+    )
+}
+
+/// 牌墙从队头已经取走多少张。
+pub fn wall_front_eaten(game: &Game) -> usize {
+    wall_eaten(game).0
+}
+
+/// 这次摸的那张是队尾补来的吗？是的话它是队尾第几张（从 0 起）。
+pub fn back_draw_k(game: &Game) -> Option<usize> {
+    let last = game.log.iter().rev().find(|e| e.kind == EventKind::Draw)?;
+    if !last.replacement {
+        return None;
+    }
+    let k = game
+        .log
+        .iter()
+        .filter(|e| e.kind == EventKind::Draw && e.replacement)
+        .count();
+    k.checked_sub(1)
+}
+
+/// 摸牌起点在牌墙里占的那一格（普通摸牌从队头，杠后补张从队尾）。
+fn draw_source_slot(game: &Game) -> Option<usize> {
+    match back_draw_k(game) {
+        Some(k) => Some(scene::wall_back_taken(k)),
+        None => wall_front_eaten(game).checked_sub(1),
+    }
+}
+
+/// 算这一帧桌上该有哪些牌。顺手更新 `mem`。
+///
+/// `round_no` 是"这一局是第几局"（`Table.round_no`），只在换局时用来作废上一局的位置。
+pub fn layout(
+    game: &Game,
+    round_no: u32,
+    deal: Option<&DealPlan>,
+    mem: &mut SceneMemory,
+    cfg: Cfg,
+) -> Vec<Placement> {
+    let new_round = mem.round_no != Some(round_no);
+    mem.round_no = Some(round_no);
+    if new_round {
+        // 换局：上一局的格子位置全部作废，别拿它硬滑
+        mem.hand_pos.clear();
+    }
+    let deal_active = deal.is_some();
+
+    let mut out = Vec::new();
+    layout_hands(game, deal, mem, cfg, new_round, deal_active, &mut out);
+    layout_melds(game, round_no, &mut mem.meld, &mut out);
+    layout_discards(game, &mut out);
+    layout_wall(game, &mut out);
+    if let Some(deal) = deal {
+        layout_deal_overlay(game, deal, &mut out);
+    }
+
+    // 记下这一手每张手牌的位置（下一帧滑动的起点）
+    mem.hand_pos.clear();
+    for p in &out {
+        if p.role == Role::Hand {
+            mem.hand_pos.insert(p.key, p.pose.translation);
+        }
+    }
+    out
+}
+
+/// 手牌。按牌面排序；玩家自己刚摸的那张单独放在最右边（隔一条缝）。
+#[allow(clippy::too_many_arguments)]
+fn layout_hands(
+    game: &Game,
+    deal: Option<&DealPlan>,
+    mem: &mut SceneMemory,
+    cfg: Cfg,
+    new_round: bool,
+    deal_active: bool,
+    out: &mut Vec<Placement>,
+) {
+    // 发牌队列：每家每种牌按发牌顺序排队，摆牌时一张一张取出来对时间。
+    let mut deal_queue: [HashMap<usize, VecDeque<(f32, usize)>>; 4] =
+        std::array::from_fn(|_| HashMap::new());
+    if let Some(plan) = deal {
+        for step in &plan.steps {
+            deal_queue[step.seat]
+                .entry(step.tile.id())
+                .or_default()
+                .push_back((step.delay, step.source_index));
+        }
+    }
+
+    // 一局结束时胡的那张牌要抬起来跳（只抬一张）
+    let mut winning_left = match &game.result {
+        Some(RoundResult::Win(w)) => Some((w.seat, w.tile)),
+        _ => None,
+    };
+
+    for (seat, p) in game.players.iter().enumerate() {
+        let mut tiles = from_counts(&p.hand);
+        let hand_layer = seat == 0 && cfg.hand_layer;
+        // 刚摸进来的那张：从手牌里抽出来，隔一条缝放到最右边（欢乐麻将的排法）
+        let drawn_here = match &game.pending {
+            Some(Pending::Turn { seat: s, drawn, .. }) if *s == seat => *drawn,
+            _ => None,
+        };
+        let drawn = drawn_here.filter(|_| seat == 0);
+        let drawn = drawn.filter(|t| tiles.contains(t)).and_then(|t| {
+            let pos = tiles.iter().position(|x| *x == t)?;
+            Some(tiles.remove(pos))
+        });
+        if let Some(t) = drawn {
+            tiles.push(t);
+        }
+        let count = tiles.len();
+        // 同种牌里的第几张：同一个牌面可能有好几张，得逐个认
+        let mut nth: HashMap<Tile, u8> = HashMap::new();
+        for (i, tile) in tiles.into_iter().enumerate() {
+            let n = nth.entry(tile).or_insert(0);
+            let key = PlaceKey::Hand {
+                seat,
+                tile,
+                nth: *n,
+            };
+            *n += 1;
+
+            let pose = if hand_layer {
+                let gap = if drawn.is_some() {
+                    scene::HAND_DRAWN_GAP
+                } else {
+                    0.0
+                };
+                scene::hand_overlay_pose(i, count, gap)
+            } else {
+                scene::hand_pose(seat, i, count)
+            };
+            let reveal = game.phase == Phase::Ended && seat != 0;
+            let spec = if reveal {
+                // 摊牌：别家那手也把牌面贴上（立着时背对我们，倒下才翻出来）
+                TileSpec::face_up(Some(seat))
+            } else if hand_layer {
+                TileSpec::hand_overlay(seat)
+            } else {
+                TileSpec::hand(seat)
+            };
+            let mut placement = Placement::new(key, tile, pose, spec, Role::Hand);
+
+            if reveal {
+                // 一张接一张倒下，像真牌桌上把牌一推
+                placement.anims.push(Anim::Fall {
+                    delay: 0.18 + 0.02 * i as f32,
+                });
+            }
+
+            // 摸牌 / 发牌是同一条路：都是"这张牌从牌墙里的某一格，飞到我手里"
+            let is_drawn = if hand_layer {
+                drawn.is_some() && i + 1 == count
+            } else {
+                Some(tile) == drawn_here
+            };
+            let deal_step = deal_queue[seat]
+                .get_mut(&tile.id())
+                .and_then(|q| q.pop_front());
+            if is_drawn && !deal_active {
+                // 同一张牌只演一次 —— 场景重建时别再飞一遍
+                let ghost = (game.log.len(), tile);
+                if mem.ghost_seen != Some(ghost) {
+                    mem.ghost_seen = Some(ghost);
+                    if let Some(src) = draw_source_slot(game)
+                        .and_then(|slot| scene::wall_slot(slot, game.dealer))
+                    {
+                        placement.anims.push(enter_anim(hand_layer, i, count, src, 0.0));
+                    }
+                }
+            } else if let Some((delay, index)) = deal_step {
+                if let Some(src) = scene::wall_slot(index, game.dealer) {
+                    placement.anims.push(enter_anim(hand_layer, i, count, src, delay));
+                }
+            } else if !deal_active && !new_round && game.phase != Phase::Ended {
+                // 这张牌上一手就在手里，只是位置变了（摸牌整排让位、出牌后重排）
+                if let Some(from) = mem.hand_pos.get(&key).copied()
+                    && (from - pose.translation).length() > 1e-4
+                {
+                    placement.anims.push(Anim::Slide { from });
+                }
+            }
+
+            if winning_left == Some((seat, tile)) {
+                winning_left = None;
+                placement.anims.push(Anim::Highlight);
+            }
+            out.push(placement);
+        }
+    }
+}
+
+/// 这张牌怎么"入场"：手牌层是"幽灵飞一段 + 自己升上来"，桌面上的手牌直接飞。
+fn enter_anim(hand_layer: bool, index: usize, count: usize, src: Transform, delay: f32) -> Anim {
+    if hand_layer {
+        // 落点必须是**自己手牌区**的最后一格（桌面右下角），不是弃牌区
+        let ghost_to = scene::hand_pose(0, index, count).translation + Vec3::Y * 0.02;
+        Anim::Rise {
+            ghost_from: src,
+            ghost_to,
+            delay,
+        }
+    } else {
+        Anim::Fly { src, delay }
+    }
+}
+
+/// 副露：躺平在自己手牌前面。
+fn layout_melds(game: &Game, round_no: u32, seen: &mut MeldSnapshot, out: &mut Vec<Placement>) {
+    for (seat, p) in game.players.iter().enumerate() {
+        let mut leading = 0usize;
+        // 这一组是不是刚摆出来的（碰/杠）：新的一组整组飞过来，补杠只飞多出来的那张
+        let flights = plan_meld_flights(seen, round_no, seat, p, game);
+        for (mi, meld) in p.melds.iter().enumerate() {
+            let tiles = meld.kind.visible_tiles() as usize;
+            for k in 0..tiles {
+                let pose = scene::meld_pose(seat, leading, k, tiles);
+                let mut placement = Placement::new(
+                    PlaceKey::Meld {
+                        seat,
+                        group: mi,
+                        index: k,
+                    },
+                    meld.tile,
+                    pose,
+                    TileSpec::face_up(Some(seat)),
+                    Role::Meld,
+                );
+                if let Some(from) = flights
+                    .get(mi)
+                    .and_then(|f| f.as_ref())
+                    .and_then(|f| f.from.get(k))
+                    .copied()
+                    .flatten()
+                {
+                    placement.anims.push(Anim::MeldFly {
+                        from,
+                        delay: k as f32 * 0.02,
+                    });
+                }
+                out.push(placement);
+            }
+            leading += tiles + 1;
+        }
+    }
+}
+
+/// 弃牌：一桌两行，最后一张打出的牌抬 6 mm。
+fn layout_discards(game: &Game, out: &mut Vec<Placement>) {
+    for (seat, p) in game.players.iter().enumerate() {
+        for (i, tile) in p.discards.iter().enumerate() {
+            let mut pose = scene::discard_pose(seat, i);
+            let is_last = i + 1 == p.discards.len()
+                && game
+                    .last_discard
+                    .map(|(s, t)| s == seat && t == *tile)
+                    == Some(true);
+            if is_last {
+                pose.translation.y += 0.006;
+            }
+            let mut placement = Placement::new(
+                PlaceKey::Discard { seat, index: i },
+                *tile,
+                pose,
+                TileSpec::face_up(Some(seat)),
+                Role::Discard,
+            );
+            if is_last {
+                // 从打牌那家的**右手侧**飞过来 —— 人手在右边，牌是从右边出手的
+                placement.anims.push(Anim::DiscardDrop {
+                    offset: scene::seat_right(seat) * 0.20
+                        + scene::seat_facing(seat) * Vec3::new(0.0, 0.05, 0.10),
+                    height: 0.045,
+                });
+            }
+            out.push(placement);
+        }
+    }
+}
+
+/// 牌墙：两张一墩围一圈。位置只跟"整副牌里第几张"有关，取走的格子就空着。
+fn layout_wall(game: &Game, out: &mut Vec<Placement>) {
+    let (front, back) = wall_eaten(game);
+    let slots = scene::wall_survivors(front, back);
+    for (idx, tile) in game.wall.iter().enumerate() {
+        let Some(slot) = slots.get(idx).copied() else {
+            break;
+        };
+        let Some(pose) = scene::wall_slot(slot, game.dealer) else {
+            continue;
+        };
+        out.push(Placement::new(
+            PlaceKey::Wall { slot },
+            *tile,
+            pose,
+            TileSpec::wall(),
+            Role::Wall,
+        ));
+    }
+}
+
+/// 发牌期间，被取走的那几张**还躺在牌墙上** —— 它们要等自己那一手才消失。
+///
+/// 不然会看到："牌墙已经摆成发完牌的样子，牌却从空位里长出来飞走"。
+fn layout_deal_overlay(game: &Game, deal: &DealPlan, out: &mut Vec<Placement>) {
+    for (step_index, step) in deal.steps.iter().enumerate() {
+        if step.source_index >= scene::WALL_TOTAL {
+            continue;
+        }
+        let Some(pose) = scene::wall_slot(step.source_index, game.dealer) else {
+            continue;
+        };
+        let mut placement = Placement::new(
+            PlaceKey::DealOverlay { step: step_index },
+            step.tile,
+            pose,
+            TileSpec::wall(),
+            Role::DealOverlay,
+        );
+        placement.anims.push(Anim::WallTaken { at: step.delay });
+        out.push(placement);
+    }
+}
+
+// --- 副露的差分 --------------------------------------------------------
+
+/// 上一帧看到的副露：`(轮次, 每家每组是哪种副露、哪张牌)`。
+#[derive(Default)]
+pub struct MeldSnapshot {
+    round: u32,
+    seats: [Vec<(MeldKind, Tile)>; 4],
+}
+
+/// 一组副露的入场：每张牌的出发点，`None` 表示这张早就摆在那儿了、别动。
+struct MeldFlight {
+    from: Vec<Option<Vec3>>,
+}
+
+/// 算出每家每组副露要不要演、从哪儿飞。顺手把快照更新到当前状态。
+fn plan_meld_flights(
+    seen: &mut MeldSnapshot,
+    round: u32,
+    seat: usize,
+    player: &Player,
+    game: &Game,
+) -> Vec<Option<MeldFlight>> {
+    if seen.round != round {
+        seen.round = round;
+        seen.seats = Default::default();
+    }
+    let before = std::mem::take(&mut seen.seats[seat]);
+    let mut out = Vec::with_capacity(player.melds.len());
+    for (mi, meld) in player.melds.iter().enumerate() {
+        let tiles = meld.kind.visible_tiles() as usize;
+        let prev = before.get(mi).copied();
+        let mut from = vec![None; tiles];
+        if prev == Some((meld.kind, meld.tile)) {
+            // 还是原来那一组
+            out.push(None);
+            continue;
+        }
+        // 补杠：那一组本来就是碰，只多补进来一张。别的都是整组新摆出来的。
+        let extension = meld.kind == MeldKind::Added;
+        let first = if extension { tiles - 1 } else { 0 };
+        for (k, slot) in from.iter_mut().enumerate().skip(first) {
+            *slot = Some(
+                if k == 0 && matches!(meld.kind, MeldKind::Pong | MeldKind::Kong) {
+                    // 碰/明杠的头一张是别人打出来的：从那张弃牌还在桌上时的位置飞过来。
+                    // 引擎已经把这张从弃牌堆里拿走了，所以"它当时在第几格"就是这个长度。
+                    let discarder = &game.players[meld.from];
+                    scene::discard_pose(meld.from, discarder.discards.len()).translation
+                } else {
+                    // 剩下的从自己手牌那儿飞过来：手心抬高一截，牌是"从手里按到桌上"的
+                    let spread = (k as f32 - (tiles as f32 - 1.0) / 2.0) * 0.05;
+                    scene::hand_region(seat, spread) + Vec3::Y * 0.05
+                },
+            );
+        }
+        out.push(Some(MeldFlight { from }));
+    }
+    seen.seats[seat] = player.melds.iter().map(|m| (m.kind, m.tile)).collect();
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use majiang_core::engine::{Action, Event};
+    use majiang_core::meld::MeldKind;
+    use std::collections::HashSet;
+    use majiang_core::rules::Rules;
+    use crate::play::Table;
+
+    /// 摆一桌：手牌张数、身份唯一、牌墙就是引擎里剩下的那些。
+    #[test]
+    fn 布局摆出整桌的牌() {
+        let mut game = Game::new(Rules::shanxi(), 7, crate::play::seats(), 0);
+        game.start();
+        let mut mem = SceneMemory::default();
+        let ps = layout(&game, 0, None, &mut mem, Cfg::default());
+
+        let hands = ps.iter().filter(|p| p.role == Role::Hand).count();
+        assert_eq!(hands, 14 + 13 * 3, "庄家 14 张、其余各 13 张");
+        let wall = ps.iter().filter(|p| p.role == Role::Wall).count();
+        assert_eq!(wall, game.wall.len(), "牌墙就是引擎里剩下的那些");
+
+        // 身份不能重复：跟上一帧对齐全靠它
+        let keys: HashSet<_> = ps.iter().map(|p| p.key).collect();
+        assert_eq!(keys.len(), ps.len(), "同一张牌不能有两个身份");
+        // 没在发牌：没有"还挂在墙上"的那批
+        assert!(ps.iter().all(|p| p.role != Role::DealOverlay));
+    }
+
+    /// 玩家自己的手牌：刚摸的那张排在最右边，跟前面那张隔一条缝。
+    #[test]
+    fn 摸进来的那张排在最右() {
+        let mut game = Game::new(Rules::shanxi(), 7, crate::play::seats(), 0);
+        game.start();
+        let mut mem = SceneMemory::default();
+        let ps = layout(&game, 0, None, &mut mem, Cfg::default());
+        let hands: Vec<&Placement> = ps
+            .iter()
+            .filter(|p| p.role == Role::Hand && p.spec.seat == Some(0))
+            .collect();
+        assert_eq!(hands.len(), 14);
+        let gap = hands[13].pose.translation.x - hands[12].pose.translation.x;
+        assert!(gap > scene::TILE_PITCH * 1.5, "摸进来的那张要隔开：{gap:.3}");
+    }
+
+    /// 发牌那 53 张还挂在墙上，各自到点消失，不会晚于整场发牌时长。
+    #[test]
+    fn 发牌期间墙上还留着那五十三张() {
+        let mut game = Game::new(Rules::shanxi(), 7, crate::play::seats(), 0);
+        let plan = DealPlan::for_game(&game);
+        game.start();
+        let mut mem = SceneMemory::default();
+        let ps = layout(&game, 0, Some(&plan), &mut mem, Cfg::default());
+        let overlay: Vec<&Placement> = ps.iter().filter(|p| p.role == Role::DealOverlay).collect();
+        assert_eq!(overlay.len(), 53, "发出去的 53 张要留在墙上等自己那一手");
+        for p in overlay {
+            let at = p.anims.iter().find_map(|a| match a {
+                Anim::WallTaken { at } => Some(*at),
+                _ => None,
+            });
+            assert!(at.is_some(), "留下的那批都得有消失时刻");
+            assert!(at.unwrap() <= plan.total(), "消失时刻不能晚于发牌总时长");
+        }
+    }
+
+    /// 打出一张：剩下的牌整排重排（要滑），这张进弃牌区（要飞过去）。
+    #[test]
+    fn 打一张以后整排重排() {
+        let mut game = Game::new(Rules::shanxi(), 7, crate::play::seats(), 0);
+        game.start();
+        let mut mem = SceneMemory::default();
+        let before = layout(&game, 0, None, &mut mem, Cfg::default());
+        assert!(before.iter().all(|p| !p.anims.iter().any(|a| matches!(a, Anim::Slide { .. }))),
+            "第一次摆牌没有上一手，不该有滑动");
+
+        let drawn = game.players[0].last_drawn.expect("庄家起手多摸一张");
+        game.act(0, Action::discard(drawn)).expect("打到手里");
+
+        let after = layout(&game, 0, None, &mut mem, Cfg::default());
+        let slides = after
+            .iter()
+            .filter(|p| p.role == Role::Hand && p.anims.iter().any(|a| matches!(a, Anim::Slide { .. })))
+            .count();
+        assert!(slides > 0, "打完牌剩下的手牌是重新排的，要滑过去");
+        let dropped = after.iter().find(|p| {
+            p.role == Role::Discard
+                && p.anims.iter().any(|a| matches!(a, Anim::DiscardDrop { .. }))
+        });
+        assert!(dropped.is_some(), "刚打出的那张要从右边飞进弃牌区");
+    }
+
+    /// 牌墙的取法：一条线，队头先取；杠后补张从队尾取，不算进队头。
+    #[test]
+    fn 队头取走的张数() {
+        let seats = crate::play::seats();
+        let mut game = Game::new(Rules::shanxi(), 7, seats, 0);
+        game.start();
+        // 开局发了 13*4+1 = 53 张，全是从队头取的
+        assert_eq!(wall_front_eaten(&game), 53);
+        // 杠后补张从队尾拿（墙少一张、日志多一条 replacement）：队头不该多算
+        let taken = game.wall.pop_back();
+        assert!(taken.is_some());
+        game.log.push(Event {
+            kind: EventKind::Draw,
+            seat: Some(0),
+            tile: None,
+            self_draw: false,
+            replacement: true,
+            kong_kind: None,
+            from: None,
+            reason: None,
+        });
+        assert_eq!(wall_front_eaten(&game), 53, "补张不占队头");
+    }
+
+    /// 一墩牌有没有"上层飘着、下面空着"。
+    fn 有悬空(slots: &[usize]) -> Option<usize> {
+        slots
+            .iter()
+            .copied()
+            .find(|s| scene::wall_layer(*s) == 1 && !slots.contains(&scene::wall_partner(*s)))
+    }
+
+    /// 杠后补张：墙尾那一墩也得**先上层后下层**。
+    ///
+    /// 旧写法是"队头取走的张数直接当偏移"（队尾补走的格子没单独算掉），
+    /// 结果补走的是下层，上层那张就悬在墙尾 —— 截图里那张漂着的牌。
+    #[test]
+    fn 杠后补张不会让墙尾漂牌() {
+        use majiang_core::engine::KongKind;
+
+        let seats = crate::play::seats();
+        let mut game = Game::new(Rules::shanxi(), 3, seats, 0);
+        game.start();
+        // 手里凑四张一万 + 其它十张（够杠就行，不追求胡牌）
+        let mut hand = [0u8; 34];
+        hand[0] = 4;
+        for tile in hand.iter_mut().skip(1).take(10) {
+            *tile = 1;
+        }
+        game.players[0].hand = hand;
+        game.phase = Phase::Turn;
+        game.turn = 0;
+        game.pending = Some(Pending::Turn {
+            seat: 0,
+            drawn: None,
+            after_pong: false,
+            after_kong: false,
+            options: game.turn_options(0),
+        });
+        game.act(
+            0,
+            Action::Kong {
+                tile: Some(Tile::new(0)),
+                kind: Some(KongKind::Concealed),
+            },
+        )
+        .expect("暗杠应该能打出去");
+
+        let (front, back) = wall_eaten(&game);
+        assert_eq!(back, 1, "杠了以后应该从队尾补走一张");
+        assert_eq!(back_draw_k(&game), Some(0), "补的那张是队尾第一张");
+
+        // 旧写法：队头取走的张数当偏移，一条线往后数
+        let old: Vec<usize> = (front..front + game.wall.len()).collect();
+        assert!(
+            有悬空(&old).is_some(),
+            "旧写法在这里本来就会漂一张 —— 这个 bug 是真的"
+        );
+        // 现在：两个口子都在拆墩，一张都不许悬空
+        let now = scene::wall_survivors(front, back);
+        assert_eq!(now.len(), game.wall.len());
+        assert_eq!(有悬空(&now), None, "墙尾不该再有悬空的牌");
+    }
+
+    #[test]
+    fn 新碰的一组整组飞过来补杠只补一张() {
+        use majiang_core::meld::Meld;
+
+        let mut game = Game::new(Rules::shanxi(), 7, crate::play::seats(), 0);
+        game.start();
+        let mut t = crate::play::Table::new(game, false, false);
+        let tile = Tile::new(5);
+        // 座位 1 碰了座位 0 打出的这张：牌进过弃牌堆，碰的时候被拿走了
+        t.game.players[0].discards.push(tile);
+        t.game.players[0].discards.pop();
+        t.game.players[1]
+            .melds
+            .push(Meld::new(MeldKind::Pong, tile, 0));
+
+        let mut seen = MeldSnapshot::default();
+        let plan = |seen: &mut MeldSnapshot, round: u32, t: &Table| {
+            plan_meld_flights(seen, round, 1, &t.game.players[1], &t.game)
+        };
+
+        // 第一帧：整组新出来，三张一起飞
+        let flights = plan(&mut seen, 0, &t);
+        let flight = flights[0].as_ref().expect("新摆出来的一组要演动画");
+        assert_eq!(flight.from.len(), 3);
+        // 头一张从那张弃牌还在桌上时的位置出发（引擎已经把它从弃牌堆拿走了，
+        // 所以"当时在第几格"就是现在弃牌堆的长度）
+        let discard_at = scene::discard_pose(0, 0).translation;
+        assert!((flight.from[0].unwrap() - discard_at).length() < 1e-6);
+        // 另外两张从自己手牌那片地方出发
+        let hand_center = scene::hand_region(1, 0.0);
+        for (k, slot) in flight.from.iter().enumerate().skip(1) {
+            let from = slot.expect("手里的那两张也要飞");
+            assert!(
+                (from.xz() - hand_center.xz()).length() < 0.06,
+                "第 {k} 张不是从手牌区来的"
+            );
+            assert!(
+                from.y > hand_center.y + 0.03,
+                "从手里出来的牌要抬起来再按下去"
+            );
+        }
+
+        // 牌局没变：下一帧不能再演一遍
+        assert!(plan(&mut seen, 0, &t)[0].is_none());
+
+        // 补杠：碰改成杠，只有多补的那一张要飞
+        t.game.players[1].melds[0].kind = MeldKind::Added;
+        let flights = plan(&mut seen, 0, &t);
+        let flight = flights[0].as_ref().expect("补杠要演");
+        assert_eq!(flight.from.len(), 4);
+        assert!(
+            flight.from[..3].iter().all(|f| f.is_none()),
+            "原来的三张不该动"
+        );
+        assert!(flight.from[3].is_some(), "补进来的那张要飞");
+        assert!(plan(&mut seen, 0, &t)[0].is_none());
+
+        // 换局：快照清掉，同样的一组要重新认成"新出来的"
+        assert!(plan(&mut seen, 1, &t)[0].is_some());
+    }
+
+}

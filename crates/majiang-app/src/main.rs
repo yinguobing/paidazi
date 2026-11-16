@@ -14,6 +14,7 @@
 mod boot;
 mod deal;
 mod face_offsets;
+mod layout;
 mod play;
 mod scene;
 mod tile_mesh;
