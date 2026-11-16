@@ -1501,9 +1501,8 @@ pub fn log_result(mut table: ResMut<Table>) {
     table.result_logged = true;
     if let Some(RoundResult::Win(w)) = &table.game.result {
         info!(
-            "第 {} 局（{}，庄家 {}）胡牌：座位 {} {}（底分 {}，{} 番种）",
-            table.round_no + 1,
-            scene::circle_name(table.game.circle),
+            "{}（庄家 {}）胡牌：座位 {} {}（底分 {}，{} 番种）",
+            round_label(table.game.circle, table.round_no),
             SEAT_NAMES[table.game.dealer],
             w.seat,
             if w.self_draw { "自摸" } else { "点炮" },
@@ -1511,11 +1510,7 @@ pub fn log_result(mut table: ResMut<Table>) {
             w.fan.len()
         );
     } else if matches!(table.game.result, Some(RoundResult::Draw)) {
-        info!(
-            "第 {} 局（{}）荒庄",
-            table.round_no + 1,
-            scene::circle_name(table.game.circle)
-        );
+        info!("{} 荒庄", round_label(table.game.circle, table.round_no));
     }
 }
 
@@ -1597,9 +1592,8 @@ fn start_round(table: &mut Table, dealer: usize, circle: usize) {
     let rules = table.game.rules.clone();
     let seed = shuffle_seed(table.round_no);
     info!(
-        "第 {} 局 · {} · 庄家 {} · 洗牌种子 {seed}（MJ3D_SEED 可复现）",
-        table.round_no + 1,
-        scene::circle_name(circle),
+        "{} · 庄家 {} · 洗牌种子 {seed}（MJ3D_SEED 可复现）",
+        round_label(circle, table.round_no),
         SEAT_NAMES[dealer]
     );
     let mut game = Game::new(rules, seed, seats, dealer);
@@ -1620,59 +1614,82 @@ fn start_round(table: &mut Table, dealer: usize, circle: usize) {
     table.ai_timer.reset();
 }
 
-/// 结算时该显示的一行字。纯函数，方便测。
-pub fn settlement_lines(table: &Table) -> Vec<String> {
-    let mut lines = match &table.game.result {
-        Some(RoundResult::Win(w)) => {
-            let who = SEAT_NAMES[w.seat];
-            let mut lines = vec![format!(
-                "{} · 第 {} 局 · {who}{}，底分 {}",
-                scene::circle_name(table.game.circle),
-                table.round_no + 1,
-                if w.self_draw { "自摸" } else { "胡牌" },
-                w.base
-            )];
-            let fans: Vec<String> = w.fan.iter().map(|f| f.name.to_string()).collect();
-            if !fans.is_empty() {
-                lines.push(fans.join("、"));
-            }
-            lines.push(format!(
-                "分数  你 {} / 老炮 {} / 苏苏 {} / 老陈 {}",
-                table.game.players[0].score,
-                table.game.players[1].score,
-                table.game.players[2].score,
-                table.game.players[3].score
-            ));
-            lines
+/// "东圈 · 第 3 局"：圈和局是一将里最先要看的两件事。
+///
+/// HUD、结算、日志都从这里取 —— 以前三处各拼一份，改一处就漏两处。
+pub fn round_label(circle: usize, round_no: u32) -> String {
+    format!("{} · 第 {} 局", scene::circle_name(circle), round_no + 1)
+}
+
+/// 一行分数：`"本局 你 12 / 老炮 -3 / 苏苏 5 / 老陈 0"`。
+///
+/// `score(i)` 给出第 i 家的数字。HUD 的"本局/累计"和结算的"分数/总分"共用一份格式，
+/// 座位名只从 `SEAT_NAMES` 来（以前结算里是四个写死的名字）。
+pub fn score_line(label: &str, score: impl Fn(usize) -> i32) -> String {
+    let mut s = format!("{label} ");
+    for (i, name) in SEAT_NAMES.iter().enumerate() {
+        if i > 0 {
+            s.push_str(" / ");
         }
-        Some(RoundResult::Draw) => vec![
-            format!(
-                "{} · 第 {} 局 · 荒庄（连庄）",
-                scene::circle_name(table.game.circle),
-                table.round_no + 1
-            ),
-            format!(
-                "分数  你 {} / 老炮 {} / 苏苏 {} / 老陈 {}",
-                table.game.players[0].score,
-                table.game.players[1].score,
-                table.game.players[2].score,
-                table.game.players[3].score
-            ),
-        ],
-        _ => Vec::new(),
-    };
-    if table.match_over && !lines.is_empty() {
-        lines.push("一将打完（东 南 西 北四圈）".into());
-        let total = |i: usize| table.carry[i] + table.game.players[i].score;
-        lines.push(format!(
-            "总分  你 {} / 老炮 {} / 苏苏 {} / 老陈 {}",
-            total(0),
-            total(1),
-            total(2),
-            total(3)
-        ));
+        s.push_str(&format!("{name} {}", score(i)));
     }
-    lines
+    s
+}
+
+/// 结算面板要显示的内容：一行大字 + 下面几行小字。
+///
+/// 以前返回 `Vec<String>`，UI 靠 `i == 0` 猜哪行该用大字号；换成结构体以后
+/// 排版由语义决定，多一行少一行都不会把字号带错。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Settlement {
+    /// 大字：圈 · 第几局 · 胡法/荒庄 · 底分
+    pub headline: String,
+    /// 小字：番种、本局分数、（一将打完时）总分
+    pub details: Vec<String>,
+}
+
+impl Settlement {
+    /// 没有内容（开局、发牌中）—— 面板不该出现。
+    pub fn is_empty(&self) -> bool {
+        self.headline.is_empty()
+    }
+}
+
+/// 这一局结束该显示什么。纯函数，方便测。
+pub fn settlement(table: &Table) -> Settlement {
+    let label = round_label(table.game.circle, table.round_no);
+    let scores = score_line("分数", |i| table.game.players[i].score);
+    let mut s = match &table.game.result {
+        Some(RoundResult::Win(w)) => {
+            let mut details = Vec::new();
+            let fans: Vec<&str> = w.fan.iter().map(|f| f.name).collect();
+            if !fans.is_empty() {
+                details.push(fans.join("、"));
+            }
+            details.push(scores);
+            Settlement {
+                headline: format!(
+                    "{label} · {}{}，底分 {}",
+                    SEAT_NAMES[w.seat],
+                    if w.self_draw { "自摸" } else { "胡牌" },
+                    w.base
+                ),
+                details,
+            }
+        }
+        Some(RoundResult::Draw) => Settlement {
+            headline: format!("{label} · 荒庄（连庄）"),
+            details: vec![scores],
+        },
+        _ => Settlement::default(),
+    };
+    if table.match_over && !s.is_empty() {
+        s.details.push("一将打完（东 南 西 北四圈）".into());
+        s.details.push(score_line("总分", |i| {
+            table.carry[i] + table.game.players[i].score
+        }));
+    }
+    s
 }
 
 #[cfg(test)]
@@ -1784,22 +1801,62 @@ mod tests {
         t.round_no = 2;
         t.game.phase = Phase::Ended;
         t.game.result = Some(RoundResult::Draw);
-        let lines = settlement_lines(&t);
+        let panel = settlement(&t);
         assert!(
-            lines[0].starts_with("南圈 · 第 3 局"),
-            "圈和局要写在第一行：{lines:?}"
+            panel.headline.starts_with("南圈 · 第 3 局"),
+            "圈和局要写在标题里：{panel:?}"
         );
-        assert!(lines[0].contains("荒庄"), "{lines:?}");
-        assert!(!lines.iter().any(|l| l.contains("一将打完")), "{lines:?}");
+        assert!(panel.headline.contains("荒庄"), "{panel:?}");
+        assert!(
+            !panel.details.iter().any(|l| l.contains("一将打完")),
+            "{panel:?}"
+        );
 
         t.carry = [10, 20, 30, 40];
         t.match_over = true;
-        let lines = settlement_lines(&t);
-        assert!(lines.iter().any(|l| l.contains("一将打完")), "{lines:?}");
+        let panel = settlement(&t);
         assert!(
-            lines.last().unwrap().starts_with("总分  你 10"),
-            "{lines:?}"
+            panel.details.iter().any(|l| l.contains("一将打完")),
+            "{panel:?}"
         );
+        assert!(
+            panel.details.last().unwrap().starts_with("总分 你 10"),
+            "{panel:?}"
+        );
+    }
+
+    /// 座位名只有一个来源：结算里不该出现写死的名字。
+    #[test]
+    fn 结算分数行用的是座位表() {
+        let mut t = my_turn(Vec::new());
+        t.game.phase = Phase::Ended;
+        t.game.result = Some(RoundResult::Draw);
+        t.game.players[0].score = 7;
+        let panel = settlement(&t);
+        let line = panel
+            .details
+            .iter()
+            .find(|l| l.starts_with("分数"))
+            .unwrap();
+        for name in SEAT_NAMES {
+            assert!(line.contains(name), "分数行要带上每个座位名：{line}");
+        }
+        assert!(line.contains("你 7"), "{line}");
+    }
+
+    /// 各项分数行格式统一：HUD 的"本局/累计"和结算的"分数/总分"同一份实现。
+    #[test]
+    fn 分数行格式一致() {
+        let line = score_line("本局", |i| (i as i32 + 1) * 10);
+        assert_eq!(
+            line,
+            format!(
+                "本局 {} 10 / {} 20 / {} 30 / {} 40",
+                SEAT_NAMES[0], SEAT_NAMES[1], SEAT_NAMES[2], SEAT_NAMES[3]
+            )
+        );
+        assert_eq!(round_label(0, 0), "东圈 · 第 1 局");
+        assert_eq!(round_label(3, 11), "北圈 · 第 12 局");
     }
 
     /// 造一个"某家胡了"的结算结果（只关心座位，别的字段随便填）。

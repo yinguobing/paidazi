@@ -192,7 +192,8 @@ pub struct UiAssets {
     pub font: Handle<Font>,
     /// 上次建出来的按钮（动作 + 文案）。文案也会变（报听 ↔ 取消报听），所以一起比。
     pub last_buttons: Vec<(ButtonAction, &'static str)>,
-    pub last_lines: Vec<String>,
+    /// 上次画出来的结算内容（一样就不重画）
+    pub last_settlement: play::Settlement,
 }
 
 /// 每帧算好的按钮矩形（逻辑像素，原点左上）。
@@ -216,11 +217,15 @@ pub struct BarRoot;
 #[derive(Component)]
 pub struct SettlementPanel;
 
+/// 结算卡上的两种字号：标题一行大字，说明几行小字。
+const TITLE_PX: f32 = 34.0;
+const DETAIL_PX: f32 = 26.0;
+
 pub fn spawn_ui(commands: &mut Commands, font: Handle<Font>) {
     commands.insert_resource(UiAssets {
         font: font.clone(),
         last_buttons: Vec::new(),
-        last_lines: Vec::new(),
+        last_settlement: play::Settlement::default(),
     });
     commands.init_resource::<BarLayout>();
 
@@ -477,16 +482,16 @@ pub fn sync_settlement(
     let Some(mut ui) = ui else {
         return;
     };
-    let lines = play::settlement_lines(&table);
-    if lines == ui.last_lines {
+    let panel = play::settlement(&table);
+    if panel == ui.last_settlement {
         return;
     }
-    ui.last_lines = lines.clone();
+    ui.last_settlement = panel.clone();
 
     for entity in &panels {
         commands.entity(entity).despawn();
     }
-    if lines.is_empty() {
+    if panel.is_empty() {
         return;
     }
 
@@ -512,12 +517,15 @@ pub fn sync_settlement(
             BackgroundColor(Color::srgba(0.03, 0.04, 0.05, 0.72)),
         ))
         .with_children(|parent| {
-            for (i, line) in lines.iter().enumerate() {
+            // 标题一行大字，说明几行小字：字号跟内容走，不跟序号走
+            for (text, size) in std::iter::once((&panel.headline, TITLE_PX))
+                .chain(panel.details.iter().map(|line| (line, DETAIL_PX)))
+            {
                 parent.spawn((
-                    Text::new(line.clone()),
+                    Text::new(text.clone()),
                     TextFont {
                         font: font.clone().into(),
-                        font_size: FontSize::Px(if i == 0 { 34.0 } else { 26.0 }),
+                        font_size: FontSize::Px(size),
                         ..default()
                     },
                     TextColor(Color::srgb(0.98, 0.94, 0.84)),
@@ -608,9 +616,9 @@ mod tests {
         t.game.phase = Phase::Ended;
         t.game.result = Some(RoundResult::Draw);
         assert_eq!(labels(&buttons_for(&t)), vec!["下一局"]);
-        let lines = play::settlement_lines(&t);
-        assert!(lines[0].contains("荒庄"), "结算文案：{lines:?}");
-        assert!(lines[1].contains("分数"), "结算文案：{lines:?}");
+        let panel = play::settlement(&t);
+        assert!(panel.headline.contains("荒庄"), "结算文案：{panel:?}");
+        assert!(panel.details[0].contains("分数"), "结算文案：{panel:?}");
     }
 
     /// 一将打完：按钮换成"再来一将"，按下去分数清零、回东圈。
@@ -688,6 +696,10 @@ pub enum HudKind {
 pub struct HudText(pub HudKind);
 
 /// 牌墙剩余 + 四家分数。数字变了才改文字，免得每帧重建字形。
+///
+/// 这一条只放玩家要看的：圈/局、牌墙剩多少、轮到谁、分数。
+/// 规则名和相机姿态是调参用的数字，跟在 `MJ3D_TRACE=1` 后面（不然一局打完
+/// 结算面板上的"累计"跟本局分数挤成两行，三块文字互相压）。
 pub fn sync_hud(
     table: Res<Table>,
     rig: Res<crate::scene::CameraRig>,
@@ -695,51 +707,36 @@ pub fn sync_hud(
     mut texts: Query<(&HudText, &mut Text)>,
 ) {
     let wall = table.game.drawable();
-    let names = NAMES;
-    let mut scores = String::from("本局 ");
-    for (i, name) in names.iter().enumerate() {
-        if i > 0 {
-            scores.push_str("  ");
-        }
-        scores.push_str(&format!("{name} {}", table.game.players[i].score));
-    }
-    let mut total = String::from("累计 ");
-    for (i, name) in names.iter().enumerate() {
-        if i > 0 {
-            total.push_str("  ");
-        }
-        let n = table.carry[i] + table.game.players[i].score;
-        total.push_str(&format!("{name} {n}"));
-    }
-    let status = status_line(&table);
-    let rule_name = table.game.rules.name;
-    // 圈和局：一将里最重要的两件事，挂在左上角第一行
-    let where_now = format!(
-        "{} · 第 {} 局",
-        crate::scene::circle_name(table.game.circle),
-        table.round_no + 1
-    );
-    let wanted = match (wall, scores, total, table.game.phase == Phase::Ended) {
-        (w, s, t, true) => (
-            format!(
-                "{rule_name} · {where_now} · 牌墙 {w} · 俯角 {:.0}° · 高 {:.2} · 距 {:.2} · 全景 {:.0}°/{:.0}°/{:.0}°",
-                rig.pitch_deg, rig.height, rig.back, pano.yaw_deg, pano.pitch_deg, pano.roll_deg
-            ),
-            format!("{s}   |   {t}"),
-        ),
-        (w, s, _, false) => (
-            format!(
-                "{rule_name} · {where_now} · 牌墙 {w} · 俯角 {:.0}° · 高 {:.2} · 距 {:.2} · 全景 {:.0}°/{:.0}°/{:.0}°",
-                rig.pitch_deg, rig.height, rig.back, pano.yaw_deg, pano.pitch_deg, pano.roll_deg
-            ),
-            s,
-        ),
+    let ended = table.game.phase == Phase::Ended;
+    // 结算面板已经写清本局分数，HUD 这时换成累计 —— 一将里真正分胜负的那个数。
+    // 局中只看本局：累计是本局 + 前几局，局中还没到算账的时候。
+    let scores = if ended {
+        play::score_line("累计", |i| table.carry[i] + table.game.players[i].score)
+    } else {
+        play::score_line("本局", |i| table.game.players[i].score)
     };
+    let status = status_line(&table);
+    let mut left = format!(
+        "{} · 牌墙 {wall}",
+        play::round_label(table.game.circle, table.round_no)
+    );
+    if crate::tuning::tuning().trace {
+        left.push_str(&format!(
+            " · {} · 俯角 {:.0}° · 高 {:.2} · 距 {:.2} · 全景 {:.0}°/{:.0}°/{:.0}°",
+            table.game.rules.name,
+            rig.pitch_deg,
+            rig.height,
+            rig.back,
+            pano.yaw_deg,
+            pano.pitch_deg,
+            pano.roll_deg
+        ));
+    }
 
     for (kind, mut text) in &mut texts {
         let want = match kind.0 {
-            HudKind::Wall => &wanted.0,
-            HudKind::Scores => &wanted.1,
+            HudKind::Wall => &left,
+            HudKind::Scores => &scores,
             HudKind::Status => &status,
         };
         if text.0 != *want {

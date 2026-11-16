@@ -915,19 +915,34 @@ pub fn seat_facing(seat: usize) -> Quat {
     }
 }
 
+/// 手牌行里第 `index` 张（共 `count` 张）沿行的偏移。
+///
+/// 桌面上的立牌和相机前的正交手牌层都从这一条线推：整行居中，最后一张
+/// 要是"刚摸进来的"就多留一条缝（`gap_before_last`）。以前两处各算一套，
+/// 改间距就得改两个地方，还容易有一边忘了。
+fn hand_row_offset(index: usize, count: usize, gap_before_last: f32) -> f32 {
+    if count == 0 {
+        return 0.0;
+    }
+    let width = (count as f32 - 1.0) * TILE_PITCH + gap_before_last;
+    let gap = if index + 1 == count {
+        gap_before_last
+    } else {
+        0.0
+    };
+    -width / 2.0 + index as f32 * TILE_PITCH + gap
+}
+
 /// 排一行牌的位置（立起来、面向该座位）。
 fn hand_transform(seat: usize, index: usize, count: usize) -> Transform {
-    let offset = (index as f32 - (count as f32 - 1.0) / 2.0) * TILE_PITCH;
+    let offset = hand_row_offset(index, count, 0.0);
     let inset = TABLE_SIZE / 2.0 - HAND_INSET;
     // 座位本地坐标：+x 是右手边，+z 是朝外
     let local = Vec3::new(offset, TILE_H / 2.0, inset);
     let pos = seat_facing(seat) * local;
     let rot = seat_facing(seat) * Quat::from_rotation_x(-HAND_TILT_DEG.to_radians());
-    // 手牌不严格遵循透视：放大 20%，在屏幕下沿更清楚
-    let scale = Vec3::ONE;
-    Transform::from_translation(pos + Vec3::Y * TABLE_TOP_Y)
-        .with_rotation(rot)
-        .with_scale(scale)
+    // 手牌不严格遵循透视，比例就是牌本身的大小（曾经写死过 1.2 倍，早撤了）
+    Transform::from_translation(pos + Vec3::Y * TABLE_TOP_Y).with_rotation(rot)
 }
 
 // --- 场景搭建 ----------------------------------------------------------
@@ -1413,7 +1428,7 @@ pub fn setup_faces_scene(
 
 // --- 摆牌位置（play.rs 按牌局状态用） ---------------------------------
 
-/// 手牌第 `index` 张（共 `count` 张）的位姿。
+/// 手牌第 `index` 张（共 `count` 张）在桌面上的位姿（立着、面向该座位）。
 pub fn hand_pose(seat: usize, index: usize, count: usize) -> Transform {
     hand_transform(seat, index, count)
 }
@@ -1642,13 +1657,7 @@ pub fn hand_region(seat: usize, spread: f32) -> Vec3 {
 pub fn hand_overlay_pose(index: usize, count: usize, gap_before_last: f32) -> Transform {
     // 最后一张（刚摸的那张）前面多留一条缝，按整行宽度居中：
     // 13 张按序排好、摸进来的那张隔开一点放在最右边 —— 欢乐麻将的排法
-    let width = (count as f32 - 1.0) * TILE_PITCH + gap_before_last;
-    let gap = if count > 0 && index + 1 == count {
-        gap_before_last
-    } else {
-        0.0
-    };
-    let offset = -width / 2.0 + index as f32 * TILE_PITCH + gap;
+    let offset = hand_row_offset(index, count, gap_before_last);
     // 手牌层放在桌面上方，由正交相机从正面拍；y 负值是画面下半部分
     Transform::from_xyz(offset, HAND_OVERLAY_Y - 0.14, 0.0)
 }
@@ -2271,6 +2280,35 @@ mod mesh_tests {
             "牌面网格被改动过：{} ≠ {}",
             size.x,
             face_only.x * TILE_SCALE
+        );
+    }
+
+    /// 两种手牌摆法（桌面立牌 / 正交手牌层）共用同一条排法：
+    /// 间距一样、整行居中的算法一样，差别只在相机和高度。
+    #[test]
+    fn 手牌层和立牌用同一条排法() {
+        let count = 14;
+        for i in 0..count {
+            let overlay = hand_overlay_pose(i, count, 0.0).translation.x;
+            let table = hand_pose(0, i, count).translation.x;
+            assert!(
+                (overlay - table).abs() < 1e-6,
+                "第 {i} 张两处排法不一致：手牌层 {overlay:.4} / 桌面 {table:.4}"
+            );
+        }
+        // 摸牌那条缝：整行居中，所以缝两边各摊一半 —— 最后一张右移 gap/2，
+        // 其余的左移 gap/2。这个"摊一半"也是同一条排法给出的。
+        let gap = HAND_DRAWN_GAP;
+        let half = gap / 2.0;
+        let last = hand_pose(0, count - 1, count).translation.x;
+        let first = hand_pose(0, 0, count).translation.x;
+        assert!(
+            (hand_overlay_pose(count - 1, count, gap).translation.x - last - half).abs() < 1e-6,
+            "摸牌缝没摊到最右一张上"
+        );
+        assert!(
+            (hand_overlay_pose(0, count, gap).translation.x - first + half).abs() < 1e-6,
+            "摸牌缝没把整行往左推"
         );
     }
 
