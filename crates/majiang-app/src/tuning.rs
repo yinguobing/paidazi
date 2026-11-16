@@ -33,6 +33,8 @@ pub struct Tuning {
     pub no_face: bool,
     /// 开局先替玩家暗杠一次（验收杠后补张/墙尾）
     pub kong_at_start: bool,
+    /// `MJ3D_DECLARE=1`：开局让下家报听（验收"扣倒的手牌"和"报听自动出牌"）
+    pub declare_at_start: bool,
     /// 不用鼠标也能跑（自播用）
     pub demo_select: bool,
     /// 玩家手牌放在独立的正交图层
@@ -78,6 +80,7 @@ impl Default for Tuning {
             no_ghost: false,
             no_face: false,
             kong_at_start: false,
+            declare_at_start: false,
             demo_select: false,
             hand_layer: true,
             trace: false,
@@ -125,6 +128,7 @@ impl Tuning {
             no_ghost: flag("MJ3D_NO_GHOST"),
             no_face: flag("MJ3D_NO_FACE"),
             kong_at_start: flag("MJ3D_KONG_AT_START"),
+            declare_at_start: flag("MJ3D_DECLARE"),
             demo_select: flag("MJ3D_DEMO_SELECT"),
             hand_layer: std::env::var("MJ3D_HAND_LAYER")
                 .map(|v| v != "0")

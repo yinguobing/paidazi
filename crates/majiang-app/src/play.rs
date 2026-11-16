@@ -420,6 +420,10 @@ pub fn start_game(
     if tuning().kong_at_start {
         kong_at_start(&mut game);
     }
+    if tuning().declare_at_start {
+        // 只为了验收：把下家标成报听，看他那手扣倒的样子
+        game.players[1].declared = true;
+    }
 
     // 发牌动画不在这儿挂：开局那一秒 3D 还可能画不出来（黑屏），
     // 由加载界面（boot）等到画面真的出来之后再 begin_deal
@@ -1153,13 +1157,41 @@ pub fn play_event_sounds(
     // 同一帧最多两个牌声：四家同时动作时叠四个采样会削波，听着是"炸"不是"热闹"
     let mut played = 0;
     for (idx, event) in log.iter().enumerate().skip(progress.0) {
+        // 报听那家"摸完立刻打"（引擎一步做完）：他的牌声**和念牌音**都要往后挪，
+        // 不然会跟上一家的弃牌声撞在一起（用户："声音和我的弃牌声音同步了"）
+        let auto_discard = event.kind == EventKind::Discard
+            && idx > 0
+            && log[idx - 1].kind == EventKind::Draw
+            && log[idx - 1].seat == event.seat
+            && event.seat.is_some_and(|s| table.game.players[s].declared);
+        let now = time.elapsed_secs();
+        let auto_wait = if auto_discard {
+            draw_wait(&clock, now) * anim_scale() + deal::FLY * anim_scale()
+        } else {
+            0.0
+        };
+
         // 念牌音压在音效之上：报牌比碰撞重要
         if let Some(clip) = voice.as_ref().and_then(|v| v.clip_for(event)) {
-            clock.add(time.elapsed_secs(), clip.seconds);
-            commands.spawn((
-                AudioPlayer::new(clip.handle.clone()),
-                PlaybackSettings::DESPAWN.with_volume(bevy::audio::Volume::Linear(voice_volume())),
-            ));
+            clock.add(now + auto_wait, clip.seconds);
+            if auto_wait > 0.0 {
+                // 自动出牌的念牌音要等"摸"那一段飞完
+                delayed.due.push(DueSound {
+                    at: now + auto_wait,
+                    sfx: None,
+                    seat: event.seat,
+                    take: 0,
+                    speed: 1.0,
+                    volume: voice_volume(),
+                    voice: Some(clip.handle.clone()),
+                });
+            } else {
+                commands.spawn((
+                    AudioPlayer::new(clip.handle.clone()),
+                    PlaybackSettings::DESPAWN
+                        .with_volume(bevy::audio::Volume::Linear(voice_volume())),
+                ));
+            }
         }
         let Some(sfx) = sfx_for(event) else {
             continue;
@@ -1180,14 +1212,6 @@ pub fn play_event_sounds(
         let spatial_comp = if event.seat.is_some() { 1.33 } else { 1.0 };
         let volume = sfx_volume() * sfx_gain(sfx) * seat_gain(event.seat) * spatial_comp;
 
-        // 报听那家是"摸完立刻打"（引擎一步做完）：这张弃牌的牌声也得跟着挪，
-        // 不然会先听见"啪"、牌还在牌墙上
-        let auto_discard = sfx == Sfx::Tile
-            && idx > 0
-            && log[idx - 1].kind == EventKind::Draw
-            && log[idx - 1].seat == event.seat
-            && event.seat.is_some_and(|s| table.game.players[s].declared);
-
         // 摸牌要等上家那张牌落地：引擎里"打牌 + 下家摸牌"是一步，声音得自己往后挪，
         // 不然会先听见摸牌、牌却还在半空
         let mut wait = 0.0;
@@ -1201,12 +1225,13 @@ pub fn play_event_sounds(
                 base
             };
             delayed.due.push(DueSound {
-                at: time.elapsed_secs() + wait,
-                sfx,
+                at: now + wait,
+                sfx: Some(sfx),
                 seat: event.seat,
                 take,
                 speed,
                 volume,
+                voice: None,
             });
         } else {
             spawn_sound(
@@ -1242,11 +1267,14 @@ pub fn play_event_sounds(
 pub struct DueSound {
     /// 到点的时刻（`Time::elapsed_secs`）
     pub at: f32,
-    pub sfx: Sfx,
+    /// 牌声；`None` = 这一条只有念牌音（报听那家的自动出牌）
+    pub sfx: Option<Sfx>,
     pub seat: Option<usize>,
     pub take: usize,
     pub speed: f32,
     pub volume: f32,
+    /// 跟着一起响的念牌音
+    pub voice: Option<Handle<AudioSource>>,
 }
 
 /// 声音什么时候落定。节奏要等它 —— 念牌还没念完，下一家不该动手。
@@ -1330,17 +1358,25 @@ pub fn play_delayed_sfx(
     };
     let now = time.elapsed_secs();
     for d in delayed.take_due(now) {
-        spawn_sound(
-            &mut commands,
-            &bank,
-            &mut clock,
-            now,
-            d.sfx,
-            d.seat,
-            d.take,
-            d.speed,
-            d.volume,
-        );
+        if let Some(handle) = d.voice {
+            commands.spawn((
+                AudioPlayer::new(handle),
+                PlaybackSettings::DESPAWN.with_volume(bevy::audio::Volume::Linear(voice_volume())),
+            ));
+        }
+        if let Some(sfx) = d.sfx {
+            spawn_sound(
+                &mut commands,
+                &bank,
+                &mut clock,
+                now,
+                sfx,
+                d.seat,
+                d.take,
+                d.speed,
+                d.volume,
+            );
+        }
         if tuning().trace {
             info!("音效 {:?} seat={:?}（延迟到点）", d.sfx, d.seat);
         }
@@ -3180,19 +3216,21 @@ mod tests {
         let mut q = DelayedSfx::default();
         q.due.push(DueSound {
             at: 1.0,
-            sfx: Sfx::Draw,
+            sfx: Some(Sfx::Draw),
             seat: Some(1),
             take: 0,
             speed: 1.0,
             volume: 1.0,
+            voice: None,
         });
         q.due.push(DueSound {
             at: 2.0,
-            sfx: Sfx::Draw,
+            sfx: Some(Sfx::Draw),
             seat: Some(2),
             take: 1,
             speed: 1.0,
             volume: 1.0,
+            voice: None,
         });
         assert!(q.take_due(0.9).is_empty(), "还没到点");
         assert_eq!(q.take_due(1.5).len(), 1, "1.0 那条该响了");

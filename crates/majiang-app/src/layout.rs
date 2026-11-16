@@ -369,9 +369,7 @@ fn layout_hands(
             if reveal {
                 if declared {
                     // 报听那家已经躺平、背朝上：翻个面就行（再"倒下"会扭成麻花）
-                    placement.anims.push(Anim::Flip {
-                        delay: 0.18 + 0.02 * i as f32,
-                    });
+                    placement.anims.push(Anim::Flip { delay: 0.0 });
                 } else {
                     // 一张接一张倒下，像真牌桌上把牌一推
                     placement.anims.push(Anim::Fall {
@@ -417,9 +415,10 @@ fn layout_hands(
 
             // 报听：整排扣倒 —— 从立牌转到躺平，一张接一张
             if lay_down_now {
+                // 整排一起倒：错开 30 ms 的"波浪"看着像一排锯齿（用户截图里那种）
                 placement.anims.push(Anim::Declare {
                     from: standing,
-                    delay: 0.03 * i as f32,
+                    delay: 0.0,
                 });
             }
 
