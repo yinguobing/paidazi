@@ -722,6 +722,23 @@ fn apply_anim(
                     elapsed: 0.0,
                 });
             }
+            layout::Anim::GhostLeg { from, to, delay } => {
+                if !tuning().no_ghost {
+                    spawn_ghost(commands, assets, *from, *to, delay * scale);
+                }
+                stats.entry += 1;
+            }
+            layout::Anim::Flip { delay } => {
+                // 已经躺平、背朝上：绕牌的长边翻半圈，翻过来就是牌面
+                commands.entity(entity).insert(Appear {
+                    offset: Vec3::ZERO,
+                    from_rot: Some(p.pose.rotation * Quat::from_rotation_x(std::f32::consts::PI)),
+                    arc: 0.0,
+                    delay: delay * scale,
+                    dur: 0.30 * scale,
+                    elapsed: 0.0,
+                });
+            }
             layout::Anim::Declare { from, delay } => {
                 // 扣倒：位置和朝向都从"立着"插值到"躺平"
                 commands.entity(entity).insert(Appear {
@@ -1121,7 +1138,12 @@ pub fn play_event_sounds(
         // 不然会先听见摸牌、牌却还在半空
         let mut wait = 0.0;
         if sfx == Sfx::Draw || auto_discard {
-            wait = tuning().draw_pause();
+            wait = if auto_discard {
+                // 报听那家：先飞一段"摸"，再落桌
+                tuning().draw_pause() + deal::FLY * anim_scale()
+            } else {
+                tuning().draw_pause()
+            };
             delayed.due.push(DueSound {
                 at: time.elapsed_secs() + wait,
                 sfx,

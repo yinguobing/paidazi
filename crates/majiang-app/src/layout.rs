@@ -16,7 +16,7 @@ use majiang_core::engine::{EventKind, Game, Pending, Phase, Player, RoundResult}
 use majiang_core::meld::MeldKind;
 use majiang_core::tile::{Tile, from_counts};
 
-use crate::deal::DealPlan;
+use crate::deal::{self, DealPlan};
 use crate::scene::{self, TileSpec};
 
 /// 一张牌的身份：用来跟上一帧对齐。
@@ -96,6 +96,15 @@ pub enum Anim {
     WallTaken { at: f32 },
     /// 报听：把整排手牌扣倒（躺平、背朝上）
     Declare { from: Transform, delay: f32 },
+    /// 只飞一段"幽灵"（世界里一张牌从 A 到 B），不挂在手牌上。
+    /// 报听那家"摸完立刻打"，靠它补出"摸"的那一段。
+    GhostLeg {
+        from: Transform,
+        to: Vec3,
+        delay: f32,
+    },
+    /// 一局结束：扣倒的牌翻过来（已经躺平了，只翻面，不再"倒下"）
+    Flip { delay: f32 },
 }
 
 /// 一张牌：摆在哪、长什么样、要演什么。
@@ -358,10 +367,17 @@ fn layout_hands(
             let mut placement = Placement::new(key, tile, pose, spec, Role::Hand);
 
             if reveal {
-                // 一张接一张倒下，像真牌桌上把牌一推
-                placement.anims.push(Anim::Fall {
-                    delay: 0.18 + 0.02 * i as f32,
-                });
+                if declared {
+                    // 报听那家已经躺平、背朝上：翻个面就行（再"倒下"会扭成麻花）
+                    placement.anims.push(Anim::Flip {
+                        delay: 0.18 + 0.02 * i as f32,
+                    });
+                } else {
+                    // 一张接一张倒下，像真牌桌上把牌一推
+                    placement.anims.push(Anim::Fall {
+                        delay: 0.18 + 0.02 * i as f32,
+                    });
+                }
             }
 
             // 摸牌 / 发牌是同一条路：都是"这张牌从牌墙里的某一格，飞到我手里"
@@ -590,6 +606,12 @@ fn layout_discards(game: &Game, mem: &mut SceneMemory, cfg: Cfg, out: &mut Vec<P
             let slot = k.checked_sub(1)?;
             Some((seat, scene::wall_slot(slot, game.dealer)?))
         });
+
+    // 这一手打出去以后手里还剩几张 → 摸进来那张本来是第几格（0 起）
+    let hand_slot = |seat: usize| -> (usize, usize) {
+        let n = from_counts(&game.players[seat].hand).len();
+        (n, n + 1)
+    };
     for (seat, p) in game.players.iter().enumerate() {
         for (i, tile) in p.discards.iter().enumerate() {
             let mut pose = scene::discard_pose(seat, i);
@@ -613,11 +635,20 @@ fn layout_discards(game: &Game, mem: &mut SceneMemory, cfg: Cfg, out: &mut Vec<P
             {
                 mem.drop_shown = Some(event);
                 match auto.filter(|t| t.0 == seat) {
-                    // 报听那家：牌是从牌墙飞出来的（摸完立刻打，中间没有"进手"）
-                    Some((_, from)) => placement.anims.push(Anim::Fly {
-                        src: from,
-                        delay: cfg.draw_pause,
-                    }),
+                    // 报听那家：先补"摸"（幽灵从墙上飞到手上），再"打"（从手上飞进弃牌区）
+                    Some((_, wall)) => {
+                        let (i, count) = hand_slot(seat);
+                        let hand = scene::hand_pose(seat, i, count);
+                        placement.anims.push(Anim::GhostLeg {
+                            from: wall,
+                            to: hand.translation,
+                            delay: cfg.draw_pause,
+                        });
+                        placement.anims.push(Anim::Fly {
+                            src: hand,
+                            delay: cfg.draw_pause + deal::FLY,
+                        });
+                    }
                     // 正常出牌：从打牌那家的**右手侧**飞过来
                     None => placement.anims.push(Anim::DiscardDrop {
                         offset: scene::seat_right(seat) * 0.20
@@ -1097,16 +1128,69 @@ mod tests {
             .rev()
             .find(|p| p.role == Role::Discard && p.spec.seat == Some(1))
             .expect("下家该有一张弃牌");
-        assert!(
-            auto.anims.iter().any(|a| matches!(a, Anim::Fly { .. })),
-            "报听的自动出牌应当从牌墙飞出来"
-        );
+        // 两段：先在世界里从墙上飞到手（幽灵），再从手上飞进弃牌区
+        let ghost = auto
+            .anims
+            .iter()
+            .find_map(|a| match a {
+                Anim::GhostLeg { from, delay, .. } => Some((*from, *delay)),
+                _ => None,
+            })
+            .expect("补出「摸」的那一段");
+        let fly = auto
+            .anims
+            .iter()
+            .find_map(|a| match a {
+                Anim::Fly { src, delay } => Some((*src, *delay)),
+                _ => None,
+            })
+            .expect("弃牌要从手上飞进弃牌区");
         assert!(
             !auto
                 .anims
                 .iter()
                 .any(|a| matches!(a, Anim::DiscardDrop { .. })),
             "不该再走「从右手边滑出来」那套"
+        );
+        // 顺序：先摸（0.43s）再打（0.43 + 飞行时长），而且两段首尾相接
+        assert!((ghost.1 - 0.43).abs() < 1e-6, "摸牌段在停顿之后");
+        assert!(
+            (fly.1 - (0.43 + crate::deal::FLY)).abs() < 1e-6,
+            "打牌段在摸牌段之后"
+        );
+        assert!(
+            (fly.0.translation - ghost.0.translation).length() > 0.1,
+            "摸牌段从牌墙出发（不是原地）"
+        );
+    }
+
+    /// 和牌时扣倒的手牌只能翻面：它已经躺平了，再走"从立牌倒下"会扭成一团麻花。
+    #[test]
+    fn 扣倒的牌和牌时只翻面() {
+        let mut game = Game::new(Rules::shanxi(), 7, crate::play::seats(), 0);
+        game.start();
+        game.players[1].declared = true;
+        let drawn = game.players[0].last_drawn.expect("庄家起手多一张");
+        game.act(0, Action::discard(drawn)).expect("打出去");
+        // 直接把它摆成"一局结束"的样子
+        game.phase = Phase::Ended;
+        game.result = Some(RoundResult::Draw);
+
+        let ps = layout(&game, 0, None, &mut SceneMemory::default(), Cfg::default());
+        let hand: Vec<&Placement> = ps
+            .iter()
+            .filter(|p| p.role == Role::Hand && p.spec.seat == Some(1))
+            .collect();
+        assert!(!hand.is_empty());
+        assert!(
+            hand.iter()
+                .all(|p| p.anims.iter().any(|a| matches!(a, Anim::Flip { .. }))),
+            "扣倒的牌摊开时应当翻面"
+        );
+        assert!(
+            hand.iter()
+                .all(|p| !p.anims.iter().any(|a| matches!(a, Anim::Fall { .. }))),
+            "已经躺平的牌不能再倒一次"
         );
     }
 
