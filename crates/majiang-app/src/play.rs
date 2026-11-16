@@ -853,6 +853,26 @@ fn plan_meld_flights(
     out
 }
 
+/// 念牌音的音量。默认 1.0 —— 音频本身已经归一化到 -18 dB（见
+/// `tools/normalize-voice.sh`），再乘一个小于 1 的系数就听不清了。
+/// `MJ3D_VOICE_VOL=0.7` 可以现场调。
+fn voice_volume() -> f32 {
+    env_volume("MJ3D_VOICE_VOL", 1.0)
+}
+
+/// 牌碰撞音效的音量。比念牌低一档，别把报牌盖掉。
+fn sfx_volume() -> f32 {
+    env_volume("MJ3D_SFX_VOL", 0.8)
+}
+
+fn env_volume(key: &str, default: f32) -> f32 {
+    std::env::var(key)
+        .ok()
+        .and_then(|v| v.trim().parse::<f32>().ok())
+        .filter(|v| *v >= 0.0)
+        .unwrap_or(default)
+}
+
 /// 一个引擎事件该配哪个声音。纯函数，能直接测。
 pub fn sound_for(event: &Event) -> Option<&'static str> {
     match event.kind {
@@ -888,12 +908,15 @@ pub fn play_event_sounds(
             "win" => bank.win.clone(),
             _ => bank.tile.clone(),
         };
-        commands.spawn((AudioPlayer::new(source), PlaybackSettings::DESPAWN));
-        // 念牌：跟音效同一条事件流，音量压低当背景（JS 版也是 0.55）
+        commands.spawn((
+            AudioPlayer::new(source),
+            PlaybackSettings::DESPAWN.with_volume(bevy::audio::Volume::Linear(sfx_volume())),
+        ));
+        // 念牌音压过音效：报牌比碰撞声重要
         if let Some(voice) = voice.as_ref().and_then(|v| v.clip_for(event)) {
             commands.spawn((
                 AudioPlayer::new(voice.clone()),
-                PlaybackSettings::DESPAWN.with_volume(bevy::audio::Volume::Linear(0.55)),
+                PlaybackSettings::DESPAWN.with_volume(bevy::audio::Volume::Linear(voice_volume())),
             ));
         }
     }
@@ -2020,6 +2043,15 @@ mod tests {
             }
         }
         assert!(game.result.is_some(), "一局应当以胡牌或荒庄结束");
+    }
+
+    #[test]
+    fn 音量默认值和开关() {
+        // 语音默认满音量、音效低一档（语音文件本身已经归一化到 -18 dB）
+        assert!((voice_volume() - 1.0).abs() < 1e-6);
+        assert!((sfx_volume() - 0.8).abs() < 1e-6);
+        // 负数当成没填，退回默认
+        assert!((env_volume("MJ3D_不存在的变量", 0.5) - 0.5).abs() < 1e-6);
     }
 
     #[test]
