@@ -126,6 +126,11 @@ impl Placement {
 pub struct SceneMemory {
     /// 已经给哪一次摸牌摆过"等着被摸走"的墙牌：`(日志长度, 格子)`
     wall_keep_seen: Option<(usize, usize)>,
+    /// 已经播过"落下"的是哪一次打牌（记日志下标，而不是"最后一张"这个状态）。
+    /// `is_last` 是个状态：只要没人再打牌，它就一直是最后一张，中间任何一次重建
+    /// （比如别人点"过"）都会让它再落一次 —— 用户报的"动画重复"。
+    /// 不用（座位, 序号）当身份：被碰走以后牌堆会缩短，下一张会落在同一个序号上。
+    drop_shown: Option<usize>,
     /// 上一手是哪一局：换局时上一局的格子位置全部作废
     round_no: Option<u32>,
     /// 上一手每张手牌摆在哪、摆在第几格（挪位置的起点；格子号用来判断有没有插队）
@@ -214,13 +219,14 @@ pub fn layout(
     if new_round {
         // 换局：上一局的格子位置全部作废，别拿它硬滑
         mem.hand_pos.clear();
+        mem.drop_shown = None;
     }
     let deal_active = deal.is_some();
 
     let mut out = Vec::new();
     layout_hands(game, deal, mem, cfg, new_round, deal_active, &mut out);
     layout_melds(game, round_no, &mut mem.meld, &mut out);
-    layout_discards(game, &mut out);
+    layout_discards(game, mem, &mut out);
     layout_wall(game, &mut out);
     layout_wall_keep(game, cfg, mem, &mut out);
     if let Some(deal) = deal {
@@ -514,7 +520,9 @@ fn layout_melds(game: &Game, round_no: u32, seen: &mut MeldSnapshot, out: &mut V
 }
 
 /// 弃牌：一桌两行，最后一张打出的牌抬 6 mm。
-fn layout_discards(game: &Game, out: &mut Vec<Placement>) {
+fn layout_discards(game: &Game, mem: &mut SceneMemory, out: &mut Vec<Placement>) {
+    // 最后那次"打牌"在日志里的位置，就是这张弃牌的身份
+    let last_discard_event = game.log.iter().rposition(|e| e.kind == EventKind::Discard);
     for (seat, p) in game.players.iter().enumerate() {
         for (i, tile) in p.discards.iter().enumerate() {
             let mut pose = scene::discard_pose(seat, i);
@@ -530,7 +538,13 @@ fn layout_discards(game: &Game, out: &mut Vec<Placement>) {
                 TileSpec::face_up(Some(seat)),
                 Role::Discard,
             );
-            if is_last {
+            // 只在"这一张刚成为最后一张"时演一次。同一次重建之后
+            // 再因为别的事情（别人点过、点按钮）重建，它不该再落一遍。
+            if is_last
+                && let Some(event) = last_discard_event
+                && mem.drop_shown != Some(event)
+            {
+                mem.drop_shown = Some(event);
                 // 从打牌那家的**右手侧**飞过来 —— 人手在右边，牌是从右边出手的
                 placement.anims.push(Anim::DiscardDrop {
                     offset: scene::seat_right(seat) * 0.20
@@ -902,6 +916,53 @@ mod tests {
             "摸牌应当等上家的牌落地"
         );
         assert_eq!(draw_delay(0.0), 0.0, "关掉停顿就是立刻摸");
+    }
+
+    /// 弃牌的"落下"只演一次：中间别人点"过"再重建，不该又落一遍（用户报的瑕疵）。
+    #[test]
+    fn 弃牌落下只演一次() {
+        let drops = |ps: &[Placement]| {
+            ps.iter()
+                .filter(|p| p.role == Role::Discard)
+                .filter(|p| {
+                    p.anims
+                        .iter()
+                        .any(|a| matches!(a, Anim::DiscardDrop { .. }))
+                })
+                .count()
+        };
+
+        let mut game = Game::new(Rules::shanxi(), 7, crate::play::seats(), 0);
+        game.start();
+        let drawn = game.players[0].last_drawn.expect("庄家起手多一张");
+        game.act(0, Action::discard(drawn)).expect("打出去");
+
+        let mut mem = SceneMemory::default();
+        let ps = layout(&game, 0, None, &mut mem, Cfg::default());
+        assert_eq!(drops(&ps), 1, "刚打出的那张要落一下");
+
+        // 同一局面再摆一遍（同一次重建被触发两次）——不该再演
+        let ps = layout(&game, 0, None, &mut mem, Cfg::default());
+        assert_eq!(drops(&ps), 0, "同一局面重建两次，落下动画不该重播");
+
+        // 有人能碰/杠："过"一声也会重建 —— 旧的那张更不该再落
+        while matches!(game.pending, Some(Pending::Claim { .. })) {
+            let seat = game.pending.as_ref().unwrap().seat();
+            game.act(seat, Action::Pass).expect("过");
+            let ps = layout(&game, 0, None, &mut mem, Cfg::default());
+            assert_eq!(drops(&ps), 0, "点“过”之后旧弃牌不该重新落下");
+        }
+
+        // 下一位打一张：新的"最后一张"要落
+        if let Some(Pending::Turn { seat, .. }) = game.pending {
+            let id = (0..34u8)
+                .find(|id| game.players[seat].hand[*id as usize] > 0)
+                .expect("手里总有牌");
+            game.act(seat, Action::discard(Tile::new(id)))
+                .expect("再打一张");
+            let ps = layout(&game, 0, None, &mut mem, Cfg::default());
+            assert_eq!(drops(&ps), 1, "新的一张要落一下");
+        }
     }
 
     /// "牌消失 → 牌飞走"必须一一对应：墙牌留在原处，等飞行开始的那一帧才消失，
