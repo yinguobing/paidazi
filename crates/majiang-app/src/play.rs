@@ -1416,18 +1416,39 @@ mod tests {
         assert_eq!(wall_front_eaten(&game), 53, "补张不占队头");
     }
 
-    /// 牌墙是一列一列空下去的：前 34 张在自己这段，之后才换下一段。
+    /// 牌墙一圈是按**顺时针**取的，而且一墩里先取上层（不然上层那张会悬空）。
     #[test]
-    fn 牌墙一列取完再取下一列() {
-        let first = scene::wall_slot(0).expect("第一张").translation;
-        assert!(first.z > 0.2, "第 0 张应当在近侧（座位 0 那一段）");
-        let second_side = scene::wall_slot(scene::WALL_SIDE_TILES)
-            .expect("第二段的第一张")
-            .translation;
-        assert!(second_side.x > 0.2, "第一段取完才换到右手那一段");
-        // 一段之内的相邻两张不会跑到别的段去
-        let a = scene::wall_slot(5).expect("第 5 张").translation;
-        assert!(a.z > 0.2, "第 5 张还在近侧那一段");
+    fn 牌墙顺时针一圈且先取上层() {
+        let at = |i: usize| scene::wall_slot(i).expect("取不到").translation;
+        let per = scene::WALL_SIDE_TILES;
+
+        // 起点：自己面前那段、靠右手那一头
+        let first = at(0);
+        assert!(first.z > 0.2 && first.x > 0.15, "从自己这段的右手那头起手");
+
+        // 一墩两张：同一个位置，先上层后下层
+        let second = at(1);
+        assert!(
+            (first.x - second.x).abs() < 1e-4 && (first.z - second.z).abs() < 1e-4,
+            "前两张是同一墩"
+        );
+        assert!(
+            first.y > second.y + TILE_T * 0.5,
+            "先取上层再取下层 —— 反过来的话上层那张会悬空"
+        );
+
+        // 顺时针：近 → 左 → 对 → 右
+        assert!(at(per).x < -0.2, "自己这段之后接左手边");
+        assert!(at(per * 2).z < -0.2, "左手边之后接对面");
+        assert!(at(per * 3).x > 0.2, "对面之后接右手边");
+        // 一整圈是连着的：相邻两张最多隔一个墙角的距离
+        for i in 1..scene::WALL_TOTAL {
+            let step = (at(i) - at(i - 1)).length();
+            assert!(
+                step < scene::TILE_PITCH * 3.0,
+                "第 {i} 张跟前一张隔了 {step:.3} m，断了"
+            );
+        }
     }
 
     #[test]

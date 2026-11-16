@@ -1297,26 +1297,36 @@ pub const WALL_SIDE_TILES: usize = 34;
 /// 整副牌墙的张数
 pub const WALL_TOTAL: usize = WALL_SIDE_TILES * 4;
 
-/// 牌墙里第 `index` 张（0 是**起手那一端**，按第 0、1、2、3 段依次排下去）在桌上的位置。
+/// 牌墙一圈的取牌顺序：**顺时针**，从自己面前那段起，走左手边。
+///
+/// 座位 0 面朝 -z，屏幕上"上"就是 -z、"右"就是 +x。所以顺时针是
+/// 近（自己）→ 左 → 对 → 右。原来按 0,1,2,3 排是逆时针，反了。
+const WALL_CLOCKWISE: [usize; 4] = [0, 3, 2, 1];
+
+/// 牌墙里第 `index` 张在桌上的位置。
 ///
 /// 牌墙是**一条线**，不是四堆：引擎从队头一张张取，一段取完再取下一段
 /// （`Game::wall` 就是个队列）。所以位置只跟"整副牌里的第几张"有关 ——
 /// 已经取走的位置就空着，那正是取牌的地方；剩下多少张不影响它们摆哪儿。
+///
+/// 两条规矩：
+/// - **顺时针**一圈（近 → 左 → 对 → 右），一段之内也顺着这个方向走，
+///   所以取牌点在桌沿上是连续移动的，不会跳段走回头路。
+/// - **一墩先取上面那张，再取下面那张**。反过来先取下面的话，上面那张就悬空了。
 ///
 /// 发牌、摸牌、牌墙渲染全都用这一个映射，三处不会各算一套。
 pub fn wall_slot(index: usize) -> Option<Transform> {
     if index >= WALL_TOTAL {
         return None;
     }
-    wall_side_slot(index / WALL_SIDE_TILES, index % WALL_SIDE_TILES)
-}
-
-/// 某一**段**牌墙的第 `index` 张（7 墩两张一叠）。
-pub fn wall_side_slot(side: usize, index: usize) -> Option<Transform> {
-    if side >= 4 {
-        return None;
-    }
-    Some(wall_pose(side, index / 2, WALL_SIDE_TILES, index % 2))
+    let segment = index / WALL_SIDE_TILES;
+    // 段内倒着数：顺时针走的时候，下一段的起点正好接上一段的终点
+    let within = WALL_SIDE_TILES - 1 - (index % WALL_SIDE_TILES);
+    let side = WALL_CLOCKWISE[segment];
+    let stack = within / 2;
+    // 上层（1）先取，然后才是下层（0）。`within` 是倒着数的，所以 33%2=1 正好是上层
+    let layer = within % 2;
+    Some(wall_pose(side, stack, WALL_SIDE_TILES, layer))
 }
 
 /// 某家的右手方向（打牌的那只手）。
