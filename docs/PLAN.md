@@ -358,3 +358,23 @@ wav 要开 feature —— 这就是之前 panic 的真因：`rodio::Decoder::bui
 
 留下的旋钮：`MJ3D_FELT_UV`（台呢铺分）、`MJ3D_PANO_YAW/PITCH/ROLL`（房间朝向）、
 `MJ3D_SEED`（复现牌局）、`tools/gen-hdri-backdrop.py`、`tools/gen-ibl.py`。
+
+### 视觉第一版定版（2026-11-16）
+
+判定标准：坐下视角看过去，牌是"放在桌上的一堆实物"，而不是"贴在桌面上的贴图"。
+
+做到这一版的关键几步（按贡献排序）：
+
+1. **牌在地上的落影** —— 主光方位（左前上方，影子朝右后方铺开）、方向光而非聚光
+   （Bevy 0.20 的 spot 不投影）、按厘米尺度重给 shadow bias
+2. **IBL** —— 同一张 HDRI 烘出漫反射（SH L=2）+ 柔和镜面，挂 `EnvironmentMapLight`
+3. **牌身两段式 + 象牙清漆** —— 前 2/3 象牙、后 1/3 深绿，侧看有分界
+4. **手牌层当独立"拟真 UI 面板"** —— 正交相机 + 独立图层 + 自己的灯；牌面 unlit 出原图
+5. **台呢铺分 + 木料换真素材 + 世界尺度 UV**
+6. **6000K 统一色温** —— 主光 / 手牌灯 / unlit 牌面共用 `key_color()`
+
+调参入口都留了：`MJ3D_KELVIN`、`MJ3D_KEY`、`MJ3D_IBL`、`MJ3D_FELT_UV`、
+`MJ3D_WOOD`、`MJ3D_HAND_LIGHT`、`MJ3D_PANO_YAW/PITCH/ROLL`、`MJ3D_SHADOW_BIAS/NORMAL`。
+
+再往下走的选项（都不急）：镜面 mip 链（要 KTX2 工具链）、真家具模型、
+摸打过渡动画、景深。
