@@ -1,0 +1,265 @@
+//! 鼠标与键盘：拾取、悬停、单击出牌/报听。
+//!
+//! 规则判定只走引擎（`player_discard` / `player_declare`），这里只决定"点到了哪张、该不该响应"。
+
+use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
+
+use majiang_core::engine::{Action, Game, Pending};
+use majiang_core::tile::Tile;
+
+use crate::motion::MeldTile;
+use crate::play::Table;
+use crate::scene::{TILE_H, TILE_T, TILE_W, TileView};
+use crate::tuning::tuning;
+
+/// 射线与一张牌（本地 ±TILE_W/2 × TILE_H/2 × TILE_T/2，四边各放 1.5 mm 命中盒）求交，
+/// 返回命中距离。
+///
+/// 传进来的必须是**世界坐标**下的变换（用 `settled_transform`，别用动画中的 `Transform`）。
+pub fn ray_hits_tile(ray: &Ray3d, transform: &GlobalTransform) -> Option<f32> {
+    let inv = transform.affine().inverse();
+    let origin = inv.transform_point3(ray.origin);
+    let dir = inv.transform_vector3(*ray.direction);
+    let half = Vec3::new(
+        TILE_W / 2.0 + 0.0015,
+        TILE_H / 2.0 + 0.0015,
+        TILE_T / 2.0 + 0.0015,
+    );
+
+    let mut tmin = f32::NEG_INFINITY;
+    let mut tmax = f32::INFINITY;
+    for axis in 0..3 {
+        let o = origin[axis];
+        let d = dir[axis];
+        if d.abs() < 1e-6 {
+            if o < -half[axis] || o > half[axis] {
+                return None;
+            }
+            continue;
+        }
+        let mut t1 = (-half[axis] - o) / d;
+        let mut t2 = (half[axis] - o) / d;
+        if t1 > t2 {
+            std::mem::swap(&mut t1, &mut t2);
+        }
+        tmin = tmin.max(t1);
+        tmax = tmax.min(t2);
+        if tmin > tmax {
+            return None;
+        }
+    }
+    if tmax < 0.0 {
+        None
+    } else {
+        Some(tmin.max(0.0))
+    }
+}
+
+/// 一张牌的**静止位**（世界坐标）。
+///
+/// 拾取用这个，不用这一帧的 Transform：牌在滑动/升起时位置一直在变，点哪儿都追不上；
+/// 而且 `GlobalTransform` 在 Update 里还是上一帧传播的值，动画中的牌会差一帧。
+/// 静止位从生成那一刻就定了，稳定、可预测 —— 点的就是它将要去的那一格。
+pub fn settled_transform(view: &TileView) -> GlobalTransform {
+    Transform::from_translation(view.base)
+        .with_rotation(view.base_rot)
+        .into()
+}
+
+/// 光标下的自己的手牌。只看 seat 0、牌面朝上的牌。
+pub fn pick_own_hand(
+    windows: &Query<&Window, With<PrimaryWindow>>,
+    // 加载阶段的探针相机也在这张表里：它渲的是一张 16x16 的小图，射线打不中东西
+    cameras: &Query<(&Camera, &GlobalTransform), Without<crate::boot::WarmProbeCamera>>,
+    tiles: &Query<(Entity, &TileView, Option<&MeldTile>)>,
+) -> Option<Entity> {
+    let window = windows.single().ok()?;
+    let cursor = window.cursor_position()?;
+
+    // 手牌是正交相机那一层，主相机的射线打不到它 —— 两台相机的射线都要试
+    let mut best: Option<(f32, Entity)> = None;
+    for (camera, camera_tf) in cameras {
+        let Ok(ray) = camera.viewport_to_world(camera_tf, cursor) else {
+            continue;
+        };
+        for (entity, view, meld) in tiles {
+            // 副露的牌跟手里的牌长一样，但它不在手上，点它不该打牌
+            if view.seat != Some(0) || !view.face_up || meld.is_some() {
+                continue;
+            }
+            if let Some(t) = ray_hits_tile(&ray, &settled_transform(view))
+                && best.is_none_or(|(bt, _)| t < bt)
+            {
+                best = Some((t, entity));
+            }
+        }
+    }
+    best.map(|(_, e)| e)
+}
+
+pub fn update_hover(
+    windows: Query<&Window, With<PrimaryWindow>>,
+    cameras: Query<(&Camera, &GlobalTransform), Without<crate::boot::WarmProbeCamera>>,
+    tiles: Query<(Entity, &TileView, Option<&MeldTile>)>,
+    mut table: ResMut<Table>,
+) {
+    // 发牌动画没演完，牌还在半空中：这时候不接受拾取
+    if table.dealing() {
+        return;
+    }
+    table.hover = pick_own_hand(&windows, &cameras, &tiles);
+}
+
+/// 点自己的手牌 = 直接打出（单击，不再两步）。
+///
+/// 报听要点牌，所以做成一个模式：先按「报听」，下一次点牌就是用那张报听，
+/// 这时牌会提前抬起来提示哪几张可行；点错牌就取消模式，不会误打。
+pub fn click_select(
+    mouse: Res<ButtonInput<MouseButton>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    layout: Res<crate::ui::BarLayout>,
+    tiles: Query<&TileView>,
+    mut table: ResMut<Table>,
+) {
+    // 报听模式只在"轮到自己、还没出牌"时有意义；回合过去就自动关掉，
+    // 免得下一轮点牌莫名变成报听
+    if table.declare_mode && !matches!(table.game.pending, Some(Pending::Turn { seat: 0, .. })) {
+        table.declare_mode = false;
+    }
+    if !mouse.just_pressed(MouseButton::Left) {
+        return;
+    }
+    // 发牌动画还没演完：牌还在飞，这时候点下去等于瞎打一张
+    if table.dealing() {
+        return;
+    }
+    // 点在按钮上就交给按钮处理，别同时又去点牌
+    if crate::ui::cursor_on_bar(&windows, &layout) {
+        return;
+    }
+    let Some(entity) = table.hover else {
+        return;
+    };
+    let Ok(view) = tiles.get(entity) else {
+        return;
+    };
+    // 只认自己的手牌（牌墙、弃牌、别人手牌都不响应）
+    if view.seat != Some(0) || !view.face_up {
+        return;
+    }
+    match click_outcome(&table, view.seat, view.face_up, view.tile) {
+        ClickOutcome::Ignore => {}
+        ClickOutcome::DeclareRefused(tile) => {
+            warn!("{} 打出去不听牌，报听已取消", tile.name());
+            table.declare_mode = false;
+        }
+        ClickOutcome::Declare(tile) => match player_declare(&mut table.game, tile) {
+            Ok(()) => {
+                table.dirty = true;
+                table.declare_mode = false;
+                table.hover = None;
+            }
+            Err(err) => {
+                warn!("报听失败：{err}");
+                table.declare_mode = false;
+            }
+        },
+        ClickOutcome::Discard(tile) => match player_discard(&mut table.game, tile) {
+            Ok(()) => {
+                table.dirty = true;
+                table.hover = None;
+            }
+            Err(err) => warn!("打牌失败：{err}（{}）", tile.name()),
+        },
+    }
+}
+
+/// 单击一张牌该发生什么。抽成纯函数，好在测试里把每种情形都走一遍。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClickOutcome {
+    /// 直接打出这张
+    Discard(Tile),
+    /// 用这张报听（打完就听）
+    Declare(Tile),
+    /// 报听模式下点了不听牌的牌：取消模式，不打出
+    DeclareRefused(Tile),
+    /// 不是你的手牌 / 不是你的回合
+    Ignore,
+}
+
+/// 单击判定：只认自己的手牌，且必须轮到自己。
+pub fn click_outcome(
+    table: &Table,
+    seat: Option<usize>,
+    face_up: bool,
+    tile: Tile,
+) -> ClickOutcome {
+    if seat != Some(0) || !face_up {
+        return ClickOutcome::Ignore;
+    }
+    let Some(Pending::Turn {
+        seat: 0, options, ..
+    }) = &table.game.pending
+    else {
+        return ClickOutcome::Ignore;
+    };
+    // 报听之后手牌锁死：这一步由驱动自动打刚摸的那张，点了也没得选
+    if options.forced.is_some() {
+        return ClickOutcome::Ignore;
+    }
+    if table.declare_mode {
+        if options.declare_tiles.contains(&tile) {
+            ClickOutcome::Declare(tile)
+        } else {
+            ClickOutcome::DeclareRefused(tile)
+        }
+    } else {
+        ClickOutcome::Discard(tile)
+    }
+}
+
+/// 报听：把 `tile` 打出去并报听。跟 `player_discard` 一样，只在引擎里检查一次。
+pub fn player_declare(game: &mut Game, tile: Tile) -> Result<(), String> {
+    if !matches!(game.pending, Some(Pending::Turn { seat: 0, .. })) {
+        return Err("还没轮到你".into());
+    }
+    game.act(0, Action::declare(tile))
+        .map(|_| ())
+        .map_err(|e| e.0)
+}
+
+/// 玩家打一张牌的统一入口：双击、Enter、界面按钮都走这里。
+///
+/// 比起散在三个地方各自判一遍"轮到我了吗"，不如只有一处做检查。
+pub fn player_discard(game: &mut Game, tile: Tile) -> Result<(), String> {
+    if !matches!(game.pending, Some(Pending::Turn { seat: 0, .. })) {
+        return Err("还没轮到你".into());
+    }
+    if game.players[0].hand[tile.id()] == 0 {
+        return Err(format!("手里没有 {}", tile.name()));
+    }
+    game.act(0, Action::discard(tile))
+        .map(|_| ())
+        .map_err(|e| e.0)
+}
+
+/// 验收用：`MJ3D_DEMO_SELECT=1` 时自动把光标"放"在一张手牌上，
+/// 好把悬停抬牌（以及报听模式的提示抬牌）截进图里。
+pub fn demo_select(mut table: ResMut<Table>, tiles: Query<(Entity, &TileView)>) {
+    if !tuning().demo_select || table.hover.is_some() {
+        return;
+    }
+    if !matches!(table.game.pending, Some(Pending::Turn { seat: 0, .. })) {
+        return;
+    }
+    let mut own: Vec<Entity> = tiles
+        .iter()
+        .filter(|(_, view)| view.seat == Some(0) && view.face_up)
+        .map(|(entity, _)| entity)
+        .collect();
+    own.sort();
+    if let Some(entity) = own.get(4) {
+        table.hover = Some(*entity);
+    }
+}

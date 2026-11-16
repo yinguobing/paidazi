@@ -207,7 +207,7 @@ impl Tuning {
 
     /// 手牌滑动时长（秒，已乘动画倍率）。
     pub fn slide_dur(&self) -> f32 {
-        (self.slide_ms.unwrap_or(crate::play::HAND_SLIDE_MS) / 1000.0) * self.anim_scale
+        (self.slide_ms.unwrap_or(crate::motion::HAND_SLIDE_MS) / 1000.0) * self.anim_scale
     }
 
     /// 念牌音音量。默认 1.0 —— 音频本身已经归一化到 -18 dB，

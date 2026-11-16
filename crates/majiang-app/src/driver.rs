@@ -1,0 +1,206 @@
+//! AI 驱动：想多久、什么时候落子；以及现场调节奏的开关。
+
+use bevy::prelude::*;
+
+use majiang_ai::{Difficulty, Persona, choose_claim, choose_turn_action};
+use majiang_core::engine::{Game, Pending};
+use majiang_core::hand::evaluate_discard;
+use majiang_core::tile::Tile;
+
+use crate::audio::{AUDIO_TAIL, AudioClock};
+use crate::deal;
+use crate::layout;
+use crate::motion::anim_scale;
+use crate::pacing;
+use crate::play::Table;
+use crate::tuning::tuning;
+
+/// 设置文件路径（资源化是为了测试：测试指向临时文件，别动用户真配置）。
+#[derive(Resource)]
+pub struct SettingsFile(pub Option<std::path::PathBuf>);
+
+/// 调一档 AI 思考时长（`slower` = 慢 100 ms，`faster` = 快 100 ms）。
+///
+/// 返回"真的变了没有"：已经到 0 或 3000 ms 就别再写盘、别再弹提示。
+pub fn nudge_pace(table: &mut Table, slower: bool, faster: bool) -> bool {
+    let step = if slower {
+        100.0
+    } else if faster {
+        -100.0
+    } else {
+        return false;
+    };
+    let before = table.ai_base_ms;
+    table.ai_base_ms = (table.ai_base_ms + step).clamp(0.0, 3000.0);
+    if (table.ai_base_ms - before).abs() < 1.0 {
+        return false;
+    }
+    table.toast = Some((format!("AI 思考 {:.2}s", table.ai_base_ms / 1000.0), 1.6));
+    true
+}
+
+/// 游戏里调 AI 思考时长：`[` 慢一档、`]` 快一档（100 ms），按住会连发。
+///
+/// 为什么挂在游戏里而不是只留环境变量：环境变量对"给家里人玩"是不存在的。
+/// 调完写进 `~/.config/majiang-3d/settings.conf`，下次启动还是这个数。
+pub fn adjust_pace(
+    keys: Res<ButtonInput<KeyCode>>,
+    time: Res<Time>,
+    mut table: ResMut<Table>,
+    config: Option<Res<SettingsFile>>,
+    mut repeat: Local<f32>,
+) {
+    // toast 倒计时（调完那一行字自己消失）
+    if let Some((_, left)) = &mut table.toast {
+        *left -= time.delta_secs();
+        if *left <= 0.0 {
+            table.toast = None;
+        }
+    }
+
+    // `[` `]` 和 `-` `=` 都行：后者在键盘上挨着，家里人更好找
+    let slower = keys.pressed(KeyCode::BracketLeft) || keys.pressed(KeyCode::Minus);
+    let faster = keys.pressed(KeyCode::BracketRight) || keys.pressed(KeyCode::Equal);
+    let pressed_now = keys.just_pressed(KeyCode::BracketLeft)
+        || keys.just_pressed(KeyCode::BracketRight)
+        || keys.just_pressed(KeyCode::Minus)
+        || keys.just_pressed(KeyCode::Equal);
+    if !pressed_now {
+        *repeat += time.delta_secs();
+        if *repeat < 0.12 || (!slower && !faster) {
+            return;
+        }
+        *repeat = 0.0;
+    }
+    if nudge_pace(&mut table, slower, faster) {
+        let text = table
+            .toast
+            .as_ref()
+            .map(|(t, _)| t.clone())
+            .unwrap_or_default();
+        info!("{text}");
+        let settings = crate::settings::Settings {
+            ai_delay_ms: Some(table.ai_base_ms),
+        };
+        match config.as_ref().and_then(|c| c.0.clone()) {
+            Some(p) => crate::settings::save_to(&p, &settings),
+            None => crate::settings::save(&settings),
+        }
+    }
+}
+
+fn persona_of(seat: usize) -> Persona {
+    Persona::for_seat(seat)
+}
+
+/// AI 的回合：**先算好动作，再按动作类型等一会儿，到点才落下去**。
+///
+/// 为什么先算再等：等待时长要看"这个动作有多难"。人看一张没用的牌，
+/// 瞥一眼就过（0.2 s）；要碰、要报听、要杠，才会顿一下。以前不管做什么
+/// 都是同一个 450 ms 定时器，一局下来像节拍器 —— 这就是"像机器"的根源。
+///
+/// 等待的秒数由 `pacing::delay` 给：动作分档 × 性格手速 × 随机抖动 × 偶尔长考。
+/// 全程确定性，同一局同一步的时长永远一样（截图和日志才对得上）。
+pub fn ai_driver(time: Res<Time>, clock: Res<AudioClock>, mut table: ResMut<Table>) {
+    let Some(pending) = table.game.pending.clone() else {
+        return;
+    };
+    let seat = pending.seat();
+    // 发牌动画还在演：等牌都落定了再动，不然一开局就看见有人把飞着的牌打出去
+    if table.dealing() {
+        return;
+    }
+    // 玩家自己的回合/响应：等底部按钮，不替他做决定（autoplay 除外）。
+    // 例外是报听之后：手牌锁死、只能打刚摸的那张，没有"决定"可做，
+    // 让他自己一张一张点反而是负担 —— 这时候也走自动，跟 AI 一样有节奏。
+    let forced = pending.forced().is_some();
+    if seat == 0 && !table.autoplay && !forced {
+        return;
+    }
+
+    let key = (seat, pending.kind_str(), table.game.log.len());
+    if table.pace_key != Some(key) {
+        // 新的一手：现在就把动作想好，再决定要想多久
+        table.pace_key = Some(key);
+        let persona = persona_of(seat);
+        let action = match &pending {
+            Pending::Turn { .. } => {
+                choose_turn_action(&table.game, seat, persona, Difficulty::Normal)
+            }
+            Pending::Claim { .. } => choose_claim(&table.game, seat, persona),
+        };
+        let kind = pacing::classify(&action, &pending);
+        // 摸牌那一手要等牌先落到手上再开始"想"，不然会出现"牌还在半空就打出"
+        let wait_draw = if layout::just_drew(&table.game) {
+            tuning().draw_pause()
+        } else {
+            0.0
+        };
+        let mut secs =
+            pacing::delay(table.ai_base_ms / 1000.0, kind, seat, table.pace_seq) + wait_draw;
+        // 声音还没落定就别动手：念牌念 0.5 s，手快也不能 0.2 s 就出牌
+        secs = secs.max(clock.remaining(time.elapsed_secs()) + AUDIO_TAIL);
+        if wait_draw > 0.0 {
+            // 摸牌那一手：牌从墙上飞过来要 `deal::FLY`，别在它还没落定时就打出去
+            // （不然会看到"动画没了"——牌刚起飞就被下一次重建收掉）
+            secs = secs.max(wait_draw + deal::FLY * anim_scale() + 0.05);
+        }
+        table.pace_seq = table.pace_seq.wrapping_add(1);
+        if tuning().trace {
+            info!("座位 {seat} 想 {secs:.2}s（{kind:?}）{action:?}");
+        }
+        table.pace_action = Some(action);
+        table.ai_timer = Timer::from_seconds(secs, TimerMode::Once);
+        return;
+    }
+
+    // 用夹过的 delta 推进：切出去再切回来、或者某一帧卡了半秒，
+    // 那一帧的 delta 会把"思考"整个吃掉 —— 看起来就是"AI 突然秒出一张"
+    let dt = time.delta_secs();
+    let dt = if dt > 0.25 {
+        if tuning().trace {
+            warn!("一帧 {dt:.2}s，AI 的思考时间按 0.25s 记");
+        }
+        0.25
+    } else {
+        dt
+    };
+    table.ai_timer.tick(std::time::Duration::from_secs_f32(dt));
+    if !table.ai_timer.is_finished() {
+        return;
+    }
+    let Some(action) = table.pace_action.take() else {
+        return;
+    };
+    if tuning().trace {
+        info!(
+            "座位 {seat} 落子（设定 {:.2}s，实等 {:.2}s）",
+            table.ai_timer.duration().as_secs_f32(),
+            table.ai_timer.elapsed_secs(),
+        );
+    }
+    match table.game.act(seat, action) {
+        Ok(_) => table.dirty = true,
+        Err(err) => warn!("座位 {seat} 动作失败：{err}"),
+    }
+}
+
+/// 能报听的话挑一张打出（有效张最多的那张）。
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn best_declare_tile(game: &Game, seat: usize) -> Option<Tile> {
+    let opts = game.turn_options(seat);
+    if !opts.declare {
+        return None;
+    }
+    let p = &game.players[seat];
+    let seen = game.seen_by();
+    let win_opts = game.win_opts();
+    let mut best: Option<(i32, Tile)> = None;
+    for tile in &opts.declare_tiles {
+        let ev = evaluate_discard(&p.hand, *tile, p.melds.len(), win_opts, Some(&seen), true);
+        if best.is_none_or(|(u, _)| ev.ukeire > u) {
+            best = Some((ev.ukeire, *tile));
+        }
+    }
+    best.map(|(_, t)| t)
+}

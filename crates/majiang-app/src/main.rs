@@ -11,12 +11,17 @@
 //! MJ3D_FPS=1 cargo run -p majiang-app                       # 每秒打一行帧率
 //! ```
 
+mod audio;
 mod audio_durations;
 mod boot;
 mod deal;
+mod driver;
 mod face_offsets;
+mod input;
 mod layout;
+mod motion;
 mod pacing;
+mod plate;
 mod play;
 mod rounds;
 mod scene;
@@ -118,33 +123,33 @@ fn main() {
             // 两段链：Bevy 的 `chain()` 只支持到 20 个系统一组，拆开还是按顺序执行
             (
                 // 声音先起：这一帧的"声音还有多久"要影响下面的重建与 AI 节奏
-                play::play_event_sounds,
-                play::play_delayed_sfx,
-                play::play_shuffle,
-                play::sync_scene,
+                audio::play_event_sounds,
+                audio::play_delayed_sfx,
+                audio::play_shuffle,
+                motion::sync_scene,
                 play::tick_deal,
-                play::tick_wall_taken,
-                play::celebrate,
-                play::update_sparks,
-                play::sync_table_labels,
-                play::animate_ghost,
-                play::ai_driver,
+                motion::tick_wall_taken,
+                motion::celebrate,
+                motion::update_sparks,
+                plate::sync_table_labels,
+                motion::animate_ghost,
+                driver::ai_driver,
                 ui::sync_bar,
                 ui::update_bar_layout,
             )
                 .chain(),
             (
                 ui::handle_clicks,
-                play::update_hover,
+                input::update_hover,
                 // 验收模式得紧跟在拾取后面：`update_hover` 每帧都会把 hover 重算成
                 // "光标下的牌"，排在后面的话刚摆好的悬停下一帧就被清掉（以前排在最末尾，
                 // 所以 MJ3D_DEMO_SELECT 的截图里其实从来没抬起来过）
-                play::demo_select,
-                play::click_select,
-                play::adjust_pace,
-                play::animate_entry,
-                play::animate_lift,
-                play::apply_pose,
+                input::demo_select,
+                input::click_select,
+                driver::adjust_pace,
+                motion::animate_entry,
+                motion::animate_lift,
+                motion::apply_pose,
                 ui::sync_settlement,
                 ui::sync_hud,
                 play::log_result,

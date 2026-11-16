@@ -1015,47 +1015,100 @@ pub fn setup_table_scene(
     pano: Res<PanoRig>,
     windows: Query<&Window, With<PrimaryWindow>>,
 ) {
-    // IBL：由 tools/gen-ibl.py 从 HDRI 烘出来的两张立方体贴图
-    let ibl_root = format!("{}/ibl", asset_root());
-    let env_diffuse = load_env_cube(&mut images, &format!("{ibl_root}/diffuse.bin"), 32);
-    let env_specular = load_env_cube(&mut images, &format!("{ibl_root}/specular.bin"), 64);
-
+    // 素材先落地：IBL 立方图、牌面/牌身、台呢与木料贴图
+    let env = EnvMaps::load(&mut images);
     let assets = TileAssets::load(&asset_server, &mut meshes, &mut materials);
+    let maps = TableMaps::load(&mut images);
 
-    // 材质素材：CC0，来自 Poly Haven（见 assets/NOTICE.md）
-    let tex_root = asset_root();
-    let felt_diffuse = images.add(load_texture(
-        &format!("{tex_root}/textures/felt_diffuse.jpg"),
-        true,
-        true,
-    ));
-    let felt_normal = images.add(load_texture(
-        &format!("{tex_root}/textures/felt_normal.jpg"),
-        false,
-        true,
-    ));
-    // 临时诊断开关
-    let felt_test: u8 = std::env::var("MJ3D_FELT_TEST")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0);
-    let (felt_diffuse, felt_normal) = match felt_test {
-        1 => (None, None),
-        2 => (Some(felt_diffuse), None),
-        3 => (None, Some(felt_normal)),
-        _ => (Some(felt_diffuse), Some(felt_normal)),
-    };
-    // 木料贴图：`MJ3D_WOOD` 可以现场换（wood_rosewood / wood_dark / table_wood）。
-    // UV 走的是世界尺度（见 wood_box_mesh），木纹不会被拉长。
-    let wood_name = std::env::var("MJ3D_WOOD").unwrap_or_else(|_| "wood_dark".into());
-    let wood_diffuse = images.add(load_texture(
-        &format!("{tex_root}/textures/{wood_name}.jpg"),
-        true,
-        true,
-    ));
+    // 然后是场景本身：屋子、桌子、两台相机、灯
+    spawn_room(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        &asset_server,
+        &pano,
+        &assets,
+    );
+    spawn_table(&mut commands, &mut meshes, &mut materials, &maps);
+    spawn_cameras(&mut commands, &rig, window_aspect(&windows), env);
+    spawn_lights(&mut commands);
 
-    // --- 房间 ---------------------------------------------------------
-    //
+    commands.insert_resource(assets);
+}
+
+/// 环境光照贴图：由 `tools/gen-ibl.py` 从 HDRI 烘出来的两张立方体贴图。
+struct EnvMaps {
+    diffuse: Handle<Image>,
+    specular: Handle<Image>,
+}
+
+impl EnvMaps {
+    fn load(images: &mut Assets<Image>) -> Self {
+        let root = format!("{}/ibl", asset_root());
+        EnvMaps {
+            diffuse: load_env_cube(images, &format!("{root}/diffuse.bin"), 32),
+            specular: load_env_cube(images, &format!("{root}/specular.bin"), 64),
+        }
+    }
+}
+
+/// 台呢与木料的贴图（CC0，来自 Poly Haven，见 `assets/NOTICE.md`）。
+struct TableMaps {
+    felt_diffuse: Option<Handle<Image>>,
+    felt_normal: Option<Handle<Image>>,
+    wood_diffuse: Handle<Image>,
+}
+
+impl TableMaps {
+    fn load(images: &mut Assets<Image>) -> Self {
+        let tex_root = asset_root();
+        let felt_diffuse = images.add(load_texture(
+            &format!("{tex_root}/textures/felt_diffuse.jpg"),
+            true,
+            true,
+        ));
+        let felt_normal = images.add(load_texture(
+            &format!("{tex_root}/textures/felt_normal.jpg"),
+            false,
+            true,
+        ));
+        // 临时诊断开关
+        let felt_test: u8 = std::env::var("MJ3D_FELT_TEST")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0);
+        let (felt_diffuse, felt_normal) = match felt_test {
+            1 => (None, None),
+            2 => (Some(felt_diffuse), None),
+            3 => (None, Some(felt_normal)),
+            _ => (Some(felt_diffuse), Some(felt_normal)),
+        };
+        // 木料贴图：`MJ3D_WOOD` 可以现场换（wood_rosewood / wood_dark / table_wood）。
+        // UV 走的是世界尺度（见 wood_box_mesh），木纹不会被拉长。
+        let wood_name = std::env::var("MJ3D_WOOD").unwrap_or_else(|_| "wood_dark".into());
+        let wood_diffuse = images.add(load_texture(
+            &format!("{tex_root}/textures/{wood_name}.jpg"),
+            true,
+            true,
+        ));
+
+        TableMaps {
+            felt_diffuse,
+            felt_normal,
+            wood_diffuse,
+        }
+    }
+}
+
+/// 屋子：背景全景、远处的灯、桌心的方位字、三家的名牌。
+fn spawn_room(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    asset_server: &AssetServer,
+    pano: &PanoRig,
+    assets: &TileAssets,
+) {
     // 以前桌子底下只有一块平地和纯黑背景，像飘在虚空里。这里给一间屋子：
     // 木地板（10 m 见方）、桌子底下的一块地毯、四面墙。
     // 相机俯角 50° 时墙基本在画面外，但调高俯角、或按 F 切斜俯视就能看到。
@@ -1076,7 +1129,7 @@ pub fn setup_table_scene(
                 cull_mode: None,
                 ..default()
             })),
-            pano_transform(&pano),
+            pano_transform(pano),
             PanoSphere,
             // 40 m 的球把整个场景罩在里面，绝对不能进影子贴图
             NotShadowCaster,
@@ -1132,9 +1185,18 @@ pub fn setup_table_scene(
             NotShadowCaster,
         ));
     }
+}
 
-    // --- 桌子 ---------------------------------------------------------
-    //
+/// 桌子：台呢、木框、桌沿、桌身。
+fn spawn_table(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    maps: &TableMaps,
+) {
+    let felt_diffuse = maps.felt_diffuse.clone();
+    let felt_normal = maps.felt_normal.clone();
+    let wood_diffuse = maps.wood_diffuse.clone();
     // 欢乐麻将那种观感：深木框 + 一圈微微立起的桌沿 + 台呢。
     // 原来的"一块绿板子"没有厚度感，牌像是贴在空中的。
 
@@ -1222,7 +1284,10 @@ pub fn setup_table_scene(
         MeshMaterial3d(wood),
         Transform::from_xyz(0.0, apron_top - apron_h / 2.0, 0.0),
     ));
+}
 
+/// 两台相机：主相机（透视 + 环境光 + SSAO/接触阴影）和手牌层的正交相机。
+fn spawn_cameras(commands: &mut Commands, rig: &CameraRig, aspect: f32, env: EnvMaps) {
     // 相机：眼高 1200 mm（桌面在 720 mm，所以比桌面高 480 mm）、
     // 距近边 380 mm、FOV 58°（PLAN §3）。
     //
@@ -1245,8 +1310,8 @@ pub fn setup_table_scene(
         // 环境光贴图：房间的真实光照信息（漫反射 + 柔和镜面），
         // 让牌面、木框、台呢之间开始"互相照亮"，而不是靠一盏聚光烘出来
         EnvironmentMapLight {
-            diffuse_map: env_diffuse,
-            specular_map: env_specular,
+            diffuse_map: env.diffuse,
+            specular_map: env.specular,
             intensity: env_f32("MJ3D_IBL", 3000.0),
             ..default()
         },
@@ -1286,7 +1351,7 @@ pub fn setup_table_scene(
 
     // 手牌层相机：正交投影（没有灭点），只渲染第 1 层，叠在主画面上。
     // 视口按窗口宽高比算（见 hand_view），不然图案会被拉成椭圆。
-    let (view_w, view_h) = hand_view(window_aspect(&windows));
+    let (view_w, view_h) = hand_view(aspect);
     let hand_camera = commands
         .spawn((
             Camera3d::default(),
@@ -1312,7 +1377,10 @@ pub fn setup_table_scene(
         ))
         .id();
     commands.insert_resource(HandCameraEntity(hand_camera));
+}
 
+/// 灯：手牌层的专用灯、台面主光、冷色侧光、两侧补光。
+fn spawn_lights(commands: &mut Commands) {
     // 手牌层专用光：跟场景主光同一个方向（左前上方）、5000K。
     //
     // 手牌层是独立的"拟真 UI 面板"：只吃这盏灯（+ 全局环境光），场景灯一律看不到
@@ -1393,8 +1461,6 @@ pub fn setup_table_scene(
             Transform::from_xyz(x, 1.4, 0.6).looking_at(Vec3::ZERO, Vec3::Y),
         ));
     }
-
-    commands.insert_resource(assets);
 }
 
 /// 最小影子场景：一块地板 + 一个方块 + 一盏方向光。

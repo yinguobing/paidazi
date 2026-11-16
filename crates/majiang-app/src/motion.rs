@@ -1,0 +1,845 @@
+//! 桌上的动作：入场、让位、摸牌、弃牌落下、碰杠飞牌、和牌庆祝。
+//!
+//! 分工是 `layout` 算"牌该在哪"，这里算"它怎么从上一处到下一处"。
+//! 时间一律用秒（还没乘 `MJ3D_ANIM_SCALE`），最后在 `apply_anim` 里统一乘一次。
+
+use bevy::prelude::*;
+
+use majiang_core::engine::{Pending, Phase, RoundResult};
+use majiang_core::tile::Tile;
+
+use crate::audio::{AudioClock, draw_wait};
+use crate::deal;
+use crate::layout;
+use crate::play::Table;
+use crate::scene::{self, TILE_H, TILE_T, TileAssets, TileView, spawn_tile};
+use crate::tuning::tuning;
+use bevy::light::NotShadowCaster;
+
+/// 手牌上的标记：只用来认出"重建之前这排手牌摆在哪"，摸打时好让它们滑过去。
+///
+/// 弃牌、副露、牌墙都**不**打这个标记 —— 它们各有各的动画，不能跟手牌混在一起。
+#[derive(Component)]
+pub struct InHand;
+
+/// 摸进来那张的入场：从画面下方升上来（手牌行底边出来）。
+///
+/// 试过"从上方跳进空位"，用户否掉了：还是从下面升上来顺。
+/// 只把时长从 0.16 s 放到 0.22 s（原来一闪就没）。
+pub const HAND_ENTRY_OFFSET: Vec3 = Vec3::new(0.0, -0.24, 0.0);
+
+/// 手牌换位置（整排让位/重新排序）滑多久。`MJ3D_SLIDE_MS` 可以现场调。
+///
+/// 0.14 s 试过，用户反馈"还是一下就进去了" —— 短距离 + 缓出曲线，第一帧就冲掉大半。
+/// 现在 0.26 s、两头慢的 smoothstep，眼睛能跟上。
+pub const HAND_SLIDE_MS: f32 = 260.0;
+
+/// 手牌换位置的滑动（摸牌整排让位、打牌后重排）。
+///
+/// 不用 `Appear`：它的缓出曲线是"起步最快、落位最慢"，一上来就冲掉 3/4 的距离，
+/// 短距离看着就是"啪一下进去"（用户的原话）。挪位置要两头都慢。
+#[derive(Component)]
+pub struct Slide {
+    from: Vec3,
+    /// 中途抬多高（米）：插回牌序的那张要从别的牌**上面**跨过去，不能压着它们滑。
+    arc: f32,
+    dur: f32,
+    elapsed: f32,
+}
+
+/// 滑动进度：smoothstep —— 两头速度为 0，中间快。眼睛能跟上的关键就是这个曲线。
+pub fn slide_k(k: f32) -> f32 {
+    let k = k.clamp(0.0, 1.0);
+    k * k * (3.0 - 2.0 * k)
+}
+
+/// 滑到哪儿：`from` → `to`，按 `slide_k` 走；中途再按 `arc` 抬一下（抛物线）。
+pub fn slide_pos(from: Vec3, to: Vec3, k: f32, arc: f32) -> Vec3 {
+    from.lerp(to, slide_k(k)) + Vec3::Y * (arc * arc_lift(k))
+}
+
+/// 手牌挪位置：从 `from` 滑回静止位（目标就是 `TileView::base`）。
+///
+/// 位置没变就不挂 —— 否则每次重建整排都会"动一下"。
+fn slide_to(from: Vec3, to: Vec3, arc: f32) -> Option<Slide> {
+    ((from - to).length() > 1e-4).then(|| Slide {
+        from,
+        arc,
+        dur: tuning().slide_dur(),
+        elapsed: 0.0,
+    })
+}
+
+/// 引擎状态一变就把桌上的牌重摆一遍。
+///
+/// 桌上该有哪些牌是 `layout::layout()` 算出来的（纯函数，能单测）；这里只做两件事：
+/// 把旧牌全收掉、把新布局落地成实体（挂上各自的动画）。以前这两件事搅在一个
+/// 351 行的函数里，加一条动画就要在里头找位置。
+#[allow(clippy::too_many_arguments)] // Bevy 系统参数多几个很正常
+pub fn sync_scene(
+    mut commands: Commands,
+    mut table: ResMut<Table>,
+    time: Res<Time>,
+    clock: Res<AudioClock>,
+    assets: Res<TileAssets>,
+    // 现在桌上还站着的牌（全部收掉重摆）
+    existing: Query<Entity, With<TileView>>,
+    // 场景记忆：上一手每张牌摆在哪、哪些动画已经演过。动画的连续性全靠它
+    mut mem: Local<layout::SceneMemory>,
+    // 只在 MJ3D_TRACE 时用：把动画是第几帧开始的打出来，好知道该截第几帧
+    frames: Option<Res<crate::FpsMeter>>,
+    // 上一次重建时日志有多长：一次涨太多 = 这一手跑了一串动作（都报听时会这样）
+    mut shown_log: Local<usize>,
+) {
+    if !table.dirty {
+        return;
+    }
+    table.dirty = false;
+    let frame_no = frames.as_ref().map(|f| f.total_frames()).unwrap_or(0);
+    // 开局发牌的计划只演一次（重建时取走；之后普通摸牌走"刚摸到的"那条路）
+    let deal = table.deal.take();
+
+    if table.game.log.len() < *shown_log {
+        *shown_log = 0; // 换局
+    }
+    let grew = table.game.log.len().saturating_sub(*shown_log);
+    *shown_log = table.game.log.len();
+    // 一次重建里涨了 4 条以上事件：正常一步只有"弃牌 + 下家摸牌"（或报听的
+    // "报听 + 弃牌 + 摸牌"）三条。超了就是掉帧把几步攒到一起了 ——
+    // 这种时候逐张动画只会互相打架（用户："四个人都听牌时动画断断续续"）。
+    // 引擎已经不会替人连打了（PLAN §15），这里只是掉帧保险。
+    let fast_forward = grew > 3;
+    if fast_forward && tuning().trace {
+        info!("快进：这一手日志涨了 {grew} 条，跳过逐张动画");
+    }
+    let cfg = layout::Cfg {
+        fast_forward,
+        // 手牌层：正交相机单独一层，不跟桌面同一套透视（默认开，`MJ3D_HAND_LAYER=0` 可退回）
+        hand_layer: tuning().hand_layer,
+        // 上家打牌落地以后，下家才摸牌（引擎是一步做完的，这里补节奏）。
+        // 传**没缩放**的秒：`apply_anim` 会统一乘动画倍率。
+        // 另外要等**声音落定**：念牌还没念完，下一家不该摸牌（用户："我牌还没念完他就动了"）
+        draw_pause: draw_wait(&clock, time.elapsed_secs()),
+    };
+    let placements = layout::layout(
+        &table.game,
+        table.series.round_no,
+        deal.as_ref(),
+        &mut mem,
+        cfg,
+    );
+
+    // 旧牌全收掉：136 张重建一次只要几毫秒，这样屏幕和引擎永远不会不一致
+    for entity in &existing {
+        commands.entity(entity).despawn();
+    }
+
+    // 落地
+    let mut counts = [0usize; 6];
+    let mut stats = AnimStats::default();
+    for p in &placements {
+        let entity = spawn_tile(&mut commands, &assets, p.tile, p.pose, p.spec);
+        match p.role {
+            layout::Role::Hand => {
+                counts[0] += 1;
+                commands.entity(entity).insert(InHand);
+            }
+            layout::Role::Meld => {
+                counts[1] += 1;
+                // 副露的牌不能点：点上去会把手里的同名牌打出去
+                commands.entity(entity).insert(MeldTile);
+            }
+            layout::Role::Discard => counts[2] += 1,
+            layout::Role::Wall => counts[3] += 1,
+            layout::Role::DealOverlay => counts[4] += 1,
+            // 等着被摸走的那张：算在墙上（它确实还躺在墙上）
+            layout::Role::WallKeep => counts[5] += 1,
+        }
+        apply_anim(&mut commands, &assets, entity, p, &mut stats);
+    }
+
+    if tuning().trace {
+        info!(
+            "rebuild 帧{frame_no}: 手牌{} 副露{} 弃牌{} 墙{} 发牌覆盖{} 待摸{} 入场{} 阶段{:?} 墙剩{}",
+            counts[0],
+            counts[1],
+            counts[2],
+            counts[3],
+            counts[4],
+            counts[5],
+            stats.entry,
+            table.game.phase,
+            table.game.wall.len()
+        );
+        if stats.slides.iter().any(|n| *n > 0) {
+            info!(
+                "手牌滑动 你{} 老炮{} 苏苏{} 老陈{} 张（其中 {} 张跳）",
+                stats.slides[0], stats.slides[1], stats.slides[2], stats.slides[3], stats.hops
+            );
+        }
+        if stats.meld > 0 {
+            info!("副露飞行 {} 张", stats.meld);
+        }
+        // 四段各剩多少张：验收"从庄家那段起、顺时针一列一列取"
+        let mut sides = [0usize; 4];
+        for p in placements.iter().filter(|p| p.role == layout::Role::Wall) {
+            let pos = p.pose.translation;
+            let side = if pos.z.abs() > pos.x.abs() {
+                if pos.z > 0.0 { 0 } else { 2 }
+            } else if pos.x > 0.0 {
+                1
+            } else {
+                3
+            };
+            sides[side] += 1;
+        }
+        info!(
+            "牌墙分段 近{} 右{} 对{} 左{}（庄家 {}）· 队头取走{:?}",
+            sides[0],
+            sides[1],
+            sides[2],
+            sides[3],
+            table.game.dealer,
+            layout::wall_eaten(&table.game)
+        );
+    }
+}
+
+/// 这一次重建里挂了多少个动画（只给 `MJ3D_TRACE` 验收用）。
+#[derive(Default)]
+struct AnimStats {
+    slides: [usize; 4],
+    /// 其中抬起来跳的有几张（插队的那张）
+    hops: usize,
+    /// 入场动画（从墙上飞过来 / 从下面升上来）挂了几张 —— 为 0 就是"动画没了"
+    entry: usize,
+    meld: usize,
+}
+
+/// 把 `layout` 算出来的动画落到实体上。
+///
+/// 时间从这里才乘 `MJ3D_ANIM_SCALE` —— `layout()` 里全是没缩放的秒，纯函数不读环境。
+fn apply_anim(
+    commands: &mut Commands,
+    assets: &TileAssets,
+    entity: Entity,
+    p: &layout::Placement,
+    stats: &mut AnimStats,
+) {
+    let scale = anim_scale();
+    for anim in &p.anims {
+        match anim {
+            layout::Anim::Fly { src, delay } => {
+                stats.entry += 1;
+                let offset = src.translation - p.pose.translation;
+                commands.entity(entity).insert(Appear {
+                    arc: flight_arc(offset),
+                    offset,
+                    from_rot: Some(src.rotation),
+                    delay: delay * scale,
+                    dur: deal::FLY * scale,
+                    elapsed: 0.0,
+                });
+            }
+            layout::Anim::Rise {
+                ghost_from,
+                ghost_to,
+                delay,
+            } => {
+                stats.entry += 1;
+                if !tuning().no_ghost {
+                    spawn_ghost(commands, assets, *ghost_from, *ghost_to, delay * scale);
+                }
+                // 等世界上那张飞完，再从画面下方升上来
+                commands.entity(entity).insert(Appear {
+                    offset: HAND_ENTRY_OFFSET,
+                    from_rot: None,
+                    arc: 0.0,
+                    delay: (delay + deal::FLY) * scale,
+                    dur: 0.22 * scale,
+                    elapsed: 0.0,
+                });
+            }
+            layout::Anim::Slide { from, arc } => {
+                if let Some(slide) = slide_to(*from, p.pose.translation, *arc) {
+                    if let Some(seat) = p.spec.seat {
+                        stats.slides[seat] += 1;
+                    }
+                    if *arc > 0.0 {
+                        stats.hops += 1;
+                    }
+                    commands.entity(entity).insert(slide);
+                }
+            }
+            layout::Anim::Fall { delay } => {
+                commands.entity(entity).insert(Fall {
+                    delay: delay * scale,
+                    dur: 0.30 * scale,
+                    elapsed: 0.0,
+                });
+            }
+            layout::Anim::Highlight => {
+                commands.entity(entity).insert(Highlight { elapsed: 0.0 });
+            }
+            layout::Anim::DiscardDrop { offset, height } => {
+                commands.entity(entity).insert((
+                    Drop {
+                        elapsed: 0.0,
+                        height: *height,
+                    },
+                    Appear {
+                        offset: *offset,
+                        from_rot: None,
+                        arc: 0.0,
+                        delay: 0.0,
+                        dur: 0.22 * scale,
+                        elapsed: 0.0,
+                    },
+                ));
+            }
+            layout::Anim::MeldFly { from, delay } => {
+                stats.meld += 1;
+                commands.entity(entity).insert(Appear {
+                    offset: *from - p.pose.translation,
+                    from_rot: None,
+                    arc: 0.0,
+                    delay: delay * scale,
+                    dur: 0.22 * scale,
+                    elapsed: 0.0,
+                });
+            }
+            layout::Anim::GhostLeg { from, to, delay } => {
+                if !tuning().no_ghost {
+                    spawn_ghost(commands, assets, *from, *to, delay * scale);
+                }
+                stats.entry += 1;
+            }
+            layout::Anim::Flip { from, delay } => {
+                // 已经躺平、背朝上：绕牌的长边翻半圈，翻过来就是牌面
+                commands.entity(entity).insert(Appear {
+                    offset: Vec3::ZERO,
+                    from_rot: Some(*from),
+                    arc: 0.0,
+                    delay: delay * scale,
+                    dur: 0.30 * scale,
+                    elapsed: 0.0,
+                });
+            }
+            layout::Anim::Declare { from, delay } => {
+                // 扣倒：位置和朝向都从"立着"插值到"躺平"
+                commands.entity(entity).insert(Appear {
+                    offset: from.translation - p.pose.translation,
+                    from_rot: Some(from.rotation),
+                    arc: 0.0,
+                    delay: delay * scale,
+                    dur: 0.30 * scale,
+                    elapsed: 0.0,
+                });
+            }
+            layout::Anim::WallTaken { at } => {
+                commands.entity(entity).insert(WallTaken {
+                    // 比飞行体早 10 ms 撤：同位置两张牌叠着会闪
+                    at: (at * scale - 0.01).max(0.0),
+                    elapsed: 0.0,
+                });
+            }
+        }
+    }
+}
+
+/// 发牌时还留在墙上、等自己那一手才消失的牌（见 `sync_scene` 里的说明）。
+#[derive(Component)]
+pub struct WallTaken {
+    /// 什么时候从墙上消失（秒）
+    at: f32,
+    elapsed: f32,
+}
+
+/// 取牌点走到哪，牌墙就少到哪。没它的话牌墙会"提前摆好"。
+pub fn tick_wall_taken(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut taken: Query<(Entity, &mut WallTaken)>,
+) {
+    for (entity, mut wall_taken) in &mut taken {
+        wall_taken.elapsed += time.delta_secs();
+        if wall_taken.elapsed >= wall_taken.at {
+            if tuning().trace {
+                info!("墙牌消失（等摸走的那张）");
+            }
+            commands.entity(entity).despawn();
+        }
+    }
+}
+
+// --- 发牌 / 副露动画 ---------------------------------------------------
+
+/** 摊牌：立着的牌绕着自己的底边倒下，牌面朝上。
+ *
+ * 只转朝向 + 顺着圆弧挪位置，不换网格 —— 牌面从一开始就贴在正面上，
+ * 立着的时候背对我们看不见，倒下就翻出来了（真牌桌翻牌就是这个动作）。
+ */
+#[derive(Component)]
+pub struct Fall {
+    /// 这一张什么时候开始倒（摊牌是一张接一张）
+    delay: f32,
+    dur: f32,
+    elapsed: f32,
+}
+
+/// 倒下动画在进度 `k` 处：绕底边转 `90° * ease(k)`，中心沿圆弧走。
+///
+/// 返回 (位置, 旋转)。抽成纯函数好测：k=0 是原来立着的样子，k=1 是平躺。
+pub fn fall_pose(base: Vec3, base_rot: Quat, k: f32) -> (Vec3, Quat) {
+    let k = k.clamp(0.0, 1.0);
+    let ease = 1.0 - (1.0 - k) * (1.0 - k);
+    // 手牌是"朝向座位、略微后仰 8°"立着的。先把这 8° 从 base_rot 里剥掉，
+    // 只让俯仰角从 -8° 倒到 -90°，朝向（座位）一点不动。
+    let tilt = scene::HAND_TILT_DEG.to_radians();
+    let facing = base_rot * Quat::from_rotation_x(tilt);
+    let standing = facing * Quat::from_rotation_x(-tilt);
+    let pitch = -scene::HAND_TILT_DEG + (-90.0 + scene::HAND_TILT_DEG) * ease;
+    let rot = facing * Quat::from_rotation_x(pitch.to_radians());
+    // 绕"后下方那条棱"倒下：棱始终贴在桌面上，牌身绕着它翻，最后正好躺在桌上
+    // （只绕中心平面那条边转会陷进去半张牌厚）
+    let arm = Vec3::new(0.0, TILE_H / 2.0, TILE_T / 2.0);
+    let pivot = base + standing * Vec3::new(0.0, -TILE_H / 2.0, -TILE_T / 2.0);
+    let pos = pivot + rot * arm;
+    (pos, rot)
+}
+
+/// 胡的那张牌：抬起来、轻轻跳。纯靠位移/缩放，不换材质 ——
+/// 换材质就是一条新管线，同步编译下会在庆祝那一刻卡一下。
+#[derive(Component)]
+pub struct Highlight {
+    elapsed: f32,
+}
+
+/// 烟花粒子：从桌面上方炸开，越飞越小，落地前消失。
+///
+/// 用不透明方块 + 缩小代替淡出：alpha 混合是另一条管线，不值得为庆祝再编一次。
+#[derive(Component)]
+pub struct Spark {
+    vel: Vec3,
+    life: f32,
+    max_life: f32,
+    base_scale: f32,
+    spin: f32,
+}
+
+/// 一局结束时放一簇烟花（只有胡牌放，荒庄不放）。每局只放一次。
+pub fn celebrate(
+    mut commands: Commands,
+    assets: Option<Res<TileAssets>>,
+    table: Res<Table>,
+    frames: Option<Res<crate::FpsMeter>>,
+    mut celebrated: Local<Option<u32>>,
+) {
+    let Some(assets) = assets else {
+        return;
+    };
+    if table.game.phase != Phase::Ended || *celebrated == Some(table.series.round_no) {
+        return;
+    }
+    *celebrated = Some(table.series.round_no);
+    if !matches!(table.game.result, Some(RoundResult::Win(_))) {
+        return;
+    }
+    if tuning().trace {
+        // 帧号给人截图用：烟花只放一两秒，得知道该截第几帧
+        let frame = frames.as_ref().map(|f| f.total_frames()).unwrap_or(0);
+        info!("庆祝开始 帧{frame}");
+    }
+    // 固定种子的伪随机：同一局放出来的烟花一样，方便截图复现
+    let mut seed = 0x9E37_79B9u32 ^ table.series.round_no.wrapping_mul(2_654_435_761);
+    let mut rnd = move || {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 8) as f32 / 16_777_216.0
+    };
+    for burst in 0..3 {
+        // 高度很讲究：相机俯角 50°，桌面中央上方只有 0.35 m 左右在画面里，
+        // 再高就飞出视野了（第一版放 0.4~0.7 m，截图里一颗都看不见）
+        let center = Vec3::new(
+            (rnd() - 0.5) * 0.36,
+            0.15 + 0.07 * burst as f32 + rnd() * 0.03,
+            0.10 + (rnd() - 0.5) * 0.30,
+        );
+        for i in 0..48 {
+            let theta = rnd() * std::f32::consts::TAU;
+            let z = rnd() * 2.0 - 1.0;
+            let ring = (1.0 - z * z).max(0.0).sqrt();
+            let dir = Vec3::new(ring * theta.cos(), z, ring * theta.sin());
+            let speed = 0.30 + 0.42 * rnd();
+            let base_scale = 0.008 + 0.006 * rnd();
+            let max_life = (0.85 + 0.55 * rnd()) * anim_scale();
+            commands.spawn((
+                Mesh3d(assets.spark_mesh.clone()),
+                MeshMaterial3d(assets.spark_materials[i % assets.spark_materials.len()].clone()),
+                Transform::from_translation(center).with_scale(Vec3::splat(base_scale)),
+                // 烟花不投影：省一次阴影绘制，也不会有"方块影子"乱飞
+                NotShadowCaster,
+                Spark {
+                    vel: (dir * speed + Vec3::Y * 0.16) / anim_scale(),
+                    life: 0.0,
+                    max_life,
+                    base_scale,
+                    spin: (rnd() - 0.5) * 8.0,
+                },
+            ));
+        }
+    }
+}
+
+/// 烟花粒子的推进：重力 + 缩小 + 到点销毁。
+pub fn update_sparks(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut sparks: Query<(Entity, &mut Spark, &mut Transform)>,
+) {
+    let dt = time.delta_secs();
+    for (entity, mut spark, mut transform) in &mut sparks {
+        spark.life += dt;
+        if spark.life >= spark.max_life {
+            commands.entity(entity).despawn();
+            continue;
+        }
+        spark.vel.y -= 1.7 * dt / anim_scale();
+        transform.translation += spark.vel * dt;
+        transform.rotation *= Quat::from_rotation_y(spark.spin * dt);
+        let k = spark.life / spark.max_life;
+        let s = spark.base_scale * (1.0 - k * k);
+        transform.scale = Vec3::splat(s.max(0.0004));
+    }
+}
+
+/// 副露的牌：点它不该把手里的同名牌打出去。
+#[derive(Component)]
+pub struct MeldTile;
+
+/// 刚落下的牌：从 `height` 高度掉下来，0.18 s 落定。
+#[derive(Component)]
+pub struct Drop {
+    pub elapsed: f32,
+    pub height: f32,
+}
+
+/// 入场动画：从 `offset` 处滑到静止位置（按 `dur` 缓出）。
+///
+/// 为什么是"重建后挂个组件"而不是增量更新：整桌重建只要几毫秒，比增量同步少一大坨
+/// 状态 bug；动画只需要知道"哪几张是刚出现的"，重建时顺手标记即可。
+#[derive(Component)]
+pub struct Appear {
+    /// 相对静止位置的初始偏移（静止位置见 `TileView::base`）
+    pub offset: Vec3,
+    /// 出发时的朝向：从牌墙上抓起来的牌是躺着的，落位时才转成手牌那样立着。
+    /// `None` = 朝向不动（自己手牌从画面下方升上来那种）
+    pub from_rot: Option<Quat>,
+    /// 飞行拱高（米）：直线飞会横穿牌墙，走抛物线才是"扔过去"的样子。
+    /// 0 = 贴着直线走（弃牌、副露这些短距离不用拱）
+    pub arc: f32,
+    /// 先等多久（秒）再开始滑 —— 玩家摸牌是两段：世界上飞过来 → 手牌层从下方滑出
+    pub delay: f32,
+    pub dur: f32,
+    pub elapsed: f32,
+}
+
+/// 飞牌该抬多高：按水平距离给，短距离不拱、远距离抬起来越过牌墙。
+///
+/// 牌墙高两张牌（`2 * TILE_T`），拱高至少要比它高出一截才不穿墙；
+/// 横穿牌桌的那种长距离再高一点，看着像"扔过去"。
+pub(crate) fn flight_arc(offset: Vec3) -> f32 {
+    let horizontal = Vec3::new(offset.x, 0.0, offset.z).length();
+    (0.045 + horizontal * 0.16).clamp(0.045, 0.18)
+}
+
+/// 生成"玩家摸牌第一段"里的那张飞行体。
+///
+/// 它是**躺在牌墙上那张牌的复制品**（牌身 + 绿色牌背，全部用共享网格和材质）：
+/// - 用共享材质，是为了启动/发牌时不再凭空多出两种 blend 管线 —— 着色器同步编译
+///   之后，一个新管线就是一次卡顿；而且原来每张幽灵都新建两个材质，用完再删
+/// - 只带牌背不带牌面：牌墙上的牌本来就是背面朝上，飞过来的路上也该是背面
+///
+/// `delay` 让发牌动画里十几张牌错开发车（摸牌自己用的时候就是 0）。
+#[allow(clippy::too_many_arguments)]
+fn spawn_ghost(
+    commands: &mut Commands,
+    assets: &TileAssets,
+    src: Transform,
+    to: Vec3,
+    delay: f32,
+) -> Entity {
+    let from = src.translation;
+    let entity = commands
+        .spawn((
+            // 牌墙上那张是**躺着**的：照抄它的朝向，不然飞行体在牌墙上站着
+            Transform::from_translation(from).with_rotation(src.rotation),
+            Visibility::default(),
+            Ghost {
+                from,
+                to,
+                dur: deal::FLY * anim_scale(),
+                arc: flight_arc(to - from),
+                delay,
+                elapsed: 0.0,
+            },
+        ))
+        .id();
+    commands.entity(entity).with_children(|p| {
+        // 跟牌墙上的牌长得一样：前半段象牙 + 后半段深绿 + 绿牌背
+        p.spawn((
+            Mesh3d(assets.body_front_mesh.clone()),
+            MeshMaterial3d(assets.ivory.clone()),
+        ));
+        p.spawn((
+            Mesh3d(assets.body_back_mesh.clone()),
+            MeshMaterial3d(assets.green.clone()),
+        ));
+        p.spawn((
+            Mesh3d(assets.back_mesh.clone()),
+            MeshMaterial3d(assets.green.clone()),
+        ));
+    });
+    entity
+}
+
+/// 玩家摸牌的第一段：一张牌从牌墙那一格飞到自己的手牌区。
+///
+/// 为什么要这么绕：手牌层是独立的正交相机 + 独立图层，世界坐标过不去。
+/// 所以"从牌墙飞过来"只能在世界里演一遍，飞到手牌区就不管了；手牌层再从下方滑出。
+/// 两段动画各在自己的坐标系里，接得上、也不用做跨相机投影。
+///
+/// 不做淡出：飞行体落地的那一格在画面外（手牌行下面 / 被手牌盖住），
+/// 直接收掉看不见。以前用透明材质淡出，代价是启动时多编译一种 blend 管线。
+#[derive(Component)]
+pub struct Ghost {
+    from: Vec3,
+    to: Vec3,
+    /// 飞行时长
+    dur: f32,
+    /// 拱高：直线飞会横穿牌墙，走抛物线才像扔过去
+    arc: f32,
+    /// 先等多久再起飞（发牌时十几张牌错开）
+    delay: f32,
+    elapsed: f32,
+}
+
+/// 飞行体推进 + 收尾。
+pub fn animate_ghost(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut ghosts: Query<(Entity, &mut Ghost, &mut Transform, &mut Visibility)>,
+) {
+    for (entity, mut ghost, mut transform, mut visibility) in &mut ghosts {
+        ghost.elapsed += time.delta_secs();
+        // 还没到它的出发时刻：先别露头（否则发牌时会在牌墙上排一列等着）
+        let want = if ghost.elapsed < ghost.delay {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        };
+        if *visibility != want {
+            *visibility = want;
+        }
+        let flying = (ghost.elapsed - ghost.delay).max(0.0);
+        let k = (flying / ghost.dur).clamp(0.0, 1.0);
+        transform.translation = ghost.from.lerp(ghost.to, 1.0 - (1.0 - k) * (1.0 - k))
+            + Vec3::Y * (ghost.arc * arc_lift(k));
+        if flying >= ghost.dur {
+            commands.entity(entity).despawn();
+        }
+    }
+}
+
+/// 一条抛物线在进度 `k` 处的抬升：两端为 0，中间最高。
+///
+/// 牌从牌墙飞到手牌得走拱形：直线飞会横穿牌墙（实测截图里牌直接从墙里穿出来）。
+pub fn arc_lift(k: f32) -> f32 {
+    let k = k.clamp(0.0, 1.0);
+    4.0 * k * (1.0 - k)
+}
+
+/// 入场动画在进度 `k` 处的位置：从 `base + offset` 沿抛物线缓出到 `base`。
+///
+/// 抽成纯函数，好在测试里断言"起点、终点、单调逼近"，不用起渲染。
+pub fn appear_pos(base: Vec3, offset: Vec3, k: f32) -> Vec3 {
+    let k = k.clamp(0.0, 1.0);
+    // 缓出：起步快、落位轻
+    let ease = 1.0 - (1.0 - k) * (1.0 - k);
+    base + offset * (1.0 - ease)
+}
+
+/// 带拱高的入场位置（飞牌用）。
+pub fn appear_pos_arc(base: Vec3, offset: Vec3, arc: f32, k: f32) -> Vec3 {
+    appear_pos(base, offset, k) + Vec3::Y * (arc * arc_lift(k))
+}
+
+/// 入场动画在进度 `k` 处的朝向：从出发点朝向转到静止朝向。
+///
+/// 跟位置用同一条缓出曲线 —— 牌是"抓起来、转正、落下"一整套动作。
+pub fn appear_rot(from: Quat, to: Quat, k: f32) -> Quat {
+    let k = k.clamp(0.0, 1.0);
+    let ease = 1.0 - (1.0 - k) * (1.0 - k);
+    from.slerp(to, ease)
+}
+
+/// 动画时长倍率。`MJ3D_ANIM_SCALE=8` 把动画放慢 8 倍，截屏才抓得到中间帧。
+pub fn anim_scale() -> f32 {
+    tuning().anim_scale
+}
+
+/// 入场/落位要查的牌：静止位、动画组件。
+type TileEntryQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static TileView,
+        &'static mut scene::Pose,
+        &'static mut Visibility,
+        Option<&'static mut Appear>,
+        Option<&'static mut Fall>,
+        Option<&'static mut Slide>,
+    ),
+>;
+
+/// 入场/落位：把"这张牌从哪儿来"算进 `Pose`。
+///
+/// 只认三条路：`Appear`（从牌墙飞过来、从画面下方升上来）、`Slide`（手牌让位/重排）、
+/// `Fall`（一局结束摊牌倒下）。抬牌和缩放归 `animate_lift` —— 两条路各写 `Pose`
+/// 的不同字段，最后由 `apply_pose` 合成一次，谁也压不掉谁。
+pub fn animate_entry(time: Res<Time>, mut tiles: TileEntryQuery) {
+    let dt = time.delta_secs();
+    for (view, mut pose, mut visibility, appear, fall, slide) in &mut tiles {
+        // 摊牌：一张接一张绕底边倒下
+        if let Some(mut fall) = fall {
+            fall.elapsed += dt;
+            let t = (fall.elapsed - fall.delay).max(0.0);
+            let (pos, rot) = fall_pose(view.base, view.base_rot, t / fall.dur);
+            if pose.pos != Some(pos) {
+                pose.pos = Some(pos);
+            }
+            if pose.rot != Some(rot) {
+                pose.rot = Some(rot);
+            }
+        }
+        if let Some(mut appear) = appear {
+            appear.elapsed += dt;
+            // 还没轮到它出发就先藏着：不然发牌时一墙躺着/立着的牌会提前摆在桌面上
+            let waiting = appear.elapsed < appear.delay;
+            let want = if waiting {
+                Visibility::Hidden
+            } else {
+                Visibility::Inherited
+            };
+            if *visibility != want {
+                *visibility = want;
+            }
+            let t = (appear.elapsed - appear.delay).max(0.0);
+            let k = t / appear.dur;
+            let pos = appear_pos_arc(view.base, appear.offset, appear.arc, k);
+            if pose.pos != Some(pos) {
+                pose.pos = Some(pos);
+            }
+            if let Some(from) = appear.from_rot {
+                let rot = appear_rot(from, view.base_rot, k);
+                if pose.rot != Some(rot) {
+                    pose.rot = Some(rot);
+                }
+            }
+        }
+        // 换位置：从上一处滑到静止位（跟 Appear 不会同时出现）
+        if let Some(mut slide) = slide {
+            slide.elapsed += dt;
+            let pos = slide_pos(slide.from, view.base, slide.elapsed / slide.dur, slide.arc);
+            if pose.pos != Some(pos) {
+                pose.pos = Some(pos);
+            }
+        }
+    }
+}
+
+/// 抬牌要查的牌：悬停/报听提示看牌局状态，落下/高亮看自己的计时。
+type TileLiftQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static TileView,
+        &'static mut scene::Pose,
+        Option<&'static mut Drop>,
+        Option<&'static mut Highlight>,
+    ),
+>;
+
+/// 抬牌：悬停 4 mm；报听模式下把"点了就能报听"的牌抬 6 mm；顺带推落下和高亮。
+///
+/// 只写 `Pose.lift` / `Pose.scale` —— 位置和朝向归 `animate_entry`。
+pub fn animate_lift(table: Res<Table>, time: Res<Time>, mut tiles: TileLiftQuery) {
+    let declare_tiles: Vec<Tile> = match &table.game.pending {
+        Some(Pending::Turn {
+            seat: 0, options, ..
+        }) if table.declare_mode => options.declare_tiles.clone(),
+        _ => Vec::new(),
+    };
+    let dt = time.delta_secs();
+    for (entity, view, mut pose, drop, highlight) in &mut tiles {
+        let declare_hint =
+            view.seat == Some(0) && view.face_up && declare_tiles.contains(&view.tile);
+        let mut lift = if table.hover == Some(entity) {
+            0.004
+        } else if declare_hint {
+            0.006
+        } else {
+            0.0
+        };
+        let mut scale = Vec3::ONE;
+        if let Some(mut highlight) = highlight {
+            // 胡的那张：抬起来、一跳一跳。抬 2 cm 是"离开牌列"的意思，
+            // 再配一点缩放脉动，一眼能看出胡的是哪张
+            highlight.elapsed += dt;
+            let pulse = (highlight.elapsed * 4.0).sin();
+            lift += 0.020 + 0.006 * pulse;
+            scale = Vec3::splat(1.0 + 0.05 * pulse.max(0.0));
+        }
+        if let Some(mut drop) = drop {
+            drop.elapsed += dt;
+            let k = (drop.elapsed / 0.18).clamp(0.0, 1.0);
+            lift += drop.height * (1.0 - k * k);
+        }
+        // 值没变就不写：静止的牌不该每帧标记"改过"
+        if pose.lift != lift {
+            pose.lift = lift;
+        }
+        if pose.scale != scale {
+            pose.scale = scale;
+        }
+    }
+}
+
+/// 把 `Pose` 落到 Transform 上：值没变就不写。
+///
+/// 用 `set_if_neq` 而不是"逐个字段比再赋值"：光是把 `Mut<Transform>` 转成
+/// `&mut Transform` 就已经把组件标成"改过"了，后面再怎么比都白费。
+pub fn pose_into(
+    view: &TileView,
+    pose: &scene::Pose,
+    transform: &mut impl DetectChangesMut<Inner = Transform>,
+) {
+    let (pos, rot, scale) = pose.settled(view.base, view.base_rot);
+    transform.set_if_neq(
+        Transform::from_translation(pos)
+            .with_rotation(rot)
+            .with_scale(scale),
+    );
+}
+
+/// 最后一个写牌的 Transform 的系统。
+///
+/// 动画系统只改 `Pose`，这里负责把"想摆在哪"变成真的 Transform ——
+/// 一张牌每帧最多被写一次，而且没变就不写。
+pub fn apply_pose(mut tiles: Query<(&TileView, &scene::Pose, &mut Transform)>) {
+    for (view, pose, mut transform) in &mut tiles {
+        pose_into(view, pose, &mut transform);
+    }
+}
+
+// --- AI ----------------------------------------------------------------
