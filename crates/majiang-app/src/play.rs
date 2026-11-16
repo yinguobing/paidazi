@@ -565,6 +565,50 @@ pub fn sync_scene(
         };
         spawn_tile(&mut commands, &assets, *tile, pose, false, None, 0);
     }
+
+    // 发牌期间，被取走的那几张**还躺在牌墙上** —— 它们要等自己那一手才消失。
+    //
+    // 不然会看到："牌墙已经摆成发完牌的样子，牌却从空位里长出来飞走"。
+    // 加上这 53 张，发牌时牌墙就是完整的一圈，随着取牌点一张张变少，
+    // 最后自然收在发完牌的样子，不需要额外重建。
+    if let Some(plan) = &deal {
+        for step in &plan.steps {
+            if step.source_index >= scene::WALL_TOTAL {
+                continue;
+            }
+            let Some(pose) = scene::wall_slot(step.source_index, game.dealer) else {
+                continue;
+            };
+            let entity = spawn_tile(&mut commands, &assets, step.tile, pose, false, None, 0);
+            commands.entity(entity).insert(WallTaken {
+                // 比飞行体早 10 ms 撤：同位置两张牌叠着会闪
+                at: (step.delay * anim_scale() - 0.01).max(0.0),
+                elapsed: 0.0,
+            });
+        }
+    }
+}
+
+/// 发牌时还留在墙上、等自己那一手才消失的牌（见 `sync_scene` 里的说明）。
+#[derive(Component)]
+pub struct WallTaken {
+    /// 什么时候从墙上消失（秒）
+    at: f32,
+    elapsed: f32,
+}
+
+/// 取牌点走到哪，牌墙就少到哪。没它的话牌墙会"提前摆好"。
+pub fn tick_wall_taken(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut taken: Query<(Entity, &mut WallTaken)>,
+) {
+    for (entity, mut wall_taken) in &mut taken {
+        wall_taken.elapsed += time.delta_secs();
+        if wall_taken.elapsed >= wall_taken.at {
+            commands.entity(entity).despawn();
+        }
+    }
 }
 
 // --- 发牌 / 副露动画 ---------------------------------------------------

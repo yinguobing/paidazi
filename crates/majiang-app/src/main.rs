@@ -110,6 +110,7 @@ fn main() {
         (
             play::sync_scene,
             play::tick_deal,
+            play::tick_wall_taken,
             play::animate_ghost,
             play::play_event_sounds,
             play::ai_driver,
