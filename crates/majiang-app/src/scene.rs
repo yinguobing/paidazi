@@ -1287,6 +1287,41 @@ pub fn wall_pose(side: usize, index: usize, count: usize, layer: usize) -> Trans
     Transform::from_translation(pos + Vec3::Y * TABLE_TOP_Y).with_rotation(rot)
 }
 
+/// 牌墙第 `index` 张（按全局顺序编号）在桌上的位置。
+///
+/// 牌墙是一整圈、被**同一条线**消耗的：开局把 136 张按顺序排上去，摸牌从末尾取一张，
+/// 取牌点就沿着圈往前挪。所以"谁摸牌"跟"从哪一段取牌"没关系 —— 大家盯的是同一个缺口。
+/// 这个函数把"第几张"直接映射到世界坐标，摸牌动画的起点就用它。
+pub fn wall_slot(index: usize, total: usize) -> Option<Transform> {
+    if index >= total {
+        return None;
+    }
+    let stacks_total = total.div_ceil(2);
+    let per_side = stacks_total / 4;
+    let extra = stacks_total % 4;
+    let mut idx = 0;
+    for side in 0..4 {
+        let count = per_side + usize::from(side < extra);
+        for i in 0..count {
+            for layer in 0..2 {
+                if idx >= total {
+                    return None;
+                }
+                if idx == index {
+                    return Some(wall_pose(side, i, count, layer));
+                }
+                idx += 1;
+            }
+        }
+    }
+    None
+}
+
+/// 某家的右手方向（打牌的那只手）。
+pub fn seat_right(seat: usize) -> Vec3 {
+    seat_facing(seat) * Vec3::X
+}
+
 /// 手牌在**相机本地坐标**里的位置：前方 0.42 m、下方 13 cm。
 /// 挂到相机下面，手牌就不参与桌面的透视 —— 欢乐麻将那种"手牌不严格透视"的观感。
 pub fn hand_overlay_pose(index: usize, count: usize, gap_before_last: f32) -> Transform {
@@ -1743,6 +1778,47 @@ mod mesh_tests {
 
     /// 牌身切成两段后：前段必须是"牌面这一侧 2/3"，后段是"背面 1/3"，接缝在 z = -T/6。
     /// 牌面偏移表必须跟 FACE_FILES 对得上，且偏移是"小幅修正"（素材本身没偏太多）。
+    /// 牌墙槽位：编号越界返回 None；同一套编号下生成与动画取的必须是同一个点。
+    #[test]
+    fn 牌墙槽位是连续的一圈() {
+        let total = 136;
+        assert!(wall_slot(total, total).is_none());
+        let mut prev: Option<Vec3> = None;
+        for i in 0..total {
+            let Some(t) = wall_slot(i, total) else {
+                panic!("第 {i} 张取不到");
+            };
+            // 都在桌沿那一圈的半径上
+            let p = t.translation;
+            let r = (p.x * p.x + p.z * p.z).sqrt();
+            assert!(
+                r > WALL_RING - 0.05 && r < WALL_RING + 0.55,
+                "第 {i} 张离桌心 {r}"
+            );
+            // 相邻两张不会重合（否则动画会从原地出发）
+            if let Some(l) = prev {
+                assert!((p - l).length() > TILE_PITCH * 0.5);
+            }
+            prev = Some(p);
+        }
+    }
+
+    /// 右手方向：座位 0 面朝 -z，右手是 +x；逆时针转过来，各家的右手依次是 -z / -x / +z。
+    #[test]
+    fn 各家右手方向对得上() {
+        let check = |seat: usize, want: Vec3| {
+            let got = seat_right(seat);
+            assert!(
+                (got - want).length() < 1e-5,
+                "座位 {seat}: {got:?} ≠ {want:?}"
+            );
+        };
+        check(0, Vec3::X);
+        check(1, -Vec3::Z);
+        check(2, -Vec3::X);
+        check(3, Vec3::Z);
+    }
+
     #[test]
     fn 牌面偏移表跟牌面对齐() {
         assert_eq!(crate::face_offsets::FACE_OFFSETS.len(), FACE_FILES.len());

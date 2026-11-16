@@ -296,8 +296,22 @@ pub fn sync_scene(
                     // 自己的牌从右侧滑进来（手牌层是独立的正交画面，幅度按它自己的尺度给）
                     Vec3::new(0.14, 0.08, 0.0)
                 } else {
-                    // 别家的手牌贴桌沿，往外滑会飞出台面 —— 改成"抬起来、往桌心挪一点"
-                    scene::seat_facing(seat) * Vec3::new(0.0, 0.09, -0.05)
+                    // 别家的牌从**牌墙被取走的那一格**飞过来 —— 四家摸的是同一个缺口，
+                    // 不是"自己面前那段墙"。牌墙总数比现在多一张，被取走的就是最后一张。
+                    let taken = game.wall.len();
+                    match scene::wall_slot(taken, taken + 1) {
+                        Some(slot) => {
+                            if std::env::var("MJ3D_TRACE").is_ok() {
+                                info!(
+                                    "摸牌动画 座位{seat} 起点 {:?} → 落点 {:?}",
+                                    slot.translation, pose.translation
+                                );
+                            }
+                            slot.translation - pose.translation
+                        }
+                        // 兜底：牌墙算不出来就抬起来
+                        None => Vec3::Y * 0.09,
+                    }
                 };
                 commands.entity(entity).insert(Appear {
                     offset,
@@ -345,9 +359,10 @@ pub fn sync_scene(
                         elapsed: 0.0,
                         height: 0.045,
                     },
-                    // 从打牌那家方向滑过来：看得出"这张刚打出来"
+                    // 从打牌那家的**右手侧**滑过来 —— 人手在右边，牌是从右边出手的
                     Appear {
-                        offset: scene::seat_facing(seat) * Vec3::new(0.0, 0.05, 0.22),
+                        offset: scene::seat_right(seat) * 0.20
+                            + scene::seat_facing(seat) * Vec3::new(0.0, 0.05, 0.10),
                         dur: 0.22 * anim_scale(),
                         elapsed: 0.0,
                     },
@@ -366,31 +381,12 @@ pub fn sync_scene(
             game.pending.as_ref().map(|p| (p.kind_str(), p.seat()))
         );
     }
-    // 两张一墩，围着桌心一圈
-    let stacks_total = wall.len().div_ceil(2);
-    let per_side = stacks_total / 4;
-    let extra = stacks_total % 4;
-    let mut idx = 0;
-    for side in 0..4 {
-        let count = per_side + usize::from(side < extra);
-        for i in 0..count {
-            for layer in 0..2 {
-                if idx >= wall.len() {
-                    break;
-                }
-                let tile = wall[idx];
-                idx += 1;
-                spawn_tile(
-                    &mut commands,
-                    &assets,
-                    tile,
-                    scene::wall_pose(side, i, count, layer),
-                    false,
-                    None,
-                    0,
-                );
-            }
-        }
+    // 两张一墩，围着桌心一圈；位置统一由 wall_slot 给出，跟摸牌动画共用一套坐标
+    for idx in 0..wall.len() {
+        let Some(pose) = scene::wall_slot(idx, wall.len()) else {
+            break;
+        };
+        spawn_tile(&mut commands, &assets, wall[idx], pose, false, None, 0);
     }
 }
 
