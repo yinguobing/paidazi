@@ -18,7 +18,7 @@ use majiang_core::engine::{Action, Event, EventKind, Game, Pending, Phase, Round
 use majiang_core::hand::evaluate_discard;
 use majiang_core::meld::MeldKind;
 use majiang_core::rules::Rules;
-use majiang_core::tile::{HONOR_BASE, Tile, from_counts};
+use majiang_core::tile::{Tile, from_counts};
 
 use crate::deal::{self, DealPlan};
 use crate::scene::{self, TILE_H, TILE_T, TILE_W, TileAssets, TileView, spawn_tile};
@@ -546,20 +546,6 @@ pub fn sync_scene(
         }
     }
 
-    // 桌心那圈风牌：四个风位，庄家那枚抬起来一点、略大一圈。
-    // 不显示剩余牌数 —— 那个在顶部 HUD，桌心只回答"我是哪个风位"。
-    for seat in 0..4 {
-        let wind = wind_of(seat, game.dealer);
-        let tile = Tile::new((HONOR_BASE + wind) as u8);
-        let mut pose = scene::wind_marker_pose(seat);
-        if wind == 0 {
-            // 庄家那枚抬起来一点、略大 —— 只靠这两下，不点灯不描边
-            pose.translation.y += 0.006;
-            pose.scale = Vec3::splat(scene::WIND_SCALE * 1.15);
-        }
-        spawn_tile(&mut commands, &assets, tile, pose, true, None, 0);
-    }
-
     // 牌墙
     let wall: Vec<Tile> = game.wall.iter().copied().collect();
     if std::env::var("MJ3D_TRACE").is_ok() {
@@ -691,6 +677,71 @@ pub fn fall_pose(base: Vec3, base_rot: Quat, k: f32) -> (Vec3, Quat) {
     let pos = pivot + rot * arm;
     (pos, rot)
 }
+
+/// 桌心四个方位字：谁坐哪个方位、轮到谁，全在这里体现。
+///
+/// 面片和材质在场景搭建时就摆好了（`scene::WindQuad` + `TileAssets::wind_materials`），
+/// 这里只改两样东西：**贴哪张字图**（庄家一换，方位就换人）和**颜色/透明度**（谁轮到谁亮）。
+/// 不新建材质、不换网格，所以不会在牌局中途临时编译管线。
+pub fn sync_winds(
+    table: Option<Res<Table>>,
+    assets: Option<Res<TileAssets>>,
+    time: Res<Time>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut built_for: Local<Option<usize>>,
+    mut glow: Local<[f32; 4]>,
+) {
+    let (Some(table), Some(assets)) = (table, assets) else {
+        return;
+    };
+    let dealer = table.game.dealer;
+    let turn = table.game.pending.as_ref().map(|p| p.seat());
+
+    if *built_for != Some(dealer) {
+        for (slot, handle) in assets.wind_materials.iter().enumerate() {
+            let wind = wind_of(slot, dealer);
+            if let Some(mut mat) = materials.get_mut(handle) {
+                mat.base_color_texture = Some(assets.wind_faces[wind].clone());
+            }
+        }
+        *built_for = Some(dealer);
+    }
+
+    // 轮到谁，谁那一格亮起来：亮度先平滑地追过去（别一换人就"啪"一下），
+    // 追到位之后还有一层呼吸
+    let dt = time.delta_secs();
+    let breathe = 0.72 + 0.28 * (time.elapsed_secs() * 3.2).sin().abs();
+    for (slot, handle) in assets.wind_materials.iter().enumerate() {
+        let target = if turn == Some(slot) { 1.0 } else { 0.0 };
+        // 每秒追 12 倍差距：约 0.15 s 亮到位，看着像"灯亮起来"而不是切换
+        glow[slot] += (target - glow[slot]) * (1.0 - (-12.0 * dt).exp());
+        let Some(mut mat) = materials.get_mut(handle) else {
+            continue;
+        };
+        mat.base_color = wind_tint(wind_of(slot, dealer) == 0, glow[slot], breathe);
+    }
+}
+
+/// 桌心方位字的颜色：庄家金色、轮到谁亮、其余是很淡的印字。
+///
+/// 抽成纯函数好测 —— 这三分"信息层级"就是这个设计的全部。
+pub fn wind_tint(is_dealer: bool, active: f32, breathe: f32) -> Color {
+    // `mix(a, b, t)` 是 a→b 插值：从暗到亮，所以是 IDLE→ACTIVE
+    let t = (active * breathe).clamp(0.0, 1.0);
+    if is_dealer {
+        WIND_DEALER.mix(&WIND_DEALER_ACTIVE, t)
+    } else {
+        WIND_IDLE.mix(&WIND_ACTIVE, t)
+    }
+}
+
+/// 没轮到：台呢上的暗字（很淡，像印上去的）
+const WIND_IDLE: Color = Color::srgba(0.88, 0.86, 0.78, 0.16);
+/// 轮到谁：亮起来
+const WIND_ACTIVE: Color = Color::srgba(1.0, 0.97, 0.88, 0.80);
+/// 庄家：金色常亮
+const WIND_DEALER: Color = Color::srgba(0.98, 0.84, 0.52, 0.42);
+const WIND_DEALER_ACTIVE: Color = Color::srgba(1.0, 0.92, 0.66, 0.95);
 
 /// 胡的那张牌：抬起来、轻轻跳。纯靠位移/缩放，不换材质 ——
 /// 换材质就是一条新管线，同步编译下会在庆祝那一刻卡一下。
@@ -1845,21 +1896,50 @@ mod tests {
         }
     }
 
-    /// 桌心四枚风牌围着桌心摆，互不叠压。
+    /// 桌心方位字的层级：印字 < 庄家金 < 轮到谁最亮。
     #[test]
-    fn 桌心风牌围成一圈() {
+    fn 方位字的亮度层级() {
+        let alpha = |c: Color| c.alpha();
+        let idle = wind_tint(false, 0.0, 1.0);
+        let dealer = wind_tint(true, 0.0, 1.0);
+        let active = wind_tint(false, 1.0, 1.0);
+        let dealer_active = wind_tint(true, 1.0, 1.0);
+        assert!(
+            alpha(idle) < alpha(dealer) && alpha(dealer) < alpha(active),
+            "印字 < 庄家 < 轮到谁：{:?} {:?} {:?}",
+            alpha(idle),
+            alpha(dealer),
+            alpha(active)
+        );
+        assert!(alpha(active) < alpha(dealer_active), "庄家轮到时最亮");
+        // 亮度随"轮到"的程度单调上升（平滑过渡就是在扫这个参数）
+        let mut last = -1.0;
+        for i in 0..=5 {
+            let a = alpha(wind_tint(false, i as f32 / 5.0, 1.0));
+            assert!(a > last, "亮度该单调上升");
+            last = a;
+        }
+    }
+
+    /// 桌心四个方位字围着桌心印，互不叠压、都贴着台呢。
+    #[test]
+    fn 桌心方位字围成一圈() {
         let spots: Vec<Vec3> = (0..4)
-            .map(|s| scene::wind_marker_pose(s).translation)
+            .map(|s| scene::wind_glyph_pose(s).translation)
             .collect();
         for p in &spots {
             let r = (p.x * p.x + p.z * p.z).sqrt();
-            assert!((r - scene::WIND_RADIUS).abs() < 1e-3, "离桌心 {r:.4}");
-            assert!(p.y > 0.0 && p.y < 0.05, "不该飘起来");
+            assert!((r - scene::WIND_TEXT_RADIUS).abs() < 1e-3, "离桌心 {r:.4}");
+            assert!(p.y < 0.01, "字要贴在台呢上，不该浮起来（{:.4}）", p.y);
         }
+        // 四个字分居四边，任意两个相隔至少大半个半径
         for i in 0..4 {
             for j in i + 1..4 {
                 let d = spots[i].distance(spots[j]);
-                assert!(d > scene::WIND_RADIUS, "第 {i} 和第 {j} 枚挤在一起了");
+                assert!(
+                    d > scene::WIND_TEXT_RADIUS,
+                    "第 {i} 和第 {j} 个字挤在一起了"
+                );
             }
         }
     }

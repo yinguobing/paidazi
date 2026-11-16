@@ -115,6 +115,7 @@ fn main() {
                 play::tick_wall_taken,
                 play::celebrate,
                 play::update_sparks,
+                play::sync_winds,
                 play::animate_ghost,
                 play::play_event_sounds,
                 play::ai_driver,

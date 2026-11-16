@@ -471,6 +471,13 @@ fn rounded_tile_mesh(w: f32, h: f32, t: f32, r: f32) -> Mesh {
 /// 一张牌用到的共享资源。34 个牌面材质 + 两个基础材质 + 三个 mesh。
 #[derive(Resource)]
 pub struct TileAssets {
+    /// 桌心方位字的面片（躺平的一小块，法线朝上）
+    pub wind_quad_mesh: Handle<Mesh>,
+    /// 四个方位各一份材质：一局里"谁坐哪个方位"会变，所以按座位做槽位，
+    /// 换方位时只换贴图、不新建材质
+    pub wind_materials: Vec<Handle<StandardMaterial>>,
+    /// 东南西北四张字图（带柔光）
+    pub wind_faces: Vec<Handle<Image>>,
     /// 烟花用的小方块（1×1×1，按粒子缩放）
     pub spark_mesh: Handle<Mesh>,
     /// 烟花/高亮用的几种纯色自发光材质
@@ -639,7 +646,38 @@ impl TileAssets {
         })
         .collect();
 
+        // 桌心方位字：一张 256×256 的字图（字 + 烘进去的柔光），贴在一块躺平的面片上。
+        // 用面片而不是 Text2d 的原因：Bevy 的 2D 渲染图只跑 2D 相机，
+        // 3D 视图里的 Text2d 根本不会被画出来。
+        let wind_faces: Vec<Handle<Image>> = ["east", "south", "west", "north"]
+            .iter()
+            .map(|n| asset_server.load(format!("textures/wind/{n}.png")))
+            .collect();
+        let wind_materials = wind_faces
+            .iter()
+            .map(|tex| {
+                materials.add(StandardMaterial {
+                    base_color_texture: Some(tex.clone()),
+                    // 没轮到时几乎看不见，靠 base_color 的 alpha 淡入淡出
+                    base_color: Color::srgba(1.0, 1.0, 1.0, 0.0),
+                    alpha_mode: AlphaMode::Blend,
+                    unlit: true,
+                    // 面片从上面看，不用背面剔除也行，但平放的双面省心
+                    cull_mode: None,
+                    ..default()
+                })
+            })
+            .collect();
+        let wind_quad_mesh = meshes.add(
+            Plane3d::default()
+                .mesh()
+                .size(WIND_QUAD_SIZE, WIND_QUAD_SIZE),
+        );
+
         TileAssets {
+            wind_quad_mesh,
+            wind_materials,
+            wind_faces,
             spark_mesh,
             spark_materials,
             body_front_mesh,
@@ -907,6 +945,18 @@ pub fn setup_table_scene(
         Transform::from_xyz(-2.2, FLOOR_Y + 2.4, -2.6),
         RenderLayers::layer(0),
     ));
+
+    // 桌心四个方位字（印在台呢上的字 + 柔光）。位置固定，贴图和颜色由牌局状态驱动
+    for seat in 0..4 {
+        commands.spawn((
+            Mesh3d(assets.wind_quad_mesh.clone()),
+            MeshMaterial3d(assets.wind_materials[seat].clone()),
+            wind_glyph_pose(seat),
+            RenderLayers::layer(0),
+            WindQuad,
+            NotShadowCaster,
+        ));
+    }
 
     // --- 桌子 ---------------------------------------------------------
     //
@@ -1357,24 +1407,27 @@ pub fn wall_slot(index: usize, dealer: usize) -> Option<Transform> {
     Some(wall_pose(side, stack, WALL_SIDE_TILES, layer))
 }
 
-/// 桌心风牌离桌心的距离（米）。四枚围成一圈，不跟弃牌区打架。
-pub const WIND_RADIUS: f32 = 0.055;
-/// 风牌是"印在桌上的标记"，比真牌小一圈，不抢戏。
-pub const WIND_SCALE: f32 = 0.72;
+/// 桌心方位字离桌心的距离（米）。印在台呢上，不跟弃牌区打架。
+pub const WIND_TEXT_RADIUS: f32 = 0.105;
+/// 方位字那块面片多大（米）。字图里带一圈柔光，所以比字本身大一点。
+pub const WIND_QUAD_SIZE: f32 = 0.09;
+/// 贴在台呢上抬 1 mm，免得跟绒毛 z-fight
+pub const WIND_TEXT_LIFT: f32 = 0.001;
 
-/// 桌心风牌：一枚缩小躺平的风牌，摆在自己那一侧，字朝自己。
+/// 桌心方位字那块面片的标记（贴图和颜色由牌局状态驱动，
+/// 座位从面片自己的位置就看得出来，所以不带字段）
+#[derive(Component)]
+pub struct WindQuad;
+
+/// 桌心方位字的位置：躺平在自己那一侧，字朝玩家读。
 ///
-/// 真实牌桌的桌心就印着东南西北（自动麻将机也在中间印一圈）。
-/// 这里**不显示剩余牌数** —— 那个信息归顶部 HUD，桌心只回答"我坐哪个风位"。
-pub fn wind_marker_pose(seat: usize) -> Transform {
-    let pos = seat_facing(seat) * Vec3::new(0.0, TILE_T / 2.0, WIND_RADIUS) + Vec3::Y * TABLE_TOP_Y;
-    // 四个字都朝玩家这一侧读（像桌上印的一朵"方位花"）；
-    // 谁坐哪个风位靠**位置**看，不靠每个字各自转 90° —— 那样侧边的两个字是躺着的，
-    // 看着像摆歪了。
-    let rot = Quat::from_rotation_x(-PI / 2.0);
+/// 桌心**不摆牌**：任何立得起来的牌都会被当成"能拿的牌"。
+/// 也不显示剩余牌数 —— 那个信息归顶部 HUD，桌心只回答"我坐哪个方位、现在轮到谁"。
+pub fn wind_glyph_pose(seat: usize) -> Transform {
+    let pos = seat_facing(seat) * Vec3::new(0.0, 0.0, WIND_TEXT_RADIUS)
+        + Vec3::Y * (TABLE_TOP_Y + WIND_TEXT_LIFT);
+    // Plane3d 默认就躺在 XZ 平面、法线朝上，所以不用再加旋转
     Transform::from_translation(pos)
-        .with_rotation(rot)
-        .with_scale(Vec3::splat(WIND_SCALE))
 }
 
 /// 某家的右手方向（打牌的那只手）。
