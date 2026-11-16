@@ -1428,6 +1428,53 @@ pub fn wall_slot(index: usize, dealer: usize) -> Option<Transform> {
     Some(wall_pose(side, stack, WALL_SIDE_TILES, layer))
 }
 
+/// 第 `slot` 格是这一墩的上层（1）还是下层（0）。
+#[cfg(test)]
+pub fn wall_layer(slot: usize) -> usize {
+    (WALL_SIDE_TILES - 1 - (slot % WALL_SIDE_TILES)) % 2
+}
+
+/// 跟 `slot` 同一墩的另一张。
+#[cfg(test)]
+pub fn wall_partner(slot: usize) -> usize {
+    if wall_layer(slot) == 1 {
+        slot + 1
+    } else {
+        slot - 1
+    }
+}
+
+/// 队尾补张（杠后补牌）第 `k` 张（从 0 起）占的那一格。
+///
+/// 队尾是**倒着拆墩**的：先拿最后一墩的上层，再拿下层，然后前一墩……
+/// 要是不按墩拆，直接按序号从 135 往回数，第一张就是下层 ——
+/// 上层那张当场悬空（踩过：一局结束墙尾漂着一张牌）。
+pub fn wall_back_taken(k: usize) -> usize {
+    let stack = k / 2;
+    // 每墩两张，上层（+0）先走
+    WALL_TOTAL - 2 * (stack + 1) + (k % 2)
+}
+
+/// 现在牌墙里还剩哪几格：队头取走 `front` 张、队尾补走 `back` 张之后。
+///
+/// 返回的格子按"从队头到队尾"排：`slots[i]` 就是牌墙里第 `i` 张（从队头数）该摆的位置。
+pub fn wall_survivors(front: usize, back: usize) -> Vec<usize> {
+    let mut gone = [false; WALL_TOTAL];
+    for hole in gone.iter_mut().take(front.min(WALL_TOTAL)) {
+        *hole = true;
+    }
+    for k in 0..back {
+        if let Some(s) = gone.get_mut(wall_back_taken(k)) {
+            *s = true;
+        }
+    }
+    // 取牌的先后只跟位置有关，剩多少张不影响它们摆哪儿（见 `wall_slot`）
+    let left = WALL_TOTAL.saturating_sub(front).saturating_sub(back);
+    let mut slots: Vec<usize> = (0..WALL_TOTAL).filter(|s| !gone[*s]).collect();
+    slots.truncate(left);
+    slots
+}
+
 /// 桌沿木条的高度 / 宽度（米）。名牌就贴在桌沿顶面。
 pub const RIM_TOP_Y: f32 = 0.018;
 pub const RIM_W: f32 = 0.045;
@@ -1962,6 +2009,52 @@ mod mesh_tests {
                 assert!((p - l).length() > TILE_PITCH * 0.5);
             }
             prev = Some(p);
+        }
+    }
+
+    /// 队尾补张（杠后补牌）也是一墩一墩拆，而且**先拿上层**。
+    ///
+    /// 反例是踩过的那个 bug：按序号从 135 往回数，先拿的是下层，
+    /// 上层那张当场悬空 —— 一局结束墙尾漂着一张牌。
+    #[test]
+    fn 牌墙尾部补张先拿上层() {
+        // 最后一墩：上层 134、下层 135
+        assert_eq!(wall_back_taken(0), WALL_TOTAL - 2);
+        assert_eq!(wall_back_taken(1), WALL_TOTAL - 1);
+        assert_eq!(wall_layer(wall_back_taken(0)), 1, "第一张必须是上层");
+        assert_eq!(wall_layer(wall_back_taken(1)), 0);
+        // 再往前一墩
+        assert_eq!(wall_back_taken(2), WALL_TOTAL - 4);
+        assert_eq!(wall_back_taken(3), WALL_TOTAL - 3);
+        // 每一墩都是同一格，只是上下层
+        for k in 0..8 {
+            assert_eq!(wall_partner(wall_back_taken(k)), wall_back_taken(k ^ 1));
+        }
+    }
+
+    /// 不管牌墙从哪两个口子取到什么程度，剩下的牌里都**不能有悬空的上层牌**。
+    #[test]
+    fn 牌墙剩下的牌不会悬空() {
+        for front in 0..=WALL_TOTAL {
+            for back in 0..=(WALL_TOTAL - front) {
+                let slots = wall_survivors(front, back);
+                assert_eq!(
+                    slots.len(),
+                    WALL_TOTAL - front - back,
+                    "队头取走 {front}、队尾补走 {back}，剩下的张数不对"
+                );
+                assert!(slots.windows(2).all(|w| w[0] < w[1]), "格子得按顺序排");
+                let live = |s: usize| slots.contains(&s);
+                for slot in &slots {
+                    if wall_layer(*slot) == 1 {
+                        let under = wall_partner(*slot);
+                        assert!(
+                            live(under),
+                            "队头 {front} 队尾 {back}：第 {slot} 格的上层牌悬空了（下面第 {under} 格是空的）"
+                        );
+                    }
+                }
+            }
         }
     }
 

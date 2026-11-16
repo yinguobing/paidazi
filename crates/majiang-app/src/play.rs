@@ -249,6 +249,9 @@ pub fn start_game(
     // 发牌计划要在 start() 之前算 —— 发完牌牌墙就短了
     let deal = DealPlan::for_game(&game);
     game.start();
+    if std::env::var("MJ3D_KONG_AT_START").is_ok() {
+        kong_at_start(&mut game);
+    }
 
     commands.insert_resource(Table {
         game,
@@ -290,18 +293,68 @@ pub fn begin_deal(table: &mut Table, plan: DealPlan) {
     table.dirty = true;
 }
 
-/// 牌墙从队头已经取走多少张。
+/// `MJ3D_KONG_AT_START`：开局先替玩家暗杠一次。
+///
+/// 杠要摸到四张同样的牌才可能有，自播时几乎碰不上（实测 2000 局零次），
+/// 可"杠后从牌尾补一张"这条路上摆过一张悬空的牌 —— 得能随手复现。
+fn kong_at_start(game: &mut Game) {
+    let mut hand = [0u8; 34];
+    hand[0] = 4;
+    for tile in hand.iter_mut().skip(1).take(10) {
+        *tile = 1;
+    }
+    game.players[0].hand = hand;
+    game.phase = Phase::Turn;
+    game.turn = 0;
+    game.pending = Some(Pending::Turn {
+        seat: 0,
+        drawn: None,
+        after_pong: false,
+        after_kong: false,
+        options: game.turn_options(0),
+    });
+    let _ = game.act(
+        0,
+        Action::Kong {
+            tile: Some(Tile::new(0)),
+            kind: Some(majiang_core::engine::KongKind::Concealed),
+        },
+    );
+}
+
+/// 牌墙两个口子各取走多少张：`(队头, 队尾)`。
 ///
 /// 牌墙是一条线（`Game::wall` 是队列）：发牌、摸牌一律 `pop_front`，
 /// 只有杠后补张是从队尾取（`replacement` 的那些 Draw 事件）。
-/// 所以"队头取走了 i 张"= 整副张数 - 现在剩的 - 队尾取走的。
-fn wall_front_eaten(game: &Game) -> usize {
+fn wall_eaten(game: &Game) -> (usize, usize) {
     let from_back = game
         .log
         .iter()
         .filter(|e| e.kind == EventKind::Draw && e.replacement)
         .count();
-    scene::WALL_TOTAL.saturating_sub(game.wall.len() + from_back)
+    (
+        scene::WALL_TOTAL.saturating_sub(game.wall.len() + from_back),
+        from_back,
+    )
+}
+
+/// 牌墙从队头已经取走多少张。
+fn wall_front_eaten(game: &Game) -> usize {
+    wall_eaten(game).0
+}
+
+/// 这次摸的那张是队尾补来的吗？是的话它是队尾第几张（从 0 起）。
+fn back_draw_k(game: &Game) -> Option<usize> {
+    let last = game.log.iter().rev().find(|e| e.kind == EventKind::Draw)?;
+    if !last.replacement {
+        return None;
+    }
+    let k = game
+        .log
+        .iter()
+        .filter(|e| e.kind == EventKind::Draw && e.replacement)
+        .count();
+    k.checked_sub(1)
 }
 
 /// 引擎状态一变就把桌上的牌重摆一遍。
@@ -435,12 +488,12 @@ pub fn sync_scene(
                 } else {
                     *ghost_seen = Some(key);
                     let eaten = wall_front_eaten(game);
-                    (
-                        eaten
-                            .checked_sub(1)
-                            .and_then(|i| scene::wall_slot(i, game.dealer)),
-                        0.0,
-                    )
+                    // 杠后补张从队尾飞，普通摸牌从队头那一格飞
+                    let src = match back_draw_k(game) {
+                        Some(k) => Some(scene::wall_back_taken(k)),
+                        None => eaten.checked_sub(1),
+                    };
+                    (src.and_then(|i| scene::wall_slot(i, game.dealer)), 0.0)
                 }
             } else if let Some((delay, index)) = deal_step {
                 (scene::wall_slot(index, game.dealer), delay * anim_scale())
@@ -551,12 +604,17 @@ pub fn sync_scene(
     }
     // 两张一墩，围着桌心一圈。位置只跟"整副牌里第几张"有关：
     // 已经被取走的格子就空着（那就是取牌的位置），所以牌墙是一列一列空下去的。
-    let eaten = wall_front_eaten(game);
+    //
+    // 队头（发牌、摸牌）和队尾（杠后补张）都在拆墩，两边都得"先上层后下层"，
+    // 所以这里不能拿"队头取走的张数"直接当偏移 —— 队尾补走的那些格子得单独算掉，
+    // 否则墙尾会漂着一张上层牌（`scene::wall_survivors` 负责这件事）。
+    let (eaten, from_back) = wall_eaten(game);
+    let slots = scene::wall_survivors(eaten, from_back);
     if std::env::var("MJ3D_TRACE").is_ok() {
         // 四段各剩多少张：验收"从庄家那段起、顺时针一列一列取"
         let mut sides = [0usize; 4];
-        for idx in 0..wall.len() {
-            if let Some(t) = scene::wall_slot(eaten + idx, game.dealer) {
+        for slot in &slots {
+            if let Some(t) = scene::wall_slot(*slot, game.dealer) {
                 let p = t.translation;
                 // 按"哪条坐标离桌心更远"判段：角落的牌两条坐标都大，不能只看一条
                 let side = if p.z.abs() > p.x.abs() {
@@ -574,17 +632,25 @@ pub fn sync_scene(
             sides[0], sides[1], sides[2], sides[3], game.dealer
         );
         let dealer = game.dealer;
-        let first = scene::wall_slot(eaten, dealer).map(|t| t.translation);
-        let last =
-            scene::wall_slot(eaten + wall.len().saturating_sub(1), dealer).map(|t| t.translation);
+        let first = slots
+            .first()
+            .and_then(|s| scene::wall_slot(*s, dealer))
+            .map(|t| t.translation);
+        let last = slots
+            .last()
+            .and_then(|s| scene::wall_slot(*s, dealer))
+            .map(|t| t.translation);
         info!(
-            "墙 {} 张，队头取走 {eaten}，首 {:?} 末 {last:?}",
+            "墙 {} 张，队头取走 {eaten} 队尾补走 {from_back}，首 {:?} 末 {last:?}",
             wall.len(),
             first
         );
     }
     for (idx, tile) in wall.iter().enumerate() {
-        let Some(pose) = scene::wall_slot(eaten + idx, game.dealer) else {
+        let Some(pose) = slots
+            .get(idx)
+            .and_then(|slot| scene::wall_slot(*slot, game.dealer))
+        else {
             break;
         };
         spawn_tile(&mut commands, &assets, *tile, pose, false, None, 0);
@@ -1757,6 +1823,71 @@ mod tests {
             reason: None,
         });
         assert_eq!(wall_front_eaten(&game), 53, "补张不占队头");
+    }
+
+    /// 一墩牌有没有"上层飘着、下面空着"。
+    fn 有悬空(slots: &[usize]) -> Option<usize> {
+        slots
+            .iter()
+            .copied()
+            .find(|s| scene::wall_layer(*s) == 1 && !slots.contains(&scene::wall_partner(*s)))
+    }
+
+    /// 杠后补张：墙尾那一墩也得**先上层后下层**。
+    ///
+    /// 旧写法是"队头取走的张数直接当偏移"（队尾补走的格子没单独算掉），
+    /// 结果补走的是下层，上层那张就悬在墙尾 —— 截图里那张漂着的牌。
+    #[test]
+    fn 杠后补张不会让墙尾漂牌() {
+        use majiang_core::engine::KongKind;
+
+        let seats = vec![
+            SeatSpec::new("你", true),
+            SeatSpec::new("老炮", false),
+            SeatSpec::new("苏苏", false),
+            SeatSpec::new("老陈", false),
+        ];
+        let mut game = Game::new(Rules::shanxi(), 3, seats, 0);
+        game.start();
+        // 手里凑四张一万 + 其它十张（够杠就行，不追求胡牌）
+        let mut hand = [0u8; 34];
+        hand[0] = 4;
+        for tile in hand.iter_mut().skip(1).take(10) {
+            *tile = 1;
+        }
+        game.players[0].hand = hand;
+        game.phase = Phase::Turn;
+        game.turn = 0;
+        game.pending = Some(Pending::Turn {
+            seat: 0,
+            drawn: None,
+            after_pong: false,
+            after_kong: false,
+            options: game.turn_options(0),
+        });
+        game.act(
+            0,
+            Action::Kong {
+                tile: Some(Tile::new(0)),
+                kind: Some(KongKind::Concealed),
+            },
+        )
+        .expect("暗杠应该能打出去");
+
+        let (front, back) = wall_eaten(&game);
+        assert_eq!(back, 1, "杠了以后应该从队尾补走一张");
+        assert_eq!(back_draw_k(&game), Some(0), "补的那张是队尾第一张");
+
+        // 旧写法：队头取走的张数当偏移，一条线往后数
+        let old: Vec<usize> = (front..front + game.wall.len()).collect();
+        assert!(
+            有悬空(&old).is_some(),
+            "旧写法在这里本来就会漂一张 —— 这个 bug 是真的"
+        );
+        // 现在：两个口子都在拆墩，一张都不许悬空
+        let now = scene::wall_survivors(front, back);
+        assert_eq!(now.len(), game.wall.len());
+        assert_eq!(有悬空(&now), None, "墙尾不该再有悬空的牌");
     }
 
     /// 牌墙一圈是按**顺时针**取的，而且一墩里先取上层（不然上层那张会悬空）。
