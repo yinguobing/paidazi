@@ -4,8 +4,9 @@
 //! "这一局完了下一局怎么开"归这里 —— 以前它和建局、ECS 粘在一起，
 //! 想单独验证"连庄算不算坐满一个庄位"就得起一张桌子。
 //!
-//! 为什么不进 core：旧 JS 引擎只有单局，一将/圈是本机加的。core 要跟 JS
-//! 逐项对得上（corpus 重放 + 数值基线），所以这一层留在 app。
+//! 为什么不进 core：core 只管一局（摸、打、碰、杠、胡、算分），"一将怎么走"
+//! 是坐在桌边的人关心的事。放 app 还有个好处：core 的回归基线（corpus 逐手重放）
+//! 不会被多局逻辑污染。
 //!
 //! 规则，一句话一条：
 //!
@@ -206,6 +207,59 @@ mod tests {
         s.reset();
         assert_eq!(s, Series::default());
         assert_eq!(s.totals(|_| 0), [0; 4]);
+    }
+
+    /// 打满一整将：16 局起（连庄会多），每局四家分数**零和**，一将总分也零和。
+    ///
+    /// 这是把引擎 + 多局状态 + AI 串起来跑的唯一一条端到端测试。分数是这套规矩里
+    /// 最容易悄悄算错的东西（自摸三家付、点炮一家付、杠上开花加番、荒庄不动分），
+    /// 而"四家加起来不为零"不会在单局测试里露出来。
+    #[test]
+    fn 打满一整将四家零和() {
+        use majiang_ai::{Difficulty, Persona, auto_play};
+        use majiang_core::engine::{Game, SeatSpec};
+        use majiang_core::rules::Rules;
+
+        let mut series = Series::default();
+        let mut dealer = 0usize;
+        let mut circle = 0usize;
+        let mut rounds = 0usize;
+
+        loop {
+            let seed = (series.round_no + 1).wrapping_mul(2_654_435_761);
+            let seats: Vec<SeatSpec> = crate::play::SEAT_NAMES
+                .iter()
+                .map(|name| SeatSpec::new(*name))
+                .collect();
+            let mut g = Game::new(Rules::shanxi(), seed, seats, dealer);
+            g.circle = circle;
+            auto_play(&mut g, &|_| Persona::Laochen, Difficulty::Normal, 5000)
+                .expect("自播不该卡住");
+
+            let scores: Vec<i32> = g.players.iter().map(|p| p.score).collect();
+            assert_eq!(
+                scores.iter().sum::<i32>(),
+                0,
+                "第 {} 局分数不零和：{scores:?}",
+                series.round_no + 1
+            );
+
+            let next = series.finish_round(g.result.as_ref(), dealer, circle, |i| scores[i]);
+            rounds += 1;
+            assert!(rounds < 200, "一将打不完，像是有死循环");
+            match next {
+                Some(n) => {
+                    dealer = n.dealer;
+                    circle = n.circle;
+                }
+                None => break,
+            }
+        }
+
+        assert!(series.match_over, "应该打满四圈");
+        assert!(rounds >= 16, "一将至少 16 局，实际 {rounds}");
+        let totals = series.totals(|_| 0);
+        assert_eq!(totals.iter().sum::<i32>(), 0, "一将总分不零和：{totals:?}");
     }
 
     /// 荒庄也算"这一局完了"，庄家连庄（不打牌的人没胡，庄位不转）。
