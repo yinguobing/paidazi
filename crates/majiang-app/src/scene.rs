@@ -737,18 +737,88 @@ pub struct TileView {
 #[derive(Component)]
 pub struct TableRoot;
 
+/// 牌画在哪一层。原来是 `layer: u8` 的 0/1 魔法值 —— 传错不报错，只会画错图层。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layer {
+    /// 桌面（主相机、吃场景光、投影）
+    World,
+    /// 玩家手牌层（正交相机 + 独立图层，不跟桌面透视、不投影）
+    HandOverlay,
+}
+
+impl Layer {
+    /// Bevy 的渲染图层号。
+    pub fn render_layers(self) -> RenderLayers {
+        RenderLayers::layer(match self {
+            Layer::World => 0,
+            Layer::HandOverlay => 1,
+        })
+    }
+
+    /// 这一层要不要吃场景阴影（手牌层是"拟真 UI"，不该在台呢上投一排影子）。
+    fn casts_shadow(self) -> bool {
+        self == Layer::World
+    }
+}
+
+/// 生成一张牌要的样子：除了位置朝向，只剩这三件事。
+#[derive(Clone, Copy, Debug)]
+pub struct TileSpec {
+    /// 牌面朝上（自己的手牌、弃牌、副露、摊牌后的手牌）
+    pub face_up: bool,
+    /// 属于哪家（牌墙上是 None）
+    pub seat: Option<usize>,
+    pub layer: Layer,
+}
+
+impl TileSpec {
+    /// 牌墙：背面朝上，不属于任何人。
+    pub fn wall() -> Self {
+        Self {
+            face_up: false,
+            seat: None,
+            layer: Layer::World,
+        }
+    }
+
+    /// 某家的手牌（世界层）：只露牌背。
+    pub fn hand(seat: usize) -> Self {
+        Self {
+            face_up: false,
+            seat: Some(seat),
+            layer: Layer::World,
+        }
+    }
+
+    /// 玩家自己的手牌：手牌层 + 牌面朝上。
+    pub fn hand_overlay(seat: usize) -> Self {
+        Self {
+            face_up: true,
+            seat: Some(seat),
+            layer: Layer::HandOverlay,
+        }
+    }
+
+    /// 弃牌、副露、摊开的牌：牌面朝上，在桌面上。
+    pub fn face_up(seat: Option<usize>) -> Self {
+        Self {
+            face_up: true,
+            seat,
+            layer: Layer::World,
+        }
+    }
+}
+
 /// 生成一张牌。`transform` 决定位置与朝向，牌面始终朝实体本地 +z。
 pub fn spawn_tile(
     commands: &mut Commands,
     assets: &TileAssets,
     tile: Tile,
     transform: Transform,
-    face_up: bool,
-    seat: Option<usize>,
-    layer: u8,
+    spec: TileSpec,
 ) -> Entity {
     let base = transform.translation;
-    let layers = RenderLayers::layer(layer as usize);
+    let layers = spec.layer.render_layers();
     let mut entity = commands.spawn((
         transform,
         layers.clone(),
@@ -757,8 +827,8 @@ pub fn spawn_tile(
         Visibility::default(),
         TileView {
             tile,
-            face_up,
-            seat,
+            face_up: spec.face_up,
+            seat: spec.seat,
             base,
             base_rot: transform.rotation,
         },
@@ -766,9 +836,9 @@ pub fn spawn_tile(
     // 手牌层浮在桌面上方 1.6 m，正好在灯和桌子之间 —— 不排除的话，主光会把整排
     // 手牌的影子投到台呢正中（画面里一块莫名其妙的暗矩形）。这一层只给正交相机看，
     // 本来就不该参与桌面阴影。阴影标记要打在真正带网格的子实体上。
-    let casts_shadow = layer != 1;
+    let casts_shadow = spec.layer.casts_shadow();
     entity.with_children(move |p| {
-        let body_material = if layer == 1 {
+        let body_material = if spec.layer == Layer::HandOverlay {
             assets.ivory_overlay.clone()
         } else {
             assets.ivory.clone()
@@ -793,7 +863,7 @@ pub fn spawn_tile(
         // 后半段（深绿）—— 侧看牌身能看到 2/3 象牙 + 1/3 绿的分界
         let mut back_shell = p.spawn((
             Mesh3d(assets.body_back_mesh.clone()),
-            MeshMaterial3d(if layer == 1 {
+            MeshMaterial3d(if spec.layer == Layer::HandOverlay {
                 assets.green_overlay.clone()
             } else {
                 assets.green.clone()
@@ -803,10 +873,10 @@ pub fn spawn_tile(
         if !casts_shadow {
             back_shell.insert(NotShadowCaster);
         }
-        let mut face = if face_up && std::env::var("MJ3D_NO_FACE").is_err() {
+        let mut face = if spec.face_up && std::env::var("MJ3D_NO_FACE").is_err() {
             p.spawn((
                 Mesh3d(assets.face_mesh.clone()),
-                MeshMaterial3d(if layer == 1 {
+                MeshMaterial3d(if spec.layer == Layer::HandOverlay {
                     assets.faces_overlay[tile.id()].clone()
                 } else {
                     assets.faces[tile.id()].clone()
@@ -816,7 +886,7 @@ pub fn spawn_tile(
         } else {
             p.spawn((
                 Mesh3d(assets.back_mesh.clone()),
-                MeshMaterial3d(if layer == 1 {
+                MeshMaterial3d(if spec.layer == Layer::HandOverlay {
                     assets.green_overlay.clone()
                 } else {
                     assets.green.clone()
@@ -1317,9 +1387,7 @@ pub fn setup_faces_scene(
             &assets,
             Tile::new(id as u8),
             Transform::from_xyz(x, y, 0.0),
-            true,
-            None,
-            0,
+            TileSpec::face_up(None),
         );
     }
 

@@ -71,6 +71,20 @@ fn ai_delay_secs() -> f32 {
         .unwrap_or(0.45)
 }
 
+/// 四家的名字（座位 0 是玩家）。界面文案、日志、结算都从这里取。
+pub const SEAT_NAMES: [&str; 4] = ["你", "老炮", "苏苏", "老陈"];
+
+/// 这一桌的四家：玩家是座位 0，其余三个是 AI。
+///
+/// 座位表只在这一个函数里拼 —— 以前有 9 处手写，改个名字要改 9 遍。
+pub fn seats() -> Vec<SeatSpec> {
+    SEAT_NAMES
+        .iter()
+        .enumerate()
+        .map(|(i, name)| SeatSpec::new(*name, i == 0))
+        .collect()
+}
+
 /// 整个牌局 + 交互状态。
 #[derive(Resource)]
 pub struct Table {
@@ -81,8 +95,6 @@ pub struct Table {
     pub declare_mode: bool,
     /// 第几局（从 0 数；连庄也要 +1，它只用来换种子和写"第 N 局"）
     pub round_no: u32,
-    /// 现在打的是哪一圈：0=东 1=南 2=西 3=北（只影响算番，圈风刻）
-    pub circle: usize,
     /// 本圈已经坐完几个庄位（0..=3）。连庄不推进。
     pub zhuang_done: usize,
     /// 一将（四圈）打完了：结算面板只显示总分，按钮换成"再来一将"
@@ -107,6 +119,29 @@ pub struct Table {
 }
 
 impl Table {
+    /// 造一张桌子。加载界面还扣着时 `hold = true`（AI 和点击都不许动）。
+    ///
+    /// 构造只留这一个入口：测试、开局、换局都走它，加字段不用满仓库找字面量（踩过）。
+    pub fn new(game: Game, autoplay: bool, hold: bool) -> Self {
+        Table {
+            game,
+            hover: None,
+            declare_mode: false,
+            round_no: 0,
+            zhuang_done: 0,
+            match_over: false,
+            carry: [0; 4],
+            dirty: true,
+            ai_timer: Timer::from_seconds(ai_delay_secs(), TimerMode::Once),
+            autoplay,
+            result_logged: false,
+            shuffle_pending: false,
+            deal: None,
+            deal_busy: None,
+            hold,
+        }
+    }
+
     /// 现在不能接受输入（发牌动画中，或加载界面还扣着）。
     pub fn dealing(&self) -> bool {
         self.hold || self.deal_busy.is_some()
@@ -243,12 +278,7 @@ pub fn start_game(
         commands.insert_resource(voice);
     }
 
-    let seats = vec![
-        SeatSpec::new("你", true),
-        SeatSpec::new("老炮", false),
-        SeatSpec::new("苏苏", false),
-        SeatSpec::new("老陈", false),
-    ];
+    let seats = seats();
     let rules = rules_from_env();
     let seed = shuffle_seed(0);
     info!("开局 · 洗牌种子 {seed}（MJ3D_SEED={seed} 可复现这一副牌）");
@@ -271,28 +301,12 @@ pub fn start_game(
     if std::env::var("MJ3D_KONG_AT_START").is_ok() {
         kong_at_start(&mut game);
     }
-    let game_circle = game.circle;
 
-    commands.insert_resource(Table {
-        game,
-        hover: None,
-        declare_mode: false,
-        round_no: 0,
-        circle: game_circle,
-        zhuang_done: 0,
-        match_over: false,
-        carry: [0; 4],
-        dirty: true,
-        ai_timer: Timer::from_seconds(ai_delay_secs(), TimerMode::Once),
-        autoplay: std::env::var("MJ3D_AUTOPLAY").is_ok(),
-        result_logged: false,
-        shuffle_pending: true,
-        // 发牌动画不在这儿挂：开局那一秒 3D 还可能画不出来（黑屏），
-        // 由加载界面（boot）等到画面真的出来之后再 begin_deal
-        deal_busy: None,
-        deal: None,
-        hold: true,
-    });
+    // 发牌动画不在这儿挂：开局那一秒 3D 还可能画不出来（黑屏），
+    // 由加载界面（boot）等到画面真的出来之后再 begin_deal
+    let mut table = Table::new(game, std::env::var("MJ3D_AUTOPLAY").is_ok(), true);
+    table.shuffle_pending = true;
+    commands.insert_resource(table);
     deal
 }
 
@@ -572,19 +586,17 @@ pub fn sync_scene(
             } else {
                 scene::hand_pose(seat, i, count)
             };
-            let layer = if hand_layer { 1 } else { 0 };
             // 一局结束要摊牌：别家那手也把牌面贴上（现在是立着、背对我们，
             // 直到倒下那一刻才翻出来）
             let reveal = game.phase == Phase::Ended && seat != 0;
-            let entity = spawn_tile(
-                &mut commands,
-                &assets,
-                tile,
-                pose,
-                seat == 0 || reveal,
-                Some(seat),
-                layer,
-            );
+            let spec = if reveal {
+                scene::TileSpec::face_up(Some(seat))
+            } else if hand_layer {
+                scene::TileSpec::hand_overlay(seat)
+            } else {
+                scene::TileSpec::hand(seat)
+            };
+            let entity = spawn_tile(&mut commands, &assets, tile, pose, spec);
             commands.entity(entity).insert(InHand);
             if reveal {
                 // 一张接一张倒下，像真牌桌上把牌一推
@@ -664,7 +676,13 @@ pub fn sync_scene(
             for k in 0..tiles {
                 let pose = scene::meld_pose(seat, leading, k, tiles);
                 let entity =
-                    spawn_tile(&mut commands, &assets, meld.tile, pose, true, Some(seat), 0);
+                    spawn_tile(
+                        &mut commands,
+                        &assets,
+                        meld.tile,
+                        pose,
+                        scene::TileSpec::face_up(Some(seat)),
+                    );
                 // 副露的牌不能点：点上去会把手里的同名牌打出去
                 commands.entity(entity).insert(MeldTile);
                 let from = flights
@@ -704,7 +722,13 @@ pub fn sync_scene(
             if is_last {
                 pose.translation.y += 0.006;
             }
-            let entity = spawn_tile(&mut commands, &assets, *tile, pose, true, Some(seat), 0);
+            let entity = spawn_tile(
+                &mut commands,
+                &assets,
+                *tile,
+                pose,
+                scene::TileSpec::face_up(Some(seat)),
+            );
             if is_last {
                 commands.entity(entity).insert((
                     Drop {
@@ -794,7 +818,7 @@ pub fn sync_scene(
         else {
             break;
         };
-        spawn_tile(&mut commands, &assets, *tile, pose, false, None, 0);
+        spawn_tile(&mut commands, &assets, *tile, pose, scene::TileSpec::wall());
     }
 
     // 发牌期间，被取走的那几张**还躺在牌墙上** —— 它们要等自己那一手才消失。
@@ -810,7 +834,13 @@ pub fn sync_scene(
             let Some(pose) = scene::wall_slot(step.source_index, game.dealer) else {
                 continue;
             };
-            let entity = spawn_tile(&mut commands, &assets, step.tile, pose, false, None, 0);
+            let entity = spawn_tile(
+                &mut commands,
+                &assets,
+                step.tile,
+                pose,
+                scene::TileSpec::wall(),
+            );
             commands.entity(entity).insert(WallTaken {
                 // 比飞行体早 10 ms 撤：同位置两张牌叠着会闪
                 at: (step.delay * anim_scale() - 0.01).max(0.0),
@@ -1199,8 +1229,7 @@ pub fn play_event_sounds(
 /// 射线与一张牌（本地 ±TILE_W/2 × TILE_H/2 × TILE_T/2，四边各放 1.5 mm 命中盒）求交，
 /// 返回命中距离。
 ///
-/// 必须用 `GlobalTransform`：手牌层是相机的子实体，本地 Transform 是相对相机的，
-/// 和世界空间的射线不在一个坐标系里 —— 这就是"手牌选不中"的原因。
+/// 传进来的必须是**世界坐标**下的变换（用 `settled_transform`，别用动画中的 `Transform`）。
 pub fn ray_hits_tile(ray: &Ray3d, transform: &GlobalTransform) -> Option<f32> {
     let inv = transform.affine().inverse();
     let origin = inv.transform_point3(ray.origin);
@@ -1240,12 +1269,23 @@ pub fn ray_hits_tile(ray: &Ray3d, transform: &GlobalTransform) -> Option<f32> {
     }
 }
 
+/// 一张牌的**静止位**（世界坐标）。
+///
+/// 拾取用这个，不用这一帧的 Transform：牌在滑动/升起时位置一直在变，点哪儿都追不上；
+/// 而且 `GlobalTransform` 在 Update 里还是上一帧传播的值，动画中的牌会差一帧。
+/// 静止位从生成那一刻就定了，稳定、可预测 —— 点的就是它将要去的那一格。
+pub fn settled_transform(view: &TileView) -> GlobalTransform {
+    Transform::from_translation(view.base)
+        .with_rotation(view.base_rot)
+        .into()
+}
+
 /// 光标下的自己的手牌。只看 seat 0、牌面朝上的牌。
 pub fn pick_own_hand(
     windows: &Query<&Window, With<PrimaryWindow>>,
     // 加载阶段的探针相机也在这张表里：它渲的是一张 16x16 的小图，射线打不中东西
     cameras: &Query<(&Camera, &GlobalTransform), Without<crate::boot::WarmProbeCamera>>,
-    tiles: &Query<(Entity, &TileView, &GlobalTransform, Option<&MeldTile>)>,
+    tiles: &Query<(Entity, &TileView, Option<&MeldTile>)>,
 ) -> Option<Entity> {
     let window = windows.single().ok()?;
     let cursor = window.cursor_position()?;
@@ -1256,12 +1296,12 @@ pub fn pick_own_hand(
         let Ok(ray) = camera.viewport_to_world(camera_tf, cursor) else {
             continue;
         };
-        for (entity, view, transform, meld) in tiles {
+        for (entity, view, meld) in tiles {
             // 副露的牌跟手里的牌长一样，但它不在手上，点它不该打牌
             if view.seat != Some(0) || !view.face_up || meld.is_some() {
                 continue;
             }
-            if let Some(t) = ray_hits_tile(&ray, transform)
+            if let Some(t) = ray_hits_tile(&ray, &settled_transform(view))
                 && best.is_none_or(|(bt, _)| t < bt)
             {
                 best = Some((t, entity));
@@ -1274,7 +1314,7 @@ pub fn pick_own_hand(
 pub fn update_hover(
     windows: Query<&Window, With<PrimaryWindow>>,
     cameras: Query<(&Camera, &GlobalTransform), Without<crate::boot::WarmProbeCamera>>,
-    tiles: Query<(Entity, &TileView, &GlobalTransform, Option<&MeldTile>)>,
+    tiles: Query<(Entity, &TileView, Option<&MeldTile>)>,
     mut table: ResMut<Table>,
 ) {
     // 发牌动画没演完，牌还在半空中：这时候不接受拾取
@@ -1813,8 +1853,8 @@ pub fn log_result(mut table: ResMut<Table>) {
         info!(
             "第 {} 局（{}，庄家 {}）胡牌：座位 {} {}（底分 {}，{} 番种）",
             table.round_no + 1,
-            scene::circle_name(table.circle),
-            ["你", "老炮", "苏苏", "老陈"][table.game.dealer],
+            scene::circle_name(table.game.circle),
+            SEAT_NAMES[table.game.dealer],
             w.seat,
             if w.self_draw { "自摸" } else { "点炮" },
             w.base,
@@ -1824,7 +1864,7 @@ pub fn log_result(mut table: ResMut<Table>) {
         info!(
             "第 {} 局（{}）荒庄",
             table.round_no + 1,
-            scene::circle_name(table.circle)
+            scene::circle_name(table.game.circle)
         );
     }
 }
@@ -1870,7 +1910,7 @@ pub fn next_round(table: &mut Table) {
     }
     let keep = keep_dealer(table.game.result.as_ref(), table.game.dealer);
     let (dealer, zhuang_done, circle) =
-        advance(table.game.dealer, table.zhuang_done, table.circle, keep);
+        advance(table.game.dealer, table.zhuang_done, table.game.circle, keep);
     let Some(circle) = circle else {
         // 北圈也坐完了：一将结束。累计分这时候才算齐
         for i in 0..4 {
@@ -1888,7 +1928,6 @@ pub fn next_round(table: &mut Table) {
         table.carry[i] += table.game.players[i].score;
     }
     table.zhuang_done = zhuang_done;
-    table.circle = circle;
     table.round_no += 1;
     start_round(table, dealer, circle);
 }
@@ -1897,7 +1936,6 @@ pub fn next_round(table: &mut Table) {
 pub fn new_match(table: &mut Table) {
     table.carry = [0; 4];
     table.round_no = 0;
-    table.circle = 0;
     table.zhuang_done = 0;
     table.match_over = false;
     start_round(table, 0, 0);
@@ -1905,19 +1943,14 @@ pub fn new_match(table: &mut Table) {
 
 /// 造一局新牌并开始发牌。庄家/圈由调用方决定（换局、重开一将都走这里）。
 fn start_round(table: &mut Table, dealer: usize, circle: usize) {
-    let seats = vec![
-        SeatSpec::new("你", true),
-        SeatSpec::new("老炮", false),
-        SeatSpec::new("苏苏", false),
-        SeatSpec::new("老陈", false),
-    ];
+    let seats = seats();
     let rules = table.game.rules.clone();
     let seed = shuffle_seed(table.round_no);
     info!(
         "第 {} 局 · {} · 庄家 {} · 洗牌种子 {seed}（MJ3D_SEED 可复现）",
         table.round_no + 1,
         scene::circle_name(circle),
-        ["你", "老炮", "苏苏", "老陈"][dealer]
+        SEAT_NAMES[dealer]
     );
     let mut game = Game::new(rules, seed, seats, dealer);
     game.circle = circle;
@@ -1941,10 +1974,10 @@ fn start_round(table: &mut Table, dealer: usize, circle: usize) {
 pub fn settlement_lines(table: &Table) -> Vec<String> {
     let mut lines = match &table.game.result {
         Some(RoundResult::Win(w)) => {
-            let who = ["你", "老炮", "苏苏", "老陈"][w.seat];
+            let who = SEAT_NAMES[w.seat];
             let mut lines = vec![format!(
                 "{} · 第 {} 局 · {who}{}，底分 {}",
-                scene::circle_name(table.circle),
+                scene::circle_name(table.game.circle),
                 table.round_no + 1,
                 if w.self_draw { "自摸" } else { "胡牌" },
                 w.base
@@ -1965,7 +1998,7 @@ pub fn settlement_lines(table: &Table) -> Vec<String> {
         Some(RoundResult::Draw) => vec![
             format!(
                 "{} · 第 {} 局 · 荒庄（连庄）",
-                scene::circle_name(table.circle),
+                scene::circle_name(table.game.circle),
                 table.round_no + 1
             ),
             format!(
@@ -2005,12 +2038,7 @@ mod tests {
 
     /// 造一个"轮到玩家出牌"的表，用来量单击判定。
     fn my_turn(declare_tiles: Vec<Tile>) -> Table {
-        let seats = vec![
-            SeatSpec::new("你", true),
-            SeatSpec::new("老炮", false),
-            SeatSpec::new("苏苏", false),
-            SeatSpec::new("老陈", false),
-        ];
+        let seats = crate::play::seats();
         let mut game = Game::new(Rules::shanxi(), 7, seats, 0);
         game.pending = Some(Pending::Turn {
             seat: 0,
@@ -2024,24 +2052,7 @@ mod tests {
                 ..Default::default()
             },
         });
-        Table {
-            game,
-            hover: None,
-            declare_mode: false,
-            round_no: 0,
-            circle: 0,
-            zhuang_done: 0,
-            match_over: false,
-            carry: [0; 4],
-            dirty: false,
-            ai_timer: Timer::from_seconds(0.45, TimerMode::Once),
-            autoplay: false,
-            result_logged: false,
-            shuffle_pending: false,
-            deal: None,
-            deal_busy: None,
-            hold: false,
-        }
+        Table::new(game, false, false)
     }
 
     /// 手牌换位置要"滑过去"：同一种牌认领上一手的位置，认过的删掉。
@@ -2153,7 +2164,7 @@ mod tests {
     #[test]
     fn 结算写清圈和局() {
         let mut t = my_turn(Vec::new());
-        t.circle = 1;
+        t.game.circle = 1;
         t.round_no = 2;
         t.game.phase = Phase::Ended;
         t.game.result = Some(RoundResult::Draw);
@@ -2194,7 +2205,7 @@ mod tests {
     #[test]
     fn 换局会把圈和庄家带进新牌局() {
         let mut t = my_turn(Vec::new());
-        t.circle = 2; // 西圈
+        t.game.circle = 2; // 西圈
         t.zhuang_done = 1;
         t.game.dealer = 1;
         t.game.phase = Phase::Ended;
@@ -2207,13 +2218,12 @@ mod tests {
         next_round(&mut t);
         assert_eq!(t.game.dealer, 2, "别家胡，庄家换下家");
         assert_eq!(t.zhuang_done, 2, "庄位 +1");
-        assert_eq!(t.circle, 2, "还在西圈");
         assert_eq!(t.game.circle, 2, "新牌局要带着圈（算番靠它）");
         assert_eq!(t.carry, [3; 4], "本局的分进累计");
 
         // 北圈的第四个庄位坐完：一将打完，不再开新局
         let mut t = my_turn(Vec::new());
-        t.circle = 3;
+        t.game.circle = 3;
         t.zhuang_done = 3;
         t.game.dealer = 3;
         t.game.phase = Phase::Ended;
@@ -2227,12 +2237,7 @@ mod tests {
     /// 牌墙的取法：一条线，队头先取；杠后补张从队尾取，不算进队头。
     #[test]
     fn 队头取走的张数() {
-        let seats = vec![
-            SeatSpec::new("你", true),
-            SeatSpec::new("老炮", false),
-            SeatSpec::new("苏苏", false),
-            SeatSpec::new("老陈", false),
-        ];
+        let seats = crate::play::seats();
         let mut game = Game::new(Rules::shanxi(), 7, seats, 0);
         game.start();
         // 开局发了 13*4+1 = 53 张，全是从队头取的
@@ -2269,12 +2274,7 @@ mod tests {
     fn 杠后补张不会让墙尾漂牌() {
         use majiang_core::engine::KongKind;
 
-        let seats = vec![
-            SeatSpec::new("你", true),
-            SeatSpec::new("老炮", false),
-            SeatSpec::new("苏苏", false),
-            SeatSpec::new("老陈", false),
-        ];
+        let seats = crate::play::seats();
         let mut game = Game::new(Rules::shanxi(), 3, seats, 0);
         game.start();
         // 手里凑四张一万 + 其它十张（够杠就行，不追求胡牌）
@@ -2682,12 +2682,7 @@ mod tests {
     fn 玩家路径能打完一整局() {
         // 用界面上那套逻辑（player_discard + 能胡就胡/能报听就报听）把一局走完，
         // 证明"轮到谁"的判断不会把玩家的动作吃掉。
-        let seats = vec![
-            majiang_core::engine::SeatSpec::new("你", true),
-            majiang_core::engine::SeatSpec::new("老炮", false),
-            majiang_core::engine::SeatSpec::new("苏苏", false),
-            majiang_core::engine::SeatSpec::new("老陈", false),
-        ];
+        let seats = seats();
         let mut game = Game::new(Rules::shanxi(), 11, seats, 0);
         game.start();
 
@@ -2780,7 +2775,7 @@ mod tests {
 
     #[test]
     fn 没轮到自己就打不出牌() {
-        let seats = vec![majiang_core::engine::SeatSpec::new("你", true)];
+        let seats = vec![SeatSpec::new(SEAT_NAMES[0], true)];
         let mut game = Game::new(Rules::shanxi(), 3, seats, 0);
         // 直接打牌：pending 为空，应当被拦下
         let tile = Tile::new(0);

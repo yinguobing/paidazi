@@ -383,7 +383,8 @@ pub fn update_bar_layout(
     }
 }
 
-pub const NAMES: [&str; 4] = ["你", "老炮", "苏苏", "老陈"];
+// 座位名统一放在 play 里（座位表也只有一个入口）
+pub use crate::play::SEAT_NAMES as NAMES;
 
 /// 顶部那行状态提示：轮到谁、能做什么、AI 在想什么。纯函数，能测。
 pub fn status_line(table: &Table) -> String {
@@ -529,36 +530,14 @@ pub fn sync_settlement(
 mod tests {
     use super::*;
     use crate::play::Table;
-    use majiang_core::engine::{ClaimOptions, Game, Pending, RoundResult, SeatSpec, TurnOptions};
+    use majiang_core::engine::{ClaimOptions, Game, Pending, RoundResult, TurnOptions};
     use majiang_core::rules::Rules;
     use majiang_core::tile::Tile;
 
     fn table() -> Table {
-        let seats = vec![
-            SeatSpec::new("你", true),
-            SeatSpec::new("老炮", false),
-            SeatSpec::new("苏苏", false),
-            SeatSpec::new("老陈", false),
-        ];
+        let seats = crate::play::seats();
         let game = Game::new(Rules::shanxi(), 7, seats, 0);
-        Table {
-            game,
-            hover: None,
-            declare_mode: false,
-            dirty: false,
-            ai_timer: Timer::from_seconds(0.45, TimerMode::Once),
-            autoplay: false,
-            result_logged: false,
-            shuffle_pending: false,
-            round_no: 0,
-            circle: 0,
-            zhuang_done: 0,
-            match_over: false,
-            carry: [0; 4],
-            deal: None,
-            deal_busy: None,
-            hold: false,
-        }
+        Table::new(game, false, false)
     }
 
     fn labels(buttons: &[BarButton]) -> Vec<&'static str> {
@@ -641,14 +620,14 @@ mod tests {
         t.game.phase = Phase::Ended;
         t.game.result = Some(RoundResult::Draw);
         t.match_over = true;
-        t.circle = 3;
+        t.game.circle = 3;
         t.carry = [12, -4, 6, 0];
         let buttons = buttons_for(&t);
         assert_eq!(labels(&buttons), vec!["再来一将"]);
 
         resolve(&mut t, ButtonAction::NewMatch).expect("重开一将");
         assert!(!t.match_over);
-        assert_eq!(t.circle, 0);
+        assert_eq!(t.game.circle, 0);
         assert_eq!(t.zhuang_done, 0);
         assert_eq!(t.carry, [0; 4], "分数清零");
         assert_eq!(t.round_no, 0);
@@ -716,7 +695,7 @@ pub fn sync_hud(
     mut texts: Query<(&HudText, &mut Text)>,
 ) {
     let wall = table.game.drawable();
-    let names = ["你", "老炮", "苏苏", "老陈"];
+    let names = NAMES;
     let mut scores = String::from("本局 ");
     for (i, name) in names.iter().enumerate() {
         if i > 0 {
@@ -737,7 +716,7 @@ pub fn sync_hud(
     // 圈和局：一将里最重要的两件事，挂在左上角第一行
     let where_now = format!(
         "{} · 第 {} 局",
-        crate::scene::circle_name(table.circle),
+        crate::scene::circle_name(table.game.circle),
         table.round_no + 1
     );
     let wanted = match (wall, scores, total, table.game.phase == Phase::Ended) {

@@ -103,16 +103,11 @@ pub fn round_delay(round: usize, k: usize) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use majiang_core::engine::{Game, SeatSpec};
+    use majiang_core::engine::Game;
     use majiang_core::rules::Rules;
 
     fn fresh_game(seed: u32) -> Game {
-        let seats = vec![
-            SeatSpec::new("你", true),
-            SeatSpec::new("老炮", false),
-            SeatSpec::new("苏苏", false),
-            SeatSpec::new("老陈", false),
-        ];
+        let seats = crate::play::seats();
         Game::new(Rules::shanxi(), seed, seats, 0)
     }
 
