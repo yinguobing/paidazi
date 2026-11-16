@@ -735,6 +735,52 @@ pub struct TileView {
     pub base_rot: Quat,
 }
 
+/// 这张牌"现在该摆在哪"—— 动画系统唯一的出口。
+///
+/// 以前入场、滑动、倒下、抬牌、高亮全挤在一个系统里（9 个可选组件的查询），
+/// 最后对**每一张牌每一帧**写 Transform：136 个 Transform 全被标成"改过"，
+/// Bevy 的变更检测形同虚设。现在分三层，各写各的字段：
+///
+/// - `play::animate_entry`：入场/滑动/倒下 → `pos` / `rot`（覆盖静止位）
+/// - `play::animate_lift`：悬停/报听提示/落下/胡牌高亮 → `lift` / `scale`（叠在位置上）
+/// - `play::apply_pose`：最后一个写 Transform，值没变就不写
+///
+/// 分开的关键不是"少写几个字节"，而是**互不覆盖**：弃牌那一下同时有 `Drop`（抬升）
+/// 和 `Appear`（滑过去），两条路合在一次写入里，谁先谁后都对。
+#[derive(Component)]
+pub struct Pose {
+    /// 入场/滑动/倒下给出的位置；`None` = 就在静止位
+    pub pos: Option<Vec3>,
+    /// 入场/倒下带来的朝向；`None` = 静止朝向
+    pub rot: Option<Quat>,
+    /// 抬升（米），叠在位置上
+    pub lift: f32,
+    /// 缩放（胡的那张牌脉动）；`ONE` = 原大
+    pub scale: Vec3,
+}
+
+impl Default for Pose {
+    fn default() -> Self {
+        Pose {
+            pos: None,
+            rot: None,
+            lift: 0.0,
+            scale: Vec3::ONE,
+        }
+    }
+}
+
+impl Pose {
+    /// 合成最终位姿：位置 = (动画位置或静止位) + 抬升；朝向/缩放同理。
+    pub fn settled(&self, base: Vec3, base_rot: Quat) -> (Vec3, Quat, Vec3) {
+        (
+            self.pos.unwrap_or(base) + Vec3::Y * self.lift,
+            self.rot.unwrap_or(base_rot),
+            self.scale,
+        )
+    }
+}
+
 /// 坐一桌的标记，M6 换相机视角时用。
 #[derive(Component)]
 pub struct TableRoot;
@@ -834,6 +880,8 @@ pub fn spawn_tile(
             base,
             base_rot: transform.rotation,
         },
+        // 每张牌都带一份：悬停抬牌、胡牌高亮都要往上面叠偏移
+        Pose::default(),
     ));
     // 手牌层浮在桌面上方 1.6 m，正好在灯和桌子之间 —— 不排除的话，主光会把整排
     // 手牌的影子投到台呢正中（画面里一块莫名其妙的暗矩形）。这一层只给正交相机看，
@@ -2281,6 +2329,39 @@ mod mesh_tests {
             size.x,
             face_only.x * TILE_SCALE
         );
+    }
+
+    /// 动画位置和抬升是两个系统各写各的，合成一次：
+    /// 位置 = (入场/滑动的位置 或 静止位) + 抬升。这条就是"拆开以后不会互相覆盖"的凭据。
+    #[test]
+    fn 动画位置和抬升合成一次() {
+        let base = Vec3::new(0.10, 0.20, 0.30);
+        let base_rot = Quat::from_rotation_y(0.5);
+        let pose = Pose::default();
+        assert_eq!(
+            pose.settled(base, base_rot),
+            (base, base_rot, Vec3::ONE),
+            "什么都没动就该在静止位"
+        );
+
+        // 入场推到 +X，抬牌抬 1 cm：两个偏移叠在一起，谁也没少
+        let pose = Pose {
+            pos: Some(base + Vec3::X * 0.05),
+            lift: 0.01,
+            scale: Vec3::splat(1.05),
+            ..Pose::default()
+        };
+        let (pos, rot, scale) = pose.settled(base, base_rot);
+        assert_eq!(pos, base + Vec3::X * 0.05 + Vec3::Y * 0.01);
+        assert_eq!(rot, base_rot);
+        assert_eq!(scale, Vec3::splat(1.05));
+
+        // 只抬不起飞：位置就是静止位 + 抬升
+        let pose = Pose {
+            lift: 0.004,
+            ..Pose::default()
+        };
+        assert_eq!(pose.settled(base, base_rot).0, base + Vec3::Y * 0.004);
     }
 
     /// 两种手牌摆法（桌面立牌 / 正交手牌层）共用同一条排法：

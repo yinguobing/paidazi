@@ -1325,68 +1325,42 @@ pub fn anim_scale() -> f32 {
     tuning().anim_scale
 }
 
-/// 抬牌系统要查的牌：位置、静止位、落下/入场动画组件。
-type TileLiftQuery<'w, 's> = Query<
+/// 入场/落位要查的牌：静止位、动画组件。
+type TileEntryQuery<'w, 's> = Query<
     'w,
     's,
     (
-        Entity,
         &'static TileView,
-        &'static mut Transform,
+        &'static mut scene::Pose,
         &'static mut Visibility,
-        Option<&'static mut Drop>,
         Option<&'static mut Appear>,
-        Option<&'static mut Highlight>,
         Option<&'static mut Fall>,
         Option<&'static mut Slide>,
     ),
 >;
 
-/// 抬牌：悬停 4 mm；报听模式下把"点了就能报听"的牌抬 6 mm；顺带把刚落下的牌落定。
-pub fn apply_lift(table: Res<Table>, time: Res<Time>, mut tiles: TileLiftQuery) {
-    let declare_tiles: Vec<Tile> = match &table.game.pending {
-        Some(Pending::Turn {
-            seat: 0, options, ..
-        }) if table.declare_mode => options.declare_tiles.clone(),
-        _ => Vec::new(),
-    };
-    for (entity, view, mut transform, mut visibility, drop, appear, highlight, fall, slide) in
-        &mut tiles
-    {
-        let declare_hint =
-            view.seat == Some(0) && view.face_up && declare_tiles.contains(&view.tile);
-        let mut highlighting = false;
-        let mut lift = if table.hover == Some(entity) {
-            0.004
-        } else if declare_hint {
-            0.006
-        } else {
-            0.0
-        };
-        if let Some(mut highlight) = highlight {
-            // 胡的那张：抬起来、一跳一跳。抬 2 cm 是"离开牌列"的意思，
-            // 再配一点缩放脉动，一眼能看出胡的是哪张
-            highlighting = true;
-            highlight.elapsed += time.delta_secs();
-            let pulse = (highlight.elapsed * 4.0).sin();
-            lift += 0.020 + 0.006 * pulse;
-            transform.scale = Vec3::splat(1.0 + 0.05 * pulse.max(0.0));
-        }
-        if let Some(mut drop) = drop {
-            drop.elapsed += time.delta_secs();
-            let k = (drop.elapsed / 0.18).clamp(0.0, 1.0);
-            lift += drop.height * (1.0 - k * k);
-        }
-        let mut pos = view.base;
+/// 入场/落位：把"这张牌从哪儿来"算进 `Pose`。
+///
+/// 只认三条路：`Appear`（从牌墙飞过来、从画面下方升上来）、`Slide`（手牌让位/重排）、
+/// `Fall`（一局结束摊牌倒下）。抬牌和缩放归 `animate_lift` —— 两条路各写 `Pose`
+/// 的不同字段，最后由 `apply_pose` 合成一次，谁也压不掉谁。
+pub fn animate_entry(time: Res<Time>, mut tiles: TileEntryQuery) {
+    let dt = time.delta_secs();
+    for (view, mut pose, mut visibility, appear, fall, slide) in &mut tiles {
+        // 摊牌：一张接一张绕底边倒下
         if let Some(mut fall) = fall {
-            fall.elapsed += time.delta_secs();
+            fall.elapsed += dt;
             let t = (fall.elapsed - fall.delay).max(0.0);
-            let (p, rot) = fall_pose(view.base, view.base_rot, t / fall.dur);
-            pos = p;
-            transform.rotation = rot;
+            let (pos, rot) = fall_pose(view.base, view.base_rot, t / fall.dur);
+            if pose.pos != Some(pos) {
+                pose.pos = Some(pos);
+            }
+            if pose.rot != Some(rot) {
+                pose.rot = Some(rot);
+            }
         }
         if let Some(mut appear) = appear {
-            appear.elapsed += time.delta_secs();
+            appear.elapsed += dt;
             // 还没轮到它出发就先藏着：不然发牌时一墙躺着/立着的牌会提前摆在桌面上
             let waiting = appear.elapsed < appear.delay;
             let want = if waiting {
@@ -1399,33 +1373,110 @@ pub fn apply_lift(table: Res<Table>, time: Res<Time>, mut tiles: TileLiftQuery) 
             }
             let t = (appear.elapsed - appear.delay).max(0.0);
             let k = t / appear.dur;
-            pos = appear_pos_arc(view.base, appear.offset, appear.arc, k);
+            let pos = appear_pos_arc(view.base, appear.offset, appear.arc, k);
+            if pose.pos != Some(pos) {
+                pose.pos = Some(pos);
+            }
             if let Some(from) = appear.from_rot {
-                transform.rotation = appear_rot(from, view.base_rot, k);
+                let rot = appear_rot(from, view.base_rot, k);
+                if pose.rot != Some(rot) {
+                    pose.rot = Some(rot);
+                }
             }
         }
         // 换位置：从上一处滑到静止位（跟 Appear 不会同时出现）
         if let Some(mut slide) = slide {
-            slide.elapsed += time.delta_secs();
-            pos = slide_pos(slide.from, view.base, slide.elapsed / slide.dur, slide.arc);
+            slide.elapsed += dt;
+            let pos = slide_pos(slide.from, view.base, slide.elapsed / slide.dur, slide.arc);
+            if pose.pos != Some(pos) {
+                pose.pos = Some(pos);
+            }
         }
-        // 只在真的变了才写 Transform。
-        //
-        // 以前每帧对每一张牌无条件赋值，Bevy 的变更检测就形同虚设：
-        // 136 个 Transform 每帧都算"改过"，子实体要跟着传播一遍。
-        // 静止的牌（大部分时间）现在一个字节都不写。
-        let want = pos + Vec3::Y * lift;
-        if transform.translation != want {
-            transform.translation = want;
-        }
-        let want_scale = if highlighting {
-            transform.scale
+    }
+}
+
+/// 抬牌要查的牌：悬停/报听提示看牌局状态，落下/高亮看自己的计时。
+type TileLiftQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static TileView,
+        &'static mut scene::Pose,
+        Option<&'static mut Drop>,
+        Option<&'static mut Highlight>,
+    ),
+>;
+
+/// 抬牌：悬停 4 mm；报听模式下把"点了就能报听"的牌抬 6 mm；顺带推落下和高亮。
+///
+/// 只写 `Pose.lift` / `Pose.scale` —— 位置和朝向归 `animate_entry`。
+pub fn animate_lift(table: Res<Table>, time: Res<Time>, mut tiles: TileLiftQuery) {
+    let declare_tiles: Vec<Tile> = match &table.game.pending {
+        Some(Pending::Turn {
+            seat: 0, options, ..
+        }) if table.declare_mode => options.declare_tiles.clone(),
+        _ => Vec::new(),
+    };
+    let dt = time.delta_secs();
+    for (entity, view, mut pose, drop, highlight) in &mut tiles {
+        let declare_hint =
+            view.seat == Some(0) && view.face_up && declare_tiles.contains(&view.tile);
+        let mut lift = if table.hover == Some(entity) {
+            0.004
+        } else if declare_hint {
+            0.006
         } else {
-            Vec3::ONE
+            0.0
         };
-        if transform.scale != want_scale {
-            transform.scale = want_scale;
+        let mut scale = Vec3::ONE;
+        if let Some(mut highlight) = highlight {
+            // 胡的那张：抬起来、一跳一跳。抬 2 cm 是"离开牌列"的意思，
+            // 再配一点缩放脉动，一眼能看出胡的是哪张
+            highlight.elapsed += dt;
+            let pulse = (highlight.elapsed * 4.0).sin();
+            lift += 0.020 + 0.006 * pulse;
+            scale = Vec3::splat(1.0 + 0.05 * pulse.max(0.0));
         }
+        if let Some(mut drop) = drop {
+            drop.elapsed += dt;
+            let k = (drop.elapsed / 0.18).clamp(0.0, 1.0);
+            lift += drop.height * (1.0 - k * k);
+        }
+        // 值没变就不写：静止的牌不该每帧标记"改过"
+        if pose.lift != lift {
+            pose.lift = lift;
+        }
+        if pose.scale != scale {
+            pose.scale = scale;
+        }
+    }
+}
+
+/// 把 `Pose` 落到 Transform 上：值没变就不写。
+///
+/// 用 `set_if_neq` 而不是"逐个字段比再赋值"：光是把 `Mut<Transform>` 转成
+/// `&mut Transform` 就已经把组件标成"改过"了，后面再怎么比都白费。
+pub fn pose_into(
+    view: &TileView,
+    pose: &scene::Pose,
+    transform: &mut impl DetectChangesMut<Inner = Transform>,
+) {
+    let (pos, rot, scale) = pose.settled(view.base, view.base_rot);
+    transform.set_if_neq(
+        Transform::from_translation(pos)
+            .with_rotation(rot)
+            .with_scale(scale),
+    );
+}
+
+/// 最后一个写牌的 Transform 的系统。
+///
+/// 动画系统只改 `Pose`，这里负责把"想摆在哪"变成真的 Transform ——
+/// 一张牌每帧最多被写一次，而且没变就不写。
+pub fn apply_pose(mut tiles: Query<(&TileView, &scene::Pose, &mut Transform)>) {
+    for (view, pose, mut transform) in &mut tiles {
+        pose_into(view, pose, &mut transform);
     }
 }
 
@@ -1701,6 +1752,59 @@ mod tests {
         assert_eq!(slide_pos(from, to, 1.0, 0.0), to);
         // 走一步是一步，不会跳
         assert!((slide_pos(from, to, 0.5, 0.0) - Vec3::new(0.15, 0.0, 0.0)).length() < 1e-6);
+    }
+
+    /// 静止的牌一帧都不该被写：136 个 Transform 每帧全标成"改过"，
+    /// Bevy 的变更检测就白费了（B3 的初衷）。动了才写，而且只写那一次。
+    #[test]
+    fn 牌没动就不写_transform() {
+        use bevy::ecs::system::{IntoSystem, RunSystemOnce, System};
+
+        let mut world = World::new();
+        let base = Vec3::new(0.10, 0.20, 0.30);
+        let view = TileView {
+            tile: Tile::new(0),
+            face_up: true,
+            seat: Some(0),
+            base,
+            base_rot: Quat::IDENTITY,
+        };
+        let entity = world
+            .spawn((
+                view,
+                scene::Pose::default(),
+                Transform::from_translation(base),
+            ))
+            .id();
+        // 数一帧里有多少张牌被标成"Transform 改过"
+        let mut changed =
+            IntoSystem::into_system(|q: Query<&Transform, Changed<Transform>>| q.iter().count());
+        changed.initialize(&mut world);
+        let _ = changed.run((), &mut world).unwrap(); // 吃掉 spawn 那一下
+
+        world.run_system_once(apply_pose).unwrap();
+        assert_eq!(
+            changed.run((), &mut world).unwrap(),
+            0,
+            "静止的牌不该被写 Transform"
+        );
+
+        // 抬起来：这一帧要写，而且只写一次
+        world.get_mut::<scene::Pose>(entity).unwrap().lift = 0.01;
+        world.run_system_once(apply_pose).unwrap();
+        assert_eq!(
+            changed.run((), &mut world).unwrap(),
+            1,
+            "抬起来了就该写一次"
+        );
+        assert_eq!(
+            world.get::<Transform>(entity).unwrap().translation,
+            base + Vec3::Y * 0.01
+        );
+
+        // 同样的值再来一帧：不该再写
+        world.run_system_once(apply_pose).unwrap();
+        assert_eq!(changed.run((), &mut world).unwrap(), 0, "值没变又写了一遍");
     }
 
     /// 入场还是从下面升上来（试过从上面跳，用户否掉了）。

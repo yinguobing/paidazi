@@ -129,11 +129,16 @@ fn main() {
             (
                 ui::handle_clicks,
                 play::update_hover,
+                // 验收模式得紧跟在拾取后面：`update_hover` 每帧都会把 hover 重算成
+                // "光标下的牌"，排在后面的话刚摆好的悬停下一帧就被清掉（以前排在最末尾，
+                // 所以 MJ3D_DEMO_SELECT 的截图里其实从来没抬起来过）
+                play::demo_select,
                 play::click_select,
-                play::apply_lift,
+                play::animate_entry,
+                play::animate_lift,
+                play::apply_pose,
                 ui::sync_settlement,
                 ui::sync_hud,
-                play::demo_select,
                 play::log_result,
                 scene::camera_control,
                 scene::pano_control,

@@ -82,7 +82,7 @@ cargo run -p majiang-ai --example stats -- 400 # 四 AI 自播 400 局的牌力�
 | `MJ3D_SLIDE_MS` | 260 | 手牌让位/重排滑动时长 |
 | `MJ3D_ANIM_SCALE` | 1 | 动画倍率（截图时放慢） |
 | `MJ3D_KONG_AT_START` | 关 | 开局先暗杠一次（验收杠后补张/墙尾） |
-| `MJ3D_DEMO_SELECT` | 关 | 不用鼠标也能跑（自播用） |
+| `MJ3D_DEMO_SELECT` | 关 | 不用鼠标也能截到"悬停抬牌/报听提示"：每帧把光标"放"在一张手牌上 |
 | `MJ3D_TRACE` | 关 | 打重建/滑动/副露/牌墙/庆祝的 trace 行；顺带把规则名和相机姿态（俯角/高/距/全景）加在左上角 HUD 后面 |
 | `MJ3D_FPS` | 关 | 每秒打一次帧率 |
 | `MJ3D_VOICE_VOL` / `MJ3D_SFX_VOL` | 1.0 / 0.8 | 念牌音 / 音效音量 |
