@@ -20,6 +20,7 @@ use majiang_core::tile::Tile;
 
 use crate::deal::{self, DealPlan};
 use crate::layout;
+use crate::pacing;
 use crate::rounds::Series;
 use crate::scene::{self, TILE_H, TILE_T, TILE_W, TileAssets, TileView, spawn_tile};
 use crate::sfx_manifest;
@@ -88,7 +89,14 @@ pub struct Table {
     pub series: Series,
     /// 引擎状态变了，需要重建桌上的牌
     pub dirty: bool,
+    /// AI 这一次决策的计时器（时长按动作分档算，见 `pacing`）
     pub ai_timer: Timer,
+    /// 这次决策对应的局面：`(座位, 类型, 日志长度)`。变了就是新的一手
+    pub pace_key: Option<(usize, &'static str, usize)>,
+    /// 这一手已经算好的动作（先算、再等、最后才落下去）
+    pub pace_action: Option<Action>,
+    /// 决策序号，用来给"手速抖动"当种子（确定性）
+    pub pace_seq: u32,
     pub autoplay: bool,
     pub result_logged: bool,
     /// 刚开局/换局，欠一声洗牌
@@ -114,7 +122,10 @@ impl Table {
             declare_mode: false,
             series: Series::default(),
             dirty: true,
-            ai_timer: Timer::from_seconds(ai_delay_secs(), TimerMode::Once),
+            ai_timer: Timer::from_seconds(0.0, TimerMode::Once),
+            pace_key: None,
+            pace_action: None,
+            pace_seq: 0,
             autoplay,
             result_logged: false,
             shuffle_pending: false,
@@ -1685,21 +1696,47 @@ fn persona_of(seat: usize) -> Persona {
     Persona::for_seat(seat)
 }
 
-/// AI 的回合：等一小会儿再动手，别像机器一样瞬发。
+/// AI 的回合：**先算好动作，再按动作类型等一会儿，到点才落下去**。
 ///
-/// 玩家（座位 0）的回合不自动打牌；但"能自摸"和"能报听"会自动做 ——
-/// 报听按钮在 M7，先让牌局能走通。
+/// 为什么先算再等：等待时长要看"这个动作有多难"。人看一张没用的牌，
+/// 瞥一眼就过（0.2 s）；要碰、要报听、要杠，才会顿一下。以前不管做什么
+/// 都是同一个 450 ms 定时器，一局下来像节拍器 —— 这就是"像机器"的根源。
+///
+/// 等待的秒数由 `pacing::delay` 给：动作分档 × 性格手速 × 随机抖动 × 偶尔长考。
+/// 全程确定性，同一局同一步的时长永远一样（截图和日志才对得上）。
 pub fn ai_driver(time: Res<Time>, mut table: ResMut<Table>) {
     let Some(pending) = table.game.pending.clone() else {
         return;
     };
     let seat = pending.seat();
+    // 发牌动画还在演：等牌都落定了再动，不然一开局就看见有人把飞着的牌打出去
+    if table.dealing() {
+        return;
+    }
     // 玩家自己的回合/响应：等底部按钮，不替他做决定（autoplay 除外）
     if seat == 0 && !table.autoplay {
         return;
     }
-    // 发牌动画还在演：等牌都落定了再动，不然一开局就看见有人把飞着的牌打出去
-    if table.dealing() {
+
+    let key = (seat, pending.kind_str(), table.game.log.len());
+    if table.pace_key != Some(key) {
+        // 新的一手：现在就把动作想好，再决定要想多久
+        table.pace_key = Some(key);
+        let persona = persona_of(seat);
+        let action = match &pending {
+            Pending::Turn { .. } => {
+                choose_turn_action(&table.game, seat, persona, Difficulty::Normal)
+            }
+            Pending::Claim { .. } => choose_claim(&table.game, seat, persona),
+        };
+        let kind = pacing::classify(&action, &pending);
+        let secs = pacing::delay(ai_delay_secs(), kind, seat, table.pace_seq);
+        table.pace_seq = table.pace_seq.wrapping_add(1);
+        if tuning().trace {
+            info!("座位 {seat} 想 {secs:.2}s（{kind:?}）{action:?}");
+        }
+        table.pace_action = Some(action);
+        table.ai_timer = Timer::from_seconds(secs, TimerMode::Once);
         return;
     }
 
@@ -1707,12 +1744,8 @@ pub fn ai_driver(time: Res<Time>, mut table: ResMut<Table>) {
     if !table.ai_timer.is_finished() {
         return;
     }
-    table.ai_timer.reset();
-
-    let persona = persona_of(seat);
-    let action = match &pending {
-        Pending::Turn { .. } => choose_turn_action(&table.game, seat, persona, Difficulty::Normal),
-        Pending::Claim { .. } => choose_claim(&table.game, seat, persona),
+    let Some(action) = table.pace_action.take() else {
+        return;
     };
     match table.game.act(seat, action) {
         Ok(_) => table.dirty = true,

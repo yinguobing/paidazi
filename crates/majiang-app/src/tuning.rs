@@ -55,7 +55,8 @@ pub struct Tuning {
     pub sfx_vol: Option<f32>,
     /// 加载界面多停几秒（截加载界面用）
     pub load_hold: f32,
-    /// AI 想多久（毫秒）；`None` = 450
+    /// AI 的出牌基准思考时长（毫秒）；`None` = 680。
+    /// 实际每一手会按动作类型/性格/抖动变化，见 `pacing::delay`。
     pub ai_delay_ms: Option<f32>,
 }
 
@@ -137,9 +138,9 @@ impl Tuning {
         }
     }
 
-    /// AI 想多久（秒）。默认 0.45（像在思考），验收脚本拉到 0。
+    /// AI 的出牌基准思考时长（秒）。默认 0.68；验收脚本拉到 0 = 瞬发。
     pub fn ai_delay_secs(&self) -> f32 {
-        self.ai_delay_ms.unwrap_or(450.0) / 1000.0
+        self.ai_delay_ms.unwrap_or(680.0) / 1000.0
     }
 
     /// 手牌滑动时长（秒，已乘动画倍率）。
@@ -178,7 +179,7 @@ mod tests {
         assert_eq!(d.circle_wind, 2, "这桌玩圈风刻，2 分");
         assert!(!d.no_face && !d.autoplay && !d.no_deal);
         assert_eq!(d.anim_scale, 1.0);
-        assert_eq!(d.ai_delay_secs(), 0.45);
+        assert_eq!(d.ai_delay_secs(), 0.68);
     }
 
     /// 本机规矩要能一句话关掉（对照组用 MJ3D_CIRCLE_WIND=0）。

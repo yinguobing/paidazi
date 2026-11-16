@@ -15,6 +15,7 @@ mod boot;
 mod deal;
 mod face_offsets;
 mod layout;
+mod pacing;
 mod play;
 mod rounds;
 mod scene;
