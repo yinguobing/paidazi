@@ -19,6 +19,7 @@ mod pacing;
 mod play;
 mod rounds;
 mod scene;
+mod settings;
 mod sfx_manifest;
 mod tile_mesh;
 mod tuning;
@@ -138,6 +139,7 @@ fn main() {
                 // 所以 MJ3D_DEMO_SELECT 的截图里其实从来没抬起来过）
                 play::demo_select,
                 play::click_select,
+                play::adjust_pace,
                 play::animate_entry,
                 play::animate_lift,
                 play::apply_pose,

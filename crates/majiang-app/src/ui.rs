@@ -722,6 +722,11 @@ pub fn sync_hud(
         "{} · 牌墙 {wall}",
         play::round_label(table.game.circle, table.series.round_no)
     );
+    // 刚调完节奏：把新值亮出来一秒多，不然按了没反馈
+    if let Some((text, _)) = &table.toast {
+        left.push_str(" · ");
+        left.push_str(text);
+    }
     if crate::tuning::tuning().trace {
         left.push_str(&format!(
             " · {} · 俯角 {:.0}° · 高 {:.2} · 距 {:.2} · 全景 {:.0}°/{:.0}°/{:.0}°",

@@ -57,8 +57,9 @@ pub struct Tuning {
     pub load_hold: f32,
     /// 摸牌前先停多久（毫秒）：上家的牌落地 → 停一下 → 下家才摸。`None` = 430。
     pub draw_pause_ms: Option<f32>,
-    /// AI 的出牌基准思考时长（毫秒）；`None` = 680。
-    /// 实际每一手会按动作类型/性格/抖动变化，见 `pacing::delay`。
+    /// AI 的出牌基准思考时长（毫秒）；`None` = 1000。
+    /// 实际每一手会按动作类型/性格/抖动变化，见 `pacing::delay`；
+    /// 游戏里按 `[` `]` 能现场调，调完记在 `~/.config/majiang-3d/settings.conf`。
     pub ai_delay_ms: Option<f32>,
 }
 
@@ -147,9 +148,9 @@ impl Tuning {
         (self.draw_pause_ms.unwrap_or(430.0) / 1000.0) * self.anim_scale
     }
 
-    /// AI 的出牌基准思考时长（秒）。默认 0.68；验收脚本拉到 0 = 瞬发。
+    /// AI 的出牌基准思考时长（秒）。默认 1.0；验收脚本拉到 0 = 瞬发。
     pub fn ai_delay_secs(&self) -> f32 {
-        self.ai_delay_ms.unwrap_or(680.0) / 1000.0
+        self.ai_delay_ms.unwrap_or(1000.0) / 1000.0
     }
 
     /// 手牌滑动时长（秒，已乘动画倍率）。
@@ -188,7 +189,7 @@ mod tests {
         assert_eq!(d.circle_wind, 2, "这桌玩圈风刻，2 分");
         assert!(!d.no_face && !d.autoplay && !d.no_deal);
         assert_eq!(d.anim_scale, 1.0);
-        assert_eq!(d.ai_delay_secs(), 0.68);
+        assert_eq!(d.ai_delay_secs(), 1.0);
     }
 
     /// 本机规矩要能一句话关掉（对照组用 MJ3D_CIRCLE_WIND=0）。

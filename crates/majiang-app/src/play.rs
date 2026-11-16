@@ -97,6 +97,11 @@ pub struct Table {
     pub pace_action: Option<Action>,
     /// 决策序号，用来给"手速抖动"当种子（确定性）
     pub pace_seq: u32,
+    /// AI 出牌的基准思考时长（毫秒）。启动时取 `MJ3D_AI_DELAY_MS` 或存档，
+    /// 游戏里按 `[` `]` 调，调完写回 `~/.config/majiang-3d/settings.conf`
+    pub ai_base_ms: f32,
+    /// 屏幕上短暂提示一行字（调设置时用），`(文字, 剩余秒数)`
+    pub toast: Option<(String, f32)>,
     pub autoplay: bool,
     pub result_logged: bool,
     /// 刚开局/换局，欠一声洗牌
@@ -126,6 +131,8 @@ impl Table {
             pace_key: None,
             pace_action: None,
             pace_seq: 0,
+            ai_base_ms: ai_delay_secs() * 1000.0,
+            toast: None,
             autoplay,
             result_logged: false,
             shuffle_pending: false,
@@ -383,9 +390,14 @@ pub fn start_game(
     // 发牌动画不在这儿挂：开局那一秒 3D 还可能画不出来（黑屏），
     // 由加载界面（boot）等到画面真的出来之后再 begin_deal
     let mut table = Table::new(game, tuning().autoplay, true);
+    // 玩家在游戏里调过的节奏优先于环境变量（环境变量只是默认值）
+    if let Some(ms) = crate::settings::load().ai_delay_ms {
+        table.ai_base_ms = ms.clamp(0.0, 3000.0);
+    }
     table.shuffle_pending = true;
     commands.insert_resource(table);
     commands.init_resource::<DelayedSfx>();
+    commands.insert_resource(SettingsFile(crate::settings::path()));
     deal
 }
 
@@ -1178,7 +1190,81 @@ pub fn play_delayed_sfx(
     }
 }
 
-/// 洗牌声：开局、换局、再来一将各响一次。
+/// 设置文件路径（资源化是为了测试：测试指向临时文件，别动用户真配置）。
+#[derive(Resource)]
+pub struct SettingsFile(pub Option<std::path::PathBuf>);
+
+/// 调一档 AI 思考时长（`slower` = 慢 100 ms，`faster` = 快 100 ms）。
+///
+/// 返回"真的变了没有"：已经到 0 或 3000 ms 就别再写盘、别再弹提示。
+pub fn nudge_pace(table: &mut Table, slower: bool, faster: bool) -> bool {
+    let step = if slower {
+        100.0
+    } else if faster {
+        -100.0
+    } else {
+        return false;
+    };
+    let before = table.ai_base_ms;
+    table.ai_base_ms = (table.ai_base_ms + step).clamp(0.0, 3000.0);
+    if (table.ai_base_ms - before).abs() < 1.0 {
+        return false;
+    }
+    table.toast = Some((format!("AI 思考 {:.2}s", table.ai_base_ms / 1000.0), 1.6));
+    true
+}
+
+/// 游戏里调 AI 思考时长：`[` 慢一档、`]` 快一档（100 ms），按住会连发。
+///
+/// 为什么挂在游戏里而不是只留环境变量：环境变量对"给家里人玩"是不存在的。
+/// 调完写进 `~/.config/majiang-3d/settings.conf`，下次启动还是这个数。
+pub fn adjust_pace(
+    keys: Res<ButtonInput<KeyCode>>,
+    time: Res<Time>,
+    mut table: ResMut<Table>,
+    config: Option<Res<SettingsFile>>,
+    mut repeat: Local<f32>,
+) {
+    // toast 倒计时（调完那一行字自己消失）
+    if let Some((_, left)) = &mut table.toast {
+        *left -= time.delta_secs();
+        if *left <= 0.0 {
+            table.toast = None;
+        }
+    }
+
+    // `[` `]` 和 `-` `=` 都行：后者在键盘上挨着，家里人更好找
+    let slower = keys.pressed(KeyCode::BracketLeft) || keys.pressed(KeyCode::Minus);
+    let faster = keys.pressed(KeyCode::BracketRight) || keys.pressed(KeyCode::Equal);
+    let pressed_now = keys.just_pressed(KeyCode::BracketLeft)
+        || keys.just_pressed(KeyCode::BracketRight)
+        || keys.just_pressed(KeyCode::Minus)
+        || keys.just_pressed(KeyCode::Equal);
+    if !pressed_now {
+        *repeat += time.delta_secs();
+        if *repeat < 0.12 || (!slower && !faster) {
+            return;
+        }
+        *repeat = 0.0;
+    }
+    if nudge_pace(&mut table, slower, faster) {
+        let text = table
+            .toast
+            .as_ref()
+            .map(|(t, _)| t.clone())
+            .unwrap_or_default();
+        info!("{text}");
+        let settings = crate::settings::Settings {
+            ai_delay_ms: Some(table.ai_base_ms),
+        };
+        match config.as_ref().and_then(|c| c.0.clone()) {
+            Some(p) => crate::settings::save_to(&p, &settings),
+            None => crate::settings::save(&settings),
+        }
+    }
+}
+
+/// 洗牌声：开局、换局、再来一将各响一次。/// 洗牌声：开局、换局、再来一将各响一次。
 ///
 /// 以前 `shuffle_pending` 这个字段只是被设成 true，没人读 —— 换局其实是静音的，
 /// 只有第一次开局在加载界面那边顺手放了一声。
@@ -1830,7 +1916,7 @@ pub fn ai_driver(time: Res<Time>, mut table: ResMut<Table>) {
         } else {
             0.0
         };
-        let secs = pacing::delay(ai_delay_secs(), kind, seat, table.pace_seq) + wait_draw;
+        let secs = pacing::delay(table.ai_base_ms / 1000.0, kind, seat, table.pace_seq) + wait_draw;
         table.pace_seq = table.pace_seq.wrapping_add(1);
         if tuning().trace {
             info!("座位 {seat} 想 {secs:.2}s（{kind:?}）{action:?}");
@@ -2713,6 +2799,57 @@ mod tests {
             let g = sfx_gain(sfx);
             assert!(g > 0.5 && g <= 2.0, "{sfx:?} 增益 {g} 不合理");
         }
+    }
+
+    /// 按住 `[` / `]` 调节奏：一次一档 100 ms，到 0 和 3000 ms 就顶住不动。
+    #[test]
+    fn 按键调节奏() {
+        let seats = seats();
+        let game = Game::new(Rules::shanxi(), 7, seats, 0);
+        let mut t = Table::new(game, false, false);
+        t.ai_base_ms = 680.0;
+        assert!(nudge_pace(&mut t, false, true), "快一档应当有变化");
+        assert_eq!(t.ai_base_ms, 580.0);
+        assert!(t.toast.is_some(), "调完要有一行提示");
+
+        t.ai_base_ms = 0.0;
+        assert!(!nudge_pace(&mut t, false, true), "已经瞬发了，再快没意义");
+        assert_eq!(t.ai_base_ms, 0.0);
+
+        t.ai_base_ms = 2950.0;
+        assert!(nudge_pace(&mut t, true, false));
+        assert_eq!(t.ai_base_ms, 3000.0, "上限 3 秒，别调到卡死");
+        assert!(!nudge_pace(&mut t, true, false), "到顶了不再变");
+        assert!(!nudge_pace(&mut t, false, false), "没按键不动");
+    }
+
+    /// 按 `]` 一档：AI 基准真的变小、存档真的写出来（写临时文件，不碰用户配置）。
+    #[test]
+    fn 按键调节奏会写进存档() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        let mut world = World::new();
+        world.insert_resource(Time::<()>::default());
+        let mut keys = ButtonInput::<KeyCode>::default();
+        keys.press(KeyCode::BracketRight);
+        world.insert_resource(keys);
+        let tmp = std::env::temp_dir().join("majiang-3d-test-settings.conf");
+        world.insert_resource(SettingsFile(Some(tmp.clone())));
+        let seats = seats();
+        let game = Game::new(Rules::shanxi(), 7, seats, 0);
+        let mut table = Table::new(game, false, false);
+        table.ai_base_ms = 680.0;
+        world.insert_resource(table);
+
+        world.run_system_once(adjust_pace).unwrap();
+        assert_eq!(world.resource::<Table>().ai_base_ms, 580.0);
+        let text = std::fs::read_to_string(&tmp).expect("存档该写出来");
+        assert!(text.contains("ai_delay_ms=580"), "存档内容：{text}");
+        assert!(
+            world.resource::<Table>().toast.is_some(),
+            "调完要有一行提示"
+        );
+        let _ = std::fs::remove_file(&tmp);
     }
 
     /// 延迟队列：到点才交出来，没到点的留在队里。
