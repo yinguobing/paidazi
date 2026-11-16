@@ -34,7 +34,7 @@ pub const TABLE_SIZE: f32 = 0.9;
 /// 场景主光、手牌层灯、以及手牌面的 unlit 提亮**共用这一个值**，三层色温才可能
 /// 真的一致 —— 之前手牌是 5000K、场景主光是 4400K，手牌一眼就看得出"没被这盏灯照到"。
 fn key_color() -> Color {
-    let t = env_f32("MJ3D_KELVIN", 5000.0) / 100.0;
+    let t = env_f32("MJ3D_KELVIN", 6000.0) / 100.0;
     let r = if t <= 66.0 {
         255.0
     } else {
