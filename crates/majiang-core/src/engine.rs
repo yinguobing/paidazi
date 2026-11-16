@@ -145,14 +145,11 @@ impl Event {
 pub struct Player {
     pub seat: usize,
     pub name: String,
-    pub human: bool,
     pub hand: Counts,
     pub melds: Vec<Meld>,
     pub discards: Vec<Tile>,
     /// 报听（上架）
     pub declared: bool,
-    /// 报听时扣倒的那张
-    pub declared_tile: Option<Tile>,
     /// 立四：起手锁定、听牌前不可打出的牌
     pub locked: Vec<Tile>,
     pub score: i32,
@@ -175,8 +172,6 @@ pub struct TurnOptions {
     pub declare: bool,
     pub declare_tiles: Vec<Tile>,
     pub kong: Vec<KongOption>,
-    /// 碰之后不摸牌
-    pub draw: bool,
     /// 报听之后手牌锁死：这一步只能打这一张。
     ///
     /// 引擎**不再**替报听的人出牌（`set_turn` 以前会连着摸打一整套）。
@@ -316,15 +311,11 @@ struct ClaimEntry {
 #[derive(Clone, Debug)]
 pub struct SeatSpec {
     pub name: String,
-    pub human: bool,
 }
 
 impl SeatSpec {
-    pub fn new(name: impl Into<String>, human: bool) -> Self {
-        SeatSpec {
-            name: name.into(),
-            human,
-        }
+    pub fn new(name: impl Into<String>) -> Self {
+        SeatSpec { name: name.into() }
     }
 }
 
@@ -363,12 +354,10 @@ impl Game {
             .map(|(i, s)| Player {
                 seat: i,
                 name: s.name.clone(),
-                human: s.human,
                 hand: [0u8; TILE_TYPES],
                 melds: Vec::new(),
                 discards: Vec::new(),
                 declared: false,
-                declared_tile: None,
                 locked: Vec::new(),
                 score: 0,
                 last_drawn: None,
@@ -398,10 +387,10 @@ impl Game {
     /// 默认的四家：玩家在东，三个 AI。
     pub fn default_seats() -> Vec<SeatSpec> {
         vec![
-            SeatSpec::new("你", true),
-            SeatSpec::new("下家", false),
-            SeatSpec::new("对家", false),
-            SeatSpec::new("上家", false),
+            SeatSpec::new("你"),
+            SeatSpec::new("下家"),
+            SeatSpec::new("对家"),
+            SeatSpec::new("上家"),
         ]
     }
 
@@ -441,7 +430,7 @@ impl Game {
     /// 某家手牌 + 副露 + 场上可见牌，给 AI 与界面共用。
     ///
     /// 注意：与旧引擎一致，这里不区分"谁在看" —— 只统计已经打出来和亮出来的牌。
-    pub fn seen_by(&self, _seat: usize) -> Counts {
+    pub fn seen_by(&self) -> Counts {
         let mut seen = [0u8; TILE_TYPES];
         for p in &self.players {
             for t in &p.discards {
@@ -518,10 +507,7 @@ impl Game {
     fn begin_turn(&mut self, seat: usize, after_pong: bool, after_kong: bool) {
         self.phase = Phase::Turn;
         self.turn = seat;
-        let mut options = self.turn_options(seat);
-        if after_pong {
-            options.draw = false;
-        }
+        let options = self.turn_options(seat);
         self.pending = Some(Pending::Turn {
             seat,
             drawn: self.players[seat].last_drawn,
@@ -791,7 +777,6 @@ impl Game {
         }
         let p = &mut self.players[seat];
         p.declared = true;
-        p.declared_tile = Some(tile);
         self.emit(Event::new(EventKind::Declare).at(seat).with_tile(tile));
         self.do_discard(seat, tile)
     }

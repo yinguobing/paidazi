@@ -31,7 +31,7 @@ fn 自播一百局与旧引擎逐项一致() {
         let mixed = ((seed.wrapping_mul(2_654_435_761)) & 0xffff_ffff) as u32;
         let seats = ["A", "B", "C", "D"]
             .iter()
-            .map(|n| SeatSpec::new(*n, false))
+            .map(|n| SeatSpec::new(*n))
             .collect();
         let mut g = Game::new(Rules::shanxi(), mixed, seats, 0);
         auto_play(&mut g, &|_| Persona::Laochen, Difficulty::Normal, 5000).expect("自播不应卡死");

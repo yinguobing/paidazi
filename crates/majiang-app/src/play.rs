@@ -70,11 +70,7 @@ pub const SEAT_NAMES: [&str; 4] = ["你", "老炮", "苏苏", "老陈"];
 ///
 /// 座位表只在这一个函数里拼 —— 以前有 9 处手写，改个名字要改 9 遍。
 pub fn seats() -> Vec<SeatSpec> {
-    SEAT_NAMES
-        .iter()
-        .enumerate()
-        .map(|(i, name)| SeatSpec::new(*name, i == 0))
-        .collect()
+    SEAT_NAMES.iter().map(|name| SeatSpec::new(*name)).collect()
 }
 
 /// 整个牌局 + 交互状态。
@@ -2200,7 +2196,7 @@ fn best_declare_tile(game: &Game, seat: usize) -> Option<Tile> {
         return None;
     }
     let p = &game.players[seat];
-    let seen = game.seen_by(seat);
+    let seen = game.seen_by();
     let win_opts = game.win_opts();
     let mut best: Option<(i32, Tile)> = None;
     for tile in &opts.declare_tiles {
@@ -3324,7 +3320,7 @@ mod tests {
 
     #[test]
     fn 没轮到自己就打不出牌() {
-        let seats = vec![SeatSpec::new(SEAT_NAMES[0], true)];
+        let seats = vec![SeatSpec::new(SEAT_NAMES[0])];
         let mut game = Game::new(Rules::shanxi(), 3, seats, 0);
         // 直接打牌：pending 为空，应当被拦下
         let tile = Tile::new(0);

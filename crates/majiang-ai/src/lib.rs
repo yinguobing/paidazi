@@ -191,7 +191,7 @@ fn choose_discard(
     let pers = persona.params();
     let p = &game.players[seat];
     let meld_count = p.melds.len();
-    let seen = game.seen_by(seat);
+    let seen = game.seen_by();
     let pressure = table_pressure(game, seat);
     let win_opts = game.win_opts();
 
@@ -289,7 +289,7 @@ pub fn choose_turn_action(
     // 能报听就报听（山西规矩：不报听胡不了）
     if opts.declare && !opts.declare_tiles.is_empty() {
         let meld_count = p.melds.len();
-        let seen = game.seen_by(seat);
+        let seen = game.seen_by();
         let win_opts = game.win_opts();
         let mut best_tile: Option<Tile> = None;
         let mut best_ukeire = -1;

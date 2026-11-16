@@ -35,10 +35,10 @@ fn parse_action(v: &Value) -> Action {
 
 fn seats() -> Vec<SeatSpec> {
     vec![
-        SeatSpec::new("你", false),
-        SeatSpec::new("老炮", false),
-        SeatSpec::new("苏苏", false),
-        SeatSpec::new("老陈", false),
+        SeatSpec::new("你"),
+        SeatSpec::new("老炮"),
+        SeatSpec::new("苏苏"),
+        SeatSpec::new("老陈"),
     ]
 }
 

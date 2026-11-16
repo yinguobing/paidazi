@@ -30,7 +30,7 @@ fn main() {
     let seats = || {
         ["A", "B", "C", "D"]
             .iter()
-            .map(|n| SeatSpec::new(*n, false))
+            .map(|n| SeatSpec::new(*n))
             .collect::<Vec<_>>()
     };
     let persona_of: fn(usize) -> Persona = if rotation {

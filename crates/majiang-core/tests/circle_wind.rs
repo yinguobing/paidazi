@@ -223,10 +223,10 @@ fn 引擎会把圈记进算番() {
     use majiang_core::engine::{Game, Pending, Phase, SeatSpec};
 
     let seats = vec![
-        SeatSpec::new("你", true),
-        SeatSpec::new("下家", false),
-        SeatSpec::new("对家", false),
-        SeatSpec::new("上家", false),
+        SeatSpec::new("你"),
+        SeatSpec::new("下家"),
+        SeatSpec::new("对家"),
+        SeatSpec::new("上家"),
     ];
     // 手里：东东东 + 123m 456m 123p + 99p，摸到 9p 自摸
     let hand = counts(&[

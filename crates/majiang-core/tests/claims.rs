@@ -33,10 +33,10 @@ fn counts(ids: &[u8]) -> Counts {
 
 fn seats() -> Vec<SeatSpec> {
     vec![
-        SeatSpec::new("你", true),
-        SeatSpec::new("下家", false),
-        SeatSpec::new("对家", false),
-        SeatSpec::new("上家", false),
+        SeatSpec::new("你"),
+        SeatSpec::new("下家"),
+        SeatSpec::new("对家"),
+        SeatSpec::new("上家"),
     ]
 }
 
@@ -49,7 +49,6 @@ fn blank_game(rules: Rules, seed: u32) -> Game {
         p.melds.clear();
         p.discards.clear();
         p.declared = false;
-        p.declared_tile = None;
         p.locked.clear();
         p.last_drawn = None;
     }
@@ -233,7 +232,8 @@ fn 报听_打出一张后听牌才允许() {
     g.act(seat, Action::declare(Tile::new(honor(4)))).unwrap();
 
     assert!(g.players[seat].declared);
-    assert_eq!(g.players[seat].declared_tile, Some(Tile::new(honor(4))));
+    // 报听时打出的那张就在弃牌堆里（引擎不再另存一份 declared_tile）
+    assert_eq!(g.players[seat].discards.last(), Some(&Tile::new(honor(4))));
 }
 
 #[test]
@@ -278,7 +278,6 @@ fn 报听的人自摸也只差一步动作() {
         sou(9),
     ]);
     p.declared = true;
-    p.declared_tile = Some(Tile::new(sou(9)));
 
     // 把牌墙换成全是 9 条，必然自摸
     g.wall = VecDeque::from(vec![Tile::new(sou(9)); 40]);
@@ -597,10 +596,10 @@ fn 杠上开花_暗杠补的牌正好自摸() {
 fn 开局庄家多摸的那张算刚摸到的() {
     let game = {
         let seats = vec![
-            SeatSpec::new("庄", true),
-            SeatSpec::new("南", false),
-            SeatSpec::new("西", false),
-            SeatSpec::new("北", false),
+            SeatSpec::new("庄"),
+            SeatSpec::new("南"),
+            SeatSpec::new("西"),
+            SeatSpec::new("北"),
         ];
         let mut g = Game::new(Rules::shanxi(), 5, seats, 0);
         g.start();

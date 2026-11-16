@@ -25,7 +25,7 @@ fn 一次动作最多推进一步() {
         let mixed = ((seed.wrapping_mul(2_654_435_761)) & 0xffff_ffff) as u32;
         let seats = ["A", "B", "C", "D"]
             .iter()
-            .map(|n| SeatSpec::new(*n, false))
+            .map(|n| SeatSpec::new(*n))
             .collect();
         let mut g = Game::new(Rules::shanxi(), mixed, seats, 0);
         g.start();
