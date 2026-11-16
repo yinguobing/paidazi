@@ -396,15 +396,26 @@ pub fn sync_scene(
                 scene::hand_pose(seat, i, count)
             };
             let layer = if hand_layer { 1 } else { 0 };
+            // 一局结束要摊牌：别家那手也把牌面贴上（现在是立着、背对我们，
+            // 直到倒下那一刻才翻出来）
+            let reveal = game.phase == Phase::Ended && seat != 0;
             let entity = spawn_tile(
                 &mut commands,
                 &assets,
                 tile,
                 pose,
-                seat == 0,
+                seat == 0 || reveal,
                 Some(seat),
                 layer,
             );
+            if reveal {
+                // 一张接一张倒下，像真牌桌上把牌一推
+                commands.entity(entity).insert(Fall {
+                    delay: 0.18 + 0.02 * i as f32 * anim_scale(),
+                    dur: 0.30 * anim_scale(),
+                    elapsed: 0.0,
+                });
+            }
             // 摸牌 / 发牌是同一条路：都是"这张牌从牌墙里的某一格，飞到我手里"。
             // 摸牌一次飞一张（牌墙里刚被取走的那一格），发牌就是一批错开、连着飞。
             let is_drawn = if hand_layer {
@@ -528,31 +539,6 @@ pub fn sync_scene(
         }
     }
 
-    // 一局结束：**摊牌**。别家的手牌全部翻开、躺平摆在桌上（接在自己副露那一行后面，
-    // 真实牌桌就是这么摊的）。自己那手本来就看得见，不重复摆。
-    // 胡牌的那一张会抬起来轻轻跳（`Highlight`），一眼能认出胡的是哪张。
-    for (seat, p) in game.players.iter().enumerate().skip(1) {
-        if game.phase != Phase::Ended {
-            break;
-        }
-        let first_slot: usize = p
-            .melds
-            .iter()
-            .map(|m| m.kind.visible_tiles() as usize + 1)
-            .sum();
-        let mut winning_left = win.filter(|w| w.seat == seat).map(|w| w.tile);
-        for (k, tile) in from_counts(&p.hand).into_iter().enumerate() {
-            let pose = scene::meld_pose(seat, first_slot + k, 0, 1);
-            let entity = spawn_tile(&mut commands, &assets, tile, pose, true, Some(seat), 0);
-            // 摊开的牌也不能点（点它会把手里同名牌打出去）
-            commands.entity(entity).insert(MeldTile);
-            if winning_left == Some(tile) {
-                winning_left = None;
-                commands.entity(entity).insert(Highlight { elapsed: 0.0 });
-            }
-        }
-    }
-
     // 牌墙
     let wall: Vec<Tile> = game.wall.iter().copied().collect();
     if std::env::var("MJ3D_TRACE").is_ok() {
@@ -650,6 +636,40 @@ pub fn tick_wall_taken(
 }
 
 // --- 发牌 / 副露动画 ---------------------------------------------------
+
+/** 摊牌：立着的牌绕着自己的底边倒下，牌面朝上。
+ *
+ * 只转朝向 + 顺着圆弧挪位置，不换网格 —— 牌面从一开始就贴在正面上，
+ * 立着的时候背对我们看不见，倒下就翻出来了（真牌桌翻牌就是这个动作）。
+ */
+#[derive(Component)]
+pub struct Fall {
+    /// 这一张什么时候开始倒（摊牌是一张接一张）
+    delay: f32,
+    dur: f32,
+    elapsed: f32,
+}
+
+/// 倒下动画在进度 `k` 处：绕底边转 `90° * ease(k)`，中心沿圆弧走。
+///
+/// 返回 (位置, 旋转)。抽成纯函数好测：k=0 是原来立着的样子，k=1 是平躺。
+pub fn fall_pose(base: Vec3, base_rot: Quat, k: f32) -> (Vec3, Quat) {
+    let k = k.clamp(0.0, 1.0);
+    let ease = 1.0 - (1.0 - k) * (1.0 - k);
+    // 手牌是"朝向座位、略微后仰 8°"立着的。先把这 8° 从 base_rot 里剥掉，
+    // 只让俯仰角从 -8° 倒到 -90°，朝向（座位）一点不动。
+    let tilt = scene::HAND_TILT_DEG.to_radians();
+    let facing = base_rot * Quat::from_rotation_x(tilt);
+    let standing = facing * Quat::from_rotation_x(-tilt);
+    let pitch = -scene::HAND_TILT_DEG + (-90.0 + scene::HAND_TILT_DEG) * ease;
+    let rot = facing * Quat::from_rotation_x(pitch.to_radians());
+    // 绕"后下方那条棱"倒下：棱始终贴在桌面上，牌身绕着它翻，最后正好躺在桌上
+    // （只绕中心平面那条边转会陷进去半张牌厚）
+    let arm = Vec3::new(0.0, TILE_H / 2.0, TILE_T / 2.0);
+    let pivot = base + standing * Vec3::new(0.0, -TILE_H / 2.0, -TILE_T / 2.0);
+    let pos = pivot + rot * arm;
+    (pos, rot)
+}
 
 /// 胡的那张牌：抬起来、轻轻跳。纯靠位移/缩放，不换材质 ——
 /// 换材质就是一条新管线，同步编译下会在庆祝那一刻卡一下。
@@ -1354,6 +1374,7 @@ type TileLiftQuery<'w, 's> = Query<
         Option<&'static mut Drop>,
         Option<&'static mut Appear>,
         Option<&'static mut Highlight>,
+        Option<&'static mut Fall>,
     ),
 >;
 
@@ -1365,7 +1386,7 @@ pub fn apply_lift(table: Res<Table>, time: Res<Time>, mut tiles: TileLiftQuery) 
         }) if table.declare_mode => options.declare_tiles.clone(),
         _ => Vec::new(),
     };
-    for (entity, view, mut transform, mut visibility, drop, appear, highlight) in &mut tiles {
+    for (entity, view, mut transform, mut visibility, drop, appear, highlight, fall) in &mut tiles {
         let declare_hint =
             view.seat == Some(0) && view.face_up && declare_tiles.contains(&view.tile);
         let mut lift = if table.hover == Some(entity) {
@@ -1389,6 +1410,13 @@ pub fn apply_lift(table: Res<Table>, time: Res<Time>, mut tiles: TileLiftQuery) 
             lift += drop.height * (1.0 - k * k);
         }
         let mut pos = view.base;
+        if let Some(mut fall) = fall {
+            fall.elapsed += time.delta_secs();
+            let t = (fall.elapsed - fall.delay).max(0.0);
+            let (p, rot) = fall_pose(view.base, view.base_rot, t / fall.dur);
+            pos = p;
+            transform.rotation = rot;
+        }
         if let Some(mut appear) = appear {
             appear.elapsed += time.delta_secs();
             // 还没轮到它出发就先藏着：不然发牌时一墙躺着/立着的牌会提前摆在桌面上
@@ -1759,6 +1787,50 @@ mod tests {
 
         // 换局：快照清掉，同样的一组要重新认成"新出来的"
         assert!(plan(&mut seen, 1, &t)[0].is_some());
+    }
+
+    /// 摊牌是"立着的牌绕底边倒下、牌面翻上来"，不是复制一份平牌。
+    #[test]
+    fn 摊牌是倒下翻面() {
+        let base = Vec3::new(0.1, TILE_H / 2.0, 0.42);
+        let seat_rot = scene::seat_facing(0) * Quat::from_rotation_x(-8f32.to_radians());
+        // k=0：还是原来立着的样子
+        let (p0, r0) = fall_pose(base, seat_rot, 0.0);
+        assert!((p0 - base).length() < 1e-6);
+        assert!(r0.angle_between(seat_rot) < 1e-6);
+        // k=1：躺平，牌面朝上（本地 +Z 变成世界 +Y），中心抬到半张牌厚
+        let (p1, r1) = fall_pose(base, seat_rot, 1.0);
+        let face = r1 * Vec3::Z;
+        assert!(face.y > 0.95, "倒下之后牌面要朝上，实际 {face:?}");
+        // 立着时本来就后仰 8°，底棱比桌面略低 1.5 mm，躺平后中心也就差这么点
+        assert!(
+            (p1.y - TILE_T / 2.0).abs() < 2e-3,
+            "躺平后中心离桌 {:.4}",
+            p1.y
+        );
+        // 躺平后整张牌都不该陷进桌子：按牌的最大半径算最低点
+        // 牌的本地轴：宽 X、高 Y、厚 Z
+        let half = Vec3::new(TILE_W / 2.0, TILE_H / 2.0, TILE_T / 2.0);
+        for sx in [-1.0f32, 1.0] {
+            for sy in [-1.0f32, 1.0] {
+                for sz in [-1.0f32, 1.0] {
+                    let corner = p1 + r1 * (half * Vec3::new(sx, sy, sz));
+                    assert!(corner.y > -0.003, "倒下后有角陷进桌子：{:.4}", corner.y);
+                }
+            }
+        }
+        // 整个倒下过程中，牌的任何一角都不该陷进桌子（绕贴桌那条棱转，天然满足）
+        for i in 0..=6 {
+            let (p, r) = fall_pose(base, seat_rot, i as f32 / 6.0);
+            for sx in [-1.0f32, 1.0] {
+                for sy in [-1.0f32, 1.0] {
+                    for sz in [-1.0f32, 1.0] {
+                        let corner = p + r * (half * Vec3::new(sx, sy, sz));
+                        assert!(corner.y > -0.003, "k={i} 时有角陷进桌子：{:.4}", corner.y);
+                    }
+                }
+            }
+        }
     }
 
     /// 飞牌走抛物线：两端贴地，中间抬起来 —— 直线飞会横穿牌墙。
