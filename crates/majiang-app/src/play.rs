@@ -1082,7 +1082,7 @@ pub fn play_event_sounds(
     }
     // 同一帧最多两个牌声：四家同时动作时叠四个采样会削波，听着是"炸"不是"热闹"
     let mut played = 0;
-    for event in &log[progress.0..] {
+    for (idx, event) in log.iter().enumerate().skip(progress.0) {
         // 念牌音压在音效之上：报牌比碰撞重要
         if let Some(clip) = voice.as_ref().and_then(|v| v.clip_for(event)) {
             commands.spawn((
@@ -1109,10 +1109,18 @@ pub fn play_event_sounds(
         let spatial_comp = if event.seat.is_some() { 1.33 } else { 1.0 };
         let volume = sfx_volume() * sfx_gain(sfx) * seat_gain(event.seat) * spatial_comp;
 
+        // 报听那家是"摸完立刻打"（引擎一步做完）：这张弃牌的牌声也得跟着挪，
+        // 不然会先听见"啪"、牌还在牌墙上
+        let auto_discard = sfx == Sfx::Tile
+            && idx > 0
+            && log[idx - 1].kind == EventKind::Draw
+            && log[idx - 1].seat == event.seat
+            && event.seat.is_some_and(|s| table.game.players[s].declared);
+
         // 摸牌要等上家那张牌落地：引擎里"打牌 + 下家摸牌"是一步，声音得自己往后挪，
         // 不然会先听见摸牌、牌却还在半空
         let mut wait = 0.0;
-        if sfx == Sfx::Draw {
+        if sfx == Sfx::Draw || auto_discard {
             wait = tuning().draw_pause();
             delayed.due.push(DueSound {
                 at: time.elapsed_secs() + wait,

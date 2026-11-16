@@ -235,7 +235,7 @@ pub fn layout(
     let mut out = Vec::new();
     layout_hands(game, deal, mem, cfg, new_round, deal_active, &mut out);
     layout_melds(game, round_no, &mut mem.meld, &mut out);
-    layout_discards(game, mem, &mut out);
+    layout_discards(game, mem, cfg, &mut out);
     layout_wall(game, &mut out);
     layout_wall_keep(game, cfg, mem, &mut out);
     if let Some(deal) = deal {
@@ -567,9 +567,29 @@ fn layout_melds(game: &Game, round_no: u32, seen: &mut MeldSnapshot, out: &mut V
 }
 
 /// 弃牌：一桌两行，最后一张打出的牌抬 6 mm。
-fn layout_discards(game: &Game, mem: &mut SceneMemory, out: &mut Vec<Placement>) {
+fn layout_discards(game: &Game, mem: &mut SceneMemory, cfg: Cfg, out: &mut Vec<Placement>) {
     // 最后那次"打牌"在日志里的位置，就是这张弃牌的身份
     let last_discard_event = game.log.iter().rposition(|e| e.kind == EventKind::Discard);
+    // 报听那家是"摸完立刻打"（引擎在同一个动作里做完）：这张弃牌不该从右手边滑出来，
+    // 而该从牌墙飞出来 —— 否则看上去像"没摸牌就打了"。
+    let auto: Option<(usize, Transform)> = last_discard_event
+        .filter(|&i| i > 0)
+        .and_then(|i| {
+            let discard = &game.log[i];
+            let prev = &game.log[i - 1];
+            let seat = discard.seat?;
+            (prev.kind == EventKind::Draw && prev.seat == Some(seat) && game.players[seat].declared)
+                .then_some((seat, i))
+        })
+        .and_then(|(seat, i)| {
+            // 那一次摸牌是队头第几张 → 牌墙上占哪一格
+            let k = game.log[..i]
+                .iter()
+                .filter(|e| e.kind == EventKind::Draw && !e.replacement)
+                .count();
+            let slot = k.checked_sub(1)?;
+            Some((seat, scene::wall_slot(slot, game.dealer)?))
+        });
     for (seat, p) in game.players.iter().enumerate() {
         for (i, tile) in p.discards.iter().enumerate() {
             let mut pose = scene::discard_pose(seat, i);
@@ -592,12 +612,19 @@ fn layout_discards(game: &Game, mem: &mut SceneMemory, out: &mut Vec<Placement>)
                 && mem.drop_shown != Some(event)
             {
                 mem.drop_shown = Some(event);
-                // 从打牌那家的**右手侧**飞过来 —— 人手在右边，牌是从右边出手的
-                placement.anims.push(Anim::DiscardDrop {
-                    offset: scene::seat_right(seat) * 0.20
-                        + scene::seat_facing(seat) * Vec3::new(0.0, 0.05, 0.10),
-                    height: 0.045,
-                });
+                match auto.filter(|t| t.0 == seat) {
+                    // 报听那家：牌是从牌墙飞出来的（摸完立刻打，中间没有"进手"）
+                    Some((_, from)) => placement.anims.push(Anim::Fly {
+                        src: from,
+                        delay: cfg.draw_pause,
+                    }),
+                    // 正常出牌：从打牌那家的**右手侧**飞过来
+                    None => placement.anims.push(Anim::DiscardDrop {
+                        offset: scene::seat_right(seat) * 0.20
+                            + scene::seat_facing(seat) * Vec3::new(0.0, 0.05, 0.10),
+                        height: 0.045,
+                    }),
+                }
             }
             out.push(placement);
         }
@@ -988,6 +1015,99 @@ mod tests {
                     .any(|a| matches!(a, Anim::Fly { .. } | Anim::Rise { .. }))
         });
         assert!(entry.count() > 0, "新一局的摸牌动画被上一局的记忆挡掉了");
+    }
+
+    /// 弃牌的"落下"只演一次：中间别人点"过"再重建，不该又落一遍（用户报的瑕疵）。
+    #[test]
+    fn 弃牌落下只演一次() {
+        let drops = |ps: &[Placement]| {
+            ps.iter()
+                .filter(|p| p.role == Role::Discard)
+                .filter(|p| {
+                    p.anims
+                        .iter()
+                        .any(|a| matches!(a, Anim::DiscardDrop { .. }))
+                })
+                .count()
+        };
+
+        let mut game = Game::new(Rules::shanxi(), 7, crate::play::seats(), 0);
+        game.start();
+        let drawn = game.players[0].last_drawn.expect("庄家起手多一张");
+        game.act(0, Action::discard(drawn)).expect("打出去");
+
+        let mut mem = SceneMemory::default();
+        let ps = layout(&game, 0, None, &mut mem, Cfg::default());
+        assert_eq!(drops(&ps), 1, "刚打出的那张要落一下");
+
+        // 同一局面再摆一遍（同一次重建被触发两次）——不该再演
+        let ps = layout(&game, 0, None, &mut mem, Cfg::default());
+        assert_eq!(drops(&ps), 0, "同一局面重建两次，落下动画不该重播");
+
+        // 有人能碰/杠："过"一声也会重建 —— 旧的那张更不该再落
+        while matches!(game.pending, Some(Pending::Claim { .. })) {
+            let seat = game.pending.as_ref().unwrap().seat();
+            game.act(seat, Action::Pass).expect("过");
+            let ps = layout(&game, 0, None, &mut mem, Cfg::default());
+            assert_eq!(drops(&ps), 0, "点「过」之后旧弃牌不该重新落下");
+        }
+    }
+
+    /// 报听那家是"摸完立刻打"（引擎一步做完）：弃牌要从牌墙飞出来，
+    /// 不能从右手边滑进来 —— 否则看上去像"没摸牌就打了"。
+    #[test]
+    fn 报听的自动出牌从牌墙飞出来() {
+        // 找一个"下家报听后确实轮到他自动打一张"的局面（有时他的上家能碰，得先过）
+        let mut found = None;
+        'search: for seed in 1..200u32 {
+            for id in 0..34u8 {
+                let mut game = Game::new(Rules::shanxi(), seed, crate::play::seats(), 0);
+                game.start();
+                if game.players[0].hand[id as usize] == 0 {
+                    continue;
+                }
+                game.players[1].declared = true;
+                if game.act(0, Action::discard(Tile::new(id))).is_err() {
+                    continue;
+                }
+                let auto = game
+                    .log
+                    .iter()
+                    .any(|e| e.kind == EventKind::Discard && e.seat == Some(1));
+                if auto {
+                    found = Some(game);
+                    break 'search;
+                }
+            }
+        }
+        let game = found.expect("找不到这种局面：下家报听后自动打一张");
+
+        let ps = layout(
+            &game,
+            0,
+            None,
+            &mut SceneMemory::default(),
+            Cfg {
+                draw_pause: 0.43,
+                ..Cfg::default()
+            },
+        );
+        let auto = ps
+            .iter()
+            .rev()
+            .find(|p| p.role == Role::Discard && p.spec.seat == Some(1))
+            .expect("下家该有一张弃牌");
+        assert!(
+            auto.anims.iter().any(|a| matches!(a, Anim::Fly { .. })),
+            "报听的自动出牌应当从牌墙飞出来"
+        );
+        assert!(
+            !auto
+                .anims
+                .iter()
+                .any(|a| matches!(a, Anim::DiscardDrop { .. })),
+            "不该再走「从右手边滑出来」那套"
+        );
     }
 
     /// 报听扣倒：**只扣别家**，自己那手还要看得见；而且只演一次。
