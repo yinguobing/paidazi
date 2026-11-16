@@ -846,10 +846,13 @@ pub fn setup_table_scene(
     // 木料：桌面框、桌沿、桌身共用一套（胡桃木，颜色压深）
     // 木料：铺 2×，不然 1k 木纹摊在 1 m 长的桌沿上就糊成了纯色（看着像塑料）
     let wood = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.86, 0.80, 0.74),
+        base_color: Color::srgb(0.70, 0.64, 0.60),
         base_color_texture: Some(wood_diffuse),
-        perceptual_roughness: 0.36,
-        clearcoat: 0.12,
+        // 木器表面基本都刷清漆：底材别太亮、粗糙度给低，再压一层清漆高光，
+        // 桌沿上就会有一条顺光的高光带 —— 这是"木头"和"塑料"的分水岭
+        perceptual_roughness: 0.28,
+        clearcoat: 0.30,
+        clearcoat_perceptual_roughness: 0.16,
         ..default()
     });
 
@@ -877,7 +880,15 @@ pub fn setup_table_scene(
         ),
     ] {
         commands.spawn((
-            Mesh3d(meshes.add(wood_box_mesh(size, WOOD_TILE))),
+            Mesh3d(meshes.add(wood_box_mesh(
+                size,
+                WOOD_TILE,
+                if size.x >= size.z {
+                    GrainAxis::X
+                } else {
+                    GrainAxis::Z
+                },
+            ))),
             MeshMaterial3d(wood.clone()),
             Transform::from_translation(translation),
         ));
@@ -891,6 +902,7 @@ pub fn setup_table_scene(
         Mesh3d(meshes.add(wood_box_mesh(
             Vec3::new(rim_len, apron_h, rim_len),
             WOOD_TILE,
+            GrainAxis::X,
         ))),
         MeshMaterial3d(wood),
         Transform::from_xyz(0.0, apron_top - apron_h / 2.0, 0.0),
@@ -1257,12 +1269,20 @@ pub fn sync_hand_camera(
     }
 }
 
-/// 造一个"木纹按世界尺度铺"的方盒网格。
+/// 木纹走向：这根木条的**长度方向**是哪根轴。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum GrainAxis {
+    X,
+    Z,
+}
+
+/// 造一个"木纹按世界尺度铺、且顺着木条长度方向"的方盒网格。
 ///
 /// Bevy 自带 `Cuboid` 的 UV 是每面 0..1 —— 1 m 长的桌沿和 45 mm 宽的窄面
 /// 都用同一张图，木纹必然被拉成长条。这里按法线选投影面、用世界坐标当 UV，
-/// 木纹在长边和短边上的实际密度一致，也不会出现"竖直边被拉伸"的情况。
-fn wood_box_mesh(size: Vec3, tile: f32) -> Mesh {
+/// 并且让贴图的 u 轴始终对齐 `grain` 轴：左右两根桌沿沿 z，木纹就顺着 z，
+/// 不会出现"竖直边的木纹是横着的"。
+fn wood_box_mesh(size: Vec3, tile: f32, grain: GrainAxis) -> Mesh {
     use bevy::mesh::VertexAttributeValues;
 
     let mut mesh = bevy::mesh::Mesh::from(bevy::prelude::Cuboid::from_size(size));
@@ -1275,20 +1295,27 @@ fn wood_box_mesh(size: Vec3, tile: f32) -> Mesh {
         Some(VertexAttributeValues::Float32x3(n)) => n.clone(),
         _ => panic!("方盒网格缺法线"),
     };
+    // 先把世界坐标换成"沿木纹方向 / 垂直木纹方向"两个分量
+    let along = |p: &[f32; 3]| match grain {
+        GrainAxis::X => p[0],
+        GrainAxis::Z => p[2],
+    };
+    let across = |p: &[f32; 3]| match grain {
+        GrainAxis::X => p[2],
+        GrainAxis::Z => p[0],
+    };
     let uvs: Vec<[f32; 2]> = positions
         .iter()
         .zip(&normals)
         .map(|(p, n)| {
+            // 法线落在哪根轴上：顶/底面、端面、侧面
             let (ax, ay, az) = (n[0].abs(), n[1].abs(), n[2].abs());
             let (u, v) = if ay >= ax && ay >= az {
-                // 顶/底面：木纹沿 x
-                (p[0], p[2])
-            } else if ax >= az {
-                // 两端：木纹沿 z
-                (p[2], p[1])
+                // 顶/底面：长边方向朝 u
+                (along(p), across(p))
             } else {
-                // 前后侧：木纹沿 x
-                (p[0], p[1])
+                // 侧面（含端面）：木纹沿 u，竖直方向朝 v
+                (along(p), p[1])
             };
             [u / tile, v / tile]
         })
@@ -1443,7 +1470,7 @@ impl Default for CameraRig {
             pitch_deg: env_f32("MJ3D_PITCH", 50.0),
             height: env_f32("MJ3D_CAM_HEIGHT", 0.88),
             back: env_f32("MJ3D_CAM_BACK", 0.38),
-            overhead: false,
+            overhead: std::env::var("MJ3D_OVERHEAD").is_ok(),
         }
     }
 }
