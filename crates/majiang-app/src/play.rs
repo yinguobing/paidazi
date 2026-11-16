@@ -471,7 +471,7 @@ pub fn sync_scene(
 
     // 落地
     let mut counts = [0usize; 5];
-    let mut slides = [0usize; 4];
+    let mut stats = AnimStats::default();
     for p in &placements {
         let entity = spawn_tile(&mut commands, &assets, p.tile, p.pose, p.spec);
         match p.role {
@@ -488,7 +488,7 @@ pub fn sync_scene(
             layout::Role::Wall => counts[3] += 1,
             layout::Role::DealOverlay => counts[4] += 1,
         }
-        apply_anim(&mut commands, &assets, entity, p, &mut slides);
+        apply_anim(&mut commands, &assets, entity, p, &mut stats);
     }
 
     if std::env::var("MJ3D_TRACE").is_ok() {
@@ -502,11 +502,14 @@ pub fn sync_scene(
             table.game.phase,
             table.game.wall.len()
         );
-        if slides.iter().any(|n| *n > 0) {
+        if stats.slides.iter().any(|n| *n > 0) {
             info!(
                 "手牌滑动 你{} 老炮{} 苏苏{} 老陈{} 张",
-                slides[0], slides[1], slides[2], slides[3]
+                stats.slides[0], stats.slides[1], stats.slides[2], stats.slides[3]
             );
+        }
+        if stats.meld > 0 {
+            info!("副露飞行 {} 张", stats.meld);
         }
         // 四段各剩多少张：验收"从庄家那段起、顺时针一列一列取"
         let mut sides = [0usize; 4];
@@ -533,6 +536,13 @@ pub fn sync_scene(
     }
 }
 
+/// 这一次重建里挂了多少个动画（只给 `MJ3D_TRACE` 验收用）。
+#[derive(Default)]
+struct AnimStats {
+    slides: [usize; 4],
+    meld: usize,
+}
+
 /// 把 `layout` 算出来的动画落到实体上。
 ///
 /// 时间从这里才乘 `MJ3D_ANIM_SCALE` —— `layout()` 里全是没缩放的秒，纯函数不读环境。
@@ -541,7 +551,7 @@ fn apply_anim(
     assets: &TileAssets,
     entity: Entity,
     p: &layout::Placement,
-    slides: &mut [usize; 4],
+    stats: &mut AnimStats,
 ) {
     let scale = anim_scale();
     for anim in &p.anims {
@@ -578,7 +588,7 @@ fn apply_anim(
             layout::Anim::Slide { from } => {
                 if let Some(slide) = slide_to(*from, p.pose.translation) {
                     if let Some(seat) = p.spec.seat {
-                        slides[seat] += 1;
+                        stats.slides[seat] += 1;
                     }
                     commands.entity(entity).insert(slide);
                 }
@@ -610,6 +620,7 @@ fn apply_anim(
                 ));
             }
             layout::Anim::MeldFly { from, delay } => {
+                stats.meld += 1;
                 commands.entity(entity).insert(Appear {
                     offset: *from - p.pose.translation,
                     from_rot: None,
