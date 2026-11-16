@@ -442,3 +442,5 @@ wav 要开 feature —— 这就是之前 panic 的真因：`rodio::Decoder::bui
 加载界面自己只用 Bevy 内嵌字体 + ASCII（"MAHJONG 3D / loading 42%"），
 Noto 到手就换成中文；等出图那段显示"正在铺桌面…"、进度条来回走，别看着像卡死。
 兜底：素材 12 s、等出图 6 s。`MJ3D_LOAD_HOLD=4` 可以把加载界面按在屏幕上截图验收。
+
+![加载界面](m9-loading.png) ![发牌中段](m9-deal.png) ![副露飞行](m9-meld.png)
