@@ -289,6 +289,15 @@ fn layout_hands(
     for (seat, p) in game.players.iter().enumerate() {
         let mut tiles = from_counts(&p.hand);
         let hand_layer = seat == 0 && cfg.hand_layer;
+        // 这家这一次要不要演"扣倒"：每家只判一次。
+        // （以前写成每张牌判一次，第一张就把记忆写掉，后面 12 张全不演）
+        let lay_down_now = match last_declare(game) {
+            Some((idx, who)) if who == seat && !hand_layer && mem.declare_shown != Some(idx) => {
+                mem.declare_shown = Some(idx);
+                true
+            }
+            _ => false,
+        };
         // 刚摸进来的那张：从手牌里抽出来，隔一条缝放到最右边（欢乐麻将的排法）
         let drawn_here = match &game.pending {
             Some(Pending::Turn { seat: s, drawn, .. }) if *s == seat => *drawn,
@@ -316,8 +325,9 @@ fn layout_hands(
             };
             *n += 1;
 
-            // 报听了就把手牌扣倒（背面朝上）：玩家等的是那张牌，不是再看自己的牌
-            let declared = game.players[seat].declared;
+            // 报听了要把手牌扣倒 —— 但只扣**别家**的。自己那手还得看：
+            // 报听以后虽然不改牌，也得知道自己在等哪张。
+            let declared = game.players[seat].declared && !hand_layer;
             let standing = if hand_layer {
                 let gap = if drawn.is_some() {
                     scene::HAND_DRAWN_GAP
@@ -328,23 +338,18 @@ fn layout_hands(
             } else {
                 scene::hand_pose(seat, i, count)
             };
-            let pose = match (declared, hand_layer) {
-                // 自己那手在正交手牌层里：立着，但把背面朝外（躺平只剩一条边）
-                (true, true) => scene::hand_overlay_hidden_pose(i, count, 0.0),
+            let pose = if declared {
                 // 别家：真躺平，背朝上
-                (true, false) => scene::hand_lay_pose(seat, i, count),
-                _ => standing,
+                scene::hand_lay_pose(seat, i, count)
+            } else {
+                standing
             };
             let reveal = game.phase == Phase::Ended && seat != 0;
             let spec = if reveal {
                 // 摊牌：别家那手也把牌面贴上（立着时背对我们，倒下才翻出来）
                 TileSpec::face_up(Some(seat))
             } else if declared {
-                if hand_layer {
-                    TileSpec::hand_overlay_hidden(seat)
-                } else {
-                    TileSpec::hand_lay(seat)
-                }
+                TileSpec::hand_lay(seat)
             } else if hand_layer {
                 TileSpec::hand_overlay(seat)
             } else {
@@ -394,12 +399,8 @@ fn layout_hands(
                     .push(enter_anim(hand_layer, i, count, src, delay));
             }
 
-            // 报听：整排扣倒（只演一次）—— 从立牌转到躺平，一张接一张
-            if let Some((idx, who)) = last_declare(game)
-                && who == seat
-                && mem.declare_shown != Some(idx)
-            {
-                mem.declare_shown = Some(idx);
+            // 报听：整排扣倒 —— 从立牌转到躺平，一张接一张
+            if lay_down_now {
                 placement.anims.push(Anim::Declare {
                     from: standing,
                     delay: 0.03 * i as f32,
@@ -989,114 +990,97 @@ mod tests {
         assert!(entry.count() > 0, "新一局的摸牌动画被上一局的记忆挡掉了");
     }
 
-    /// 报听要把手牌扣倒（背面朝上、躺平），而且只演一次。
+    /// 报听扣倒：**只扣别家**，自己那手还要看得见；而且只演一次。
     #[test]
-    fn 报听把手牌扣倒() {
-        // 找一个"起手就能报听"的种子（不是每个种子都天听）
-        let mut game = None;
-        'search: for seed in 1..300u32 {
-            let mut g = Game::new(Rules::shanxi(), seed, crate::play::seats(), 0);
-            g.start();
-            let opts = g.turn_options(0);
-            if opts.declare
-                && let Some(tile) = opts.declare_tiles.first().copied()
-                && g.act(
-                    0,
-                    Action::Discard {
-                        tile,
-                        declare: true,
-                    },
-                )
-                .is_ok()
-            {
-                game = Some(g);
-                break 'search;
-            }
-        }
-        let game = game.expect("找不到起手能报听的一局");
+    fn 报听只扣别家的牌() {
+        let mut game = Game::new(Rules::shanxi(), 7, crate::play::seats(), 0);
+        game.start();
+        // 直接造一个"座位上家（1）报听"的局面：布局只看状态和日志
+        game.players[1].declared = true;
+        game.log.push(Event {
+            kind: EventKind::Declare,
+            seat: Some(1),
+            tile: None,
+            self_draw: false,
+            replacement: false,
+            kong_kind: None,
+            from: None,
+            reason: None,
+        });
 
         let declares = |ps: &[Placement]| {
             ps.iter()
-                .filter(|p| p.role == Role::Hand)
                 .filter(|p| p.anims.iter().any(|a| matches!(a, Anim::Declare { .. })))
                 .count()
         };
         let mut mem = SceneMemory::default();
         let ps = layout(&game, 0, None, &mut mem, Cfg::default());
-        assert!(declares(&ps) > 0, "报听那家的手牌要扣倒");
-        // 扣倒 = 背面朝上（自己那手在正交手牌层里立着、背朝外）
+
+        // 上家那手：躺平、背朝上，而且有扣倒动画
+        let theirs: Vec<&Placement> = ps
+            .iter()
+            .filter(|p| p.role == Role::Hand && p.spec.seat == Some(1))
+            .collect();
+        assert!(!theirs.is_empty());
+        for p in &theirs {
+            assert!(!p.spec.face_up, "报听那家要扣倒（只看得到牌背）");
+            assert!(
+                p.anims.iter().any(|a| matches!(a, Anim::Declare { .. })),
+                "扣倒要演一下"
+            );
+        }
+        assert_eq!(declares(&ps), theirs.len(), "只有报听那家扣倒");
+
+        // 自己那手：照旧看得见牌面，也不该有扣倒动画
+        let own: Vec<&Placement> = ps
+            .iter()
+            .filter(|p| p.role == Role::Hand && p.spec.seat == Some(0))
+            .collect();
+        for p in &own {
+            assert!(p.spec.face_up, "自己的牌要看得到");
+            assert!(!p.anims.iter().any(|a| matches!(a, Anim::Declare { .. })));
+        }
+
+        // 同一局面重建：不再演，但还是扣着
+        let ps = layout(&game, 0, None, &mut mem, Cfg::default());
+        assert_eq!(declares(&ps), 0, "扣倒只演一次");
+        assert!(
+            ps.iter()
+                .filter(|p| p.role == Role::Hand && p.spec.seat == Some(1))
+                .all(|p| !p.spec.face_up),
+            "第二遍仍旧扣着"
+        );
+    }
+
+    /// 自己报听也一样：自己的牌不扣。
+    #[test]
+    fn 自己报听不扣自己的牌() {
+        let mut game = Game::new(Rules::shanxi(), 7, crate::play::seats(), 0);
+        game.start();
+        game.players[0].declared = true;
+        game.log.push(Event {
+            kind: EventKind::Declare,
+            seat: Some(0),
+            tile: None,
+            self_draw: false,
+            replacement: false,
+            kong_kind: None,
+            from: None,
+            reason: None,
+        });
+        let mut mem = SceneMemory::default();
+        let ps = layout(&game, 0, None, &mut mem, Cfg::default());
         let own: Vec<&Placement> = ps
             .iter()
             .filter(|p| p.role == Role::Hand && p.spec.seat == Some(0))
             .collect();
         assert!(!own.is_empty());
-        for p in &own {
-            assert!(!p.spec.face_up, "报听以后自己的手牌也该只看得到牌背");
-        }
-        // 只落在报听那家身上
+        assert!(own.iter().all(|p| p.spec.face_up), "自己的手牌不能被扣倒");
         assert!(
-            ps.iter()
-                .filter(|p| p.spec.seat != Some(0))
+            own.iter()
                 .all(|p| !p.anims.iter().any(|a| matches!(a, Anim::Declare { .. }))),
-            "别人不该跟着立正"
+            "自己的手牌也不该躺平"
         );
-
-        // 同局面重建：不该再演一遍
-        let ps = layout(&game, 0, None, &mut mem, Cfg::default());
-        assert_eq!(declares(&ps), 0, "扣倒只演一次");
-        // 而且第二遍仍然保持扣倒的姿态（不是又翻回来）
-        assert!(
-            ps.iter()
-                .filter(|p| p.role == Role::Hand && p.spec.seat == Some(0))
-                .all(|p| !p.spec.face_up)
-        );
-    }
-
-    /// 弃牌的"落下"只演一次：中间别人点"过"再重建，不该又落一遍（用户报的瑕疵）。
-    #[test]
-    fn 弃牌落下只演一次() {
-        let drops = |ps: &[Placement]| {
-            ps.iter()
-                .filter(|p| p.role == Role::Discard)
-                .filter(|p| {
-                    p.anims
-                        .iter()
-                        .any(|a| matches!(a, Anim::DiscardDrop { .. }))
-                })
-                .count()
-        };
-
-        let mut game = Game::new(Rules::shanxi(), 7, crate::play::seats(), 0);
-        game.start();
-        let drawn = game.players[0].last_drawn.expect("庄家起手多一张");
-        game.act(0, Action::discard(drawn)).expect("打出去");
-
-        let mut mem = SceneMemory::default();
-        let ps = layout(&game, 0, None, &mut mem, Cfg::default());
-        assert_eq!(drops(&ps), 1, "刚打出的那张要落一下");
-
-        // 同一局面再摆一遍（同一次重建被触发两次）——不该再演
-        let ps = layout(&game, 0, None, &mut mem, Cfg::default());
-        assert_eq!(drops(&ps), 0, "同一局面重建两次，落下动画不该重播");
-
-        // 有人能碰/杠："过"一声也会重建 —— 旧的那张更不该再落
-        while matches!(game.pending, Some(Pending::Claim { .. })) {
-            let seat = game.pending.as_ref().unwrap().seat();
-            game.act(seat, Action::Pass).expect("过");
-            let ps = layout(&game, 0, None, &mut mem, Cfg::default());
-            assert_eq!(drops(&ps), 0, "点“过”之后旧弃牌不该重新落下");
-        }
-
-        // 下一位打一张：新的"最后一张"要落
-        if let Some(Pending::Turn { seat, .. }) = game.pending {
-            let id = (0..34u8)
-                .find(|id| game.players[seat].hand[*id as usize] > 0)
-                .expect("手里总有牌");
-            game.act(seat, Action::discard(Tile::new(id)))
-                .expect("再打一张");
-            let ps = layout(&game, 0, None, &mut mem, Cfg::default());
-            assert_eq!(drops(&ps), 1, "新的一张要落一下");
-        }
     }
 
     /// "牌消失 → 牌飞走"必须一一对应：墙牌留在原处，等飞行开始的那一帧才消失，

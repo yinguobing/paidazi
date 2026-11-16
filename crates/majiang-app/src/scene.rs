@@ -856,15 +856,6 @@ impl TileSpec {
         }
     }
 
-    /// 报听后扣倒的自己的手牌：手牌层 + 牌背朝外。
-    pub fn hand_overlay_hidden(seat: usize) -> Self {
-        Self {
-            face_up: false,
-            seat: Some(seat),
-            layer: Layer::HandOverlay,
-        }
-    }
-
     /// 弃牌、副露、摊开的牌：牌面朝上，在桌面上。
     pub fn face_up(seat: Option<usize>) -> Self {
         Self {
@@ -1514,13 +1505,6 @@ pub fn hand_lay_pose(seat: usize, index: usize, count: usize) -> Transform {
     let pos = seat_facing(seat) * local;
     let rot = seat_facing(seat) * Quat::from_rotation_x(PI / 2.0);
     Transform::from_translation(pos + Vec3::Y * TABLE_TOP_Y).with_rotation(rot)
-}
-
-/// 玩家自己扣倒的手牌：手牌层里立着，但把背面朝外（不躺平 —— 正交相机从正面看，
-/// 躺平就只剩一条边了）。
-pub fn hand_overlay_hidden_pose(index: usize, count: usize, gap_before_last: f32) -> Transform {
-    let offset = hand_row_offset(index, count, gap_before_last);
-    Transform::from_xyz(offset, HAND_OVERLAY_Y - 0.14, 0.0)
 }
 
 /// 副露：躺平在自己手牌前面一行。`leading` 是这一组之前所有副露占的格数。
@@ -2419,9 +2403,6 @@ mod mesh_tests {
         // 躺平了：中心高度是一张牌的半厚，不再是立牌的一半高
         assert!((lay.translation.y - TABLE_TOP_Y - TILE_T / 2.0).abs() < 1e-5);
         assert!(lay.translation.y < hand_pose(1, 0, 13).translation.y);
-        // 自己那手在正交手牌层里立着（躺平会只剩一条边）
-        let own = hand_overlay_hidden_pose(0, 13, 0.0);
-        assert!((own.translation.y - (HAND_OVERLAY_Y - 0.14)).abs() < 1e-6);
     }
 
     /// 两种手牌摆法（桌面立牌 / 正交手牌层）共用同一条排法：
