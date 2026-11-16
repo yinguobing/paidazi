@@ -110,6 +110,14 @@ docs/                  计划、规则、素材说明
   另外：黑屏期间牌局已经建好了，必须 `Table::hold` 把 AI 和点击按住，
   否则等发牌时牌已经被打出去了。加载界面自己也不能用正在等的那套素材
   （Bevy 内嵌字体 + ASCII 起步，Noto 到了换中文）。
+- **别在删相机的同时让它渲的图失去引用**：加载探针相机渲到一张 16×16 的 `Image`，
+  原来"出图后"直接 `despawn` 相机、顺手把资源里的句柄也丢了 —— 退出时 SIGSEGV。
+  改成只 `camera.is_active = false`（不渲染了，代价为零），退出交给 Bevy 统一拆。
+  这个崩溃只在窗口模式下出现，而且和"素材没加载"的报错缠在一起，很难认。
+- **资源根目录是编译期写死的**：`asset_root()` 用 `env!("CARGO_MANIFEST_DIR")`，
+  所以拿 `--target-dir` 共享给临时 worktree 编出来的可执行文件，会去
+  `/tmp/xxx/crates/majiang-app/../../assets` 找素材（worktree 一删就 panic）。
+  调试要换目录编译，就别共用 target 目录，或者完事 `cargo clean -p majiang-app`。
 - **中文换行的 ICU4X 警告**：parley 默认走 `new_for_non_complex_scripts`，中文每次
   排版都往 stderr 打一条 `ICU4X data error: No segmentation model ...`。它写的是裸
   stderr，改 tracing / `RUST_LOG` 过滤压不住（实测 `RUST_LOG=off` 也照打）。

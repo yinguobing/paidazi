@@ -438,6 +438,8 @@ wav 要开 feature —— 这就是之前 panic 的真因：`rodio::Decoder::bui
   让按帧分批上传的贴图传完）。这条信号是唯一的 —— 帧率、素材状态都骗人
 - 出图 → 撤加载界面 + `Table::release()` + `begin_deal()`，发牌动画这才开始
   （这时管线已经全热了，第一帧就是完整的桌子）
+- 探针相机只 `is_active = false`、不 `despawn`：删相机的同一帧再让它渲的那张
+  `Image` 失去引用，退出时会 SIGSEGV（踩过）
 
 加载界面自己只用 Bevy 内嵌字体 + ASCII（"MAHJONG 3D / loading 42%"），
 Noto 到手就换成中文；等出图那段显示"正在铺桌面…"。

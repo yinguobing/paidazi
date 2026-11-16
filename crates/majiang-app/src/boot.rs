@@ -335,7 +335,7 @@ pub fn boot_gate(
     mut texts: Query<(&LoadingText, &mut Text, &mut TextFont)>,
     mut bars: Query<&mut Node, With<LoadingBar>>,
     screen: Query<Entity, With<LoadingScreen>>,
-    probe_cameras: Query<Entity, With<WarmProbeCamera>>,
+    mut probe_cameras: Query<&mut Camera, With<WarmProbeCamera>>,
 ) {
     if boot.phase == BootPhase::Running {
         return;
@@ -440,14 +440,17 @@ pub fn boot_gate(
             } else {
                 info!("画面出来了（{:.2} s），撤加载界面并开始发牌", now - since);
             }
-            // 撤加载界面 + 收掉探针
+            // 撤加载界面 + 收掉探针。
+            //
+            // 探针相机只关不删：它的渲染目标是一张 Image，删相机的同一帧再让那张图
+            // 失去引用，退出时渲染世界会踩到已经释放的图（实测 SIGSEGV）。
+            // 关掉 is_active 就不渲染了，代价为零，退出交给 Bevy 统一拆。
             for entity in &screen {
                 commands.entity(entity).despawn();
             }
-            for entity in &probe_cameras {
-                commands.entity(entity).despawn();
+            for mut camera in &mut probe_cameras {
+                camera.is_active = false;
             }
-            commands.remove_resource::<WarmProbe>();
             // 洗牌声跟发牌一起响（建牌局那会儿人还看着加载界面）
             commands.spawn((
                 AudioPlayer::new(boot.sounds.shuffle.clone()),
