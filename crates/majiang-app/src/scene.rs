@@ -490,7 +490,7 @@ impl TileAssets {
         // 牌背青绿。注意 sRGB 转线性后会暗一大截：写 (0.09,0.33,0.28) 渲染出来接近黑，
         // 所以这里按"线性空间看着像青绿"来取值，再补一点点自发光当桌面反光。
         // 牌背深绿（后半段那 1/3 + 背面）。比"青玉色"更沉，接近真牌
-        let green_color = Color::srgb(0.05, 0.26, 0.17);
+        let green_color = Color::srgb(0.04, 0.19, 0.26);
         let green = materials.add(StandardMaterial {
             base_color: green_color,
             emissive: LinearRgba::from(green_color) * 0.05,
@@ -740,8 +740,13 @@ pub fn setup_table_scene(
         3 => (None, Some(felt_normal)),
         _ => (Some(felt_diffuse), Some(felt_normal)),
     };
-    let wood_diffuse: Handle<Image> = asset_server.load("textures/wood_diffuse.jpg");
-    let wood_normal: Handle<Image> = asset_server.load("textures/wood_normal.jpg");
+    // 桌沿/桌身的木料改用自己的程序化胡桃纹（见 tools/gen-textures.py）：
+    // Poly Haven 那张 veneer 对比度太低，铺到 1 m 的桌沿上会糊成塑料棕
+    let wood_diffuse = images.add(load_texture(
+        &format!("{tex_root}/textures/table_wood.jpg"),
+        true,
+        true,
+    ));
 
     // --- 房间 ---------------------------------------------------------
     //
@@ -820,11 +825,13 @@ pub fn setup_table_scene(
     ));
 
     // 木料：桌面框、桌沿、桌身共用一套（胡桃木，颜色压深）
+    // 木料：铺 2×，不然 1k 木纹摊在 1 m 长的桌沿上就糊成了纯色（看着像塑料）
     let wood = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.47, 0.34, 0.24),
+        base_color: Color::srgb(0.86, 0.80, 0.74),
         base_color_texture: Some(wood_diffuse),
-        normal_map_texture: Some(wood_normal),
-        perceptual_roughness: 0.45,
+        uv_transform: Affine2::from_scale_angle_translation(Vec2::splat(1.0), 0.0, Vec2::ZERO),
+        perceptual_roughness: 0.36,
+        clearcoat: 0.12,
         ..default()
     });
 

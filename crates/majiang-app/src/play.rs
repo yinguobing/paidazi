@@ -90,6 +90,64 @@ pub struct SoundBank {
     pub win: Handle<AudioSource>,
 }
 
+/// 念牌音：每个座位一个音色（JS 版是服务端 TTS，这里用离线烘好的 39 条音频）。
+#[derive(Resource)]
+pub struct VoiceBank {
+    seats: Vec<SeatVoice>,
+}
+
+struct SeatVoice {
+    /// 34 张牌的念牌音（t00..t33）
+    tiles: Vec<Handle<AudioSource>>,
+    pong: Handle<AudioSource>,
+    kong: Handle<AudioSource>,
+    hu: Handle<AudioSource>,
+    zimo: Handle<AudioSource>,
+    ting: Handle<AudioSource>,
+}
+
+/// 四个座位用的音色（素材来自 JS 仓库 `web/player-voices/`，由 Qwen3-TTS 离线生成）
+const VOICE_IDS: [&str; 4] = ["vivian", "serena", "dylan", "eric"];
+
+impl VoiceBank {
+    pub fn load(asset_server: &AssetServer) -> Self {
+        let seats = VOICE_IDS
+            .iter()
+            .map(|voice| SeatVoice {
+                tiles: (0..34)
+                    .map(|i| asset_server.load(format!("voice/{voice}/t{i:02}.ogg")))
+                    .collect(),
+                pong: asset_server.load(format!("voice/{voice}/pong.ogg")),
+                kong: asset_server.load(format!("voice/{voice}/kong.ogg")),
+                hu: asset_server.load(format!("voice/{voice}/hu.ogg")),
+                zimo: asset_server.load(format!("voice/{voice}/zimo.ogg")),
+                ting: asset_server.load(format!("voice/{voice}/ting.ogg")),
+            })
+            .collect();
+        VoiceBank { seats }
+    }
+
+    /// 某个事件该谁说哪句。
+    fn clip_for(&self, event: &Event) -> Option<&Handle<AudioSource>> {
+        let voice = self.seats.get(event.seat?)?;
+        match event.kind {
+            EventKind::Discard => {
+                let tile = event.tile?;
+                voice.tiles.get(tile.id())
+            }
+            EventKind::Pong => Some(&voice.pong),
+            EventKind::Kong => Some(&voice.kong),
+            EventKind::Declare => Some(&voice.ting),
+            EventKind::Win => Some(if event.self_draw {
+                &voice.zimo
+            } else {
+                &voice.hu
+            }),
+            _ => None,
+        }
+    }
+}
+
 pub fn setup_game(
     mut commands: Commands,
     assets: Option<Res<TileAssets>>,
@@ -111,6 +169,9 @@ pub fn setup_game(
         PlaybackSettings::DESPAWN,
     ));
     commands.insert_resource(bank);
+    if std::env::var("MJ3D_NO_VOICE").is_err() {
+        commands.insert_resource(VoiceBank::load(&asset_server));
+    }
 
     let seats = vec![
         SeatSpec::new("你", true),
@@ -302,6 +363,7 @@ pub fn play_event_sounds(
     mut commands: Commands,
     table: Res<Table>,
     bank: Option<Res<SoundBank>>,
+    voice: Option<Res<VoiceBank>>,
     mut cursor: Local<usize>,
 ) {
     let Some(bank) = bank else {
@@ -322,6 +384,13 @@ pub fn play_event_sounds(
             _ => bank.tile.clone(),
         };
         commands.spawn((AudioPlayer::new(source), PlaybackSettings::DESPAWN));
+        // 念牌：跟音效同一条事件流，音量压低当背景（JS 版也是 0.55）
+        if let Some(voice) = voice.as_ref().and_then(|v| v.clip_for(event)) {
+            commands.spawn((
+                AudioPlayer::new(voice.clone()),
+                PlaybackSettings::DESPAWN.with_volume(bevy::audio::Volume::Linear(0.55)),
+            ));
+        }
     }
     *cursor = log.len();
 }

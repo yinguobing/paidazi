@@ -135,3 +135,19 @@ node tools/bake-faces.mjs        # 输出 assets/faces/png/<name>.png
 - **台呢贴图铺 4×4**（`FELT_UV_SCALE`）：一张 1k 绒布铺满 0.9 m 会糊；铺开以后纤维
   才看得见。为此贴图改成同步加载并设成 Repeat 采样（`asset_server.load` 默认是
   ClampToEdge，铺分会拉出条纹）。
+
+## 念牌音
+
+`assets/voice/<voice>/t00..t33.ogg` + `pong/kong/hu/zimo/ting.ogg`，四套音色
+（vivian / serena / dylan / eric）分别给四个座位。素材来自 JS 仓库的 Qwen3-TTS 生成结果，
+转单声道 OGG 后每套约 330 KB。Bevy 侧只开了 `vorbis` 解码，所以统一用 OGG：
+换 mp3 要么开 `mp3` 特性、要么就得多一套解码器。
+
+播放逻辑在 `play::play_event_sounds`：跟音效共用一条事件流，音量 0.55（JS 版同值），
+弃牌念牌名、碰/杠/报听念动词、自摸念"自摸"、别人点炮念"胡"。
+
+## 桌沿木料
+
+`assets/textures/table_wood.jpg` 是 `tools/gen-textures.py` 程序化生成的：
+Poly Haven 那张 veneer 对比度太低，铺到 1 m 长的桌沿上被光照一压就成一块塑料棕。
+自己画"低频扰动的年轮 + 细纤维 + 深色筋"，缩到桌沿尺度也看得出是木头。

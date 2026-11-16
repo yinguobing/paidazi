@@ -50,3 +50,12 @@ CC0 不要求署名，但来源记在这里，方便以后追溯和替换。
 台呢本身是米白色，绿色由材质的 `base_color` 乘上去，所以只留了一份贴身图。
 
 `assets/textures/backdrop.png` 由 `tools/gen-textures.py` 程序化生成（本项目所有）。
+
+## 念牌音（AI 生成，本项目自有）
+
+`assets/voice/{vivian,serena,dylan,eric}/` 下 39 条音频（34 张牌名 + 碰/杠/胡/自摸/报听），
+来自 JS 版仓库 `web/player-voices/`：那边用本地 **Qwen3-TTS** 克隆模式批量生成
+（`tools/gen-voice.py`），说话人特征固定，声音不会每条都漂。
+
+已经转成单声道 OGG（q4），四套音色一共约 1.3 MB。Rust 版给四个座位各配一套音色，
+念牌音量压到 0.55 当背景 —— 跟 JS 版一致。

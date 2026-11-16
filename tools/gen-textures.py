@@ -90,6 +90,36 @@ def floor_planks(size: int = 2048, meters: float = 10.0) -> None:
     print("floor_planks.jpg", size, "x", size, "(10 m)")
 
 
+def table_wood(size: int = 1024) -> None:
+    """桌面木料：连续的胡桃木纹理（不是拼板）。
+
+    Poly Haven 的 veneer 贴图对比度太低，铺到 1 m 长的桌沿上被光照一压就成
+    一块塑料似的棕色。这里自己画：靠"低频扰动的年轮 + 细纤维 + 几道深色筋"，
+    对比度拉出来，缩到桌沿这个尺度也看得出是木头。
+    """
+    base = np.array([104, 72, 48], dtype=np.float32)
+    yy, xx = np.mgrid[0:size, 0:size].astype(np.float32)
+
+    # 年轮：把 y 用低频噪声扰动，再取 sin，形成不规则的年轮线
+    warp = (_value_noise((size, size), 4, RNG) - 0.5) * 90.0
+    rings = np.sin((yy + warp) * 0.055) * 0.5 + 0.5
+    rings = rings**3  # 让年轮成为细线而不是渐变
+    # 细纤维（沿 x 拉长：先按列噪声，再横向平滑）
+    fiber = _value_noise((size, 32), 2, RNG)
+    fiber = np.repeat(fiber, size // 32, axis=1)[:, :size]
+    fiber = (fiber - 0.5) * 10.0
+    grain = RNG.normal(0.0, 1.6, (size, size)).astype(np.float32)
+
+    # 深色筋：几条更黑的年轮线
+    dark = np.clip((rings - 0.82) / 0.18, 0, 1) ** 2 * -55.0
+
+    delta = rings * 22.0 - 14.0 + fiber + grain + dark
+    img = np.clip(base[None, None, :] + delta[:, :, None], 0, 255).astype(np.uint8)
+    Image.fromarray(img).save(OUT / "table_wood.jpg", quality=90, optimize=True)
+    print("table_wood.jpg", size, "x", size)
+
+
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     floor_planks()
+    table_wood()
