@@ -1,0 +1,131 @@
+# 架构检视（2026-11-17）
+
+先加功能之前的一次体检。结论先说：**骨架是对的，问题集中在 app 层的一处"设计漂移"和一圈
+小范围的"配置/状态散落"，没有需要推倒重来的坑。** 下面按"值得保留 / 要修 / 不要动"分开写。
+
+## 0. 一句话结论
+
+| 层 | 判断 | 依据 |
+|---|---|---|
+| `majiang-core` | 健康 | 纯规则、无 Bevy；`state_hash` + corpus 12 局逐手重演是整套移植最值钱的闸；算番/向听拆成纯函数 |
+| `majiang-ai` | 健康 | 只依赖 core，决策函数无副作用；corpus 决策对比 + 自播基线两套测试 |
+| `majiang-app` | 能用，但**与 PLAN 写的架构已经不一致** | PLAN 说"引擎只产出事件、界面只消费事件"；实际是"状态变了就整桌重建 + 快照差分补动画"，每加一个动画就多一个快照 |
+
+## 1. 现状数字
+
+| 项 | 数值 |
+|---|---|
+| 代码量 | 12.5k 行（含测试），app 5.6k、core 2.4k、ai 0.5k |
+| 测试 | 117 个，全跑一遍 ~4.7 s |
+| 最长函数 | `play::sync_scene` 351 行；`scene::setup_table_scene` 387 行；`TileAssets::load` 209 行 |
+| 宽参数（`too_many_arguments`） | 7 处 |
+| `MJ3D_*` 开关 | 36 处 `std::env::var`，散在 4 个文件；其中十几处不是启动读一次，而是每次重建、每张牌甚至每帧读 |
+| 动画快照 | `ghost_seen` / `meld_seen` / `last_round` 三个 `Local` + 每帧从 ECS 现取的 `prev_hand` |
+| 座位名列表 | 9 处手写 `["你","老炮","苏苏","老陈"]` 或 `SeatSpec::new("你", true)` |
+| `Table` 构造点 | 3 处（`start_game` + 两个测试 helper），加字段要改 3 个地方 |
+
+## 2. 值得保留的（别动）
+
+1. **单局引擎 + 事件日志 + `state_hash`**：corpus 12 局逐手指纹一致，这是"规则不跑偏"的地基。
+2. **决策/文案抽成纯函数**：`score_win`、`advance`、`keep_dealer`、`buttons_for`、`settlement_lines`、
+   `slide_k`、`wall_survivors` —— 都能不起窗口直接测，这条纪律要一直守。
+3. **一张桌子只有一个几何映射**：`wall_slot` / `wall_survivors` / `hand_pose` / `discard_pose`
+   是唯一真源，发牌、摸牌、牌墙渲染共用。之前墙尾悬空就是"另算一套"引起的，修完还立了穷举测试。
+4. **重建式渲染**：136 张全拆重摆只要几毫秒，稳定 136 fps。这个规模下**不需要**事件驱动的增量场景，
+   省下的复杂度远大于收益。
+5. **烘贴图当字、共享材质不新建管线**：同步编译的前提，踩过坑（Text2d 不渲染、新材质卡顿）。
+
+## 3. 问题清单
+
+### P0 · 会咬人的（小修，半天内）
+
+**A1 `circle` 有两份状态。** `Table.circle` 和 `Game.circle` 各存一份，算番读 `Game.circle`、
+界面/结算读 `Table.circle`（`play.rs:85` / `engine.rs:324`）。哪天只改一处，界面显示南圈、算番按东圈，
+而且不会报错。修法：`Table` 不再持有，全部读 `game.circle`（`advance()` 传参保留）。
+
+**A2 测试里的 `Table` 字面量有两份。** `play.rs:2027`、`ui.rs:544`，这次加 `circle/zhuang_done/match_over`
+就得两处一起改。修法：`Table::for_test(game)` 一个构造器，测试都走它。
+
+**A3 渲染细节在系统里读环境变量。** `spawn_tile` 每张牌读一次 `MJ3D_NO_FACE`（`scene.rs:806`，
+一次重建 136 次），`sync_scene` 每次重建读 4 次 `MJ3D_TRACE`，`MJ3D_HAND_LAYER`/`MJ3D_SLIDE_MS` 也读在摆牌循环里。
+后果：行为依赖环境、没法用测试覆盖、读的地方越多越容易漏。修法：启动时解析成一个 `Tuning` 资源
+（结构体字段），系统只读资源；`MJ3D_NO_FACE` 这类"验证用"开关也收进去。
+
+**A4 `spawn_tile` 的 `layer: u8` 是魔法值。** 7 个位置参数、两个 bool、一个 `u8` 决定图层/材质/阴影
+（`scene.rs:741`）。修法：`enum Layer { World, HandOverlay }`，其余参数收进 `TileSpec`。
+
+### P1 · 结构性的（半天到一天，纯搬代码 + 一个收敛）
+
+**B1 与 PLAN 的"事件驱动"设计漂移。** 实际架构是"状态差分 + 整桌重建"，动画连续性靠快照补：
+发牌看 `deal` 计划、摸牌看 `ghost_seen`、副露看 `meld_seen`、手牌让位看 `prev_hand`+`last_round`。
+每加一条动画就要加一个快照（已经 4 个），这是当前最大的维护成本，也是 `sync_scene` 351 行的根因。
+
+两条路，建议选 **(a)**：
+- (a) **承认差分模型，把它显式化**：`sync_scene` 拆成"纯布局 + 差分 + 落地"三段。
+  - 纯布局：`fn layout(game: &Game) -> Vec<Placement>`（`Placement { key, tile, pose, layer, face_up, hand }`），
+    不碰 ECS、不读环境 → 能直接单测"这副牌该摆成什么样"。
+  - 差分：`prev: &[Placement]` + `next: &[Placement]` → `Vec<Transition>`（新增/移动/消失），
+    所有快照逻辑收敛到这一个函数里（按 `key` 对齐，天然支持同种牌多张）。
+  - 落地：`sync_scene` 只负责 despawn/spawn 和挂组件，~60 行。
+  - 顺手更新 PLAN §1：写清"场景 = 状态的纯函数 + 差分动画"，别让文档和代码各说一套。
+- (b) 真做事件驱动的动画队列（引擎事件 → 动画），工作量大、收益主要是"和文档一致"，
+  在这个规模不划算。
+
+**B2 `sync_scene` 351 行、`setup_table_scene` 387 行、`TileAssets::load` 209 行。**
+即使不做 B1，也该按职责切开（手牌/副露/弃牌/牌墙/动画；屋子/桌子/灯/标签）。
+纯搬函数、零行为变化，现有 117 个测试兜底。
+
+**B3 `apply_lift` 一个系统干 6 件事，且每帧无条件写 Transform。**
+hover、报听提示、`Highlight`、`Drop`、`Fall`、`Appear`、`Slide` 全在一个 9 元素查询里；
+最后 `transform.translation = pos + lift` 对**每一张牌每一帧**执行（`play.rs:1741`），
+等于每帧把 136 个 Transform 标记为 changed，Bevy 的变更检测形同虚设。
+修法：拆成"入场/落位"和"抬牌/高亮"两个系统，没有动画且 lift 没变就不写。
+
+**B4 规则的"本机选择"混进了 `Rules`。** `rules.fan.circle_wind` 由 app 的 `rules_from_env()` 打开，
+而 core 预设必须保持 0（跟旧 JS 引擎逐字节对照）。同一个字段背两个含义，半年后没人记得为什么是 0。
+修法：core 加 `Rules::with_circle_wind(2)` 之类的显式构造，或在 core 定义"本机规矩"预设；
+注释里写清"预设 = 旧引擎照搬，本机规矩 = 预设 + 圈风刻"。
+
+**B5 圈的语义散在 core 和 app 两处。** `score.rs` 用 `HONOR_BASE + circle` 造风牌 id，
+app 的 `scene::WIND_NAMES` / `circle_name` 负责文案，两边靠约定对齐。
+修法：core 出 `circle_wind_tile(circle) -> Tile`（和 `Wind` 常量），app 只做展示。
+
+**B6 多局状态（庄位/圈/一将）住在 `play.rs` 里，而它是规则。**
+`advance`/`keep_dealer` 已经是纯函数，但 `Table` 上的 `zhuang_done`/`round_no`/`carry`/`match_over`
+和 `start_round` 的建局逻辑混在 2839 行的 play.rs 里。可选：app 内提一个 `match.rs`
+（多局状态 + 推进 + 建局），play.rs 只管单局表现。不急，但 play.rs 再长就该动了。
+
+### P2 · 清洁度（随手做）
+
+| 项 | 位置 | 说明 |
+|---|---|---|
+| C1 文案重复 | `ui.rs:746`/`753` | HUD 两段一模一样的格式串；"第 N 局/圈"在结算、日志、HUD 三处各拼一次 → 抽 `round_label(&Table)` |
+| C2 手牌布局三份 | `scene.rs:847/1347/1572` | `hand_transform`/`hand_pose` 是包装关系，`hand_overlay_pose` 另算一套；注释里"放大 20%"已过期（`scale = ONE`） |
+| C3 开关无清单 | 36 处 | README 列了一部分，`scene.rs` 里的验证开关（`FELT_TEST`/`WOOD`/`DIRTEST`/`SINGLE`/`OVERHEAD`）没写；A3 做 `Tuning` 时一起补表 |
+| C4 死代码占位 | `scene.rs` `outline_*` | 卡通描边留着 `#[allow(dead_code)]`，建议挪进 README 的"以后再做" |
+| C5 文档编号重了 | `docs/PLAN.md` | 两个 `## 9`；`## 11 下一步（M6）` 已过期（现在 M10 都做完了） |
+| C6 结算文案耦合字号 | `ui.rs:470` | `settlement_lines` 返回 `Vec<String>`，UI 用 `i == 0` 决定字号；换成结构体（标题/番种/分数/合计）更稳 |
+| C7 点击比动画慢一帧 | `main.rs` 调度 | `apply_lift` 在 `click_select` 之后跑，点滑动中的牌用的是上一帧位置；把 `apply_lift` 提到输入系统之前 |
+| C8 座位名 9 份 | app 全局 | 抽 `fn seats() -> Vec<SeatSpec>`，名字改一次就全改（已有 9 处） |
+
+## 4. 建议顺序（每批独立验收）
+
+| 批次 | 内容 | 预估 | 验收 |
+|---|---|---|---|
+| 第 1 批 | A1 A2 A4 C7 C8 | 半天 | 117 测试 + 一局实机截图；`cargo clippy -D warnings` |
+| 第 2 批 | B1（A5 快照收敛一并做）+ B2 | 一天 | 同上；重点看发牌/摸牌/碰杠/摊牌四条动画，`MJ3D_ANIM_SCALE` 慢放截图 |
+| 第 3 批 | A3 + C3 | 半天 | `MJ3D_TRACE` 打一张"生效的开关"清单，对照 README |
+| 第 4 批（可选） | B3 B4 B5 B6 C1 C2 C5 C6 | 一天 | 同上 |
+
+**不做**（想清楚了的）：core 的 `pub` 字段封装（这是游戏，不是库，测试和调试都要直接改状态）；
+重建式渲染改增量（实测 136 fps，收益不抵风险）；把 Bevy 拆进独立 crate（现在只有 app 用）。
+
+## 5. 一个需要拍板的判断
+
+B1 的 (a) 还是 (b)，其实取决于你怎么看这个项目：
+
+- **当作品**（要长期维护、可能给别人看代码）→ 做 (a)，把"差分动画"写成明确的一层。
+- **当玩具**（自己玩、随时可能停）→ 只做 P0 + B3，其余不管也活得下去。
+
+我的建议是 (a)：`sync_scene` 再长下去，下一次改动画就得先在 351 行里找位置，成本会指数上升。
+但不急着现在做 —— 先把 P0 那五个洞堵上。
