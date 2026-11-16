@@ -279,7 +279,6 @@ pub fn layout(
 }
 
 /// 手牌。按牌面排序；玩家自己刚摸的那张单独放在最右边（隔一条缝）。
-#[allow(clippy::too_many_arguments)]
 fn layout_hands(
     game: &Game,
     deal: Option<&DealPlan>,

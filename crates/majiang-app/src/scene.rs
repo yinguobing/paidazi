@@ -1004,6 +1004,7 @@ fn hand_transform(seat: usize, index: usize, count: usize) -> Transform {
 
 // --- 场景搭建 ----------------------------------------------------------
 
+/// 参数多是因为它是 Bevy 系统：命令、三个资产库、资源、窗口各一份。
 #[allow(clippy::too_many_arguments)]
 pub fn setup_table_scene(
     mut commands: Commands,

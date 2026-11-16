@@ -296,7 +296,6 @@ fn fps_log(meter: Res<FpsMeter>) {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn shot_driver(
     mut commands: Commands,
     shot: Option<ResMut<Shot>>,

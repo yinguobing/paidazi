@@ -560,7 +560,6 @@ pub(crate) fn flight_arc(offset: Vec3) -> f32 {
 /// - 只带牌背不带牌面：牌墙上的牌本来就是背面朝上，飞过来的路上也该是背面
 ///
 /// `delay` 让发牌动画里十几张牌错开发车（摸牌自己用的时候就是 0）。
-#[allow(clippy::too_many_arguments)]
 fn spawn_ghost(
     commands: &mut Commands,
     assets: &TileAssets,

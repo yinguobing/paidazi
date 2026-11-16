@@ -327,6 +327,7 @@ pub(crate) fn take_speed(seq: u32) -> f32 {
 }
 
 /// 引擎日志新增一条事件就播一个声音。用日志长度做游标，不碰动作路径。
+/// 参数多是因为它是 Bevy 系统：每个 `Res`/`Local` 都是一份要读的状态。
 #[allow(clippy::too_many_arguments)]
 pub fn play_event_sounds(
     mut commands: Commands,
@@ -436,11 +437,13 @@ pub fn play_event_sounds(
                 &bank,
                 &mut clock,
                 time.elapsed_secs(),
-                sfx,
-                event.seat,
-                take,
-                speed,
-                volume,
+                SoundSpec {
+                    sfx,
+                    take,
+                    speed,
+                    volume,
+                    seat: event.seat,
+                },
             );
         }
         if tuning().trace {
@@ -509,37 +512,42 @@ impl DelayedSfx {
 }
 
 /// 真正生成一个音效实体。
-#[allow(clippy::too_many_arguments)]
 fn spawn_sound(
     commands: &mut Commands,
     bank: &SoundBank,
     clock: &mut AudioClock,
     now: f32,
-    sfx: Sfx,
-    seat: Option<usize>,
-    take: usize,
-    speed: f32,
-    volume: f32,
+    spec: SoundSpec,
 ) {
     // take 由调用方从 `bank.takes(sfx)` 里算出来；拿不到就不响（不 panic）
-    let Some(clip) = bank.takes(sfx).get(take) else {
+    let Some(clip) = bank.takes(spec.sfx).get(spec.take) else {
         return;
     };
     // 这段声音什么时候落定 —— 下一家动手前要等它
-    clock.add(now, clip.seconds / speed.max(0.01));
+    clock.add(now, clip.seconds / spec.speed.max(0.01));
     let source = clip.handle.clone();
     let mut settings = PlaybackSettings::DESPAWN
-        .with_volume(bevy::audio::Volume::Linear(volume))
-        .with_speed(speed);
+        .with_volume(bevy::audio::Volume::Linear(spec.volume))
+        .with_speed(spec.speed);
     // 只有"某一家做的事"才需要方位；洗牌、荒庄在桌心
-    if seat.is_some() {
+    if spec.seat.is_some() {
         settings = settings.with_spatial(true);
     }
     commands.spawn((
         AudioPlayer::new(source),
         settings,
-        Transform::from_translation(sound_at(seat)),
+        Transform::from_translation(sound_at(spec.seat)),
     ));
+}
+
+/// 一段要马上响的声音：哪个 take、多快、多响、从哪个座位来。
+#[derive(Clone, Copy, Debug)]
+struct SoundSpec {
+    sfx: Sfx,
+    take: usize,
+    speed: f32,
+    volume: f32,
+    seat: Option<usize>,
 }
 
 /// 到点的延迟音效该响了。
@@ -567,11 +575,13 @@ pub fn play_delayed_sfx(
                 &bank,
                 &mut clock,
                 now,
-                sfx,
-                d.seat,
-                d.take,
-                d.speed,
-                d.volume,
+                SoundSpec {
+                    sfx,
+                    take: d.take,
+                    speed: d.speed,
+                    volume: d.volume,
+                    seat: d.seat,
+                },
             );
         }
         if tuning().trace {
@@ -606,11 +616,13 @@ pub fn play_shuffle(
         &bank,
         &mut clock,
         time.elapsed_secs(),
-        Sfx::Shuffle,
-        None,
-        0,
-        1.0,
-        sfx_volume() * sfx_gain(Sfx::Shuffle),
+        SoundSpec {
+            sfx: Sfx::Shuffle,
+            take: 0,
+            speed: 1.0,
+            volume: sfx_volume() * sfx_gain(Sfx::Shuffle),
+            seat: None,
+        },
     );
     if tuning().trace {
         info!("音效 Shuffle（换局洗牌）");

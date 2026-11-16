@@ -327,6 +327,7 @@ pub fn probe_scene(
 }
 
 /// 每帧推进加载流程：等素材 → 建牌局（扣着加载界面，让 3D 先画出来）→ 开局发牌。
+/// 参数多是因为它是 Bevy 系统：素材、加载界面、牌局、相机各一份状态。
 #[allow(clippy::too_many_arguments)]
 pub fn boot_gate(
     mut commands: Commands,
