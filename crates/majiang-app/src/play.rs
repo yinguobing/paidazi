@@ -722,6 +722,12 @@ fn apply_anim(
                     elapsed: 0.0,
                 });
             }
+            layout::Anim::Declare { delay } => {
+                commands.entity(entity).insert(Square {
+                    delay: delay * scale,
+                    elapsed: 0.0,
+                });
+            }
             layout::Anim::WallTaken { at } => {
                 commands.entity(entity).insert(WallTaken {
                     // 比飞行体早 10 ms 撤：同位置两张牌叠着会闪
@@ -831,7 +837,8 @@ pub fn sync_table_labels(
     for (i, handle) in assets.seat_plate_materials.iter().enumerate() {
         let seat = i + 1;
         if let Some(mut mat) = materials.get_mut(handle) {
-            mat.base_color = nameplate_tint(seat == dealer, glow[seat], breathe);
+            let declared = table.game.players[seat].declared;
+            mat.base_color = nameplate_tint(seat == dealer, declared, glow[seat], breathe);
         }
     }
 }
@@ -849,13 +856,28 @@ pub fn wind_tint(is_dealer: bool, active: f32, breathe: f32) -> Color {
 }
 
 /// 名牌的亮度：平时就很清楚，庄家再亮一档，轮到的更亮一点
-pub fn nameplate_tint(is_dealer: bool, active: f32, breathe: f32) -> Color {
+pub fn nameplate_tint(is_dealer: bool, declared: bool, active: f32, breathe: f32) -> Color {
     let t = (active * breathe).clamp(0.0, 1.0);
     let base = Color::srgba(0.90, 0.88, 0.80, 0.60);
     let dealer = Color::srgba(0.98, 0.84, 0.52, 0.80);
+    // 报听：暖红金，比庄家的金更"热"一档 —— 报听是这一桌最要紧的信息
+    let declared_tint = Color::srgba(1.0, 0.70, 0.45, 0.88);
     let lit = Color::srgba(1.0, 0.97, 0.88, 0.95);
-    let from = if is_dealer { dealer } else { base };
+    let from = if is_dealer {
+        dealer
+    } else if declared {
+        declared_tint
+    } else {
+        base
+    };
     from.mix(&lit, t)
+}
+
+/// 报听时整排手牌"立正"一下：轻抬 8 mm 再落回，0.28 s。像人把牌推齐。
+#[derive(Component)]
+pub struct Square {
+    delay: f32,
+    elapsed: f32,
 }
 
 /// 胡的那张牌：抬起来、轻轻跳。纯靠位移/缩放，不换材质 ——
@@ -1807,6 +1829,7 @@ type TileLiftQuery<'w, 's> = Query<
         &'static mut scene::Pose,
         Option<&'static mut Drop>,
         Option<&'static mut Highlight>,
+        Option<&'static mut Square>,
     ),
 >;
 
@@ -1821,7 +1844,7 @@ pub fn animate_lift(table: Res<Table>, time: Res<Time>, mut tiles: TileLiftQuery
         _ => Vec::new(),
     };
     let dt = time.delta_secs();
-    for (entity, view, mut pose, drop, highlight) in &mut tiles {
+    for (entity, view, mut pose, drop, highlight, square) in &mut tiles {
         let declare_hint =
             view.seat == Some(0) && view.face_up && declare_tiles.contains(&view.tile);
         let mut lift = if table.hover == Some(entity) {
@@ -1844,6 +1867,13 @@ pub fn animate_lift(table: Res<Table>, time: Res<Time>, mut tiles: TileLiftQuery
             drop.elapsed += dt;
             let k = (drop.elapsed / 0.18).clamp(0.0, 1.0);
             lift += drop.height * (1.0 - k * k);
+        }
+        if let Some(mut square) = square {
+            square.elapsed += dt;
+            let t = ((square.elapsed - square.delay) / 0.28).clamp(0.0, 1.0);
+            if square.elapsed > square.delay {
+                lift += 0.008 * (t * std::f32::consts::PI).sin();
+            }
         }
         // 值没变就不写：静止的牌不该每帧标记"改过"
         if pose.lift != lift {
@@ -2439,29 +2469,38 @@ mod tests {
         assert!(next(3).z < -0.2, "庄家 3 之后是对面");
     }
 
-    /// 桌面标签的亮度层级：印点/印字 < 庄家金 < 轮到谁最亮。
+    /// 桌面标签的亮度层级：印点/印字 < 庄家金 / 报听暖红 < 轮到谁最亮。
     #[test]
     fn 桌面标签的亮度层级() {
         let alpha = |c: Color| c.alpha();
-        for tint in [wind_tint as fn(bool, f32, f32) -> Color, nameplate_tint] {
-            let idle = tint(false, 0.0, 1.0);
-            let dealer = tint(true, 0.0, 1.0);
-            let active = tint(false, 1.0, 1.0);
-            assert!(
-                alpha(idle) < alpha(dealer) && alpha(dealer) < alpha(active),
-                "层级不对：{:.2} {:.2} {:.2}",
-                alpha(idle),
-                alpha(dealer),
-                alpha(active)
-            );
-            // 平滑过渡扫的就是这个参数，亮度要一路往上
-            let mut last = -1.0;
-            for i in 0..=5 {
-                let a = alpha(tint(false, i as f32 / 5.0, 1.0));
-                assert!(a > last, "亮度该单调上升");
-                last = a;
-            }
+
+        // 桌心方位字：印字 < 庄家 < 轮到谁
+        let idle = wind_tint(false, 0.0, 1.0);
+        let dealer = wind_tint(true, 0.0, 1.0);
+        let active = wind_tint(false, 1.0, 1.0);
+        assert!(
+            alpha(idle) < alpha(dealer) && alpha(dealer) < alpha(active),
+            "方位字层级不对：{:.2} {:.2} {:.2}",
+            alpha(idle),
+            alpha(dealer),
+            alpha(active)
+        );
+        // 平滑过渡扫的就是这个参数，亮度要一路往上
+        let mut last = -1.0;
+        for i in 0..=5 {
+            let a = alpha(wind_tint(false, i as f32 / 5.0, 1.0));
+            assert!(a > last, "方位字亮度该单调上升");
+            last = a;
         }
+
+        // 名牌：平时 < 庄家金 / 报听暖红 < 轮到谁最亮
+        let idle = nameplate_tint(false, false, 0.0, 1.0);
+        let dealer = nameplate_tint(true, false, 0.0, 1.0);
+        let declared = nameplate_tint(false, true, 0.0, 1.0);
+        let active = nameplate_tint(false, false, 1.0, 1.0);
+        assert!(alpha(idle) < alpha(dealer), "庄家要比平时亮");
+        assert!(alpha(idle) < alpha(declared), "报听要比平时亮");
+        assert!(alpha(dealer) < alpha(active) && alpha(declared) < alpha(active));
     }
 
     /// 桌心四个方位字围着桌心，边栏三块名牌在牌墙外面那条空边上。

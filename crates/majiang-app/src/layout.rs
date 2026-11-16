@@ -94,6 +94,8 @@ pub enum Anim {
     MeldFly { from: Vec3, delay: f32 },
     /// 发牌时还留在墙上，到点消失
     WallTaken { at: f32 },
+    /// 报听：整排手牌同时"立正"一下（轻抬再落回），像人把牌推齐
+    Declare { delay: f32 },
 }
 
 /// 一张牌：摆在哪、长什么样、要演什么。
@@ -131,6 +133,8 @@ pub struct SceneMemory {
     /// （比如别人点"过"）都会让它再落一次 —— 用户报的"动画重复"。
     /// 不用（座位, 序号）当身份：被碰走以后牌堆会缩短，下一张会落在同一个序号上。
     drop_shown: Option<usize>,
+    /// 已经演过"报听立正"的是哪一次报听（日志下标）
+    declare_shown: Option<usize>,
     /// 上一手是哪一局：换局时上一局的格子位置全部作废
     round_no: Option<u32>,
     /// 上一手每张手牌摆在哪、摆在第几格（挪位置的起点；格子号用来判断有没有插队）
@@ -217,9 +221,14 @@ pub fn layout(
     let new_round = mem.round_no != Some(round_no);
     mem.round_no = Some(round_no);
     if new_round {
-        // 换局：上一局的格子位置全部作废，别拿它硬滑
+        // 换局：上一局的格子位置全部作废，别拿它硬滑。
+        // 其它"演过没有"的记忆也要清 —— 它们记的是**日志下标**，
+        // 新一局日志从头开始，不清就会"这一局该演的动画被上一局记过"而不演。
         mem.hand_pos.clear();
         mem.drop_shown = None;
+        mem.declare_shown = None;
+        mem.wall_keep_seen = None;
+        mem.ghost_seen = None;
     }
     let deal_active = deal.is_some();
 
@@ -370,6 +379,17 @@ fn layout_hands(
                     .push(enter_anim(hand_layer, i, count, src, delay));
             }
 
+            // 报听：这一手整排"立正"一下（只演一次）
+            if let Some((idx, who)) = last_declare(game)
+                && who == seat
+                && mem.declare_shown != Some(idx)
+            {
+                mem.declare_shown = Some(idx);
+                placement.anims.push(Anim::Declare {
+                    delay: 0.02 * i as f32,
+                });
+            }
+
             if winning_left == Some((seat, tile)) {
                 winning_left = None;
                 placement.anims.push(Anim::Highlight);
@@ -477,6 +497,16 @@ pub fn just_drew(game: &Game) -> bool {
 /// 摸牌要等多久：刚摸完牌的这一手，等上家那张落地再入场；其它时候不等。
 fn draw_pause(game: &Game, cfg: Cfg) -> f32 {
     if just_drew(game) { cfg.draw_pause } else { 0.0 }
+}
+
+/// 最后那次报听在日志里的位置和是谁。
+fn last_declare(game: &Game) -> Option<(usize, usize)> {
+    game.log
+        .iter()
+        .enumerate()
+        .rev()
+        .find(|(_, e)| e.kind == EventKind::Declare)
+        .and_then(|(i, e)| e.seat.map(|seat| (i, seat)))
 }
 
 /// 副露：躺平在自己手牌前面。
@@ -916,6 +946,79 @@ mod tests {
             "摸牌应当等上家的牌落地"
         );
         assert_eq!(draw_delay(0.0), 0.0, "关掉停顿就是立刻摸");
+    }
+
+    /// 换局要把"演过没有"的记忆清干净：那些记的是日志下标，新一局从头开始。
+    #[test]
+    fn 换局以后动画照演() {
+        let mut game = Game::new(Rules::shanxi(), 7, crate::play::seats(), 0);
+        game.start();
+        let drawn = game.players[0].last_drawn.expect("庄家起手多一张");
+        game.act(0, Action::discard(drawn)).expect("打出去");
+        let mut mem = SceneMemory::default();
+        let _ = layout(&game, 0, None, &mut mem, Cfg::default());
+
+        // 同一份记忆，换到"下一局"：上一局的日志下标不该挡住这一局的动画
+        let mut next = Game::new(Rules::shanxi(), 9, crate::play::seats(), 0);
+        next.start();
+        let drawn = next.players[0].last_drawn.expect("庄家起手多一张");
+        next.act(0, Action::discard(drawn)).expect("打出去");
+        let ps = layout(&next, 1, None, &mut mem, Cfg::default());
+        let entry = ps.iter().filter(|p| {
+            p.role == Role::Hand
+                && p.anims
+                    .iter()
+                    .any(|a| matches!(a, Anim::Fly { .. } | Anim::Rise { .. }))
+        });
+        assert!(entry.count() > 0, "新一局的摸牌动画被上一局的记忆挡掉了");
+    }
+
+    /// 报听要有个"立正"：整排手牌轻抬一下，而且只演一次。
+    #[test]
+    fn 报听演一次立正() {
+        // 找一个"起手就能报听"的种子（不是每个种子都天听）
+        let mut game = None;
+        'search: for seed in 1..300u32 {
+            let mut g = Game::new(Rules::shanxi(), seed, crate::play::seats(), 0);
+            g.start();
+            let opts = g.turn_options(0);
+            if opts.declare
+                && let Some(tile) = opts.declare_tiles.first().copied()
+                && g.act(
+                    0,
+                    Action::Discard {
+                        tile,
+                        declare: true,
+                    },
+                )
+                .is_ok()
+            {
+                game = Some(g);
+                break 'search;
+            }
+        }
+        let game = game.expect("找不到起手能报听的一局");
+
+        let declares = |ps: &[Placement]| {
+            ps.iter()
+                .filter(|p| p.role == Role::Hand)
+                .filter(|p| p.anims.iter().any(|a| matches!(a, Anim::Declare { .. })))
+                .count()
+        };
+        let mut mem = SceneMemory::default();
+        let ps = layout(&game, 0, None, &mut mem, Cfg::default());
+        assert!(declares(&ps) > 0, "报听那家的手牌要立正");
+        // 只落在报听那家身上
+        assert!(
+            ps.iter()
+                .filter(|p| p.spec.seat != Some(0))
+                .all(|p| !p.anims.iter().any(|a| matches!(a, Anim::Declare { .. }))),
+            "别人不该跟着立正"
+        );
+
+        // 同局面重建：不该再演一遍
+        let ps = layout(&game, 0, None, &mut mem, Cfg::default());
+        assert_eq!(declares(&ps), 0, "立正只演一次");
     }
 
     /// 弃牌的"落下"只演一次：中间别人点"过"再重建，不该又落一遍（用户报的瑕疵）。
