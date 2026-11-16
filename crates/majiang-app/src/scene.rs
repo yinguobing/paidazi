@@ -29,6 +29,36 @@ use crate::asset_root;
 /// 台面高度：场景里把桌面放在 y = 0，地板在 -0.72，省得给全世界加偏移。
 pub const TABLE_TOP_Y: f32 = 0.0;
 pub const TABLE_SIZE: f32 = 0.9;
+/// 色温 → sRGB（黑体近似，Tanner Helland 的常用拟合）。
+///
+/// 场景主光、手牌层灯、以及手牌面的 unlit 提亮**共用这一个值**，三层色温才可能
+/// 真的一致 —— 之前手牌是 5000K、场景主光是 4400K，手牌一眼就看得出"没被这盏灯照到"。
+fn key_color() -> Color {
+    let t = env_f32("MJ3D_KELVIN", 5000.0) / 100.0;
+    let r = if t <= 66.0 {
+        255.0
+    } else {
+        329.698_73 * (t - 60.0).powf(-0.133_204_76)
+    };
+    let g = if t <= 66.0 {
+        99.470_8 * t.ln() - 161.119_57
+    } else {
+        288.122_16 * (t - 60.0).powf(-0.075_514_85)
+    };
+    let b = if t >= 66.0 {
+        255.0
+    } else if t <= 19.0 {
+        0.0
+    } else {
+        138.517_73 * (t - 10.0).ln() - 305.044_8
+    };
+    Color::srgb(
+        (r / 255.0).clamp(0.0, 1.0),
+        (g / 255.0).clamp(0.0, 1.0),
+        (b / 255.0).clamp(0.0, 1.0),
+    )
+}
+
 /// 木纹贴图一张铺多少米（世界尺度 UV 用）
 const WOOD_TILE: f32 = 0.35;
 
@@ -574,11 +604,13 @@ impl TileAssets {
                     unlit: true,
                     // unlit 出原图，但亮度要跟牌身的象牙对齐，否则牌面比边框暗，
                     // 看着像"一块灰底贴在白框里"。墨迹是纯黑，乘系数仍是 0。
-                    base_color: Color::linear_rgb(
-                        env_f32("MJ3D_FACE_TINT", 1.35),
-                        env_f32("MJ3D_FACE_TINT", 1.35) * 0.995,
-                        env_f32("MJ3D_FACE_TINT", 1.35) * 0.985,
-                    ),
+                    // 提亮倍数里带上主光的色温（5000K → 1.0/0.894/0.808），
+                    // 不然 unlit 的牌面是中性的白，跟被暖光照着的桌面/牌身对不上
+                    base_color: {
+                        let tint = env_f32("MJ3D_FACE_TINT", 1.35);
+                        let k = key_color().to_linear();
+                        Color::linear_rgb(tint * k.red, tint * k.green, tint * k.blue)
+                    },
                     ..default()
                 })
             })
@@ -1031,8 +1063,7 @@ pub fn setup_table_scene(
     // 否则手牌和桌面的明暗方向不一致，一眼就假。
     commands.spawn((
         DirectionalLight {
-            // 5000K 黑体 → sRGB ≈ (255, 228, 206)
-            color: Color::srgb(1.0, 0.894, 0.808),
+            color: key_color(),
             illuminance: env_f32("MJ3D_HAND_LIGHT", 6_800.0),
             shadow_maps_enabled: false,
             ..default()
@@ -1051,7 +1082,7 @@ pub fn setup_table_scene(
     commands.spawn((
         DirectionalLight {
             illuminance: env_f32("MJ3D_KEY", 4_800.0),
-            color: Color::srgb(1.0, 0.87, 0.74),
+            color: key_color(),
             shadow_maps_enabled: true,
             shadow_depth_bias: env_f32("MJ3D_SHADOW_BIAS", 0.0003),
             shadow_normal_bias: env_f32("MJ3D_SHADOW_NORMAL", 0.02),

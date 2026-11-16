@@ -101,6 +101,8 @@ docs/                  计划、规则、素材说明
   正解是在工作区的 `Cargo.toml` 里打开 bevy 官方特性
   `bevy = { features = ["complex_script_segmentation"] }`（→ `bevy_text` → `parley/complex-scripts`），
   中文改走词典分词，警告自然没了。
+- **色温要放在一处**：场景主光、手牌层灯、手牌面的 unlit 提亮三者必须用同一个值
+  （`key_color()` + `MJ3D_KELVIN`，默认 5000K）。分开写就会出现"手牌看着没被这盏灯照到"。
 - **手牌层是独立的"拟真 UI 面板"**：它挂在正交相机 + 独立图层上（`RenderLayers::layer(1)`），
   本来就不遵循场景透视。所以场景灯一律限定 `layer(0)`、手牌灯限定 `layer(1)`,
   主光怎么挪都不影响手牌亮度。牌面材质直接 `unlit` 出原图 —— 只要让它吃光照，
