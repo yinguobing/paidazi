@@ -123,6 +123,7 @@ fn main() {
                 play::sync_table_labels,
                 play::animate_ghost,
                 play::play_event_sounds,
+                play::play_delayed_sfx,
                 play::play_shuffle,
                 play::ai_driver,
                 ui::sync_bar,

@@ -55,6 +55,8 @@ pub struct Tuning {
     pub sfx_vol: Option<f32>,
     /// 加载界面多停几秒（截加载界面用）
     pub load_hold: f32,
+    /// 摸牌前先停多久（毫秒）：上家的牌落地 → 停一下 → 下家才摸。`None` = 430。
+    pub draw_pause_ms: Option<f32>,
     /// AI 的出牌基准思考时长（毫秒）；`None` = 680。
     /// 实际每一手会按动作类型/性格/抖动变化，见 `pacing::delay`。
     pub ai_delay_ms: Option<f32>,
@@ -87,6 +89,7 @@ impl Default for Tuning {
             sfx_vol: None,
             load_hold: 0.0,
             ai_delay_ms: None,
+            draw_pause_ms: None,
         }
     }
 }
@@ -135,7 +138,13 @@ impl Tuning {
             sfx_vol: num("MJ3D_SFX_VOL").filter(|v| *v >= 0.0),
             load_hold: num("MJ3D_LOAD_HOLD").unwrap_or(0.0),
             ai_delay_ms: num("MJ3D_AI_DELAY_MS"),
+            draw_pause_ms: num("MJ3D_DRAW_PAUSE_MS"),
         }
+    }
+
+    /// 摸牌前先停多久（秒）。默认 0.43；`MJ3D_ANIM_SCALE` 会一并放大。
+    pub fn draw_pause(&self) -> f32 {
+        (self.draw_pause_ms.unwrap_or(430.0) / 1000.0) * self.anim_scale
     }
 
     /// AI 的出牌基准思考时长（秒）。默认 0.68；验收脚本拉到 0 = 瞬发。

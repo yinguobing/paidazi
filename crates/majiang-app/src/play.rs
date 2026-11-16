@@ -385,6 +385,7 @@ pub fn start_game(
     let mut table = Table::new(game, tuning().autoplay, true);
     table.shuffle_pending = true;
     commands.insert_resource(table);
+    commands.init_resource::<DelayedSfx>();
     deal
 }
 
@@ -518,6 +519,8 @@ pub fn sync_scene(
     let cfg = layout::Cfg {
         // 手牌层：正交相机单独一层，不跟桌面同一套透视（默认开，`MJ3D_HAND_LAYER=0` 可退回）
         hand_layer: tuning().hand_layer,
+        // 上家打牌落地以后，下家才摸牌（引擎是一步做完的，这里补节奏）
+        draw_pause: tuning().draw_pause(),
     };
     let placements = layout::layout(
         &table.game,
@@ -1017,23 +1020,25 @@ fn take_speed(seq: u32) -> f32 {
 /// 引擎日志新增一条事件就播一个声音。用日志长度做游标，不碰动作路径。
 pub fn play_event_sounds(
     mut commands: Commands,
+    time: Res<Time>,
     table: Res<Table>,
     bank: Option<Res<SoundBank>>,
     voice: Option<Res<VoiceBank>>,
-    mut cursor: Local<usize>,
-    mut seq: Local<u32>,
+    mut delayed: ResMut<DelayedSfx>,
+    // (日志游标, take 序号)。放一个 Local 里，省得系统参数多到 clippy 抱怨
+    mut progress: Local<(usize, u32)>,
 ) {
     let Some(bank) = bank else {
         return;
     };
     let log = &table.game.log;
     // 换局时日志从头开始
-    if log.len() < *cursor {
-        *cursor = 0;
+    if log.len() < progress.0 {
+        progress.0 = 0;
     }
     // 同一帧最多两个牌声：四家同时动作时叠四个采样会削波，听着是"炸"不是"热闹"
     let mut played = 0;
-    for event in &log[*cursor..] {
+    for event in &log[progress.0..] {
         // 念牌音压在音效之上：报牌比碰撞重要
         if let Some(clip) = voice.as_ref().and_then(|v| v.clip_for(event)) {
             commands.spawn((
@@ -1052,36 +1057,125 @@ pub fn play_event_sounds(
             continue;
         }
         played += 1;
-        *seq += 1;
-        let source = takes[take_index(*seq, takes.len())].clone();
+        progress.1 += 1;
+        let take = take_index(progress.1, takes.len());
+        let speed = take_speed(progress.1);
         // 空间音频的代价：rodio 的声像在"正前"会把两只耳朵各乘 0.75（-2.5 dB）。
         // 不补的话，自己的牌声会凭空比别人轻一档，整套电平表就白算了。
         let spatial_comp = if event.seat.is_some() { 1.33 } else { 1.0 };
-        let mut settings = PlaybackSettings::DESPAWN
-            .with_volume(bevy::audio::Volume::Linear(
-                sfx_volume() * sfx_gain(sfx) * seat_gain(event.seat) * spatial_comp,
-            ))
-            .with_speed(take_speed(*seq));
-        // 只有"某一家做的事"才需要方位；洗牌、荒庄在桌心
-        if event.seat.is_some() {
-            settings = settings.with_spatial(true);
+        let volume = sfx_volume() * sfx_gain(sfx) * seat_gain(event.seat) * spatial_comp;
+
+        // 摸牌要等上家那张牌落地：引擎里"打牌 + 下家摸牌"是一步，声音得自己往后挪，
+        // 不然会先听见摸牌、牌却还在半空
+        let mut wait = 0.0;
+        if sfx == Sfx::Draw {
+            wait = tuning().draw_pause();
+            delayed.due.push(DueSound {
+                at: time.elapsed_secs() + wait,
+                sfx,
+                seat: event.seat,
+                take,
+                speed,
+                volume,
+            });
+        } else {
+            spawn_sound(&mut commands, &bank, sfx, event.seat, take, speed, volume);
         }
-        commands.spawn((
-            AudioPlayer::new(source),
-            settings,
-            Transform::from_translation(sound_at(event.seat)),
-        ));
         if tuning().trace {
             info!(
-                "音效 {sfx:?} seat={:?} take={} gain={:.2} speed={:.3}",
+                "音效 {sfx:?} seat={:?} take={} gain={volume:.2} speed={speed:.3}{}",
                 event.seat,
-                take_index(*seq, takes.len()) + 1,
-                sfx_volume() * sfx_gain(sfx) * seat_gain(event.seat),
-                take_speed(*seq),
+                take + 1,
+                if wait > 0.0 {
+                    format!("（延后 {wait:.2}s）")
+                } else {
+                    String::new()
+                },
             );
         }
     }
-    *cursor = log.len();
+    progress.0 = log.len();
+}
+
+/// 一条等着响的音效。
+#[derive(Clone, Debug)]
+pub struct DueSound {
+    /// 到点的时刻（`Time::elapsed_secs`）
+    pub at: f32,
+    pub sfx: Sfx,
+    pub seat: Option<usize>,
+    pub take: usize,
+    pub speed: f32,
+    pub volume: f32,
+}
+
+/// 延迟播放队列。现在只有摸牌用它（上家打牌要落地，下家才摸）。
+#[derive(Resource, Default)]
+pub struct DelayedSfx {
+    pub due: Vec<DueSound>,
+}
+
+impl DelayedSfx {
+    /// 到点的取出来（纯函数，方便测）。
+    pub fn take_due(&mut self, now: f32) -> Vec<DueSound> {
+        let (due, later): (Vec<_>, Vec<_>) = self.due.drain(..).partition(|d| d.at <= now);
+        self.due = later;
+        due
+    }
+}
+
+/// 真正生成一个音效实体。
+fn spawn_sound(
+    commands: &mut Commands,
+    bank: &SoundBank,
+    sfx: Sfx,
+    seat: Option<usize>,
+    take: usize,
+    speed: f32,
+    volume: f32,
+) {
+    // take 由调用方从 `bank.takes(sfx)` 里算出来；拿不到就不响（不 panic）
+    let Some(source) = bank.takes(sfx).get(take).cloned() else {
+        return;
+    };
+    let mut settings = PlaybackSettings::DESPAWN
+        .with_volume(bevy::audio::Volume::Linear(volume))
+        .with_speed(speed);
+    // 只有"某一家做的事"才需要方位；洗牌、荒庄在桌心
+    if seat.is_some() {
+        settings = settings.with_spatial(true);
+    }
+    commands.spawn((
+        AudioPlayer::new(source),
+        settings,
+        Transform::from_translation(sound_at(seat)),
+    ));
+}
+
+/// 到点的延迟音效该响了。
+pub fn play_delayed_sfx(
+    mut commands: Commands,
+    time: Res<Time>,
+    bank: Option<Res<SoundBank>>,
+    mut delayed: ResMut<DelayedSfx>,
+) {
+    let Some(bank) = bank else {
+        return;
+    };
+    for d in delayed.take_due(time.elapsed_secs()) {
+        spawn_sound(
+            &mut commands,
+            &bank,
+            d.sfx,
+            d.seat,
+            d.take,
+            d.speed,
+            d.volume,
+        );
+        if tuning().trace {
+            info!("音效 {:?} seat={:?}（延迟到点）", d.sfx, d.seat);
+        }
+    }
 }
 
 /// 洗牌声：开局、换局、再来一将各响一次。
@@ -1730,7 +1824,13 @@ pub fn ai_driver(time: Res<Time>, mut table: ResMut<Table>) {
             Pending::Claim { .. } => choose_claim(&table.game, seat, persona),
         };
         let kind = pacing::classify(&action, &pending);
-        let secs = pacing::delay(ai_delay_secs(), kind, seat, table.pace_seq);
+        // 摸牌那一手要等牌先落到手上再开始"想"，不然会出现"牌还在半空就打出"
+        let wait_draw = if layout::just_drew(&table.game) {
+            tuning().draw_pause()
+        } else {
+            0.0
+        };
+        let secs = pacing::delay(ai_delay_secs(), kind, seat, table.pace_seq) + wait_draw;
         table.pace_seq = table.pace_seq.wrapping_add(1);
         if tuning().trace {
             info!("座位 {seat} 想 {secs:.2}s（{kind:?}）{action:?}");
@@ -2613,6 +2713,33 @@ mod tests {
             let g = sfx_gain(sfx);
             assert!(g > 0.5 && g <= 2.0, "{sfx:?} 增益 {g} 不合理");
         }
+    }
+
+    /// 延迟队列：到点才交出来，没到点的留在队里。
+    #[test]
+    fn 延迟音效到点才响() {
+        let mut q = DelayedSfx::default();
+        q.due.push(DueSound {
+            at: 1.0,
+            sfx: Sfx::Draw,
+            seat: Some(1),
+            take: 0,
+            speed: 1.0,
+            volume: 1.0,
+        });
+        q.due.push(DueSound {
+            at: 2.0,
+            sfx: Sfx::Draw,
+            seat: Some(2),
+            take: 1,
+            speed: 1.0,
+            volume: 1.0,
+        });
+        assert!(q.take_due(0.9).is_empty(), "还没到点");
+        assert_eq!(q.take_due(1.5).len(), 1, "1.0 那条该响了");
+        assert_eq!(q.due.len(), 1, "2.0 那条还得等着");
+        assert_eq!(q.take_due(2.1).len(), 1);
+        assert!(q.due.is_empty());
     }
 
     /// take 轮换必须落在范围内，而且不该总是同一个（否则"多变体"是假的）。

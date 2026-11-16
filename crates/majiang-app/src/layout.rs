@@ -133,11 +133,17 @@ pub struct SceneMemory {
 pub struct Cfg {
     /// 玩家自己的手牌放在独立的正交图层（`MJ3D_HAND_LAYER=0` 时退回桌面透视）
     pub hand_layer: bool,
+    /// 摸牌入场前先等多久。上家刚打出去的牌得先落地、停一下，才轮到下家摸 ——
+    /// 引擎里"打牌 + 轮到下家摸牌"是一步完成的，节奏只能在这一层补。
+    pub draw_pause: f32,
 }
 
 impl Default for Cfg {
     fn default() -> Self {
-        Cfg { hand_layer: true }
+        Cfg {
+            hand_layer: true,
+            draw_pause: 0.0,
+        }
     }
 }
 
@@ -330,9 +336,14 @@ fn layout_hands(
                     if let Some(src) =
                         draw_source_slot(game).and_then(|slot| scene::wall_slot(slot, game.dealer))
                     {
-                        placement
-                            .anims
-                            .push(enter_anim(hand_layer, i, count, src, 0.0));
+                        // 刚摸到的这张：先等上家那张牌落定，再飞/升上来
+                        placement.anims.push(enter_anim(
+                            hand_layer,
+                            i,
+                            count,
+                            src,
+                            draw_pause(game, cfg),
+                        ));
                     }
                 }
             } else if let Some((delay, index)) = deal_step
@@ -437,6 +448,19 @@ fn enter_anim(hand_layer: bool, index: usize, count: usize, src: Transform, dela
     } else {
         Anim::Fly { src, delay }
     }
+}
+
+/// 这一手是不是"刚摸完牌"（日志最后一条是摸牌）。
+///
+/// 引擎把"上家打牌"和"下一家摸牌"放在同一个动作里完成，所以摸牌动画得自己往后挪：
+/// 真实牌桌是"牌落地 → 停一下 → 下家才摸"。
+pub fn just_drew(game: &Game) -> bool {
+    matches!(game.log.last(), Some(e) if e.kind == EventKind::Draw)
+}
+
+/// 摸牌要等多久：刚摸完牌的这一手，等上家那张落地再入场；其它时候不等。
+fn draw_pause(game: &Game, cfg: Cfg) -> f32 {
+    if just_drew(game) { cfg.draw_pause } else { 0.0 }
 }
 
 /// 副露：躺平在自己手牌前面。
@@ -773,6 +797,63 @@ mod tests {
                 .count();
             assert!(moving > 1, "整排都在动，实际 {moving} 张");
         }
+    }
+
+    /// 摸牌要等上家那张牌落地。
+    ///
+    /// 引擎里"上家打牌 → 下家摸牌"可以是同一个动作（日志 Discard 后面紧跟 Draw），
+    /// 也可以是"有人能碰"的分支（先问响应，摸牌往后挪）。所以这条测试先去
+    /// 找一个"打牌之后确实直接摸牌"的局面，而不是假设它一定发生。
+    #[test]
+    fn 摸牌先等上家的牌落地() {
+        let mut found = None;
+        'search: for seed in 1..200u32 {
+            for id in 0..34u8 {
+                let mut game = Game::new(Rules::shanxi(), seed, crate::play::seats(), 0);
+                game.start();
+                if game.players[0].hand[id as usize] == 0 {
+                    continue;
+                }
+                if game.act(0, Action::discard(Tile::new(id))).is_err() {
+                    continue;
+                }
+                if just_drew(&game) {
+                    found = Some(game);
+                    break 'search;
+                }
+            }
+        }
+        let game = found.expect("找不到这种局面：打牌后直接摸牌");
+
+        let draw_delay = |pause: f32| -> f32 {
+            let mut mem = SceneMemory::default();
+            let cfg = Cfg {
+                draw_pause: pause,
+                ..Cfg::default()
+            };
+            let ps = layout(&game, 0, None, &mut mem, cfg);
+            // 下家（座位 1）刚摸的那张：桌面上走 `Fly`，`delay` 就是等待
+            let p = ps
+                .iter()
+                .find(|p| {
+                    p.role == Role::Hand
+                        && p.spec.seat == Some(1)
+                        && p.anims.iter().any(|a| matches!(a, Anim::Fly { .. }))
+                })
+                .expect("下家该有摸牌入场");
+            p.anims
+                .iter()
+                .find_map(|a| match a {
+                    Anim::Fly { delay, .. } => Some(*delay),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        assert!(
+            (draw_delay(0.43) - 0.43).abs() < 1e-6,
+            "摸牌应当等上家的牌落地"
+        );
+        assert_eq!(draw_delay(0.0), 0.0, "关掉停顿就是立刻摸");
     }
 
     /// 打出一张：剩下的牌整排重排（要滑），这张进弃牌区（要飞过去）。
