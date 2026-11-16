@@ -471,6 +471,10 @@ fn rounded_tile_mesh(w: f32, h: f32, t: f32, r: f32) -> Mesh {
 /// 一张牌用到的共享资源。34 个牌面材质 + 两个基础材质 + 三个 mesh。
 #[derive(Resource)]
 pub struct TileAssets {
+    /// 烟花用的小方块（1×1×1，按粒子缩放）
+    pub spark_mesh: Handle<Mesh>,
+    /// 烟花/高亮用的几种纯色自发光材质
+    pub spark_materials: Vec<Handle<StandardMaterial>>,
     pub body_front_mesh: Handle<Mesh>,
     pub body_back_mesh: Handle<Mesh>,
     pub face_mesh: Handle<Mesh>,
@@ -616,7 +620,28 @@ impl TileAssets {
             })
             .collect();
 
+        // 烟花：小方块 + 几种纯色 unlit 材质（unlit 的管线跟全景/牌面同一套，
+        // 不会在庆祝那一刻才临时编译出新管线）
+        let spark_mesh = meshes.add(Cuboid::new(1.0, 1.0, 1.0));
+        let spark_materials = [
+            (0.28, 0.96, 0.55), // 绿
+            (1.0, 0.82, 0.35),  // 金
+            (1.0, 0.95, 0.80),  // 白
+            (1.0, 0.45, 0.35),  // 红
+        ]
+        .into_iter()
+        .map(|(r, g, b)| {
+            materials.add(StandardMaterial {
+                base_color: Color::srgb(r, g, b),
+                unlit: true,
+                ..default()
+            })
+        })
+        .collect();
+
         TileAssets {
+            spark_mesh,
+            spark_materials,
             body_front_mesh,
             body_back_mesh,
             face_mesh,

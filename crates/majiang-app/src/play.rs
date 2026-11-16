@@ -8,6 +8,7 @@
 //! 玩家能自摸就自摸、能报听就报听（报听按钮 M7 再做）；别人的牌能碰能胡时
 //! 自动过 —— 也是一样，M7 换成按钮。
 
+use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use std::collections::{HashMap, VecDeque};
@@ -336,6 +337,12 @@ pub fn sync_scene(
 
     let game = &table.game;
     let mut spawned = 0usize;
+    // 一局结束时胡的那张牌要抬起来跳：自己在手牌层，别家在摊开的那一行
+    let win = match &game.result {
+        Some(RoundResult::Win(w)) => Some(w),
+        _ => None,
+    };
+    let mut winning_left = win.map(|w| (w.seat, w.tile));
 
     // 发牌队列：每家每种牌按发牌顺序排队，摆牌时一张一张取出来对时间。
     // 用队列而不是"第几张牌摆第几格"，是因为手牌按牌面排过序、庄家那张还被挪到了最后。
@@ -429,6 +436,10 @@ pub fn sync_scene(
             } else {
                 (None, 0.0)
             };
+            if winning_left == Some((seat, tile)) {
+                winning_left = None;
+                commands.entity(entity).insert(Highlight { elapsed: 0.0 });
+            }
             if let Some(src) = src {
                 fly_to_hand(
                     &mut commands,
@@ -513,6 +524,28 @@ pub fn sync_scene(
                         elapsed: 0.0,
                     },
                 ));
+            }
+        }
+    }
+
+    // 一局结束：**摊牌**。别家的手牌全部翻开、躺平摆在桌上（接在自己副露那一行后面，
+    // 真实牌桌就是这么摊的）。自己那手本来就看得见，不重复摆。
+    // 胡牌的那一张会抬起来轻轻跳（`Highlight`），一眼能认出胡的是哪张。
+    for (seat, p) in game.players.iter().enumerate().skip(1) {
+        let first_slot: usize = p
+            .melds
+            .iter()
+            .map(|m| m.kind.visible_tiles() as usize + 1)
+            .sum();
+        let mut winning_left = win.filter(|w| w.seat == seat).map(|w| w.tile);
+        for (k, tile) in from_counts(&p.hand).into_iter().enumerate() {
+            let pose = scene::meld_pose(seat, first_slot + k, 0, 1);
+            let entity = spawn_tile(&mut commands, &assets, tile, pose, true, Some(seat), 0);
+            // 摊开的牌也不能点（点它会把手里同名牌打出去）
+            commands.entity(entity).insert(MeldTile);
+            if winning_left == Some(tile) {
+                winning_left = None;
+                commands.entity(entity).insert(Highlight { elapsed: 0.0 });
             }
         }
     }
@@ -614,6 +647,110 @@ pub fn tick_wall_taken(
 }
 
 // --- 发牌 / 副露动画 ---------------------------------------------------
+
+/// 胡的那张牌：抬起来、轻轻跳。纯靠位移/缩放，不换材质 ——
+/// 换材质就是一条新管线，同步编译下会在庆祝那一刻卡一下。
+#[derive(Component)]
+pub struct Highlight {
+    elapsed: f32,
+}
+
+/// 烟花粒子：从桌面上方炸开，越飞越小，落地前消失。
+///
+/// 用不透明方块 + 缩小代替淡出：alpha 混合是另一条管线，不值得为庆祝再编一次。
+#[derive(Component)]
+pub struct Spark {
+    vel: Vec3,
+    life: f32,
+    max_life: f32,
+    base_scale: f32,
+    spin: f32,
+}
+
+/// 一局结束时放一簇烟花（只有胡牌放，荒庄不放）。每局只放一次。
+pub fn celebrate(
+    mut commands: Commands,
+    assets: Option<Res<TileAssets>>,
+    table: Res<Table>,
+    frames: Option<Res<crate::FpsMeter>>,
+    mut celebrated: Local<Option<u32>>,
+) {
+    let Some(assets) = assets else {
+        return;
+    };
+    if table.game.phase != Phase::Ended || *celebrated == Some(table.round_no) {
+        return;
+    }
+    *celebrated = Some(table.round_no);
+    if !matches!(table.game.result, Some(RoundResult::Win(_))) {
+        return;
+    }
+    if std::env::var("MJ3D_TRACE").is_ok() {
+        // 帧号给人截图用：烟花只放一两秒，得知道该截第几帧
+        let frame = frames.as_ref().map(|f| f.total_frames()).unwrap_or(0);
+        info!("庆祝开始 帧{frame}");
+    }
+    // 固定种子的伪随机：同一局放出来的烟花一样，方便截图复现
+    let mut seed = 0x9E37_79B9u32 ^ table.round_no.wrapping_mul(2_654_435_761);
+    let mut rnd = move || {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 8) as f32 / 16_777_216.0
+    };
+    for burst in 0..3 {
+        // 高度很讲究：相机俯角 50°，桌面中央上方只有 0.35 m 左右在画面里，
+        // 再高就飞出视野了（第一版放 0.4~0.7 m，截图里一颗都看不见）
+        let center = Vec3::new(
+            (rnd() - 0.5) * 0.36,
+            0.15 + 0.07 * burst as f32 + rnd() * 0.03,
+            0.10 + (rnd() - 0.5) * 0.30,
+        );
+        for i in 0..48 {
+            let theta = rnd() * std::f32::consts::TAU;
+            let z = rnd() * 2.0 - 1.0;
+            let ring = (1.0 - z * z).max(0.0).sqrt();
+            let dir = Vec3::new(ring * theta.cos(), z, ring * theta.sin());
+            let speed = 0.30 + 0.42 * rnd();
+            let base_scale = 0.008 + 0.006 * rnd();
+            let max_life = (0.85 + 0.55 * rnd()) * anim_scale();
+            commands.spawn((
+                Mesh3d(assets.spark_mesh.clone()),
+                MeshMaterial3d(assets.spark_materials[i % assets.spark_materials.len()].clone()),
+                Transform::from_translation(center).with_scale(Vec3::splat(base_scale)),
+                // 烟花不投影：省一次阴影绘制，也不会有"方块影子"乱飞
+                NotShadowCaster,
+                Spark {
+                    vel: (dir * speed + Vec3::Y * 0.16) / anim_scale(),
+                    life: 0.0,
+                    max_life,
+                    base_scale,
+                    spin: (rnd() - 0.5) * 8.0,
+                },
+            ));
+        }
+    }
+}
+
+/// 烟花粒子的推进：重力 + 缩小 + 到点销毁。
+pub fn update_sparks(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut sparks: Query<(Entity, &mut Spark, &mut Transform)>,
+) {
+    let dt = time.delta_secs();
+    for (entity, mut spark, mut transform) in &mut sparks {
+        spark.life += dt;
+        if spark.life >= spark.max_life {
+            commands.entity(entity).despawn();
+            continue;
+        }
+        spark.vel.y -= 1.7 * dt / anim_scale();
+        transform.translation += spark.vel * dt;
+        transform.rotation *= Quat::from_rotation_y(spark.spin * dt);
+        let k = spark.life / spark.max_life;
+        let s = spark.base_scale * (1.0 - k * k);
+        transform.scale = Vec3::splat(s.max(0.0004));
+    }
+}
 
 /// 发牌动画演完之前，不接受点击、AI 也不出牌。
 pub fn tick_deal(time: Res<Time>, mut table: ResMut<Table>) {
@@ -1213,6 +1350,7 @@ type TileLiftQuery<'w, 's> = Query<
         &'static mut Visibility,
         Option<&'static mut Drop>,
         Option<&'static mut Appear>,
+        Option<&'static mut Highlight>,
     ),
 >;
 
@@ -1224,7 +1362,7 @@ pub fn apply_lift(table: Res<Table>, time: Res<Time>, mut tiles: TileLiftQuery) 
         }) if table.declare_mode => options.declare_tiles.clone(),
         _ => Vec::new(),
     };
-    for (entity, view, mut transform, mut visibility, drop, appear) in &mut tiles {
+    for (entity, view, mut transform, mut visibility, drop, appear, highlight) in &mut tiles {
         let declare_hint =
             view.seat == Some(0) && view.face_up && declare_tiles.contains(&view.tile);
         let mut lift = if table.hover == Some(entity) {
@@ -1234,6 +1372,14 @@ pub fn apply_lift(table: Res<Table>, time: Res<Time>, mut tiles: TileLiftQuery) 
         } else {
             0.0
         };
+        if let Some(mut highlight) = highlight {
+            // 胡的那张：抬起来、一跳一跳。抬 2 cm 是"离开牌列"的意思，
+            // 再配一点缩放脉动，一眼能看出胡的是哪张
+            highlight.elapsed += time.delta_secs();
+            let pulse = (highlight.elapsed * 4.0).sin();
+            lift += 0.020 + 0.006 * pulse;
+            transform.scale = Vec3::splat(1.0 + 0.05 * pulse.max(0.0));
+        }
         if let Some(mut drop) = drop {
             drop.elapsed += time.delta_secs();
             let k = (drop.elapsed / 0.18).clamp(0.0, 1.0);

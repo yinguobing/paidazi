@@ -108,25 +108,34 @@ fn main() {
     .add_systems(
         Update,
         (
-            play::sync_scene,
-            play::tick_deal,
-            play::tick_wall_taken,
-            play::animate_ghost,
-            play::play_event_sounds,
-            play::ai_driver,
-            ui::sync_bar,
-            ui::update_bar_layout,
-            ui::handle_clicks,
-            play::update_hover,
-            play::click_select,
-            play::apply_lift,
-            ui::sync_settlement,
-            ui::sync_hud,
-            play::demo_select,
-            play::log_result,
-            scene::camera_control,
-            scene::pano_control,
-            scene::sync_hand_camera,
+            // 两段链：Bevy 的 `chain()` 只支持到 20 个系统一组，拆开还是按顺序执行
+            (
+                play::sync_scene,
+                play::tick_deal,
+                play::tick_wall_taken,
+                play::celebrate,
+                play::update_sparks,
+                play::animate_ghost,
+                play::play_event_sounds,
+                play::ai_driver,
+                ui::sync_bar,
+                ui::update_bar_layout,
+            )
+                .chain(),
+            (
+                ui::handle_clicks,
+                play::update_hover,
+                play::click_select,
+                play::apply_lift,
+                ui::sync_settlement,
+                ui::sync_hud,
+                play::demo_select,
+                play::log_result,
+                scene::camera_control,
+                scene::pano_control,
+                scene::sync_hand_camera,
+            )
+                .chain(),
         )
             .chain()
             .run_if(is_table)
