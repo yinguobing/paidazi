@@ -57,10 +57,18 @@ fn main() {
     // 环境光压一点冷色、给足底子亮度：主光是聚光，没有环境光的话桌角和牌背会死黑
     .insert_resource(GlobalAmbientLight {
         color: Color::srgb(0.78, 0.80, 0.88),
-        brightness: 140.0,
+        brightness: std::env::var("MJ3D_AMBIENT")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(140.0),
         ..default()
     })
     .insert_resource(SceneMode::from_env())
+    // 聚光灯的影子用的是这张贴图（Bevy 走的是点光影子贴图数组），
+    // 1024 对 2 cm 的牌来说 texel 太粗，配合小偏置会出锯齿；给到 2048
+    .insert_resource(bevy::light::PointLightShadowMap { size: 2048 })
+    // 方向光的影子也吃分辨率：牌的接触阴影全靠它
+    .insert_resource(bevy::light::DirectionalLightShadowMap { size: 2048 })
     .init_resource::<scene::CameraRig>()
     .init_resource::<scene::PanoRig>()
     .add_systems(
@@ -70,6 +78,7 @@ fn main() {
                 .chain()
                 .run_if(is_table),
             scene::setup_faces_scene.run_if(is_faces),
+            scene::setup_shadow_scene.run_if(is_shadow),
         ),
     )
     .add_systems(
@@ -115,12 +124,15 @@ fn main() {
 pub enum SceneMode {
     Table,
     Faces,
+    /// 最小影子场景（跟 examples/shadow_probe.rs 一样），用来排查"影子为什么没有"
+    Shadow,
 }
 
 impl SceneMode {
     fn from_env() -> Self {
         match std::env::var("MJ3D_SCENE").as_deref() {
             Ok("faces") => SceneMode::Faces,
+            Ok("shadow") => SceneMode::Shadow,
             _ => SceneMode::Table,
         }
     }
@@ -132,6 +144,10 @@ fn is_table(mode: Res<SceneMode>) -> bool {
 
 fn is_faces(mode: Res<SceneMode>) -> bool {
     *mode == SceneMode::Faces
+}
+
+fn is_shadow(mode: Res<SceneMode>) -> bool {
+    *mode == SceneMode::Shadow
 }
 
 // --- 截图与帧率 --------------------------------------------------------

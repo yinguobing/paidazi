@@ -776,21 +776,25 @@ pub fn setup_table_scene(
     // 背景：一间真实房间的全景照片（Poly Haven CC0 的 wooden_lounge，经
     // tools/gen-hdri-backdrop.py 从 HDRI 转成 LDR 等距柱状图），做成一个
     // 从内侧看的大球。桌子和近处地面仍是 3D，远处直接交给这张实拍全景。
-    commands.spawn((
-        Mesh3d(meshes.add(Sphere::new(40.0).mesh().uv(48, 24))),
-        MeshMaterial3d(materials.add(StandardMaterial {
-            base_color_texture: Some(asset_server.load("textures/room_pano.jpg")),
-            // Bevy 的 UV 球 v 轴是从下往上，等距柱状图是从上往下（上天、下地），
-            // 不翻的话照片里的地面会跑到墙上
-            uv_transform: StandardMaterial::FLIP_VERTICAL,
-            unlit: true,
-            double_sided: true,
-            cull_mode: None,
-            ..default()
-        })),
-        pano_transform(&pano),
-        PanoSphere,
-    ));
+    if std::env::var("MJ3D_NO_PANO").is_err() {
+        commands.spawn((
+            Mesh3d(meshes.add(Sphere::new(40.0).mesh().uv(48, 24))),
+            MeshMaterial3d(materials.add(StandardMaterial {
+                base_color_texture: Some(asset_server.load("textures/room_pano.jpg")),
+                // Bevy 的 UV 球 v 轴是从下往上，等距柱状图是从上往下（上天、下地），
+                // 不翻的话照片里的地面会跑到墙上
+                uv_transform: StandardMaterial::FLIP_VERTICAL,
+                unlit: true,
+                double_sided: true,
+                cull_mode: None,
+                ..default()
+            })),
+            pano_transform(&pano),
+            PanoSphere,
+            // 40 m 的球把整个场景罩在里面，绝对不能进影子贴图
+            NotShadowCaster,
+        ));
+    }
 
     // 屋子里的灯：挂在**画面能看到的那一侧**（桌子远端上方）。
     // 放玩家身后的话，照亮的地板全在画面外，等于没加。
@@ -920,43 +924,49 @@ pub fn setup_table_scene(
     let hfov = env_f32("MJ3D_HFOV", 58.0).to_radians();
     let vfov = 2.0 * (hfov / 2.0).tan().atan2(16.0 / 9.0);
 
-    let camera_entity = commands
-        .spawn((
-            Camera3d::default(),
-            Projection::Perspective(PerspectiveProjection {
-                fov: vfov,
-                ..default()
-            }),
-            // AcesFitted 会把正对灯光的牌面顶到纯白（牌顶、弃牌正面一片惨白）；
-            // TonyMcMapface 的高光过渡柔和得多，台呢的饱和度也还在。
-            Tonemapping::TonyMcMapface,
-            // 屏幕空间环境光遮蔽 + 接触阴影：牌根、桌沿、牌与牌之间的缝会暗下去，
-            // 这是"贴在桌上"和"浮在桌上"的区别。半径按米来给（场景 1 m 量级）。
-            ScreenSpaceAmbientOcclusion {
-                radius: 0.075,
-                constant_object_thickness: 0.012,
-                ..default()
-            },
-            ContactShadows {
-                linear_steps: 14,
-                thickness: 0.018,
-                length: 0.06,
-            },
-            // 环境光贴图：房间的真实光照信息（漫反射 + 柔和镜面），
-            // 让牌面、木框、台呢之间开始"互相照亮"，而不是靠一盏聚光烘出来
-            EnvironmentMapLight {
-                diffuse_map: env_diffuse,
-                specular_map: env_specular,
-                intensity: 3000.0,
-                ..default()
-            },
-            // SSAO 要求 MSAA 关掉，锯齿交给 FXAA（牌边是长直线，够用）
-            Msaa::Off,
-            bevy::anti_alias::fxaa::Fxaa::default(),
-            initial_transform,
-            MainCamera,
-        ))
-        .id();
+    // 诊断开关：逐项关掉相机上的特效，用来二分"谁把影子吃掉了"
+    let mut camera_entity = commands.spawn((
+        Camera3d::default(),
+        Projection::Perspective(PerspectiveProjection {
+            fov: vfov,
+            ..default()
+        }),
+        // 环境光贴图：房间的真实光照信息（漫反射 + 柔和镜面），
+        // 让牌面、木框、台呢之间开始"互相照亮"，而不是靠一盏聚光烘出来
+        EnvironmentMapLight {
+            diffuse_map: env_diffuse,
+            specular_map: env_specular,
+            intensity: env_f32("MJ3D_IBL", 3000.0),
+            ..default()
+        },
+        // SSAO 要求 MSAA 关掉，锯齿交给 FXAA（牌边是长直线，够用）
+        Msaa::Off,
+        initial_transform,
+        MainCamera,
+    ));
+    // AcesFitted 会把正对灯光的牌面顶到纯白；TonyMcMapface 的高光过渡柔和得多
+    {
+        camera_entity.insert(Tonemapping::TonyMcMapface);
+    }
+    // 屏幕空间环境光遮蔽 + 接触阴影：牌根、桌沿、牌与牌之间的缝会暗下去
+    {
+        camera_entity.insert(ScreenSpaceAmbientOcclusion {
+            radius: env_f32("MJ3D_SSAO_R", 0.075),
+            constant_object_thickness: env_f32("MJ3D_SSAO_T", 0.012),
+            ..default()
+        });
+    }
+    {
+        camera_entity.insert(ContactShadows {
+            linear_steps: 16,
+            thickness: env_f32("MJ3D_CONTACT_THICK", 0.018),
+            length: env_f32("MJ3D_CONTACT_LEN", 0.06),
+        });
+    }
+    {
+        camera_entity.insert(bevy::anti_alias::fxaa::Fxaa::default());
+    }
+    let camera_entity = camera_entity.id();
     commands.insert_resource(MainCameraEntity(camera_entity));
 
     // 手牌层相机：正交投影（没有灭点），只渲染第 1 层，叠在主画面上。
@@ -999,29 +1009,41 @@ pub fn setup_table_scene(
             .looking_at(Vec3::new(0.0, HAND_OVERLAY_Y, 0.0), Vec3::Y),
     ));
 
-    // 主光：台面上方一盏暖光灯（≈3000K）。
-    // 用聚光而不是点光，是为了做出"光池"：台面亮、四周暗，画面立刻有重心。
+    // 主光：台面上方一盏暖光灯（≈3000K），斜着照下来。
+    //
+    // 为什么是方向光而不是聚光灯：Bevy 0.20 里聚光灯完全不投影（同样的参数放在
+    // `examples/shadow_probe.rs` 里连一个 15 cm 方块都没有影子，方向光却正常），
+    // 而"牌在台呢上有没有影子"正是玩家最先看出来的事。方向光没有光池衰减，
+    // 光池交给 IBL + 环境色补，画面重心靠影子本身撑住。
     commands.spawn((
-        SpotLight {
-            intensity: 380_000.0,
+        DirectionalLight {
+            illuminance: env_f32("MJ3D_KEY", 4_800.0),
             color: Color::srgb(1.0, 0.87, 0.74),
-            range: 4.0,
-            radius: 0.25,
             shadow_maps_enabled: true,
-            outer_angle: 0.78,
-            inner_angle: 0.46,
+            shadow_depth_bias: env_f32("MJ3D_SHADOW_BIAS", 0.0003),
+            shadow_normal_bias: env_f32("MJ3D_SHADOW_NORMAL", 0.02),
             ..default()
         },
-        // 灯稍微往自己这侧偏 0.5 m、斜着照：牌和手都会在台呢上投出朝远的影子，
-        // 桌面才有方向感（正上方打下来是没有影子的，整张桌子会显得很平）
-        Transform::from_xyz(0.0, 1.80, 0.55).looking_at(Vec3::new(0.0, 0.0, -0.20), Vec3::Z),
+        // 灯放在**左前上方**：影子朝右后方落，整桌都能看见。
+        // 以前灯在玩家正后方，影子全投向镜头，被牌自己挡住了 —— 看着就像没影子。
+        Transform::from_xyz(-1.15, 2.15, 0.75).looking_at(Vec3::new(0.0, 0.0, -0.05), Vec3::Y),
+        // 阴影只覆盖桌子这一小块：级联半径按 1 m 量级给，texel 才够细
+        bevy::light::CascadeShadowConfigBuilder {
+            num_cascades: 2,
+            minimum_distance: 0.4,
+            maximum_distance: 3.0,
+            first_cascade_far_bound: 1.2,
+            ..default()
+        }
+        .build(),
     ));
+
     // 冷色侧光：把牌背和桌沿的立体感勾出来，不投影（免得跟主光打两套影子）
     commands.spawn((
         DirectionalLight {
-            illuminance: 220.0,
+            illuminance: env_f32("MJ3D_FILL", 220.0),
             color: Color::srgb(0.78, 0.86, 1.0),
-            shadow_maps_enabled: false,
+            shadow_maps_enabled: std::env::var("MJ3D_DIRTEST").is_ok(),
             ..default()
         },
         Transform::from_xyz(2.4, 3.0, 2.2).looking_at(Vec3::ZERO, Vec3::Y),
@@ -1049,6 +1071,47 @@ pub fn setup_table_scene(
     }
 
     commands.insert_resource(assets);
+}
+
+/// 最小影子场景：一块地板 + 一个方块 + 一盏方向光。
+///
+/// 跟 `examples/shadow_probe.rs` 内容一致，但跑在**主 app 的插件配置**里 ——
+/// 用来判断"没有影子"是场景问题还是 app 的插件/资源问题。
+pub fn setup_shadow_scene(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    commands.spawn((
+        Camera3d::default(),
+        Msaa::Off,
+        Transform::from_xyz(0.0, 1.2, 1.8).looking_at(Vec3::new(0.0, 0.1, 0.0), Vec3::Y),
+    ));
+    commands.spawn((
+        Mesh3d(meshes.add(Plane3d::default().mesh().size(4.0, 4.0))),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color: Color::srgb(0.35, 0.55, 0.38),
+            perceptual_roughness: 0.9,
+            ..default()
+        })),
+    ));
+    commands.spawn((
+        Mesh3d(meshes.add(Cuboid::new(0.15, 0.15, 0.15))),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color: Color::WHITE,
+            perceptual_roughness: 0.4,
+            ..default()
+        })),
+        Transform::from_xyz(0.0, 0.075, 0.0),
+    ));
+    commands.spawn((
+        DirectionalLight {
+            illuminance: 6000.0,
+            shadow_maps_enabled: true,
+            ..default()
+        },
+        Transform::from_xyz(1.2, 2.0, 1.2).looking_at(Vec3::ZERO, Vec3::Y),
+    ));
 }
 
 /// 牌面验收场景：34 张牌排成一堵墙，正面朝相机。

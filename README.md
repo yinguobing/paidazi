@@ -101,5 +101,14 @@ docs/                  计划、规则、素材说明
   正解是在工作区的 `Cargo.toml` 里打开 bevy 官方特性
   `bevy = { features = ["complex_script_segmentation"] }`（→ `bevy_text` → `parley/complex-scripts`），
   中文改走词典分词，警告自然没了。
+- **灯的方位决定影子看不看得见**：主光原来放在玩家正后方，牌影朝镜头方向落，
+  全被牌自己挡住 —— 整桌牌看着像悬浮。把主光挪到左前上方（`-1.15, 2.15, 0.75`）
+  以后影子才朝右后方铺开。判断"有没有影子"要看**远离镜头的方向**，别只看牌根。
+- **Bevy 0.20 的聚光灯不投影**：同样的 `SpotLight`（`shadow_maps_enabled: true`）
+  在最小场景里连一个 15 cm 方块都没有影子，`DirectionalLight` 正常。所以主光用方向光，
+  光池衰减交给 IBL + 环境色。复现脚本：`MJ3D_SCENE=shadow cargo run -p majiang-app`
+  或 `cargo run -p majiang-app --example shadow_probe`。
+- **影子偏置要按厘米尺度给**：Bevy 默认 `shadow_normal_bias = 1.8` 个 texel 是按米级
+  物体调的，24 mm 高的牌会被推走一圈影子。这里用 `0.02` / `shadow_depth_bias 0.0003`。
 - **牌的物理尺寸**：`TILE_SCALE = 1.2`，改它要同时看牌墙角的约束和副露那一行的位置。
 - **牌面比例**：比例靠 `uv_transform` 校正，**不要**缩窄牌面网格（牌面上会多两条边线）。
