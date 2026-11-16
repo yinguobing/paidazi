@@ -662,11 +662,7 @@ impl TileAssets {
                 })
             })
             .collect();
-        let dot_mesh = meshes.add(
-            Plane3d::default()
-                .mesh()
-                .size(WIND_DOT_SIZE, WIND_DOT_SIZE),
-        );
+        let dot_mesh = meshes.add(Plane3d::default().mesh().size(WIND_DOT_SIZE, WIND_DOT_SIZE));
 
         // 座位 1/2/3 各一块名牌（座位 0 是自己，不印）
         let seat_plate_materials = (1..4)
@@ -982,7 +978,6 @@ pub fn setup_table_scene(
             NotShadowCaster,
         ));
     }
-
 
     // --- 桌子 ---------------------------------------------------------
     //

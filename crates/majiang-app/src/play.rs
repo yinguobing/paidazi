@@ -1905,7 +1905,10 @@ mod tests {
         for seat in 0..4 {
             let p = scene::wind_dot_pose(seat).translation;
             let r = (p.x * p.x + p.z * p.z).sqrt();
-            assert!((r - scene::WIND_DOT_RADIUS).abs() < 1e-3, "光点离桌心 {r:.4}");
+            assert!(
+                (r - scene::WIND_DOT_RADIUS).abs() < 1e-3,
+                "光点离桌心 {r:.4}"
+            );
             assert!(p.y < 0.01, "光点要贴在台呢上");
         }
         let mut plates = Vec::new();
