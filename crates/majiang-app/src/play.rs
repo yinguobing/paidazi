@@ -49,10 +49,17 @@ fn shuffle_seed(round_no: u32) -> u32 {
 
 fn rules_from_env() -> Rules {
     let key = std::env::var("MJ3D_RULE").unwrap_or_else(|_| "shanxi".into());
-    Rules::preset(&key).unwrap_or_else(|| {
+    let mut rules = Rules::preset(&key).unwrap_or_else(|| {
         warn!("未知规则 {key}，用山西");
         Rules::shanxi()
-    })
+    });
+    // 圈风刻：旧 JS 引擎没有风的概念，所以预设里这一项是 0；
+    // 这桌玩圈风，把它打开（`MJ3D_CIRCLE_WIND=0` 可以关掉对照）。
+    rules.fan.circle_wind = std::env::var("MJ3D_CIRCLE_WIND")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(2);
+    rules
 }
 
 /// AI 想多久。默认 0.45 s（像在思考），验收脚本用 MJ3D_AI_DELAY_MS 拉到 0。
@@ -72,8 +79,14 @@ pub struct Table {
     pub hover: Option<Entity>,
     /// 报听模式：先按「报听」，下一次点牌就是用这张报听，而不是直接打出
     pub declare_mode: bool,
-    /// 第几局（轮庄用）
+    /// 第几局（从 0 数；连庄也要 +1，它只用来换种子和写"第 N 局"）
     pub round_no: u32,
+    /// 现在打的是哪一圈：0=东 1=南 2=西 3=北（只影响算番，圈风刻）
+    pub circle: usize,
+    /// 本圈已经坐完几个庄位（0..=3）。连庄不推进。
+    pub zhuang_done: usize,
+    /// 一将（四圈）打完了：结算面板只显示总分，按钮换成"再来一将"
+    pub match_over: bool,
     /// 四家的累计分（跨局）
     pub carry: [i32; 4],
     /// 引擎状态变了，需要重建桌上的牌
@@ -246,18 +259,28 @@ pub fn start_game(
         .unwrap_or(0)
         % 4;
     let mut game = Game::new(rules, seed, seats, dealer);
+    // 一将从东圈开始；`MJ3D_CIRCLE=1` 可以直接从南圈开打（验收圈风刻/圈的字）
+    game.circle = std::env::var("MJ3D_CIRCLE")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(0)
+        .min(3);
     // 发牌计划要在 start() 之前算 —— 发完牌牌墙就短了
     let deal = DealPlan::for_game(&game);
     game.start();
     if std::env::var("MJ3D_KONG_AT_START").is_ok() {
         kong_at_start(&mut game);
     }
+    let game_circle = game.circle;
 
     commands.insert_resource(Table {
         game,
         hover: None,
         declare_mode: false,
         round_no: 0,
+        circle: game_circle,
+        zhuang_done: 0,
+        match_over: false,
         carry: [0; 4],
         dirty: true,
         ai_timer: Timer::from_seconds(ai_delay_secs(), TimerMode::Once),
@@ -737,7 +760,7 @@ pub fn fall_pose(base: Vec3, base_rot: Quat, k: f32) -> (Vec3, Quat) {
     (pos, rot)
 }
 
-/// 桌面上的两块信息：桌心四个光点（谁坐庄、轮到谁）+ 边栏三块座位名牌。
+/// 桌面上的两块信息：桌心四个方位字（谁坐庄、轮到谁）+ 边栏三块座位名牌。
 ///
 /// 面片和材质在场景搭建时就摆好了，这里只改**颜色/透明度**：
 /// 不新建材质、不换网格，牌局中途不会临时编译管线。
@@ -764,10 +787,10 @@ pub fn sync_table_labels(
         glow[seat] += (target - glow[seat]) * (1.0 - (-12.0 * dt).exp());
     }
 
-    // 桌心光点：四个都亮着（像牌桌中心的指示灯），庄家金、轮到谁最亮
-    for (seat, handle) in assets.dot_materials.iter().enumerate() {
+    // 桌心方位字：东南西北一直印在那儿，庄家金、轮到谁最亮
+    for (seat, handle) in assets.wind_materials.iter().enumerate() {
         if let Some(mut mat) = materials.get_mut(handle) {
-            mat.base_color = dot_tint(seat == dealer, glow[seat], breathe);
+            mat.base_color = wind_tint(seat == dealer, glow[seat], breathe);
         }
     }
     // 边栏名牌：暗金底色常亮，庄家那家亮一档
@@ -779,8 +802,10 @@ pub fn sync_table_labels(
     }
 }
 
-/// 桌心光点的颜色：印点（很淡）< 庄家（金）< 轮到谁（亮）。
-pub fn dot_tint(is_dealer: bool, active: f32, breathe: f32) -> Color {
+/// 桌心方位字的颜色：印字（很淡）< 庄家（金）< 轮到谁（亮 + 呼吸）。
+///
+/// 方位按座位固定，所以"谁坐庄"只能靠金色标出来 —— 这一层就是它存在的理由。
+pub fn wind_tint(is_dealer: bool, active: f32, breathe: f32) -> Color {
     let t = (active * breathe).clamp(0.0, 1.0);
     let base = Color::srgba(0.86, 0.84, 0.76, 0.10);
     let dealer = Color::srgba(0.98, 0.82, 0.46, 0.55);
@@ -1660,39 +1685,116 @@ pub fn log_result(mut table: ResMut<Table>) {
     table.result_logged = true;
     if let Some(RoundResult::Win(w)) = &table.game.result {
         info!(
-            "第 {} 局 胡牌：座位 {} {}（底分 {}，{} 番种）",
+            "第 {} 局（{}，庄家 {}）胡牌：座位 {} {}（底分 {}，{} 番种）",
             table.round_no + 1,
+            scene::circle_name(table.circle),
+            ["你", "老炮", "苏苏", "老陈"][table.game.dealer],
             w.seat,
             if w.self_draw { "自摸" } else { "点炮" },
             w.base,
             w.fan.len()
         );
     } else if matches!(table.game.result, Some(RoundResult::Draw)) {
-        info!("第 {} 局 荒庄", table.round_no + 1);
+        info!(
+            "第 {} 局（{}）荒庄",
+            table.round_no + 1,
+            scene::circle_name(table.circle)
+        );
     }
 }
 
-/// 开下一局：庄家轮转，四家的累计分带过去。旧版在 `server.mjs` 的 `startRound`。
+/// 这一局庄家连庄吗？庄家胡（含抢杠）和荒庄都连庄，别家胡就下庄。
+pub fn keep_dealer(result: Option<&RoundResult>, dealer: usize) -> bool {
+    match result {
+        Some(RoundResult::Win(w)) => w.seat == dealer,
+        _ => true,
+    }
+}
+
+/// 一局结束后庄位怎么走：`(庄家, 本圈坐完的庄位数, 下一圈)`。
+///
+/// 一圈 = 四个庄位各坐一次（东家 → 南家 → 西家 → 北家），连庄不消耗庄位。
+/// 四个庄位坐满就进下一圈；北圈坐满返回 `None` —— 一将打完。
+pub fn advance(
+    dealer: usize,
+    zhuang_done: usize,
+    circle: usize,
+    keep: bool,
+) -> (usize, usize, Option<usize>) {
+    if keep {
+        return (dealer, zhuang_done, Some(circle));
+    }
+    let dealer = (dealer + 1) % 4;
+    let done = zhuang_done + 1;
+    if done < 4 {
+        return (dealer, done, Some(circle));
+    }
+    let next = circle + 1;
+    if next < 4 {
+        (dealer, 0, Some(next))
+    } else {
+        (dealer, 0, None)
+    }
+}
+
+/// 开下一局：按上一局的结果走庄（连庄/下庄）、四个庄位坐满就进下一圈。
 pub fn next_round(table: &mut Table) {
+    if table.match_over {
+        return;
+    }
+    let keep = keep_dealer(table.game.result.as_ref(), table.game.dealer);
+    let (dealer, zhuang_done, circle) =
+        advance(table.game.dealer, table.zhuang_done, table.circle, keep);
+    let Some(circle) = circle else {
+        // 北圈也坐完了：一将结束。累计分这时候才算齐
+        for i in 0..4 {
+            table.carry[i] += table.game.players[i].score;
+        }
+        table.zhuang_done = zhuang_done;
+        table.match_over = true;
+        info!(
+            "一将打完（四圈）· 累计 你 {} 老炮 {} 苏苏 {} 老陈 {}",
+            table.carry[0], table.carry[1], table.carry[2], table.carry[3]
+        );
+        return;
+    };
     for i in 0..4 {
         table.carry[i] += table.game.players[i].score;
     }
+    table.zhuang_done = zhuang_done;
+    table.circle = circle;
     table.round_no += 1;
+    start_round(table, dealer, circle);
+}
 
+/// 一将打完以后重开：分数清零、从东圈、东家重来。
+pub fn new_match(table: &mut Table) {
+    table.carry = [0; 4];
+    table.round_no = 0;
+    table.circle = 0;
+    table.zhuang_done = 0;
+    table.match_over = false;
+    start_round(table, 0, 0);
+}
+
+/// 造一局新牌并开始发牌。庄家/圈由调用方决定（换局、重开一将都走这里）。
+fn start_round(table: &mut Table, dealer: usize, circle: usize) {
     let seats = vec![
         SeatSpec::new("你", true),
         SeatSpec::new("老炮", false),
         SeatSpec::new("苏苏", false),
         SeatSpec::new("老陈", false),
     ];
-    let dealer = (table.round_no as usize) % 4;
     let rules = table.game.rules.clone();
     let seed = shuffle_seed(table.round_no);
     info!(
-        "第 {} 局 · 洗牌种子 {seed}（MJ3D_SEED 可复现）",
-        table.round_no + 1
+        "第 {} 局 · {} · 庄家 {} · 洗牌种子 {seed}（MJ3D_SEED 可复现）",
+        table.round_no + 1,
+        scene::circle_name(circle),
+        ["你", "老炮", "苏苏", "老陈"][dealer]
     );
     let mut game = Game::new(rules, seed, seats, dealer);
+    game.circle = circle;
     let deal = DealPlan::for_game(&game);
     game.start();
     for (i, p) in game.players.iter_mut().enumerate() {
@@ -1711,11 +1813,12 @@ pub fn next_round(table: &mut Table) {
 
 /// 结算时该显示的一行字。纯函数，方便测。
 pub fn settlement_lines(table: &Table) -> Vec<String> {
-    match &table.game.result {
+    let mut lines = match &table.game.result {
         Some(RoundResult::Win(w)) => {
             let who = ["你", "老炮", "苏苏", "老陈"][w.seat];
             let mut lines = vec![format!(
-                "第 {} 局 · {who}{}，底分 {}",
+                "{} · 第 {} 局 · {who}{}，底分 {}",
+                scene::circle_name(table.circle),
                 table.round_no + 1,
                 if w.self_draw { "自摸" } else { "胡牌" },
                 w.base
@@ -1734,7 +1837,11 @@ pub fn settlement_lines(table: &Table) -> Vec<String> {
             lines
         }
         Some(RoundResult::Draw) => vec![
-            format!("第 {} 局 · 荒庄", table.round_no + 1),
+            format!(
+                "{} · 第 {} 局 · 荒庄（连庄）",
+                scene::circle_name(table.circle),
+                table.round_no + 1
+            ),
             format!(
                 "分数  你 {} / 老炮 {} / 苏苏 {} / 老陈 {}",
                 table.game.players[0].score,
@@ -1744,7 +1851,19 @@ pub fn settlement_lines(table: &Table) -> Vec<String> {
             ),
         ],
         _ => Vec::new(),
+    };
+    if table.match_over && !lines.is_empty() {
+        lines.push("一将打完（东 南 西 北四圈）".into());
+        let total = |i: usize| table.carry[i] + table.game.players[i].score;
+        lines.push(format!(
+            "总分  你 {} / 老炮 {} / 苏苏 {} / 老陈 {}",
+            total(0),
+            total(1),
+            total(2),
+            total(3)
+        ));
     }
+    lines
 }
 
 #[cfg(test)]
@@ -1784,6 +1903,9 @@ mod tests {
             hover: None,
             declare_mode: false,
             round_no: 0,
+            circle: 0,
+            zhuang_done: 0,
+            match_over: false,
             carry: [0; 4],
             dirty: false,
             ai_timer: Timer::from_seconds(0.45, TimerMode::Once),
@@ -1794,6 +1916,118 @@ mod tests {
             deal_busy: None,
             hold: false,
         }
+    }
+
+    /// 庄位推进：连庄不消耗庄位，四个庄位坐满进下一圈，北圈打完一将结束。
+    #[test]
+    fn 庄位和圈怎么走() {
+        // 连庄：庄家、庄位、圈都不动
+        assert_eq!(advance(0, 0, 0, true), (0, 0, Some(0)));
+        assert_eq!(advance(2, 1, 2, true), (2, 1, Some(2)));
+        // 下庄：下家坐庄，庄位 +1
+        assert_eq!(advance(0, 0, 0, false), (1, 1, Some(0)));
+        // 一圈四个庄位（东→南→西→北）坐满：进下一圈，庄位清零
+        assert_eq!(advance(3, 3, 0, false), (0, 0, Some(1)));
+        assert_eq!(advance(1, 2, 1, false), (2, 3, Some(1)));
+        // 北圈（circle=3）的第四个庄位也坐完：一将打完
+        assert_eq!(advance(3, 3, 3, false), (0, 0, None));
+    }
+
+    /// 连庄的条件：庄家胡和荒庄都连庄，别家胡就下庄。
+    #[test]
+    fn 谁胡谁连庄() {
+        assert!(keep_dealer(None, 0), "没打完（荒庄）连庄");
+        let win = |seat: usize| {
+            Some(RoundResult::Win(majiang_core::engine::WinResult {
+                seat,
+                self_draw: false,
+                from: Some((seat + 1) % 4),
+                tile: Tile::new(0),
+                hand: Vec::new(),
+                melds: Vec::new(),
+                after_kong: false,
+                base: 1,
+                fan: Vec::new(),
+            }))
+        };
+        assert!(keep_dealer(win(0).as_ref(), 0), "庄家胡要连庄");
+        assert!(keep_dealer(win(2).as_ref(), 2), "庄家胡要连庄");
+        assert!(!keep_dealer(win(1).as_ref(), 0), "别家胡要下庄");
+    }
+
+    /// 结算面板写清楚哪一圈第几局；一将打完再给总分。
+    #[test]
+    fn 结算写清圈和局() {
+        let mut t = my_turn(Vec::new());
+        t.circle = 1;
+        t.round_no = 2;
+        t.game.phase = Phase::Ended;
+        t.game.result = Some(RoundResult::Draw);
+        let lines = settlement_lines(&t);
+        assert!(
+            lines[0].starts_with("南圈 · 第 3 局"),
+            "圈和局要写在第一行：{lines:?}"
+        );
+        assert!(lines[0].contains("荒庄"), "{lines:?}");
+        assert!(!lines.iter().any(|l| l.contains("一将打完")), "{lines:?}");
+
+        t.carry = [10, 20, 30, 40];
+        t.match_over = true;
+        let lines = settlement_lines(&t);
+        assert!(lines.iter().any(|l| l.contains("一将打完")), "{lines:?}");
+        assert!(
+            lines.last().unwrap().starts_with("总分  你 10"),
+            "{lines:?}"
+        );
+    }
+
+    /// 造一个"某家胡了"的结算结果（只关心座位，别的字段随便填）。
+    fn win_by(seat: usize) -> Option<RoundResult> {
+        Some(RoundResult::Win(majiang_core::engine::WinResult {
+            seat,
+            self_draw: true,
+            from: None,
+            tile: Tile::new(0),
+            hand: vec![Tile::new(0)],
+            melds: Vec::new(),
+            after_kong: false,
+            base: 4,
+            fan: Vec::new(),
+        }))
+    }
+
+    /// 换局：圈、庄位、累计分都要跟着走，新牌局也要带着圈走（算番要用）。
+    #[test]
+    fn 换局会把圈和庄家带进新牌局() {
+        let mut t = my_turn(Vec::new());
+        t.circle = 2; // 西圈
+        t.zhuang_done = 1;
+        t.game.dealer = 1;
+        t.game.phase = Phase::Ended;
+        t.game.result = win_by(2); // 别家胡：下庄
+        for p in t.game.players.iter_mut() {
+            p.score = 3;
+        }
+        t.game.circle = 2;
+
+        next_round(&mut t);
+        assert_eq!(t.game.dealer, 2, "别家胡，庄家换下家");
+        assert_eq!(t.zhuang_done, 2, "庄位 +1");
+        assert_eq!(t.circle, 2, "还在西圈");
+        assert_eq!(t.game.circle, 2, "新牌局要带着圈（算番靠它）");
+        assert_eq!(t.carry, [3; 4], "本局的分进累计");
+
+        // 北圈的第四个庄位坐完：一将打完，不再开新局
+        let mut t = my_turn(Vec::new());
+        t.circle = 3;
+        t.zhuang_done = 3;
+        t.game.dealer = 3;
+        t.game.phase = Phase::Ended;
+        t.game.result = win_by(0);
+        t.game.players[0].score = 5;
+        next_round(&mut t);
+        assert!(t.match_over, "四圈打完就是一将结束");
+        assert_eq!(t.carry[0], 5, "最后一局的分也要进累计");
     }
 
     /// 牌墙的取法：一条线，队头先取；杠后补张从队尾取，不算进队头。
@@ -2009,7 +2243,7 @@ mod tests {
     #[test]
     fn 桌面标签的亮度层级() {
         let alpha = |c: Color| c.alpha();
-        for tint in [dot_tint as fn(bool, f32, f32) -> Color, nameplate_tint] {
+        for tint in [wind_tint as fn(bool, f32, f32) -> Color, nameplate_tint] {
             let idle = tint(false, 0.0, 1.0);
             let dealer = tint(true, 0.0, 1.0);
             let active = tint(false, 1.0, 1.0);
@@ -2030,18 +2264,21 @@ mod tests {
         }
     }
 
-    /// 桌心四个光点围着桌心，边栏三块名牌在牌墙外面那条空边上。
+    /// 桌心四个方位字围着桌心，边栏三块名牌在牌墙外面那条空边上。
     #[test]
-    fn 桌心光点和边栏名牌的位置() {
+    fn 桌心方位字和边栏名牌的位置() {
         for seat in 0..4 {
-            let p = scene::wind_dot_pose(seat).translation;
+            let p = scene::wind_glyph_pose(seat).translation;
             let r = (p.x * p.x + p.z * p.z).sqrt();
             assert!(
-                (r - scene::WIND_DOT_RADIUS).abs() < 1e-3,
-                "光点离桌心 {r:.4}"
+                (r - scene::WIND_TEXT_RADIUS).abs() < 1e-3,
+                "方位字离桌心 {r:.4}"
             );
-            assert!(p.y < 0.01, "光点要贴在台呢上");
+            assert!(p.y < 0.01, "方位字要贴在台呢上");
         }
+        // 四个字是一圈，两两不叠：邻角的空隙 = 半径 × √2 − 面片边长
+        let gap = scene::WIND_TEXT_RADIUS * std::f32::consts::SQRT_2 - scene::WIND_QUAD_SIZE;
+        assert!(gap > 0.03, "四个字挤在一起了（空隙 {gap:.3}）");
         let mut plates = Vec::new();
         for seat in 1..4 {
             let p = scene::seat_plate_pose(seat).translation;

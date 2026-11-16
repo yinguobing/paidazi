@@ -68,6 +68,8 @@ pub struct BootAssets {
     font: Handle<Font>,
     /// 34 张牌面
     faces: Vec<Handle<Image>>,
+    /// 桌心四个方位字（东南西北）
+    winds: Vec<Handle<Image>>,
     /// 落桌/摸牌/洗牌/胡牌四个音效
     sounds: SoundBank,
     /// 念牌音（`MJ3D_NO_VOICE` 时没有）
@@ -94,6 +96,10 @@ impl BootAssets {
                 .iter()
                 .map(|file| server.load(format!("faces/png/{file}")))
                 .collect(),
+            winds: crate::scene::WIND_FILES
+                .iter()
+                .map(|n| server.load(format!("textures/wind/{n}.png")))
+                .collect(),
             sounds: SoundBank {
                 tile: server.load("sfx/tile.ogg"),
                 draw: server.load("sfx/draw.ogg"),
@@ -117,9 +123,14 @@ impl BootAssets {
     /// 落地了多少 / 一共多少。
     pub fn progress(&self, server: &AssetServer) -> (usize, usize) {
         let mut done = usize::from(server.is_loaded_with_dependencies(&self.font));
-        let mut total = 1 + self.faces.len() + self.sounds.handles().len();
+        let mut total = 1 + self.faces.len() + self.winds.len() + self.sounds.handles().len();
         done += self
             .faces
+            .iter()
+            .filter(|h| server.is_loaded_with_dependencies(*h))
+            .count();
+        done += self
+            .winds
             .iter()
             .filter(|h| server.is_loaded_with_dependencies(*h))
             .count();

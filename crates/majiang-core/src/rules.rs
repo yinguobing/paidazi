@@ -28,6 +28,10 @@ pub struct FanValues {
     pub wait: i32,
     pub qinglong: i32,
     pub kong_flower: i32,
+    /// 圈风刻（本圈那张风牌成刻）。本地规矩：只认圈风，不认门风。
+    /// 默认 0 = 不计 —— 旧引擎（JS 那套）没有风的概念，默认关着，
+    /// 客户端要把这一项打开才玩圈风（`mj3d` 里是 2 分）。
+    pub circle_wind: i32,
 }
 
 impl Default for FanValues {
@@ -41,6 +45,7 @@ impl Default for FanValues {
             wait: 1,
             qinglong: 5,
             kong_flower: 1,
+            circle_wind: 0,
         }
     }
 }

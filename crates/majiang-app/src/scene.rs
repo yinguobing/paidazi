@@ -471,10 +471,11 @@ fn rounded_tile_mesh(w: f32, h: f32, t: f32, r: f32) -> Mesh {
 /// 一张牌用到的共享资源。34 个牌面材质 + 两个基础材质 + 三个 mesh。
 #[derive(Resource)]
 pub struct TileAssets {
-    /// 桌心光点的面片（躺平的一小块，法线朝上）
-    pub dot_mesh: Handle<Mesh>,
-    /// 四个光点各一份材质：颜色要各自独立（庄家金、轮到谁都不同）
-    pub dot_materials: Vec<Handle<StandardMaterial>>,
+    /// 桌心方位字的面片（躺平的一小块，法线朝上）
+    pub wind_quad_mesh: Handle<Mesh>,
+    /// 四个方位各一份材质：贴的是自己那个字（东/南/西/北），
+    /// 座位是**固定**的，所以贴图一辈子不用换，只改颜色
+    pub wind_materials: Vec<Handle<StandardMaterial>>,
     /// 三家 AI 各自的座位名牌（座位 0 是自己，不印）
     pub seat_plate_mesh: Handle<Mesh>,
     pub seat_plate_materials: Vec<Handle<StandardMaterial>>,
@@ -646,14 +647,18 @@ impl TileAssets {
         })
         .collect();
 
-        // 桌心光点 + 边栏名牌：都是烘好的贴图贴在躺平面片上。
+        // 桌心方位字 + 边栏名牌：都是烘好的贴图贴在躺平面片上。
         // 用面片而不是 Text2d 的原因：Bevy 的 2D 渲染图只跑 2D 相机，
         // 3D 视图里的 Text2d 根本不会被画出来。
-        let dot_tex: Handle<Image> = asset_server.load("textures/labels/dot.png");
-        let dot_materials = (0..4)
-            .map(|_| {
+        //
+        // 方位字是**按座位固定**的（你=东、下家=南、对家=西、上家=北），
+        // 不跟庄位转 —— 所以贴图在创建材质时就定死，运行时只染颜色。
+        let wind_materials = WIND_FILES
+            .iter()
+            .map(|n| {
+                let tex: Handle<Image> = asset_server.load(format!("textures/wind/{n}.png"));
                 materials.add(StandardMaterial {
-                    base_color_texture: Some(dot_tex.clone()),
+                    base_color_texture: Some(tex),
                     base_color: Color::srgba(1.0, 1.0, 1.0, 0.0),
                     alpha_mode: AlphaMode::Blend,
                     unlit: true,
@@ -662,7 +667,11 @@ impl TileAssets {
                 })
             })
             .collect();
-        let dot_mesh = meshes.add(Plane3d::default().mesh().size(WIND_DOT_SIZE, WIND_DOT_SIZE));
+        let wind_quad_mesh = meshes.add(
+            Plane3d::default()
+                .mesh()
+                .size(WIND_QUAD_SIZE, WIND_QUAD_SIZE),
+        );
 
         // 座位 1/2/3 各一块名牌（座位 0 是自己，不印）
         let seat_plate_materials = (1..4)
@@ -686,8 +695,8 @@ impl TileAssets {
         );
 
         TileAssets {
-            dot_mesh,
-            dot_materials,
+            wind_quad_mesh,
+            wind_materials,
             seat_plate_mesh,
             seat_plate_materials,
             spark_mesh,
@@ -958,12 +967,13 @@ pub fn setup_table_scene(
         RenderLayers::layer(0),
     ));
 
-    // 桌心四个光点 + 边栏三块座位名牌。位置固定，颜色由牌局状态驱动
+    // 桌心四个方位字 + 边栏三块座位名牌。位置固定，颜色由牌局状态驱动
     for seat in 0..4 {
         commands.spawn((
-            Mesh3d(assets.dot_mesh.clone()),
-            MeshMaterial3d(assets.dot_materials[seat].clone()),
-            wind_dot_pose(seat),
+            WindQuad,
+            Mesh3d(assets.wind_quad_mesh.clone()),
+            MeshMaterial3d(assets.wind_materials[seat_wind(seat)].clone()),
+            wind_glyph_pose(seat),
             RenderLayers::layer(0),
             NotShadowCaster,
         ));
@@ -1479,10 +1489,34 @@ pub fn wall_survivors(front: usize, back: usize) -> Vec<usize> {
 pub const RIM_TOP_Y: f32 = 0.018;
 pub const RIM_W: f32 = 0.045;
 
-/// 桌心那个光点离桌心的距离（米）。四个小小的光点，一圈。
-pub const WIND_DOT_RADIUS: f32 = 0.095;
-/// 光点面片多大（米）。图里带一圈柔光，所以比"点"本身大。
-pub const WIND_DOT_SIZE: f32 = 0.030;
+/// 桌心方位字离桌心的距离（米）。四个字围一圈。
+pub const WIND_TEXT_RADIUS: f32 = 0.105;
+/// 方位字那块面片多大（米）。字图四周带一圈柔光，所以比字本身大。
+pub const WIND_QUAD_SIZE: f32 = 0.09;
+/// 字贴在台呢上抬 1 mm，免得跟绒毛 z-fight
+pub const WIND_TEXT_LIFT: f32 = 0.001;
+
+/// 四张方位字图的名字，顺序就是风序（东 南 西 北）。
+pub const WIND_FILES: [&str; 4] = ["east", "south", "west", "north"];
+/// 四个字的字面，用来拼"东圈"这种说法。
+pub const WIND_NAMES: [&str; 4] = ["东", "南", "西", "北"];
+
+/// 某个座位在这一桌上固定的方位（0=东 1=南 2=西 3=北）。
+///
+/// **不跟庄位转**：本地规矩只做圈风，桌上这四个字是固定方位，
+/// 所以"谁坐庄"只能靠金色单独标出来（转起来的话庄家永远是东，金色就没意义了）。
+pub fn seat_wind(seat: usize) -> usize {
+    seat % 4
+}
+
+/// 圈的说法："东圈" / "南圈" / "西圈" / "北圈"。
+pub fn circle_name(circle: usize) -> String {
+    format!("{}圈", WIND_NAMES[circle.min(3)])
+}
+
+/// 桌心方位字的标记（贴图是固定的，颜色由牌局状态驱动）
+#[derive(Component)]
+pub struct WindQuad;
 /// 座位名牌离桌心的距离（米）：印在台呢最外圈、牌墙外面那条空边上。
 ///
 /// 直接印在木质桌沿的顶面上（像嵌进去的一块小牌子）。桌沿顶面高 18 mm，
@@ -1511,10 +1545,11 @@ pub fn seat_plate_pose(seat: usize) -> Transform {
     Transform::from_translation(pos).with_rotation(Quat::from_rotation_y(yaw))
 }
 
-/// 桌心光点的位姿：一圈四个，贴在台呢上。
-pub fn wind_dot_pose(seat: usize) -> Transform {
-    let pos = seat_facing(seat) * Vec3::new(0.0, 0.0, WIND_DOT_RADIUS)
-        + Vec3::Y * (TABLE_TOP_Y + LABEL_LIFT);
+/// 桌心方位字的位姿：一圈四个，贴在台呢上，字朝镜头读。
+pub fn wind_glyph_pose(seat: usize) -> Transform {
+    let pos = seat_facing(seat) * Vec3::new(0.0, 0.0, WIND_TEXT_RADIUS)
+        + Vec3::Y * (TABLE_TOP_Y + WIND_TEXT_LIFT);
+    // Plane3d 默认就躺在 XZ 平面、法线朝上，所以不用再加旋转
     Transform::from_translation(pos)
 }
 
@@ -2056,6 +2091,21 @@ mod mesh_tests {
                 }
             }
         }
+    }
+
+    /// 方位按座位固定（不跟庄位转），圈的名字按圈序来。
+    #[test]
+    fn 方位和圈名是固定的() {
+        // 你=东、下家=南、对家=西、上家=北
+        for seat in 0..4 {
+            assert_eq!(seat_wind(seat), seat, "座位 {seat} 的方位");
+        }
+        assert_eq!(circle_name(0), "东圈");
+        assert_eq!(circle_name(1), "南圈");
+        assert_eq!(circle_name(2), "西圈");
+        assert_eq!(circle_name(3), "北圈");
+        // 越界不 panic（一将刚好打完那一瞬间可能算到 4）
+        assert_eq!(circle_name(4), "北圈");
     }
 
     /// 右手方向：座位 0 面朝 -z，右手是 +x；逆时针转过来，各家的右手依次是 -z / -x / +z。

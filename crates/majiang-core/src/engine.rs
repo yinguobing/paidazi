@@ -319,6 +319,9 @@ pub struct Game {
     pub seats: Vec<SeatSpec>,
     pub wall: VecDeque<Tile>,
     pub dealer: usize,
+    /// 现在打的是哪一圈：0=东 1=南 2=西 3=北。只影响算番（圈风刻），
+    /// 不影响任何合法性和状态机。客户端在开新一局时设进来。
+    pub circle: usize,
     pub turn: usize,
     pub phase: Phase,
     pub pending: Option<Pending>,
@@ -362,6 +365,7 @@ impl Game {
             seats,
             wall: wall.into(),
             dealer,
+            circle: 0,
             turn: dealer,
             phase: Phase::Idle,
             pending: None,
@@ -1057,6 +1061,7 @@ impl Game {
             self_draw,
             seat,
             self.dealer,
+            self.circle,
             after_kong,
             &self.rules,
         );

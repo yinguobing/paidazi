@@ -38,6 +38,8 @@ pub enum ButtonAction {
     Hu,
     Pass,
     NextRound,
+    /// 一将打完了：重开一将（分数清零、回东圈）
+    NewMatch,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,9 +122,16 @@ pub fn buttons_for(table: &Table) -> Vec<BarButton> {
         _ => {}
     }
     if table.game.phase == Phase::Ended {
-        out.push(BarButton {
-            action: ButtonAction::NextRound,
-            label: "下一局",
+        out.push(if table.match_over {
+            BarButton {
+                action: ButtonAction::NewMatch,
+                label: "再来一将",
+            }
+        } else {
+            BarButton {
+                action: ButtonAction::NextRound,
+                label: "下一局",
+            }
         });
     }
     out
@@ -165,6 +174,10 @@ pub fn resolve(table: &mut Table, action: ButtonAction) -> Result<(), String> {
         }
         ButtonAction::NextRound => {
             play::next_round(table);
+            return Ok(());
+        }
+        ButtonAction::NewMatch => {
+            play::new_match(table);
             return Ok(());
         }
     }
@@ -538,6 +551,9 @@ mod tests {
             result_logged: false,
             shuffle_pending: false,
             round_no: 0,
+            circle: 0,
+            zhuang_done: 0,
+            match_over: false,
             carry: [0; 4],
             deal: None,
             deal_busy: None,
@@ -618,6 +634,28 @@ mod tests {
         assert!(lines[1].contains("分数"), "结算文案：{lines:?}");
     }
 
+    /// 一将打完：按钮换成"再来一将"，按下去分数清零、回东圈。
+    #[test]
+    fn 一将打完可以再来一将() {
+        let mut t = table();
+        t.game.phase = Phase::Ended;
+        t.game.result = Some(RoundResult::Draw);
+        t.match_over = true;
+        t.circle = 3;
+        t.carry = [12, -4, 6, 0];
+        let buttons = buttons_for(&t);
+        assert_eq!(labels(&buttons), vec!["再来一将"]);
+
+        resolve(&mut t, ButtonAction::NewMatch).expect("重开一将");
+        assert!(!t.match_over);
+        assert_eq!(t.circle, 0);
+        assert_eq!(t.zhuang_done, 0);
+        assert_eq!(t.carry, [0; 4], "分数清零");
+        assert_eq!(t.round_no, 0);
+        assert_eq!(t.game.dealer, 0, "回东家");
+        assert_eq!(t.game.circle, 0, "新牌局是东圈");
+    }
+
     #[test]
     fn 报听模式在状态栏说清楚() {
         let mut t = table();
@@ -696,17 +734,23 @@ pub fn sync_hud(
     }
     let status = status_line(&table);
     let rule_name = table.game.rules.name;
+    // 圈和局：一将里最重要的两件事，挂在左上角第一行
+    let where_now = format!(
+        "{} · 第 {} 局",
+        crate::scene::circle_name(table.circle),
+        table.round_no + 1
+    );
     let wanted = match (wall, scores, total, table.game.phase == Phase::Ended) {
         (w, s, t, true) => (
             format!(
-                "{rule_name} · 牌墙 {w} · 俯角 {:.0}° · 高 {:.2} · 距 {:.2} · 全景 {:.0}°/{:.0}°/{:.0}°",
+                "{rule_name} · {where_now} · 牌墙 {w} · 俯角 {:.0}° · 高 {:.2} · 距 {:.2} · 全景 {:.0}°/{:.0}°/{:.0}°",
                 rig.pitch_deg, rig.height, rig.back, pano.yaw_deg, pano.pitch_deg, pano.roll_deg
             ),
             format!("{s}   |   {t}"),
         ),
         (w, s, _, false) => (
             format!(
-                "{rule_name} · 牌墙 {w} · 俯角 {:.0}° · 高 {:.2} · 距 {:.2} · 全景 {:.0}°/{:.0}°/{:.0}°",
+                "{rule_name} · {where_now} · 牌墙 {w} · 俯角 {:.0}° · 高 {:.2} · 距 {:.2} · 全景 {:.0}°/{:.0}°/{:.0}°",
                 rig.pitch_deg, rig.height, rig.back, pano.yaw_deg, pano.pitch_deg, pano.roll_deg
             ),
             s,

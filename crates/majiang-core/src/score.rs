@@ -2,7 +2,7 @@
 //! 各地番值不一样，改这里不用碰状态机。
 
 use crate::hand::analyze_wait;
-use crate::meld::Meld;
+use crate::meld::{Meld, MeldKind};
 use crate::rules::{Quemen, Rules};
 use crate::tile::{Counts, Tile};
 
@@ -61,6 +61,7 @@ pub fn has_qinglong(counts: &Counts, melds: &[Meld]) -> bool {
 /// 番值来自 `rules.fan`，改配置就换地方规矩：
 ///   quemen 缺门 / kong_open 明杠 / kong_closed 暗杠 / dealer 庄家
 ///   deal_in 放铳 / wait 夹张边张吊张 / qinglong 青龙 / kong_flower 杠上开花
+///   circle_wind 圈风刻（`circle` 是这一局打的圈：0=东 1=南 2=西 3=北）
 #[allow(clippy::too_many_arguments)]
 pub fn score_win(
     counts: &Counts,
@@ -69,6 +70,7 @@ pub fn score_win(
     self_draw: bool,
     seat: usize,
     dealer: usize,
+    circle: usize,
     after_kong: bool,
     rules: &Rules,
 ) -> ScoreResult {
@@ -120,6 +122,22 @@ pub fn score_win(
     if has_qinglong(counts, melds) && cfg.qinglong > 0 {
         base += cfg.qinglong;
         fan.push(Fan::points("青龙", cfg.qinglong));
+    }
+
+    // 圈风刻：本圈那张风牌成刻。碰、杠（明/暗/补）、手里三张都算。
+    //
+    // 只认圈风 —— 本机规矩不做门风（桌上的东南西北是固定方位，不跟庄位转），
+    // 所以这里既没有门风刻，也没有"双风刻"的叠加。
+    if cfg.circle_wind > 0 {
+        let wind = Tile::new(crate::tile::HONOR_BASE as u8 + circle as u8);
+        let in_hand = counts[wind.id()] >= 3;
+        let melded = melds
+            .iter()
+            .any(|m| m.tile.id() == wind.id() && (m.kind == MeldKind::Pong || m.kind.is_kong()));
+        if in_hand || melded {
+            base += cfg.circle_wind;
+            fan.push(Fan::points("圈风刻", cfg.circle_wind));
+        }
     }
 
     // 杠上开花
