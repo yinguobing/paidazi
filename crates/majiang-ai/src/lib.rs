@@ -279,6 +279,13 @@ pub fn choose_turn_action(
         return Action::Win;
     }
 
+    // 报听之后手牌锁死：这一步没有选择，就是刚摸的那张。
+    // 引擎不再替报听的人出牌（那样一次动作能跑完整局，动画只能同一刻全演），
+    // 所以每个调用方都会在这里拿到"唯一那一张"，自播和观战不用另写一套。
+    if let Some(only) = opts.forced {
+        return Action::discard(only);
+    }
+
     // 能报听就报听（山西规矩：不报听胡不了）
     if opts.declare && !opts.declare_tiles.is_empty() {
         let meld_count = p.melds.len();

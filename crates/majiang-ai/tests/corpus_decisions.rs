@@ -59,6 +59,9 @@ fn ai_在_corpus_的每一步都做出同一个决策() {
 
         for (i, act) in game["actions"].as_array().unwrap().iter().enumerate() {
             let seat = act["s"].as_u64().unwrap() as usize;
+            // 报听的人到了自己回合：引擎现在把这步交回来（`forced`），
+            // 这里替它走完，好让 pending 停在记录里的那一家上。
+            play_declared(&mut g, seat);
             let persona = Persona::for_seat(seat);
             let mine = match g.pending.clone().expect("有 pending") {
                 Pending::Turn { .. } => choose_turn_action(&g, seat, persona, Difficulty::Normal),
@@ -79,6 +82,25 @@ fn ai_在_corpus_的每一步都做出同一个决策() {
     }
 
     eprintln!("AI 决策对照：12 局 / {decisions} 个决策，与 JS 版完全一致");
+}
+
+/// 报听的人自己的回合：引擎不再替他摸打，这里按旧引擎的做法打完（每一步都是一张牌）。
+fn play_declared(g: &mut Game, stop_before: usize) {
+    while let Some(pending) = g.pending.clone() {
+        let Some(tile) = pending.forced() else {
+            return;
+        };
+        let seat = pending.seat();
+        if seat == stop_before {
+            return;
+        }
+        let action = if g.can_self_win(seat) {
+            Action::Win
+        } else {
+            Action::discard(tile)
+        };
+        g.act(seat, action).expect("报听自动出牌不该失败");
+    }
 }
 
 /// 只比有意义的字段：claim 的杠不带牌，字面量不该影响判定。

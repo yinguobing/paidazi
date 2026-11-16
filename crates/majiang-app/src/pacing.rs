@@ -23,6 +23,9 @@ pub enum Kind {
     DiscardFollowUp,
     /// 报听那一张（在算张数）
     DiscardDeclare,
+    /// 报听的人摸完就打：手牌锁死，没有可想的，只比"不要牌"慢一点 ——
+    /// 快不是目的，别让四家都报听的时候桌上像卡住了。
+    DeclaredAuto,
     /// 手里开杠
     Kong,
     /// 不要：看一眼就没兴趣，最快
@@ -42,6 +45,7 @@ impl Kind {
             Kind::Discard => 1.00,
             Kind::DiscardFollowUp => 0.58,
             Kind::DiscardDeclare => 1.30,
+            Kind::DeclaredAuto => 0.34,
             Kind::Kong => 1.15,
             Kind::Pass => 0.24,
             Kind::Pong => 0.75,
@@ -71,6 +75,11 @@ pub fn classify(action: &Action, pending: &Pending) -> Kind {
         Action::Discard { declare, .. } => {
             if *declare {
                 return Kind::DiscardDeclare;
+            }
+            // 报听的人这一手没有选择（`forced` = 刚摸的那张），
+            // 不该按"想一张牌"的节奏走，否则四家都报听时一串动作会拖成慢镜头。
+            if pending.forced().is_some() {
+                return Kind::DeclaredAuto;
             }
             match pending {
                 // 碰/杠之后手上已经少了一张，出牌不用再想
@@ -200,6 +209,27 @@ mod tests {
         // 胡牌不犹豫
         assert!(f(classify(&Action::Win, &claim())) < 0.6);
         assert_eq!(classify(&Action::Win, &turn(false)), Kind::WinSelfDraw);
+    }
+
+    /// 报听的人这一步是被锁住的（只能打刚摸的那张）：比正常出牌快一档。
+    #[test]
+    fn 报听自动出牌最快() {
+        let forced = Pending::Turn {
+            seat: 1,
+            drawn: Some(Tile::new(3)),
+            after_pong: false,
+            after_kong: false,
+            options: TurnOptions {
+                discard: true,
+                forced: Some(Tile::new(3)),
+                ..Default::default()
+            },
+        };
+        let kind = classify(&Action::discard(Tile::new(3)), &forced);
+        assert_eq!(kind, Kind::DeclaredAuto);
+        assert!(kind.factor() < Kind::Discard.factor());
+        // 但还是要比"不要牌"明显慢：看得见那张牌落在桌上
+        assert!(kind.factor() > Kind::Pass.factor());
     }
 
     /// 延迟的范围：基准 0.68 时，大部分落在 0.3~1.6 s，最长不超过 3.2 s。

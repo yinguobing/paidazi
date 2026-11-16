@@ -2,8 +2,9 @@
 
 山西麻将的 3D 重制版：坐在牌桌边，用真人视角打牌。三个 AI 对手保留原来的脾气。
 
-**状态：M0–M8 主体完成。规则/AI 与 JS 版逐位对齐，3D 能完整打完一局并结算，
-鼠标单击出牌、可报听；视觉上做了台呢/木框/全景房间/IBL。**
+**状态：M0–M8 主体完成，3D 能完整打完一局并结算，鼠标单击出牌、可报听；
+视觉上做了台呢/木框/全景房间/IBL。规则与 AI 已经和 JS 版脱钩 —— 那边是历史基准，
+不再是约束（见文末「与 JS 版的关系」）。**
 计划见 [`docs/PLAN.md`](docs/PLAN.md)，规则验收表见 [`docs/RULES.md`](docs/RULES.md)。
 
 ![开局局面](docs/m8-visual-pass.png)
@@ -39,7 +40,7 @@ MJ3D_VOICE_VOL=0.6 MJ3D_SFX_VOL=0.8 cargo run -p majiang-app   # 现场调整念
 MJ3D_LOAD_HOLD=4 MJ3D_SHOT=/tmp/x.png cargo run -p majiang-app  # 把加载界面按在屏幕上截图
 MJ3D_KONG_AT_START=1 cargo run -p majiang-app    # 开局先暗杠一次（验收杠后补张/墙尾）
 MJ3D_SLIDE_MS=400 cargo run -p majiang-app       # 手牌让位/重排滑动时长（默认 260 ms）
-cargo test --workspace                         # 全部 92 个测试
+cargo test --workspace                         # 全部 168 个测试
 tools/package-linux.sh                          # release 打包到 dist/majiang-3d（自带截屏自检）
 cargo run -p majiang-ai --example stats -- 400 # 四 AI 自播 400 局的牌力体检
 ```
@@ -50,13 +51,14 @@ cargo run -p majiang-ai --example stats -- 400 # 四 AI 自播 400 局的牌力�
 
 | 验的是什么 | 命令 | 结果 |
 |---|---|---|
-| 旧版手牌测试 1:1 移植 | `cargo test -p majiang-core --test hand` | 旧 `hand.test.mjs` 20 例 + 3 例听牌型 |
-| 手牌分析与 JS 逐条对照 | `--test hand_golden` | 200 手牌 / 899 次打牌评估 |
-| 算番与 JS 逐条对照 | `--test score_golden` | 120 手，底分 + 番种明细 |
-| 响应/碰杠/报听/立四/抢杠/杠上开花 | `--test claims` | 13 例手工局面 |
-| **corpus 12 局逐手重放** | `--test replay` | **563 手指纹逐字节一致** |
-| AI 决策与 JS 逐手对照 | `cargo test -p majiang-ai` | **563 个决策全部相同** |
+| 手牌与判定 | `cargo test -p majiang-core --test hand` | 30 例（含旧版 `hand.test.mjs` 那 20 例） |
+| 手牌分析对照数据 | `--test hand_golden` | 200 手牌 / 899 次打牌评估 |
+| 算番对照数据 | `--test score_golden` | 120 手，底分 + 番种明细 |
+| 响应/碰杠/报听/立四/抢杠/杠上开花 | `--test claims` | 15 例手工局面 |
+| **corpus 12 局逐手重放** | `--test replay` | **563 手指纹逐字节一致**（移植期留下的对照） |
+| AI 决策对照 | `cargo test -p majiang-ai --test corpus_decisions` | **563 个决策全部相同** |
 | 自播 100 局计数基线 | `--test selfplay_baseline` | 荒庄/自摸/番种/事件数逐项相同 |
+| **一步一动作**（动画不会挤成一团） | `--test step_size` | 40 局 / 1956 步，单步最多 3 条事件 |
 | 3D 场景 | `MJ3D_SHOT=... cargo run -p majiang-app` | 开局局面 + 34 种牌面各一张截图 |
 | 拾取与玩家路径 | `cargo test -p majiang-app` | 命中盒 5 例 + 玩家路径打完一整局 |
 | 自播一整局 | `MJ3D_AUTOPLAY=1 MJ3D_AI_DELAY_MS=5 cargo run -p majiang-app` | 跑到胡牌，130+ fps |
@@ -83,7 +85,7 @@ cargo run -p majiang-ai --example stats -- 400 # 四 AI 自播 400 局的牌力�
 | `MJ3D_SLIDE_MS` | 260 | 手牌让位/重排滑动时长 |
 | `MJ3D_ANIM_SCALE` | 1 | 动画倍率（截图时放慢） |
 | `MJ3D_KONG_AT_START` | 关 | 开局先暗杠一次（验收杠后补张/墙尾） |
-| `MJ3D_DECLARE` | 关 | 开局把下家标成报听（验收扣倒的手牌/报听自动出牌） |
+| `MJ3D_DECLARE` | 关 | 开局让谁报听：`me` / `right`（=旧的 `1`）/ `opp` / `left` / `all`。`all` 直接复现"四个人都听牌"那种局面（验收扣倒的手牌、报听自动出牌、一步一张的节奏） |
 | `MJ3D_DEMO_SELECT` | 关 | 不用鼠标也能截到"悬停抬牌/报听提示"：每帧把光标"放"在一张手牌上 |
 | `MJ3D_TRACE` | 关 | 打重建/滑动/副露/牌墙/庆祝/**每个音效**的 trace 行；顺带把规则名和相机姿态（俯角/高/距/全景）加在左上角 HUD 后面 |
 | `MJ3D_FPS` | 关 | 每秒打一次帧率 |
@@ -102,13 +104,14 @@ cargo run -p majiang-ai --example stats -- 400 # 四 AI 自播 400 局的牌力�
 `MJ3D_DIRTEST`、`MJ3D_SINGLE`、`MJ3D_OVERHEAD`、`MJ3D_DEMO_SELECT`。
 | Linux 打包 | `tools/package-linux.sh` | release 产物离开仓库能跑、能截图 |
 
-两条数值基线（PLAN §2）的实测值：
+两条牌力体检（PLAN §2）的现行值：
 
-- 自播 400 局（默认山西、四家老陈、seed 序列同旧版 `tools/stats.mjs`）：
-  **荒庄率 3.5%（14/400）**，与 JS 版完全一致。
-  PLAN 里写的 6.7% 是旧版更早一次测量的数字，现行 JS 代码就是 3.5% —— 以 JS 为准。
-- **摸到第 16 张时听牌 42.4%**（67/158 个样本），与 PLAN 的 45% 同量级；
-  严格对照以「与 JS 决策一致」为准，百分比只做体检。
+- 自播 400 局（默认山西、四家老陈）：
+  **荒庄率 3.5%（14/400）**；`tests/selfplay_baseline.rs` 把 100 局的整数计数钉住，
+  少一局荒庄、少一次自摸都算回归。
+- **摸到第 16 张时听牌 42.4%**（67/158 个样本），与计划里的 45% 同量级。
+
+这两条是体检，不是标准答案：AI 策略想改就改，改了之后重新量、把新数字写在这里。
 
 ## 目录
 
@@ -123,21 +126,33 @@ assets/faces/          34 张传统牌面（CC0），见 docs/ASSETS.md
 docs/                  计划、规则、素材说明
 ```
 
-## 从 JS 版移植的两条原则
+## 与 JS 版的关系（2026-11-17 起）
 
-1. **规则只认指纹。** `corpus/corpus.json` 每一步都带整局 SHA256 前 12 位，重放时逐位比。
-   任何一步分叉，测试直接说是第几局第几手、什么动作。
-2. **AI 只认决策。** 同种子、同性格、同局面下，Rust 选出的牌必须和 JS 一模一样；
-   563 个决策 + 100 局自播的计数都对齐了，才允许说「移植完成」。
+这个项目一开始是 JS 版（`../majiang`）的逐字节移植：每一步都比状态指纹、每个决策都比
+AI 的选择。那是一道很好的起跑线，但它**不该管到体验**。
 
-对照数据全部由脚本生成，不是手抄：
-`tools/gen-hand-golden.mjs`、`tools/gen-score-golden.mjs`、`tools/gen-selfplay-baseline.mjs`。
+搬去 Bevy 的理由是灵活性和手感，不是给旧实现当复读机。所以从 2026-11-17 那一版起：
+
+- **规则和 AI 不再受旧实现约束。** 旧仓库只作历史参考；哪件事怎么做更顺，
+  就按更顺的做，不必先问"JS 是不是也这样"。
+- **旧对照数据保留下来当回归网。** `corpus/corpus.json`、AI 决策、自播计数都还在跑，
+  只是身份从「旧引擎标准答案」变成「我们自己的回归基线」—— 它们仍然会抓住
+  "顺手改一个数把别的弄坏"这类事故。`tools/` 里从 JS 生成数据的脚本留着，仅供追溯。
+- **凡是故意跟旧版不一样的地方，都得在 `docs/PLAN.md` 里写清楚为什么。**
+
+第一个吃螃蟹的是"报听之后自动出牌"：旧引擎在 `set_turn` 里替报听的人摸打，一次动作
+能把小半局跑完，界面只能一顿然后跳到终局。现在引擎把这一步交回来
+（`Pending::Turn.forced`：只能打刚摸的那张），上层一张一张演，牌局状态序列没变 ——
+corpus 那 563 个指纹照样全部对得上。拆掉的是节奏，不是规则。
+
+> 验收标准也换了说法：不是"和 JS 一致"，而是"**有可复现的证据 + 玩起来对**"。
 
 ## 已知缺口（还没做）
 
-- `winEndsRound` 在旧引擎里只是个字段，引擎胡了就结束 —— 跟旧版行为一致，但字段本身没生效
-- 轮庄（`dealer = (roundNo - 1) % 4`）在旧版 `server.mjs` 里，还没搬到 Rust（M7）
-- 动画做了四条：摸牌两段、出牌、发牌、副露；和牌庆祝还没做
+- 报听之后的那一步是自动走的（手牌锁死，没有选择）：**念牌音决定节奏**，
+  念完才轮到下一家。要是嫌慢，得从声音侧解决（缩短念牌），不是把动作挤在一起
+- 打包还停在 v0.1.0，没打 tag、没发 Release（`dist/` 是旧的）
+- 杠的三种形态共用同一个 take；一将结束没有收尾音；混音还没用人耳整体过一遍
 - 发牌动画期间点牌/AI 都被挡住（1.5 秒），这段时间看着比能点更长
 - 桌心风向块；牌面图案要不要再留一圈象牙边
 - 音效：录制素材（CC0）已接好、电平按响度对齐；**混音还需要人耳过一遍**——

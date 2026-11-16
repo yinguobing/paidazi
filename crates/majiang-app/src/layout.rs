@@ -152,6 +152,10 @@ pub struct SceneMemory {
     ghost_seen: Option<(usize, Tile)>,
     /// 上一帧看到的副露
     meld: MeldSnapshot,
+    /// 上一次重建时日志有多长。用来判断"两条事件是不是同一次动作里出来的" ——
+    /// 引擎以前会把报听那家的摸和打塞进同一个动作，动画得靠这个补一段"幽灵摸牌"；
+    /// 现在每一步都是独立动作，这个数就等于"这两条不是同时发生的，别补"。
+    seen_log: usize,
 }
 
 /// 布局要用到的开关。环境变量由调用方读一次，纯函数里不碰环境。
@@ -242,6 +246,7 @@ pub fn layout(
         mem.declare_shown = None;
         mem.wall_keep_seen = None;
         mem.ghost_seen = None;
+        mem.seen_log = 0;
     }
     let deal_active = deal.is_some();
 
@@ -254,6 +259,9 @@ pub fn layout(
     if let Some(deal) = deal {
         layout_deal_overlay(game, deal, &mut out);
     }
+
+    // 记下这次重建看到哪儿了：下次重建拿它判断"摸和打是不是同一次动作"
+    mem.seen_log = game.log.len();
 
     // 记下这一手每张手牌的位置和格子号（下一帧滑动的起点）
     mem.hand_pos.clear();
@@ -601,7 +609,10 @@ fn layout_discards(game: &Game, mem: &mut SceneMemory, cfg: Cfg, out: &mut Vec<P
     // 报听那家是"摸完立刻打"（引擎在同一个动作里做完）：这张弃牌不该从右手边滑出来，
     // 而该从牌墙飞出来 —— 否则看上去像"没摸牌就打了"。
     let auto: Option<(usize, Transform)> = last_discard_event
-        .filter(|&i| i > 0)
+        // 摸和打是**同一次**重建里一起冒出来的吗？`seen_log` 是上次重建时的日志长度：
+        // 报听的人现在也一步一张（引擎把回合交回来），摸牌早就演过了，
+        // 再补一段幽灵摸牌会看成"凭空又摸了一张"。
+        .filter(|&i| i > mem.seen_log)
         .and_then(|i| {
             let discard = &game.log[i];
             let prev = &game.log[i - 1];
@@ -1100,32 +1111,70 @@ mod tests {
     /// 报听那家是"摸完立刻打"（引擎一步做完）：弃牌要从牌墙飞出来，
     /// 不能从右手边滑进来 —— 否则看上去像"没摸牌就打了"。
     #[test]
-    fn 报听的自动出牌从牌墙飞出来() {
-        // 找一个"下家报听后确实轮到他自动打一张"的局面（有时他的上家能碰，得先过）
-        let mut found = None;
-        'search: for seed in 1..200u32 {
-            for id in 0..34u8 {
-                let mut game = Game::new(Rules::shanxi(), seed, crate::play::seats(), 0);
-                game.start();
-                if game.players[0].hand[id as usize] == 0 {
-                    continue;
-                }
-                game.players[1].declared = true;
-                if game.act(0, Action::discard(Tile::new(id))).is_err() {
-                    continue;
-                }
-                let auto = game
-                    .log
-                    .iter()
-                    .any(|e| e.kind == EventKind::Discard && e.seat == Some(1));
-                if auto {
-                    found = Some(game);
-                    break 'search;
-                }
-            }
-        }
-        let game = found.expect("找不到这种局面：下家报听后自动打一张");
+    fn 报听的自动出牌只演落下那一下() {
+        // 一桌：座位 1 报听，座位 0 打一张，然后轮到座位 1 —— 引擎现在**停**在这里
+        // 等他打刚摸的那张（`Pending::Turn.forced`），不再替他把摸打做完。
+        let mut game = declared_after_discard();
 
+        let mut mem = SceneMemory::default();
+        layout(
+            &game,
+            0,
+            None,
+            &mut mem,
+            Cfg {
+                draw_pause: 0.43,
+                ..Cfg::default()
+            },
+        );
+
+        let forced = game
+            .pending
+            .as_ref()
+            .and_then(|p| p.forced())
+            .expect("报听的下家该被锁到刚摸的那张");
+        game.act(1, Action::discard(forced)).expect("打出去");
+
+        // 第二步重建：只有"打"，摸那一段上一步已经演完了
+        let ps = layout(
+            &game,
+            0,
+            None,
+            &mut mem,
+            Cfg {
+                draw_pause: 0.43,
+                ..Cfg::default()
+            },
+        );
+        let auto = ps
+            .iter()
+            .rev()
+            .find(|p| p.role == Role::Discard && p.spec.seat == Some(1))
+            .expect("下家该有一张弃牌");
+        assert!(
+            !auto
+                .anims
+                .iter()
+                .any(|a| matches!(a, Anim::GhostLeg { .. } | Anim::Fly { .. })),
+            "摸牌是上一步演的，这里再补一段幽灵摸就是「凭空又摸了一张」"
+        );
+        assert!(
+            auto.anims
+                .iter()
+                .any(|a| matches!(a, Anim::DiscardDrop { .. })),
+            "报听的人出牌也该从自己右手边滑出来，跟别人一样"
+        );
+    }
+
+    /// 掉帧/卡顿时"摸"和"打"会挤在同一次重建里（引擎升级前是常态）。
+    /// 这种情况下两条事件的分隔没了，只能靠幽灵摸牌把"先摸后打"补回来。
+    #[test]
+    fn 摸打挤在同一帧时补幽灵摸牌() {
+        let mut game = declared_after_discard();
+        let forced = game.pending.as_ref().and_then(|p| p.forced()).unwrap();
+        game.act(1, Action::discard(forced)).expect("打出去");
+
+        // 一次重建看两条事件：`SceneMemory` 是新的
         let ps = layout(
             &game,
             0,
@@ -1141,7 +1190,6 @@ mod tests {
             .rev()
             .find(|p| p.role == Role::Discard && p.spec.seat == Some(1))
             .expect("下家该有一张弃牌");
-        // 两段：先在世界里从墙上飞到手（幽灵），再从手上飞进弃牌区
         let ghost = auto
             .anims
             .iter()
@@ -1165,7 +1213,6 @@ mod tests {
                 .any(|a| matches!(a, Anim::DiscardDrop { .. })),
             "不该再走「从右手边滑出来」那套"
         );
-        // 顺序：先摸（0.43s）再打（0.43 + 飞行时长），而且两段首尾相接
         assert!((ghost.1 - 0.43).abs() < 1e-6, "摸牌段在停顿之后");
         assert!(
             (fly.1 - (0.43 + crate::deal::FLY)).abs() < 1e-6,
@@ -1175,6 +1222,31 @@ mod tests {
             (fly.0.translation - ghost.0.translation).length() > 0.1,
             "摸牌段从牌墙出发（不是原地）"
         );
+    }
+
+    /// 造一个"座位 1 报听、座位 0 打完牌轮到他"的局面。
+    fn declared_after_discard() -> Game {
+        for seed in 1..400u32 {
+            for id in 0..34u8 {
+                let mut game = Game::new(Rules::shanxi(), seed, crate::play::seats(), 0);
+                game.start();
+                if game.players[0].hand[id as usize] == 0 {
+                    continue;
+                }
+                game.players[1].declared = true;
+                if game.act(0, Action::discard(Tile::new(id))).is_err() {
+                    continue;
+                }
+                // 不能有人能碰/胡座位 0 的牌，否则停的是响应窗口
+                if matches!(
+                    game.pending,
+                    Some(majiang_core::engine::Pending::Turn { seat: 1, .. })
+                ) {
+                    return game;
+                }
+            }
+        }
+        panic!("找不到这种局面：下家报听后轮到他打牌");
     }
 
     /// 和牌时扣倒的手牌只能翻面：它已经躺平了，再走"从立牌倒下"会扭成一团麻花。

@@ -6,6 +6,12 @@
 //!
 //! 指纹与旧引擎 `export-corpus.mjs` 的 `stateHash` 逐字节一致 —— 覆盖牌墙张数、
 //! 四家手牌计数、副露、弃牌、报听状态，加上最近 8 个事件。
+//!
+//! **和旧引擎分家的地方只有一处**：报听的人出牌。旧引擎在 `set_turn` 里替他摸打，
+//! 一次 `act()` 能连着走好几家；现在引擎把这一步交回来（`Pending::Turn.forced`），
+//! 上层一张一张演。牌局状态序列没有变 —— 所以这里替它把那几步白给的动作补上，
+//! 补完以后指纹仍然逐字节对得上。这也是这次"脱钩"没把标准答案弄丢的原因：
+//! 拆的是**节奏**，不是**规则**。
 
 use majiang_core::engine::{Action, Game, KongKind, RoundResult, SeatSpec};
 use majiang_core::rules::Rules;
@@ -70,9 +76,18 @@ fn 重放_corpus_十二局逐手指纹一致() {
 
         for (i, (act, step)) in actions.iter().zip(steps.iter()).enumerate() {
             let seat = act["s"].as_u64().unwrap() as usize;
+            // 上一步的尾巴：报听的人自己该打的那几张，替引擎走完
+            play_declared(&mut g, Some(seat), &format!("#{id} 第 {i} 手之前"));
             let action = action_from(&act["a"]);
             g.act(seat, action)
                 .unwrap_or_else(|e| panic!("#{id} 第 {i} 手 座位{seat} {action:?} 执行失败: {e}"));
+            // 这一步的尾巴：旧引擎在同一次 act 里替报听的人打完的牌
+            let next = actions.get(i + 1).and_then(|a| a["s"].as_u64());
+            play_declared(
+                &mut g,
+                next.map(|n| n as usize),
+                &format!("#{id} 第 {i} 手之后"),
+            );
             let got = g.state_hash();
             let want = step.as_str().unwrap();
             assert_eq!(
@@ -114,6 +129,28 @@ fn 重放_corpus_十二局逐手指纹一致() {
     }
 
     eprintln!("corpus 重放：12 局 / {total_steps} 手，指纹全部一致");
+}
+
+/// 报听的人到了自己的回合：引擎不再替他出牌，这里按旧引擎的做法替他打完。
+///
+/// `stop_before` 是"下一个真实动作属于谁" —— 走到那一家就停，免得抢在记录前面动手。
+fn play_declared(g: &mut Game, stop_before: Option<usize>, stage: &str) {
+    while let Some(pending) = g.pending.clone() {
+        let Some(tile) = pending.forced() else {
+            return;
+        };
+        let seat = pending.seat();
+        if stop_before == Some(seat) {
+            return;
+        }
+        let action = if g.can_self_win(seat) {
+            Action::Win
+        } else {
+            Action::discard(tile)
+        };
+        g.act(seat, action)
+            .unwrap_or_else(|e| panic!("{stage}：座位{seat} 报听自动出牌失败: {e}"));
+    }
 }
 
 fn describe_hands(g: &Game) -> String {

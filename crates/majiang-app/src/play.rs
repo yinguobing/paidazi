@@ -420,9 +420,10 @@ pub fn start_game(
     if tuning().kong_at_start {
         kong_at_start(&mut game);
     }
-    if tuning().declare_at_start {
-        // 只为了验收：把下家标成报听，看他那手扣倒的样子
-        game.players[1].declared = true;
+    // 只为了验收：开局就把指定的人标成报听（`MJ3D_DECLARE=all` 能直接复现四个人都听牌）
+    let declare_demo = tuning().declare_at_start;
+    for (seat, player) in game.players.iter_mut().enumerate() {
+        player.declared = declare_demo.covers(seat);
     }
 
     // 发牌动画不在这儿挂：开局那一秒 3D 还可能画不出来（黑屏），
@@ -577,8 +578,10 @@ pub fn sync_scene(
     }
     let grew = table.game.log.len().saturating_sub(*shown_log);
     *shown_log = table.game.log.len();
-    // 一手涨了 4 条以上事件：不是"一个人摸打"，是引擎替报听的几家连着打完了。
+    // 一次重建里涨了 4 条以上事件：正常一步只有"弃牌 + 下家摸牌"（或报听的
+    // "报听 + 弃牌 + 摸牌"）三条。超了就是掉帧把几步攒到一起了 ——
     // 这种时候逐张动画只会互相打架（用户："四个人都听牌时动画断断续续"）。
+    // 引擎已经不会替人连打了（PLAN §15），这里只是掉帧保险。
     let fast_forward = grew > 3;
     if fast_forward && tuning().trace {
         info!("快进：这一手日志涨了 {grew} 条，跳过逐张动画");
@@ -1168,13 +1171,17 @@ pub fn play_event_sounds(
     if log.len() < progress.0 {
         progress.0 = 0;
     }
+    // 这一帧新冒出来的第一条事件的下标：用来判断"两条事件是不是同一帧一起出来的"
+    let first_new = progress.0;
     // 同一帧最多两个牌声：四家同时动作时叠四个采样会削波，听着是"炸"不是"热闹"
     let mut played = 0;
     for (idx, event) in log.iter().enumerate().skip(progress.0) {
-        // 报听那家"摸完立刻打"（引擎一步做完）：他的牌声**和念牌音**都要往后挪，
-        // 不然会跟上一家的弃牌声撞在一起（用户："声音和我的弃牌声音同步了"）
+        // 报听那家的摸和打要是**同一帧**一起冒出来的：他的牌声**和念牌音**都要往后挪，
+        // 不然会跟上一家的弃牌声撞在一起（用户："声音和我的弃牌声音同步了"）。
+        // 现在引擎一步一张，正常情况下摸牌声早就响过了（`idx - 1 < first_new`），
+        // 这里只是给"一帧里连着走了两步"的极端情况留的保险。
         let auto_discard = event.kind == EventKind::Discard
-            && idx > 0
+            && idx > first_new
             && log[idx - 1].kind == EventKind::Draw
             && log[idx - 1].seat == event.seat
             && event.seat.is_some_and(|s| table.game.players[s].declared);
@@ -1701,6 +1708,10 @@ pub fn click_outcome(
     else {
         return ClickOutcome::Ignore;
     };
+    // 报听之后手牌锁死：这一步由驱动自动打刚摸的那张，点了也没得选
+    if options.forced.is_some() {
+        return ClickOutcome::Ignore;
+    }
     if table.declare_mode {
         if options.declare_tiles.contains(&tile) {
             ClickOutcome::Declare(tile)
@@ -2106,8 +2117,11 @@ pub fn ai_driver(time: Res<Time>, clock: Res<AudioClock>, mut table: ResMut<Tabl
     if table.dealing() {
         return;
     }
-    // 玩家自己的回合/响应：等底部按钮，不替他做决定（autoplay 除外）
-    if seat == 0 && !table.autoplay {
+    // 玩家自己的回合/响应：等底部按钮，不替他做决定（autoplay 除外）。
+    // 例外是报听之后：手牌锁死、只能打刚摸的那张，没有"决定"可做，
+    // 让他自己一张一张点反而是负担 —— 这时候也走自动，跟 AI 一样有节奏。
+    let forced = pending.forced().is_some();
+    if seat == 0 && !table.autoplay && !forced {
         return;
     }
 
@@ -3280,6 +3294,32 @@ mod tests {
         assert!(seat_gain(Some(2)) < seat_gain(Some(1)), "对面比左右轻");
         assert_eq!(sound_at(None).x, 0.0);
         assert_eq!(sound_at(None).z, 0.0);
+    }
+
+    /// 报听之后手牌锁死：这一步驱动会自己打刚摸的那张，点牌不该有反应，
+    /// 也不该弹一句"报听之后只能打 X"烦人。
+    #[test]
+    fn 报听之后点牌不响应() {
+        let mut game = Game::new(Rules::shanxi(), 7, crate::play::seats(), 0);
+        game.start();
+        game.players[0].declared = true;
+        let drawn = game.players[0].last_drawn.expect("庄家起手多摸一张");
+        game.pending = Some(Pending::Turn {
+            seat: 0,
+            drawn: Some(drawn),
+            after_pong: false,
+            after_kong: false,
+            options: game.turn_options(0),
+        });
+        let t = Table::new(game, false, false);
+        assert_eq!(
+            t.game.pending.as_ref().and_then(|p| p.forced()),
+            Some(drawn)
+        );
+        let tile = drawn;
+        assert_eq!(click_outcome(&t, Some(0), true, tile), ClickOutcome::Ignore);
+        // 按钮栏也空着：没有可点的
+        assert!(crate::ui::buttons_for(&t).is_empty());
     }
 
     #[test]

@@ -177,6 +177,13 @@ pub struct TurnOptions {
     pub kong: Vec<KongOption>,
     /// 碰之后不摸牌
     pub draw: bool,
+    /// 报听之后手牌锁死：这一步只能打这一张。
+    ///
+    /// 引擎**不再**替报听的人出牌（`set_turn` 以前会连着摸打一整套）。
+    /// 那样一次动作能把整局跑完，界面上只能看到"一顿然后终局"。
+    /// 现在报听的人也走 `Pending::Turn`，只是选项被锁到唯一一张上，
+    /// 上层可以一张一张演、一张一张念牌。
+    pub forced: Option<Tile>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -223,6 +230,14 @@ impl Pending {
         match self {
             Pending::Turn { .. } => "turn",
             Pending::Claim { .. } => "claim",
+        }
+    }
+
+    /// 轮到报听的人：这一步只能打这一张（`None` = 可以自己挑）。
+    pub fn forced(&self) -> Option<Tile> {
+        match self {
+            Pending::Turn { options, .. } => options.forced,
+            Pending::Claim { .. } => None,
         }
     }
 }
@@ -493,30 +508,25 @@ impl Game {
             self.emit(Event::new(EventKind::Draw).at(seat).with_tile(tile));
         }
 
-        // 报听之后自动打牌
-        if self.players[seat].declared {
-            let drawn = self.players[seat].last_drawn.unwrap_or_else(|| {
-                *from_counts(&self.players[seat].hand)
-                    .last()
-                    .expect("空手牌")
-            });
-            if self.can_self_win(seat) {
-                self.win(seat, true, drawn, None, false);
-                return;
-            }
-            // 手牌锁定，只能把刚摸的这张打出去
-            self.do_discard(seat, drawn)
-                .expect("报听之后自动打牌不该失败");
-            return;
-        }
+        // 报听的人**也**要停在这里等一步动作（见 `TurnOptions::forced`）。
+        // 以前这里直接替他摸打、甚至替他和牌，一次动作能跑完小半局：
+        // 上层拿到的是一串日志，动画只能同一刻全演，看起来就是"断断续续"。
+        self.begin_turn(seat, false, false);
+    }
 
+    /// 把回合停在这一家，等上层给一个动作。`options` 里已经写好了他能做什么。
+    fn begin_turn(&mut self, seat: usize, after_pong: bool, after_kong: bool) {
         self.phase = Phase::Turn;
-        let options = self.turn_options(seat);
+        self.turn = seat;
+        let mut options = self.turn_options(seat);
+        if after_pong {
+            options.draw = false;
+        }
         self.pending = Some(Pending::Turn {
             seat,
             drawn: self.players[seat].last_drawn,
-            after_pong: false,
-            after_kong: false,
+            after_pong,
+            after_kong,
             options,
         });
     }
@@ -524,6 +534,17 @@ impl Game {
     /// 该家此刻可以做什么。
     pub fn turn_options(&self, seat: usize) -> TurnOptions {
         let p = &self.players[seat];
+        // 报听的人：手牌已经锁死，能做的只有"打刚摸的这张"和"自摸"。
+        // 报听之后不能碰、不能杠、不能再报 —— UI 和 AI 都靠这个 `forced` 少猜一层。
+        if p.declared {
+            return TurnOptions {
+                discard: true,
+                win: self.can_self_win(seat),
+                forced: self.forced_discard(seat),
+                ..Default::default()
+            };
+        }
+
         let mut opts = TurnOptions {
             discard: true,
             ..Default::default()
@@ -568,6 +589,19 @@ impl Game {
             }
         }
         opts
+    }
+
+    /// 报听之后唯一能打的那张：刚摸到的那张。
+    ///
+    /// 没有"刚摸的"（比如有人手工摆了一个局面）就退到手里最后一张 ——
+    /// 以前 `set_turn` 里的自动出牌也是这么退的，别在这里换一套规矩。
+    pub fn forced_discard(&self, seat: usize) -> Option<Tile> {
+        let p = &self.players[seat];
+        if !p.declared {
+            return None;
+        }
+        p.last_drawn
+            .or_else(|| from_counts(&p.hand).last().copied())
     }
 
     /// 现在能报听的话，可以从手里打哪几张。
@@ -662,6 +696,23 @@ impl Game {
     }
 
     fn act_turn(&mut self, seat: usize, action: Action) -> Result<(), GameError> {
+        // 这一步有没有被锁到唯一一张（报听的人）
+        let forced = match &self.pending {
+            Some(Pending::Turn { options, .. }) => options.forced,
+            _ => None,
+        };
+        if let Some(only) = forced {
+            match action {
+                Action::Discard { tile, .. } if tile == only => {}
+                Action::Win if self.can_self_win(seat) => {}
+                other => {
+                    return Err(GameError(format!(
+                        "报听之后只能打 {} 或自摸，不能 {other:?}",
+                        only.name()
+                    )));
+                }
+            }
+        }
         match action {
             Action::Discard { tile, declare } => {
                 if declare {
@@ -675,7 +726,16 @@ impl Game {
                 let tile = self.players[seat]
                     .last_drawn
                     .ok_or_else(|| GameError("自摸时没有摸到的牌".into()))?;
-                self.win(seat, true, tile, None, false);
+                // 杠后补的那张自摸 = 杠上开花，番种靠这个 `after_kong`。
+                // 以前这里写死 `false`，只有"报听自动胡"那条路走对了。
+                let after_kong = matches!(
+                    self.pending,
+                    Some(Pending::Turn {
+                        after_kong: true,
+                        ..
+                    })
+                );
+                self.win(seat, true, tile, None, after_kong);
                 Ok(())
             }
             Action::Kong { tile, kind } => {
@@ -899,18 +959,8 @@ impl Game {
 
     /// 碰之后直接进入自己的出牌，不再摸牌。
     fn set_turn_for_pong(&mut self, seat: usize) {
-        self.phase = Phase::Turn;
-        self.turn = seat;
         self.players[seat].last_drawn = None;
-        let mut options = self.turn_options(seat);
-        options.draw = false;
-        self.pending = Some(Pending::Turn {
-            seat,
-            drawn: None,
-            after_pong: true,
-            after_kong: false,
-            options,
-        });
+        self.begin_turn(seat, true, false);
     }
 
     fn concealed_kong(&mut self, seat: usize, tile: Tile) -> Result<(), GameError> {
@@ -1009,25 +1059,9 @@ impl Game {
         ev.replacement = true;
         self.emit(ev);
 
-        if self.players[seat].declared {
-            if self.can_self_win(seat) {
-                self.win(seat, true, tile, None, true);
-                return;
-            }
-            self.do_discard(seat, tile)
-                .expect("报听之后自动打牌不该失败");
-            return;
-        }
-        self.phase = Phase::Turn;
-        self.turn = seat;
-        let options = self.turn_options(seat);
-        self.pending = Some(Pending::Turn {
-            seat,
-            drawn: Some(tile),
-            after_pong: false,
-            after_kong: true,
-            options,
-        });
+        // 报听的人也一样停一步（`forced` 会把他锁到这张补牌上），
+        // 不再在这里替他胡/替他打。
+        self.begin_turn(seat, false, true);
     }
 
     // --- 结束 -----------------------------------------------------------

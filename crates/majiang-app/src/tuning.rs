@@ -8,7 +8,48 @@
 //! （灯光、木纹、焦距这些）是启动时读一次就定死的，仍旧在 `scene.rs` 里读，
 //! 清单在 README「调试开关」表里。
 
+use bevy::log::warn;
 use std::sync::OnceLock;
+
+/// `MJ3D_DECLARE` 的取值：开局让谁报听。
+///
+/// 旧版只是个 bool（= 下家报听）。四个人都报听时才有那个"动画断断续续"的局面，
+/// 而等 AI 自己报齐四个人要看几十局 —— 所以这里开成"指定座位"，另外给 `all`。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DeclareDemo {
+    #[default]
+    Off,
+    /// 座位号，0 = 自己
+    Seat(usize),
+    All,
+}
+
+impl DeclareDemo {
+    /// `all` / `me` / `right` / `opp` / `left`，另外认旧的 `1`（= 下家）和真假值。
+    pub fn parse(raw: Option<&str>) -> Self {
+        match raw.map(str::trim).unwrap_or("") {
+            "" | "0" | "false" | "off" => DeclareDemo::Off,
+            "all" | "four" => DeclareDemo::All,
+            "me" | "self" | "player" => DeclareDemo::Seat(0),
+            "right" | "next" | "1" | "true" | "on" => DeclareDemo::Seat(1),
+            "opp" | "opposite" | "2" => DeclareDemo::Seat(2),
+            "left" | "3" => DeclareDemo::Seat(3),
+            other => {
+                warn!("MJ3D_DECLARE={other} 不认识（用 all/me/right/opp/left），按关处理");
+                DeclareDemo::Off
+            }
+        }
+    }
+
+    /// 这一家开局要不要标成报听。
+    pub fn covers(self, seat: usize) -> bool {
+        match self {
+            DeclareDemo::Off => false,
+            DeclareDemo::Seat(s) => s == seat,
+            DeclareDemo::All => true,
+        }
+    }
+}
 
 /// 全部运行时开关。
 #[derive(Clone, Debug)]
@@ -33,8 +74,9 @@ pub struct Tuning {
     pub no_face: bool,
     /// 开局先替玩家暗杠一次（验收杠后补张/墙尾）
     pub kong_at_start: bool,
-    /// `MJ3D_DECLARE=1`：开局让下家报听（验收"扣倒的手牌"和"报听自动出牌"）
-    pub declare_at_start: bool,
+    /// `MJ3D_DECLARE`：开局把哪几家标成报听。验收"扣倒的手牌"和"报听自动出牌" ——
+    /// `all` 能直接复现"四个人都听牌"那种局面，不用等 AI 自己报。
+    pub declare_at_start: DeclareDemo,
     /// 不用鼠标也能跑（自播用）
     pub demo_select: bool,
     /// 玩家手牌放在独立的正交图层
@@ -80,7 +122,7 @@ impl Default for Tuning {
             no_ghost: false,
             no_face: false,
             kong_at_start: false,
-            declare_at_start: false,
+            declare_at_start: DeclareDemo::Off,
             demo_select: false,
             hand_layer: true,
             trace: false,
@@ -128,7 +170,7 @@ impl Tuning {
             no_ghost: flag("MJ3D_NO_GHOST"),
             no_face: flag("MJ3D_NO_FACE"),
             kong_at_start: flag("MJ3D_KONG_AT_START"),
-            declare_at_start: flag("MJ3D_DECLARE"),
+            declare_at_start: DeclareDemo::parse(std::env::var("MJ3D_DECLARE").ok().as_deref()),
             demo_select: flag("MJ3D_DEMO_SELECT"),
             hand_layer: std::env::var("MJ3D_HAND_LAYER")
                 .map(|v| v != "0")
@@ -200,6 +242,20 @@ mod tests {
         assert!(!d.no_face && !d.autoplay && !d.no_deal);
         assert_eq!(d.anim_scale, 1.0);
         assert_eq!(d.ai_delay_secs(), 1.0);
+    }
+
+    /// `MJ3D_DECLARE`：旧的 `1` 还是"下家报听"，`all` 是四家都报听。
+    #[test]
+    fn 报听验收开关的取值() {
+        assert_eq!(DeclareDemo::parse(None), DeclareDemo::Off);
+        assert_eq!(DeclareDemo::parse(Some("1")), DeclareDemo::Seat(1));
+        assert_eq!(DeclareDemo::parse(Some("me")), DeclareDemo::Seat(0));
+        assert_eq!(DeclareDemo::parse(Some("all")), DeclareDemo::All);
+        assert_eq!(DeclareDemo::parse(Some("off")), DeclareDemo::Off);
+        assert!(DeclareDemo::All.covers(0) && DeclareDemo::All.covers(3));
+        assert!(!DeclareDemo::Seat(1).covers(0));
+        // 自己报听但没胡牌：这手是自动打的（手牌锁死），也是"四个人都报听"最容易露馅的路径
+        assert!(DeclareDemo::Seat(0).covers(0));
     }
 
     /// 本机规矩要能一句话关掉（对照组用 MJ3D_CIRCLE_WIND=0）。

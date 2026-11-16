@@ -69,6 +69,11 @@ pub fn buttons_for(table: &Table) -> Vec<BarButton> {
         Some(Pending::Turn {
             seat: 0, options, ..
         }) => {
+            // 报听之后手牌锁死、只能打刚摸的那张：这一步由驱动自动走完，
+            // 不给按钮也不给选择（自摸也一样自动胡）。
+            if options.forced.is_some() || table.game.players[0].declared {
+                return out;
+            }
             if options.win {
                 out.push(BarButton {
                     action: ButtonAction::Hu,
@@ -403,7 +408,14 @@ pub fn status_line(table: &Table) -> String {
         Some(Pending::Turn {
             seat: 0, options, ..
         }) => {
-            if options.win {
+            if options.forced.is_some() {
+                // 报听之后没有选择：自摸自动胡，其余就是刚摸的那张
+                if options.win {
+                    "已报听 · 自摸".into()
+                } else {
+                    "已报听 · 自动打出刚摸的那张".into()
+                }
+            } else if options.win {
                 "你可以自摸胡牌 —— 按「胡」".into()
             } else if !options.kong.is_empty() {
                 "轮到你了 · 可以杠".into()
@@ -431,7 +443,13 @@ pub fn status_line(table: &Table) -> String {
             s.push_str(" —— 不想要就按「过」");
             s
         }
-        Some(Pending::Turn { seat, .. }) => format!("{} 出牌中…", NAMES[*seat]),
+        Some(Pending::Turn { seat, .. }) => {
+            if table.game.players[*seat].declared {
+                format!("{}（已报听）出牌中…", NAMES[*seat])
+            } else {
+                format!("{} 出牌中…", NAMES[*seat])
+            }
+        }
         Some(Pending::Claim { seat, .. }) => format!("{} 在决定要不要碰…", NAMES[*seat]),
         None => String::new(),
     }

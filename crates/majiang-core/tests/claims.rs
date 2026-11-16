@@ -259,7 +259,7 @@ fn 报听_不听牌的牌不能拿来报听() {
 }
 
 #[test]
-fn 报听之后自动摸打直到胡牌() {
+fn 报听的人自摸也只差一步动作() {
     let mut g = blank_game(Rules::shanxi(), 3);
     let p = &mut g.players[0];
     p.hand = counts(&[
@@ -285,6 +285,15 @@ fn 报听之后自动摸打直到胡牌() {
     g.phase = Phase::Turn;
     g.set_turn(0, false);
 
+    // 报听之后引擎不再替他打：停在"只能打刚摸的那张"的一步上，自摸要自己按。
+    // 这就是现在动画能一张一张演的原因 —— 一次动作只推进一张牌。
+    let pending = g.pending.clone().expect("报听之后也要停下来等一步");
+    assert_eq!(
+        pending.forced(),
+        Some(Tile::new(sou(9))),
+        "能打的只有刚摸的那张"
+    );
+    g.act(0, Action::Win).expect("自摸");
     assert_eq!(g.phase, Phase::Ended);
     match &g.result {
         Some(RoundResult::Win(w)) => {
@@ -293,6 +302,46 @@ fn 报听之后自动摸打直到胡牌() {
         }
         other => panic!("应该自摸胡了，实际 {other:?}"),
     }
+}
+
+/// 报听之后不能杠，也不能打别的牌 —— 锁死的那一张是引擎级约束，不只是界面提示。
+#[test]
+fn 报听之后只能打刚摸的那张() {
+    let mut g = blank_game(Rules::shanxi(), 5);
+    let p = &mut g.players[0];
+    p.hand = counts(&[
+        man(1),
+        man(2),
+        man(3),
+        man(4),
+        man(5),
+        man(6),
+        man(7),
+        man(8),
+        man(9),
+        pin(1),
+        pin(2),
+        pin(3),
+        sou(9),
+    ]);
+    p.declared = true;
+
+    g.wall = VecDeque::from(vec![Tile::new(sou(9)); 40]);
+    g.phase = Phase::Turn;
+    g.set_turn(0, false);
+
+    let forced = Tile::new(sou(9));
+    assert_eq!(g.forced_discard(0), Some(forced), "能打的只有刚摸的那张");
+    assert!(
+        g.act(0, Action::discard(Tile::new(pin(1)))).is_err(),
+        "报听之后打别的牌必须被拦下"
+    );
+    assert!(
+        g.act(0, Action::declare(Tile::new(pin(1)))).is_err(),
+        "已经报过听，不能再报"
+    );
+    g.act(0, Action::discard(forced)).expect("打刚摸的那张");
+    assert_eq!(g.last_discard.map(|(s, _)| s), Some(0));
 }
 
 // --- 立四 / 缺门硬条件 -------------------------------------------------
@@ -476,7 +525,9 @@ fn 抢杠_没人抢就正常补杠并补牌() {
 
 #[test]
 fn 杠上开花_暗杠补的牌正好自摸() {
-    let mut g = blank_game(Rules::shanxi(), 1);
+    // 用长治：报听才能胡的规矩下，报听的人和"还能杠"是矛盾的（锁死的手牌不能杠），
+    // 这条测试要的是补牌自摸那条路，所以挑一个不要求报听的预设。
+    let mut g = blank_game(Rules::changzhi(), 1);
     let seat = 0;
     // 手里：东东东东 + 123m 456m 78m + 99p（14 张）
     g.players[seat].hand = counts(&[
@@ -495,8 +546,6 @@ fn 杠上开花_暗杠补的牌正好自摸() {
         pin(9),
         pin(9),
     ]);
-    g.players[seat].declared = true;
-
     // 牌尾放一张 9 万（补牌就自摸）
     let mut wall: VecDeque<Tile> = g.wall.iter().copied().take(40).collect();
     wall.push_back(Tile::new(man(9)));
@@ -521,6 +570,10 @@ fn 杠上开花_暗杠补的牌正好自摸() {
         },
     )
     .unwrap();
+
+    // 补牌之后停在"能胡"的那一步（`after_kong` 也记在这一步里）
+    assert!(g.turn_options(seat).win, "补牌就应该能自摸");
+    g.act(seat, Action::Win).unwrap();
 
     match &g.result {
         Some(RoundResult::Win(w)) => {
