@@ -121,7 +121,10 @@ pub fn base_danger(tile: Tile) -> f64 {
     }
 }
 
-/// 有几个人已经报听（或接近听牌），这个人越危险。
+/// 桌上有多危险：**只看打得出来的信息**。
+///
+/// 以前这里读别家的 `p.hand` 算向听 —— 那是偷看暗牌，AI 会"提前知道"对家快听牌了。
+/// 现在只认两样看得见的东西：谁报了听（确定危险），谁副露多（露了牌姿，越来越近）。
 fn table_pressure(game: &Game, seat: usize) -> f64 {
     let mut n: f64 = 0.0;
     for p in &game.players {
@@ -130,11 +133,20 @@ fn table_pressure(game: &Game, seat: usize) -> f64 {
         }
         if p.declared {
             n += 1.0;
-        } else if shanten(&p.hand, p.melds.len(), game.win_opts()) <= 1 {
-            n += 0.5;
+        } else {
+            // 副露每多一组，牌姿就多露一分；四组封顶（再多也是同一手牌）
+            n += (p.melds.len() as f64 * 0.18).min(0.5);
         }
     }
     n.min(1.6)
+}
+
+/// 有几个对手已经报听（这个数在桌面上是公开的）。
+fn declared_opponents(game: &Game, seat: usize) -> usize {
+    game.players
+        .iter()
+        .filter(|p| p.seat != seat && p.declared)
+        .count()
 }
 
 /// 这张牌打出去的危险度（0..1）。
@@ -261,12 +273,74 @@ fn choose_discard(
     }
 }
 
+/// 报听策略。数值是"什么时候值得把手牌锁死"的取舍，可以拿自播量出来。
+///
+/// 报听之后不能换张、不能碰杠，摸到什么都得打出去 —— 报得早就把自己钉在放铳位上。
+/// 所以门槛不是"能不能听"，而是"这一听值不值"。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Policy {
+    /// 在难度基准之上再加多少有效张才报听
+    pub declare_bonus: i32,
+    /// 桌上每有一个已报听的对手，门槛再加多少（别人听了，你报听放铳的概率成倍）
+    pub declare_bonus_per_declared: i32,
+}
+
+impl Default for Policy {
+    /// 2026-11-17 量出来的一档：自己先加一张的门槛，桌上每多一个已报听的对手再加两张。
+    ///
+    /// 1000 局自播（四家老陈，同种子序列）：
+    ///
+    /// | 门槛 | 荒庄 | 报听者放铳 | 报听/局 |
+    /// |---|---|---|---|
+    /// | 0,0（历史） | 4.8% | 30.0% | 2.02 |
+    /// | 0,2 | 5.1% | 24.8% | 1.85 |
+    /// | 1,2（现在） | 5.9% | 21.8% | 1.74 |
+    /// | 2,2 | 6.9% | 19.4% | 1.64 |
+    ///
+    /// 报听之后手牌锁死，早就等于把自己钉在放铳位上；"别人听了你别急着听"
+    /// 这一条几乎白赚（放铳少 5 个百分点、荒庄只多 0.3）。再往保守走，荒庄涨得比放铳降得快。
+    fn default() -> Self {
+        Policy {
+            declare_bonus: 1,
+            declare_bonus_per_declared: 2,
+        }
+    }
+}
+
+impl Policy {
+    /// 历史策略（跟 JS 版一致的报听门槛）。只用来复现旧基线。
+    pub fn legacy() -> Self {
+        Policy {
+            declare_bonus: 0,
+            declare_bonus_per_declared: 0,
+        }
+    }
+
+    /// 这一手要多少有效张才值得报听。
+    fn declare_threshold(self, difficulty: Difficulty, declared_opponents: usize) -> i32 {
+        difficulty.declare_min()
+            + self.declare_bonus
+            + self.declare_bonus_per_declared * declared_opponents as i32
+    }
+}
+
 /// 轮到自己时该做什么。返回引擎能直接执行的动作。
 pub fn choose_turn_action(
     game: &Game,
     seat: usize,
     persona: Persona,
     difficulty: Difficulty,
+) -> Action {
+    choose_turn_action_with(game, seat, persona, difficulty, Policy::default())
+}
+
+/// 同上，但报听门槛可以调（自播扫参数、以及游戏里用更保守的那一档）。
+pub fn choose_turn_action_with(
+    game: &Game,
+    seat: usize,
+    persona: Persona,
+    difficulty: Difficulty,
+    policy: Policy,
 ) -> Action {
     let p = &game.players[seat];
     let opts = match &game.pending {
@@ -305,8 +379,9 @@ pub fn choose_turn_action(
         // 早先写成"有效张 >= 2 才报"，结果听牌的人卡着不报，一局白打到底 ——
         // 荒庄率一度到 36%，而荒庄时四分之一的人是听牌状态。
         // 有效张为 0 表示听的牌已经全被别人看见，报了就锁死，不如继续改牌型。
+        let threshold = policy.declare_threshold(difficulty, declared_opponents(game, seat));
         if let Some(tile) = best_tile
-            && best_ukeire >= difficulty.declare_min()
+            && best_ukeire >= threshold
         {
             return Action::declare(tile);
         }

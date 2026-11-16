@@ -1,12 +1,13 @@
-//! M4 验收：拿 corpus 里 12 局的每一个决策对答案。
+//! 决策回归基线：拿 corpus 里 12 局的 563 个局面，把 AI 的答案逐个钉住。
 //!
-//! corpus 的每一步都记了"当时谁做了什么" —— 那些动作是 JS 版 AI 想出来的。
-//! 这里让 Rust 版 AI 在同一个局面上重新想一遍，必须给出同一个动作。
-//! 563 个决策、四个预设、三种性格、碰/杠/报听/胡全都在里面。
+//! corpus 的动作序列仍按原样施加（所以局面不变），但"答案"是我们自己的：
+//! 2026-11-17 与 JS 脱钩之后，报听门槛和危险度都改过，旧答案不再是标准。
+//! 现在这份基线由 `examples/record_decisions.rs` 生成 —— 改 AI 就重跑、提交，
+//! 让"决策变了"留在提交里。
 //!
-//! 旧版 AI 没有随机数，所以这是逐位比对，不是"差不多"。
+//! 563 个局面覆盖四个预设、三种性格、碰/杠/报听/胡；AI 没有随机数，是逐位比对。
 
-use majiang_ai::{Difficulty, Persona, choose_claim, choose_turn_action};
+use majiang_ai::{Difficulty, Persona, Policy, choose_claim, choose_turn_action_with};
 use majiang_core::engine::{Action, Game, KongKind, Pending, SeatSpec};
 use majiang_core::rules::Rules;
 use majiang_core::tile::Tile;
@@ -43,14 +44,34 @@ fn seats() -> Vec<SeatSpec> {
 }
 
 #[test]
-fn ai_在_corpus_的每一步都做出同一个决策() {
+fn ai_在_corpus_的每一步都与基线一致() {
     let raw = include_str!("../../../corpus/corpus.json");
     let doc: Value = serde_json::from_str(raw).expect("corpus 是合法 JSON");
     let games = doc["games"].as_array().expect("有 games");
+    let baseline_raw = include_str!("fixtures/corpus_decisions.json");
+    let baseline: Value = serde_json::from_str(baseline_raw).expect("基线是合法 JSON");
+    let policy = Policy::default();
+    assert_eq!(
+        baseline["policy"]["declare_bonus"].as_i64().unwrap() as i32,
+        policy.declare_bonus,
+        "基线的报听门槛跟当前 Policy 不一致：重跑 examples/record_decisions.rs"
+    );
+    assert_eq!(
+        baseline["policy"]["declare_bonus_per_declared"]
+            .as_i64()
+            .unwrap() as i32,
+        policy.declare_bonus_per_declared
+    );
 
     let mut decisions = 0usize;
-    for game in games {
+    for (game, base) in games
+        .iter()
+        .zip(baseline["games"].as_array().expect("基线的局"))
+    {
         let id = game["id"].as_u64().unwrap();
+        assert_eq!(base["id"].as_u64().unwrap(), id, "基线的局号对不上");
+        let want: &Vec<Value> = base["decisions"].as_array().expect("决策列表");
+        assert_eq!(want.len(), game["actions"].as_array().unwrap().len());
         let seed = game["seed"].as_u64().unwrap() as u32;
         let rules = Rules::preset(game["rule"].as_str().unwrap()).unwrap();
 
@@ -64,14 +85,16 @@ fn ai_在_corpus_的每一步都做出同一个决策() {
             play_declared(&mut g, seat);
             let persona = Persona::for_seat(seat);
             let mine = match g.pending.clone().expect("有 pending") {
-                Pending::Turn { .. } => choose_turn_action(&g, seat, persona, Difficulty::Normal),
+                Pending::Turn { .. } => {
+                    choose_turn_action_with(&g, seat, persona, Difficulty::Normal, policy)
+                }
                 Pending::Claim { .. } => choose_claim(&g, seat, persona),
             };
             let theirs = parse_action(&act["a"]);
             assert_eq!(
                 brief(mine),
-                brief(theirs),
-                "#{id} 第 {i} 手（{} 座位{seat}）AI 决策不一致：我方 {mine:?} / JS {theirs:?}",
+                want[i].as_str().unwrap(),
+                "#{id} 第 {i} 手（{} 座位{seat}）决策跟基线不一致：我方 {mine:?}",
                 g.pending.as_ref().map(|p| p.kind_str()).unwrap_or("-")
             );
             decisions += 1;
@@ -81,7 +104,7 @@ fn ai_在_corpus_的每一步都做出同一个决策() {
         }
     }
 
-    eprintln!("AI 决策对照：12 局 / {decisions} 个决策，与 JS 版完全一致");
+    eprintln!("AI 决策基线：12 局 / {decisions} 个决策，全部一致");
 }
 
 /// 报听的人自己的回合：引擎不再替他摸打，这里按旧引擎的做法打完（每一步都是一张牌）。

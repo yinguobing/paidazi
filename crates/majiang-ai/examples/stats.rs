@@ -182,7 +182,7 @@ fn main() {
         pct(declared_won, wins)
     );
     println!(
-        "报听后点炮    {}   ← 应该接近 0%",
+        "报听后点炮    {}   ← 报听即锁死，降不到 0；看趋势",
         pct(declared_dealt_in, wins)
     );
     println!();

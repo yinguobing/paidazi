@@ -56,7 +56,7 @@ cargo run -p majiang-ai --example stats -- 400 # 四 AI 自播 400 局的牌力�
 | 算番对照数据 | `--test score_golden` | 120 手，底分 + 番种明细 |
 | 响应/碰杠/报听/立四/抢杠/杠上开花 | `--test claims` | 15 例手工局面 |
 | **corpus 12 局逐手重放** | `--test replay` | **563 手指纹逐字节一致**（移植期留下的对照） |
-| AI 决策对照 | `cargo test -p majiang-ai --test corpus_decisions` | **563 个决策全部相同** |
+| AI 决策基线 | `cargo test -p majiang-ai --test corpus_decisions` | **563 个局面，逐个钉住**（改 AI 就重跑 `examples/record_decisions.rs`） |
 | 自播 100 局计数基线 | `--test selfplay_baseline` | 荒庄/自摸/番种/事件数逐项相同 |
 | **一步一动作**（动画不会挤成一团） | `--test step_size` | 40 局 / 1956 步，单步最多 3 条事件 |
 | 3D 场景 | `MJ3D_SHOT=... cargo run -p majiang-app` | 开局局面 + 34 种牌面各一张截图 |
@@ -106,10 +106,10 @@ cargo run -p majiang-ai --example stats -- 400 # 四 AI 自播 400 局的牌力�
 
 两条牌力体检（PLAN §2）的现行值：
 
-- 自播 400 局（默认山西、四家老陈）：
-  **荒庄率 3.5%（14/400）**；`tests/selfplay_baseline.rs` 把 100 局的整数计数钉住，
+- 自播 400 局（默认山西、四家老陈，`examples/stats.rs`）：
+  **荒庄率 5.5%（22/400）**、**报听后放铳 22.0%**（曾经 32.4%，见 PLAN §16）、
+  摸到第 16 张时听牌 46.0%。`tests/selfplay_baseline.rs` 把 100 局的整数计数钉住，
   少一局荒庄、少一次自摸都算回归。
-- **摸到第 16 张时听牌 42.4%**（67/158 个样本），与计划里的 45% 同量级。
 
 这两条是体检，不是标准答案：AI 策略想改就改，改了之后重新量、把新数字写在这里。
 

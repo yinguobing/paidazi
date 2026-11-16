@@ -1,9 +1,10 @@
-//! 数值基线（M4 验收）：自播 100 局，关键计数必须与 JS 版逐项相同。
+//! 自播数值基线：100 局，关键计数逐项钉住。
 //!
-//! 数据由 `tools/gen-selfplay-baseline.mjs` 从 JS 引擎生成。比百分比更严格 ——
-//! 这里比的是原始整数：少一局荒庄、少一次自摸都算分叉。
+//! 比百分比严格 —— 这里比的是原始整数：少一局荒庄、少一次自摸都算分叉。
+//! 2026-11-17 与 JS 脱钩之后，基线由我们自己的 `examples/selfplay_baseline.rs`
+//! 生成：改 AI 或规则就重跑、提交，让"行为变了"留在提交里。
 //!
-//! PLAN §2 那两条基线（荒庄率、AI 成牌率）就是从这里长出来的。
+//! PLAN §2 的牌力体检（荒庄率、报听放铳率）就是从这里长出来的。
 
 use majiang_ai::{Difficulty, Persona, auto_play};
 use majiang_core::engine::{Game, RoundResult, SeatSpec};
@@ -11,7 +12,7 @@ use majiang_core::rules::{Rules, is_quemen};
 use serde_json::Value;
 
 #[test]
-fn 自播一百局与旧引擎逐项一致() {
+fn 自播一百局与基线逐项一致() {
     let raw = include_str!("fixtures/selfplay-baseline.json");
     let want: Value = serde_json::from_str(raw).expect("基线是合法 JSON");
     let games = want["games"].as_u64().expect("有局数") as usize;
@@ -75,6 +76,7 @@ fn 自播一百局与旧引擎逐项一致() {
     }
 
     let got = serde_json::json!({
+        "note": "自播 100 局的整数计数基线。改 AI/规则之后重跑 examples/selfplay_baseline.rs 并提交。",
         "games": games,
         "draws": draws,
         "wins": wins,
@@ -87,5 +89,8 @@ fn 自播一百局与旧引擎逐项一致() {
         "declaredDealtIn": declared_dealt_in,
         "events": events,
     });
-    assert_eq!(got, want, "自播统计与 JS 版不一致");
+    assert_eq!(
+        got, want,
+        "自播统计与基线不一致：重跑 examples/selfplay_baseline.rs"
+    );
 }

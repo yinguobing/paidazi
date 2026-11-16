@@ -1,13 +1,14 @@
 {
- "games": 100,
- "draws": 2,
- "wins": 98,
- "selfDraws": 28,
- "quemen": 50,
- "qinglong": 0,
- "baseSum": 349,
- "declaredSeats": 196,
- "declaredWon": 98,
- "declaredDealtIn": 32,
- "events": 9001
+  "baseSum": 335,
+  "declaredDealtIn": 21,
+  "declaredSeats": 185,
+  "declaredWon": 94,
+  "draws": 6,
+  "events": 9364,
+  "games": 100,
+  "note": "自播 100 局的整数计数基线。改 AI/规则之后重跑 examples/selfplay_baseline.rs 并提交。",
+  "qinglong": 0,
+  "quemen": 47,
+  "selfDraws": 26,
+  "wins": 94
 }
