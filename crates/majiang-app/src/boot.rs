@@ -34,13 +34,13 @@ const PROBE_SIZE: u32 = 16;
 /// 素材齐了再缓这一下，把第一帧的着色器编译让出去
 const SETTLE_SECS: f32 = 0.35;
 
-/// 素材齐了之后还按住加载界面多久。`MJ3D_LOAD_HOLD=4` 能把它按在屏幕上，
-/// 好让截图验收看见这个界面本身（平时就是 `SETTLE_SECS`）。
-fn settle_secs() -> f32 {
+/// 出图之后再额外按住加载界面多久。`MJ3D_LOAD_HOLD=5` 能把它按在屏幕上，
+/// 好让截图验收看见这个界面本身（平时是 0）。
+fn load_hold_secs() -> f32 {
     std::env::var("MJ3D_LOAD_HOLD")
         .ok()
         .and_then(|v| v.trim().parse().ok())
-        .unwrap_or(SETTLE_SECS)
+        .unwrap_or(0.0)
 }
 
 /// 盖住整个窗口的加载层，素材齐了就整体删掉
@@ -80,6 +80,8 @@ pub struct BootAssets {
     woke_at: Option<f32>,
     /// 探针第一次看见画面的时刻
     lit_at: Option<f32>,
+    /// 进度条已经走到过的最大百分比：只能往前，不能回退
+    shown_pct: f32,
     /// 开局那副牌的发牌计划（等画面出来再演）
     deal: Option<crate::deal::DealPlan>,
 }
@@ -107,6 +109,7 @@ impl BootAssets {
             phase: BootPhase::Assets,
             woke_at: None,
             lit_at: None,
+            shown_pct: 0.0,
             deal: None,
         }
     }
@@ -328,7 +331,7 @@ pub fn boot_gate(
     assets: Option<Res<TileAssets>>,
     mut boot: ResMut<BootAssets>,
     table: Option<ResMut<play::Table>>,
-    probe: Option<Res<WarmProbe>>,
+    mut probe: Option<ResMut<WarmProbe>>,
     mut texts: Query<(&LoadingText, &mut Text, &mut TextFont)>,
     mut bars: Query<&mut Node, With<LoadingBar>>,
     screen: Query<Entity, With<LoadingScreen>>,
@@ -339,7 +342,6 @@ pub fn boot_gate(
     }
     let now = time.elapsed_secs();
     let (done, total) = boot.progress(&server);
-    let pct = (done * 100).checked_div(total).unwrap_or(100);
 
     // 字体到了就把界面换成中文（内嵌字体只有 ASCII）
     let font_ok = boot.font_ready(&server);
@@ -351,8 +353,8 @@ pub fn boot_gate(
             // 素材齐了还在等 3D 出图：这时候不能说 100%，人看到的是黑屏
             (LoadingText::Progress, true, true) => "正在铺桌面…".to_string(),
             (LoadingText::Progress, false, true) => "warming up".to_string(),
-            (LoadingText::Progress, true, false) => format!("正在准备素材 {pct}%"),
-            (LoadingText::Progress, false, false) => format!("loading {pct}%"),
+            (LoadingText::Progress, true, false) => format!("正在准备素材 {done}/{total}"),
+            (LoadingText::Progress, false, false) => format!("loading {done}/{total}"),
         };
         if text.0 != want {
             text.0 = want;
@@ -366,14 +368,26 @@ pub fn boot_gate(
             font.font = want_font;
         }
     }
-    if let Ok(mut bar) = bars.single_mut() {
-        // 等 3D 出图那段最长，进度条来回走一走，别让人以为卡死了
-        let want = if warming {
-            20.0 + 55.0 * (now * 1.6).sin().abs()
+    // 进度条只能往前走。素材那段按件数走 0→65%，等出图那段（时长不可知）
+    // 用一个渐近曲线从 65% 慢慢爬到 96% —— 单调、也不会假装要到头
+    let target = if warming {
+        let waited = now - *boot.woke_at.get_or_insert(now);
+        65.0 + 31.0 * (1.0 - (-waited / 1.2).exp())
+    } else {
+        let frac = if total == 0 {
+            1.0
         } else {
-            pct as f32
+            done as f32 / total as f32
         };
-        bar.width = percent(want);
+        65.0 * frac
+    };
+    let before = boot.shown_pct;
+    boot.shown_pct = boot.shown_pct.max(target);
+    if std::env::var("MJ3D_TRACE").is_ok() && boot.shown_pct - before > 1.0 {
+        info!("进度条 {:.0}%", boot.shown_pct);
+    }
+    if let Ok(mut bar) = bars.single_mut() {
+        bar.width = percent(boot.shown_pct);
     }
 
     match boot.phase {
@@ -401,16 +415,21 @@ pub fn boot_gate(
                 boot.deal = Some(plan);
                 boot.phase = BootPhase::Waking;
                 boot.woke_at = Some(now);
+                boot.lit_at = None;
+                // 之前探针看到的是**空桌子**；牌是刚摆上去的，从这一刻重新数
+                if let Some(probe) = probe.as_deref_mut() {
+                    probe.showing = false;
+                }
             }
         }
         BootPhase::Waking => {
             let since = *boot.woke_at.get_or_insert(now);
             // 探针看见画面了、或者兜底时间到
-            let showing = probe.as_ref().map(|p| p.showing).unwrap_or(true);
+            let showing = probe.as_deref().map(|p| p.showing).unwrap_or(true);
             if showing {
                 // 再缓一下，别在贴图还没传完的那几帧开局
                 let lit = *boot.lit_at.get_or_insert(now);
-                if now - lit < READY_GRACE {
+                if now - lit < READY_GRACE + load_hold_secs() {
                     return;
                 }
             } else if now - since < WARM_MAX_SECS {
@@ -447,8 +466,8 @@ pub fn boot_gate(
     }
 }
 
-/// 素材齐了之后再缓 `SETTLE_SECS`（`MJ3D_LOAD_HOLD` 能拉长，用来截加载界面）。
+/// 素材齐了之后再缓 `SETTLE_SECS`，把第一帧的着色器编译让出去。
 fn ready_at_reached(boot: &mut BootAssets, now: f32) -> bool {
     let at = *boot.ready_at.get_or_insert(now);
-    now - at >= settle_secs()
+    now - at >= SETTLE_SECS
 }
