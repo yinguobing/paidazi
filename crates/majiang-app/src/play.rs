@@ -20,6 +20,7 @@ use majiang_core::tile::Tile;
 
 use crate::deal::{self, DealPlan};
 use crate::layout;
+use crate::rounds::Series;
 use crate::tuning::tuning;
 use crate::scene::{self, TILE_H, TILE_T, TILE_W, TileAssets, TileView, spawn_tile};
 
@@ -82,14 +83,8 @@ pub struct Table {
     pub hover: Option<Entity>,
     /// 报听模式：先按「报听」，下一次点牌就是用这张报听，而不是直接打出
     pub declare_mode: bool,
-    /// 第几局（从 0 数；连庄也要 +1，它只用来换种子和写"第 N 局"）
-    pub round_no: u32,
-    /// 本圈已经坐完几个庄位（0..=3）。连庄不推进。
-    pub zhuang_done: usize,
-    /// 一将（四圈）打完了：结算面板只显示总分，按钮换成"再来一将"
-    pub match_over: bool,
-    /// 四家的累计分（跨局）
-    pub carry: [i32; 4],
+    /// 跨局的状态：第几局、本圈坐了几个庄位、一将打完没有、累计分
+    pub series: Series,
     /// 引擎状态变了，需要重建桌上的牌
     pub dirty: bool,
     pub ai_timer: Timer,
@@ -116,10 +111,7 @@ impl Table {
             game,
             hover: None,
             declare_mode: false,
-            round_no: 0,
-            zhuang_done: 0,
-            match_over: false,
-            carry: [0; 4],
+            series: Series::default(),
             dirty: true,
             ai_timer: Timer::from_seconds(ai_delay_secs(), TimerMode::Once),
             autoplay,
@@ -422,7 +414,13 @@ pub fn sync_scene(
         // 手牌层：正交相机单独一层，不跟桌面同一套透视（默认开，`MJ3D_HAND_LAYER=0` 可退回）
         hand_layer: tuning().hand_layer,
     };
-    let placements = layout::layout(&table.game, table.round_no, deal.as_ref(), &mut mem, cfg);
+    let placements = layout::layout(
+        &table.game,
+        table.series.round_no,
+        deal.as_ref(),
+        &mut mem,
+        cfg,
+    );
 
     // 旧牌全收掉：136 张重建一次只要几毫秒，这样屏幕和引擎永远不会不一致
     for entity in &existing {
@@ -758,10 +756,10 @@ pub fn celebrate(
     let Some(assets) = assets else {
         return;
     };
-    if table.game.phase != Phase::Ended || *celebrated == Some(table.round_no) {
+    if table.game.phase != Phase::Ended || *celebrated == Some(table.series.round_no) {
         return;
     }
-    *celebrated = Some(table.round_no);
+    *celebrated = Some(table.series.round_no);
     if !matches!(table.game.result, Some(RoundResult::Win(_))) {
         return;
     }
@@ -771,7 +769,7 @@ pub fn celebrate(
         info!("庆祝开始 帧{frame}");
     }
     // 固定种子的伪随机：同一局放出来的烟花一样，方便截图复现
-    let mut seed = 0x9E37_79B9u32 ^ table.round_no.wrapping_mul(2_654_435_761);
+    let mut seed = 0x9E37_79B9u32 ^ table.series.round_no.wrapping_mul(2_654_435_761);
     let mut rnd = move || {
         seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         (seed >> 8) as f32 / 16_777_216.0
@@ -1501,7 +1499,7 @@ pub fn log_result(mut table: ResMut<Table>) {
     if let Some(RoundResult::Win(w)) = &table.game.result {
         info!(
             "{}（庄家 {}）胡牌：座位 {} {}（底分 {}，{} 番种）",
-            round_label(table.game.circle, table.round_no),
+            round_label(table.game.circle, table.series.round_no),
             SEAT_NAMES[table.game.dealer],
             w.seat,
             if w.self_draw { "自摸" } else { "点炮" },
@@ -1509,79 +1507,37 @@ pub fn log_result(mut table: ResMut<Table>) {
             w.fan.len()
         );
     } else if matches!(table.game.result, Some(RoundResult::Draw)) {
-        info!("{} 荒庄", round_label(table.game.circle, table.round_no));
+        info!(
+            "{} 荒庄",
+            round_label(table.game.circle, table.series.round_no)
+        );
     }
 }
 
-/// 这一局庄家连庄吗？庄家胡（含抢杠）和荒庄都连庄，别家胡就下庄。
-pub fn keep_dealer(result: Option<&RoundResult>, dealer: usize) -> bool {
-    match result {
-        Some(RoundResult::Win(w)) => w.seat == dealer,
-        _ => true,
-    }
-}
-
-/// 一局结束后庄位怎么走：`(庄家, 本圈坐完的庄位数, 下一圈)`。
-///
-/// 一圈 = 四个庄位各坐一次（东家 → 南家 → 西家 → 北家），连庄不消耗庄位。
-/// 四个庄位坐满就进下一圈；北圈坐满返回 `None` —— 一将打完。
-pub fn advance(
-    dealer: usize,
-    zhuang_done: usize,
-    circle: usize,
-    keep: bool,
-) -> (usize, usize, Option<usize>) {
-    if keep {
-        return (dealer, zhuang_done, Some(circle));
-    }
-    let dealer = (dealer + 1) % 4;
-    let done = zhuang_done + 1;
-    if done < 4 {
-        return (dealer, done, Some(circle));
-    }
-    let next = circle + 1;
-    if next < 4 {
-        (dealer, 0, Some(next))
-    } else {
-        (dealer, 0, None)
-    }
-}
-
-/// 开下一局：按上一局的结果走庄（连庄/下庄）、四个庄位坐满就进下一圈。
+/// 开下一局：走庄、记分、进圈都交给 `rounds::Series`，这里只负责建牌局。
 pub fn next_round(table: &mut Table) {
-    if table.match_over {
+    if table.series.match_over {
         return;
     }
-    let keep = keep_dealer(table.game.result.as_ref(), table.game.dealer);
-    let (dealer, zhuang_done, circle) =
-        advance(table.game.dealer, table.zhuang_done, table.game.circle, keep);
-    let Some(circle) = circle else {
-        // 北圈也坐完了：一将结束。累计分这时候才算齐
-        for i in 0..4 {
-            table.carry[i] += table.game.players[i].score;
-        }
-        table.zhuang_done = zhuang_done;
-        table.match_over = true;
-        info!(
-            "一将打完（四圈）· 累计 你 {} 老炮 {} 苏苏 {} 老陈 {}",
-            table.carry[0], table.carry[1], table.carry[2], table.carry[3]
-        );
+    let scores: [i32; 4] = std::array::from_fn(|i| table.game.players[i].score);
+    let next = table.series.finish_round(
+        table.game.result.as_ref(),
+        table.game.dealer,
+        table.game.circle,
+        |i| scores[i],
+    );
+    let Some(next) = next else {
+        // 北圈也坐完了：一将结束，累计分这时候才算齐
+        let total = table.series.totals(|_| 0);
+        info!("一将打完（四圈）· {}", score_line("总分", |i| total[i]));
         return;
     };
-    for i in 0..4 {
-        table.carry[i] += table.game.players[i].score;
-    }
-    table.zhuang_done = zhuang_done;
-    table.round_no += 1;
-    start_round(table, dealer, circle);
+    start_round(table, next.dealer, next.circle);
 }
 
 /// 一将打完以后重开：分数清零、从东圈、东家重来。
 pub fn new_match(table: &mut Table) {
-    table.carry = [0; 4];
-    table.round_no = 0;
-    table.zhuang_done = 0;
-    table.match_over = false;
+    table.series.reset();
     start_round(table, 0, 0);
 }
 
@@ -1589,10 +1545,10 @@ pub fn new_match(table: &mut Table) {
 fn start_round(table: &mut Table, dealer: usize, circle: usize) {
     let seats = seats();
     let rules = table.game.rules.clone();
-    let seed = shuffle_seed(table.round_no);
+    let seed = shuffle_seed(table.series.round_no);
     info!(
         "{} · 庄家 {} · 洗牌种子 {seed}（MJ3D_SEED 可复现）",
-        round_label(circle, table.round_no),
+        round_label(circle, table.series.round_no),
         SEAT_NAMES[dealer]
     );
     let mut game = Game::new(rules, seed, seats, dealer);
@@ -1600,7 +1556,7 @@ fn start_round(table: &mut Table, dealer: usize, circle: usize) {
     let deal = DealPlan::for_game(&game);
     game.start();
     for (i, p) in game.players.iter_mut().enumerate() {
-        p.score = table.carry[i];
+        p.score = table.series.carry[i];
     }
 
     table.game = game;
@@ -1656,7 +1612,7 @@ impl Settlement {
 
 /// 这一局结束该显示什么。纯函数，方便测。
 pub fn settlement(table: &Table) -> Settlement {
-    let label = round_label(table.game.circle, table.round_no);
+    let label = round_label(table.game.circle, table.series.round_no);
     let scores = score_line("分数", |i| table.game.players[i].score);
     let mut s = match &table.game.result {
         Some(RoundResult::Win(w)) => {
@@ -1682,10 +1638,10 @@ pub fn settlement(table: &Table) -> Settlement {
         },
         _ => Settlement::default(),
     };
-    if table.match_over && !s.is_empty() {
+    if table.series.match_over && !s.is_empty() {
         s.details.push("一将打完（东 南 西 北四圈）".into());
         s.details.push(score_line("总分", |i| {
-            table.carry[i] + table.game.players[i].score
+            table.series.carry[i] + table.game.players[i].score
         }));
     }
     s
@@ -1755,49 +1711,12 @@ mod tests {
         assert_eq!(entry.x, 0.0, "就从目标格正下方升上来");
     }
 
-    /// 庄位推进：连庄不消耗庄位，四个庄位坐满进下一圈，北圈打完一将结束。
-    #[test]
-    fn 庄位和圈怎么走() {
-        // 连庄：庄家、庄位、圈都不动
-        assert_eq!(advance(0, 0, 0, true), (0, 0, Some(0)));
-        assert_eq!(advance(2, 1, 2, true), (2, 1, Some(2)));
-        // 下庄：下家坐庄，庄位 +1
-        assert_eq!(advance(0, 0, 0, false), (1, 1, Some(0)));
-        // 一圈四个庄位（东→南→西→北）坐满：进下一圈，庄位清零
-        assert_eq!(advance(3, 3, 0, false), (0, 0, Some(1)));
-        assert_eq!(advance(1, 2, 1, false), (2, 3, Some(1)));
-        // 北圈（circle=3）的第四个庄位也坐完：一将打完
-        assert_eq!(advance(3, 3, 3, false), (0, 0, None));
-    }
-
-    /// 连庄的条件：庄家胡和荒庄都连庄，别家胡就下庄。
-    #[test]
-    fn 谁胡谁连庄() {
-        assert!(keep_dealer(None, 0), "没打完（荒庄）连庄");
-        let win = |seat: usize| {
-            Some(RoundResult::Win(majiang_core::engine::WinResult {
-                seat,
-                self_draw: false,
-                from: Some((seat + 1) % 4),
-                tile: Tile::new(0),
-                hand: Vec::new(),
-                melds: Vec::new(),
-                after_kong: false,
-                base: 1,
-                fan: Vec::new(),
-            }))
-        };
-        assert!(keep_dealer(win(0).as_ref(), 0), "庄家胡要连庄");
-        assert!(keep_dealer(win(2).as_ref(), 2), "庄家胡要连庄");
-        assert!(!keep_dealer(win(1).as_ref(), 0), "别家胡要下庄");
-    }
-
     /// 结算面板写清楚哪一圈第几局；一将打完再给总分。
     #[test]
     fn 结算写清圈和局() {
         let mut t = my_turn(Vec::new());
         t.game.circle = 1;
-        t.round_no = 2;
+        t.series.round_no = 2;
         t.game.phase = Phase::Ended;
         t.game.result = Some(RoundResult::Draw);
         let panel = settlement(&t);
@@ -1811,8 +1730,8 @@ mod tests {
             "{panel:?}"
         );
 
-        t.carry = [10, 20, 30, 40];
-        t.match_over = true;
+        t.series.carry = [10, 20, 30, 40];
+        t.series.match_over = true;
         let panel = settlement(&t);
         assert!(
             panel.details.iter().any(|l| l.contains("一将打完")),
@@ -1878,7 +1797,7 @@ mod tests {
     fn 换局会把圈和庄家带进新牌局() {
         let mut t = my_turn(Vec::new());
         t.game.circle = 2; // 西圈
-        t.zhuang_done = 1;
+        t.series.zhuang_done = 1;
         t.game.dealer = 1;
         t.game.phase = Phase::Ended;
         t.game.result = win_by(2); // 别家胡：下庄
@@ -1889,21 +1808,21 @@ mod tests {
 
         next_round(&mut t);
         assert_eq!(t.game.dealer, 2, "别家胡，庄家换下家");
-        assert_eq!(t.zhuang_done, 2, "庄位 +1");
+        assert_eq!(t.series.zhuang_done, 2, "庄位 +1");
         assert_eq!(t.game.circle, 2, "新牌局要带着圈（算番靠它）");
-        assert_eq!(t.carry, [3; 4], "本局的分进累计");
+        assert_eq!(t.series.carry, [3; 4], "本局的分进累计");
 
         // 北圈的第四个庄位坐完：一将打完，不再开新局
         let mut t = my_turn(Vec::new());
         t.game.circle = 3;
-        t.zhuang_done = 3;
+        t.series.zhuang_done = 3;
         t.game.dealer = 3;
         t.game.phase = Phase::Ended;
         t.game.result = win_by(0);
         t.game.players[0].score = 5;
         next_round(&mut t);
-        assert!(t.match_over, "四圈打完就是一将结束");
-        assert_eq!(t.carry[0], 5, "最后一局的分也要进累计");
+        assert!(t.series.match_over, "四圈打完就是一将结束");
+        assert_eq!(t.series.carry[0], 5, "最后一局的分也要进累计");
     }
 
     /// 牌墙一圈是按**顺时针**取的，而且一墩里先取上层（不然上层那张会悬空）。

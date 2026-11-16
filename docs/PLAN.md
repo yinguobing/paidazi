@@ -536,9 +536,11 @@ wav 要开 feature —— 这就是之前 panic 的真因：`rodio::Decoder::bui
   （有测试钉住"预设不许动 house"）—— 以前把圈风刻塞在 `fan.circle_wind` 里，
   "JS 预设有几分"和"这桌开不开"变成同一个字段，回放和真桌面只能靠环境变量分家。
   客户端走 `Rules::preset(key).with_circle_wind(2)`（`MJ3D_CIRCLE_WIND` 可改可关）。
-- 应用层：`Table { circle, zhuang_done, match_over }`，庄位走向抽成纯函数
-  `advance(dealer, zhuang_done, circle, keep)` + `keep_dealer(result, dealer)`，
-  换局/进圈/一将结束都在这里，测起来不用起 Bevy。
+- 应用层：跨局状态收在 `Table.series`（`rounds::Series`：第几局、本圈坐了几个庄位、
+  一将打完没有、累计分），推进只走 `Series::finish_round()` —— 它记分、走庄、进圈，
+  返回"下一局怎么开"（`None` = 一将打完），`play::next_round` 拿到结果才建牌局。
+  这一层是**规则**，所以单独成模块（`crates/majiang-app/src/rounds.rs`），
+  `play.rs` 只管一局怎么打；纯函数测起来不用起 Bevy。
 - 一将打完：结算面板多一行"总分"，按钮从"下一局"换成"再来一将"（分数清零回东圈）。
 - 界面：桌面方位字回到**东南西北**（按座位固定：你=东、下家=南、对家=西、上家=北）。
   因为方位不跟庄位转，庄家只能靠金色标出来 —— 三层颜色照旧：

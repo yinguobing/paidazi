@@ -16,6 +16,7 @@ mod deal;
 mod face_offsets;
 mod layout;
 mod play;
+mod rounds;
 mod scene;
 mod tile_mesh;
 mod tuning;

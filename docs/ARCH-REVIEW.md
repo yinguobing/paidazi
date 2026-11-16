@@ -95,6 +95,12 @@ app 的 `scene::WIND_NAMES` / `circle_name` 负责文案，两边靠约定对齐
 和 `start_round` 的建局逻辑混在 2839 行的 play.rs 里。可选：app 内提一个 `match.rs`
 （多局状态 + 推进 + 建局），play.rs 只管单局表现。不急，但 play.rs 再长就该动了。
 
+**已做（2026-11-17）**：拆成 `crates/majiang-app/src/rounds.rs` —— `Series`
+（`round_no`/`zhuang_done`/`match_over`/`carry`）+ `Series::finish_round()`（记分、走庄、进圈，
+返回 `NextRound` 或 `None`）+ `advance`/`keep_dealer`。`Table` 上只剩 `series` 一个字段，
+`play.rs` 只负责"拿到 `NextRound` 去建牌局"。顺带给 `finish_round` 加了幂等保护：
+一将打完之后再点"下一局"不会又涨一局、分也不会再加一遍。
+
 ### P2 · 清洁度（随手做）
 
 | 项 | 位置 | 说明 |
@@ -139,7 +145,8 @@ B1 的 (a) 还是 (b)，其实取决于你怎么看这个项目：
 | 第 3 批 A3 + C3（Tuning 资源 + 开关清单） | ✅ 2026-11-17 | `重构第 3 批 A3：运行时开关收进 Tuning` |
 | 第 4 批 C 组（C1 C2 C5 C6） | ✅ 2026-11-17 | `第 4 批 C 组：结算换结构体、HUD 只留玩家要看的、手牌排法合成一份` |
 | 第 4 批 B4 B5（本机规矩分离、风语义进 core） | ✅ 2026-11-17 | `第 4 批 B4 B5：本机规矩跟 JS 预设分家，风牌语义收回 core` |
-| 第 4 批 剩余（B3 半 B6） | 待定 | B3 的"不写"已完成 |
+| 第 4 批 B6（多局状态独立成模块） | ✅ 2026-11-17 | `第 4 批 B6：多局状态独立成 rounds.rs` |
+| 第 4 批 剩余（B3 拆系统） | 待定 | 改动面比收益大，先记着 |
 
 C7 的结论要修正：**不是系统顺序问题**。拾取用的是 `GlobalTransform`，而它在 Update 阶段
 永远是上一帧传播的值，把 `apply_lift` 提到 `click_select` 前面也改不了什么。
@@ -185,5 +192,7 @@ C7 的结论要修正：**不是系统顺序问题**。拾取用的是 `GlobalTr
   圈风刻搬进去（`with_circle_wind(points)`）；`fan` 只留 JS 那几项，四个预设逐项对齐，
   新测试钉住"预设不许动 house"。风牌编号/字面收回 core（`tile::wind_tile` / `WIND_NAMES`），
   app 的算番、方位字、"东圈"共用一份。
-- ⏳ B6（多局状态独立成模块）、B3 的"拆入场/抬牌两个系统"还没做 —— B6 要动 `Table` 的字段，
-  想清楚再动。
+- ✅ **B6**（2026-11-17）：多局状态（庄位/圈/一将/累计分）搬进 `rounds.rs`，
+  推进只走 `Series::finish_round()`；`play.rs` 少 70 行、只剩"拿结果建牌局"。
+- ⏳ B3 的"拆入场/抬牌两个系统"没做：抬牌要叠在入场位置之上，拆开得先给动画位置找个落脚点，
+  改动面比收益大。

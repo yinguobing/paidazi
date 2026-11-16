@@ -122,7 +122,7 @@ pub fn buttons_for(table: &Table) -> Vec<BarButton> {
         _ => {}
     }
     if table.game.phase == Phase::Ended {
-        out.push(if table.match_over {
+        out.push(if table.series.match_over {
             BarButton {
                 action: ButtonAction::NewMatch,
                 label: "再来一将",
@@ -627,18 +627,18 @@ mod tests {
         let mut t = table();
         t.game.phase = Phase::Ended;
         t.game.result = Some(RoundResult::Draw);
-        t.match_over = true;
+        t.series.match_over = true;
         t.game.circle = 3;
-        t.carry = [12, -4, 6, 0];
+        t.series.carry = [12, -4, 6, 0];
         let buttons = buttons_for(&t);
         assert_eq!(labels(&buttons), vec!["再来一将"]);
 
         resolve(&mut t, ButtonAction::NewMatch).expect("重开一将");
-        assert!(!t.match_over);
+        assert!(!t.series.match_over);
         assert_eq!(t.game.circle, 0);
-        assert_eq!(t.zhuang_done, 0);
-        assert_eq!(t.carry, [0; 4], "分数清零");
-        assert_eq!(t.round_no, 0);
+        assert_eq!(t.series.zhuang_done, 0);
+        assert_eq!(t.series.carry, [0; 4], "分数清零");
+        assert_eq!(t.series.round_no, 0);
         assert_eq!(t.game.dealer, 0, "回东家");
         assert_eq!(t.game.circle, 0, "新牌局是东圈");
     }
@@ -711,14 +711,16 @@ pub fn sync_hud(
     // 结算面板已经写清本局分数，HUD 这时换成累计 —— 一将里真正分胜负的那个数。
     // 局中只看本局：累计是本局 + 前几局，局中还没到算账的时候。
     let scores = if ended {
-        play::score_line("累计", |i| table.carry[i] + table.game.players[i].score)
+        play::score_line("累计", |i| {
+            table.series.carry[i] + table.game.players[i].score
+        })
     } else {
         play::score_line("本局", |i| table.game.players[i].score)
     };
     let status = status_line(&table);
     let mut left = format!(
         "{} · 牌墙 {wall}",
-        play::round_label(table.game.circle, table.round_no)
+        play::round_label(table.game.circle, table.series.round_no)
     );
     if crate::tuning::tuning().trace {
         left.push_str(&format!(
