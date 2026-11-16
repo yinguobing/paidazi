@@ -18,7 +18,7 @@ use majiang_core::engine::{Action, Event, EventKind, Game, Pending, Phase, Round
 use majiang_core::hand::evaluate_discard;
 use majiang_core::meld::MeldKind;
 use majiang_core::rules::Rules;
-use majiang_core::tile::{Tile, from_counts};
+use majiang_core::tile::{HONOR_BASE, Tile, from_counts};
 
 use crate::deal::{self, DealPlan};
 use crate::scene::{self, TILE_H, TILE_T, TILE_W, TileAssets, TileView, spawn_tile};
@@ -290,6 +290,13 @@ pub fn begin_deal(table: &mut Table, plan: DealPlan) {
     table.dirty = true;
 }
 
+/// 某家在这一局是哪个风位：0=东 1=南 2=西 3=北。
+///
+/// 庄家是东，之后**逆时针**排下去（座位号 +1 就是下家，牌桌上在你右手边）。
+pub fn wind_of(seat: usize, dealer: usize) -> usize {
+    (seat + 4 - dealer) % 4
+}
+
 /// 牌墙从队头已经取走多少张。
 ///
 /// 牌墙是一条线（`Game::wall` 是队列）：发牌、摸牌一律 `pop_front`，
@@ -537,6 +544,20 @@ pub fn sync_scene(
                 ));
             }
         }
+    }
+
+    // 桌心那圈风牌：四个风位，庄家那枚抬起来一点、略大一圈。
+    // 不显示剩余牌数 —— 那个在顶部 HUD，桌心只回答"我是哪个风位"。
+    for seat in 0..4 {
+        let wind = wind_of(seat, game.dealer);
+        let tile = Tile::new((HONOR_BASE + wind) as u8);
+        let mut pose = scene::wind_marker_pose(seat);
+        if wind == 0 {
+            // 庄家那枚抬起来一点、略大 —— 只靠这两下，不点灯不描边
+            pose.translation.y += 0.006;
+            pose.scale = Vec3::splat(scene::WIND_SCALE * 1.15);
+        }
+        spawn_tile(&mut commands, &assets, tile, pose, true, None, 0);
     }
 
     // 牌墙
@@ -1810,6 +1831,37 @@ mod tests {
 
         // 换局：快照清掉，同样的一组要重新认成"新出来的"
         assert!(plan(&mut seen, 1, &t)[0].is_some());
+    }
+
+    /// 风位：庄家是东，之后逆时针（下家）依次南、西、北。
+    #[test]
+    fn 风位从庄家起轮() {
+        for dealer in 0..4 {
+            // 庄家自己是东
+            assert_eq!(wind_of(dealer, dealer), 0);
+            // 下家是南，再下家西，最后北 —— 四家各不相同
+            let winds: Vec<usize> = (0..4).map(|k| wind_of((dealer + k) % 4, dealer)).collect();
+            assert_eq!(winds, vec![0, 1, 2, 3], "庄家 {dealer} 的风位排错了");
+        }
+    }
+
+    /// 桌心四枚风牌围着桌心摆，互不叠压。
+    #[test]
+    fn 桌心风牌围成一圈() {
+        let spots: Vec<Vec3> = (0..4)
+            .map(|s| scene::wind_marker_pose(s).translation)
+            .collect();
+        for p in &spots {
+            let r = (p.x * p.x + p.z * p.z).sqrt();
+            assert!((r - scene::WIND_RADIUS).abs() < 1e-3, "离桌心 {r:.4}");
+            assert!(p.y > 0.0 && p.y < 0.05, "不该飘起来");
+        }
+        for i in 0..4 {
+            for j in i + 1..4 {
+                let d = spots[i].distance(spots[j]);
+                assert!(d > scene::WIND_RADIUS, "第 {i} 和第 {j} 枚挤在一起了");
+            }
+        }
     }
 
     /// 摊牌是"立着的牌绕底边倒下、牌面翻上来"，不是复制一份平牌。

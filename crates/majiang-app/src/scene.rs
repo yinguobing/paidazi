@@ -1357,6 +1357,26 @@ pub fn wall_slot(index: usize, dealer: usize) -> Option<Transform> {
     Some(wall_pose(side, stack, WALL_SIDE_TILES, layer))
 }
 
+/// 桌心风牌离桌心的距离（米）。四枚围成一圈，不跟弃牌区打架。
+pub const WIND_RADIUS: f32 = 0.055;
+/// 风牌是"印在桌上的标记"，比真牌小一圈，不抢戏。
+pub const WIND_SCALE: f32 = 0.72;
+
+/// 桌心风牌：一枚缩小躺平的风牌，摆在自己那一侧，字朝自己。
+///
+/// 真实牌桌的桌心就印着东南西北（自动麻将机也在中间印一圈）。
+/// 这里**不显示剩余牌数** —— 那个信息归顶部 HUD，桌心只回答"我坐哪个风位"。
+pub fn wind_marker_pose(seat: usize) -> Transform {
+    let pos = seat_facing(seat) * Vec3::new(0.0, TILE_T / 2.0, WIND_RADIUS) + Vec3::Y * TABLE_TOP_Y;
+    // 四个字都朝玩家这一侧读（像桌上印的一朵"方位花"）；
+    // 谁坐哪个风位靠**位置**看，不靠每个字各自转 90° —— 那样侧边的两个字是躺着的，
+    // 看着像摆歪了。
+    let rot = Quat::from_rotation_x(-PI / 2.0);
+    Transform::from_translation(pos)
+        .with_rotation(rot)
+        .with_scale(Vec3::splat(WIND_SCALE))
+}
+
 /// 某家的右手方向（打牌的那只手）。
 pub fn seat_right(seat: usize) -> Vec3 {
     seat_facing(seat) * Vec3::X
