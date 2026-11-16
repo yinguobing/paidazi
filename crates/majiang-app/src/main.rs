@@ -268,6 +268,12 @@ fn shot_driver(
     shot.elapsed += time.delta_secs_f64();
 
     if state.saved {
+        // 存完盘再等几帧才退：抓着"刚渲染完的那一帧"立刻退，退出时偶尔会踩到
+        // 渲染世界还没收尾的状态（实测 SIGSEGV）。等几帧就没再出现过。
+        shot.frame += 1;
+        if shot.frame < shot.delay + 20 {
+            return;
+        }
         let steady = meter
             .steady_fps()
             .map(|f| format!("{f:.0} fps"))

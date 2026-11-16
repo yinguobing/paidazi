@@ -23,12 +23,12 @@ const GROUP_LEN: f32 = SEAT_SLOT * GROUP_SIZE as f32 + GROUP_PAUSE;
 /// 一张牌从牌墙飞到手牌要多久
 pub const FLY: f32 = 0.20;
 
-/// 发一张牌：谁、从自家那段牌墙的第几格、什么时候出发。
+/// 发一张牌：谁、是整副牌墙里的第几张、什么时候出发。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DealStep {
     pub seat: usize,
-    /// 这家这手牌里的第几张 —— 决定从自家那段牌墙的哪一格起手
-    /// （每墩两张，所以第 i 张是第 i/2 墩的第 i%2 层）
+    /// 这是整副牌墙里的第几张（0 起）。牌墙是一条线，一段取完再取下一段，
+    /// 所以起点就是这个序号本身：`scene::wall_slot(source_index)`
     pub source_index: usize,
     pub tile: Tile,
     /// 出发时刻（秒，还没按 `MJ3D_ANIM_SCALE` 缩放）
@@ -75,7 +75,7 @@ pub fn deal_steps(wall_front: &[Tile], deal_count: usize, dealer: usize) -> Vec<
             };
             steps.push(DealStep {
                 seat: (dealer + k) % 4,
-                source_index: round,
+                source_index: round * 4 + k,
                 tile,
                 delay: round_delay(round, k),
             });
@@ -85,7 +85,7 @@ pub fn deal_steps(wall_front: &[Tile], deal_count: usize, dealer: usize) -> Vec<
     if let Some(&tile) = wall_front.get(deal_count * 4) {
         steps.push(DealStep {
             seat: dealer,
-            source_index: deal_count,
+            source_index: deal_count * 4,
             tile,
             delay: round_delay(deal_count, GROUP_SIZE),
         });
@@ -154,15 +154,12 @@ mod tests {
             for k in 0..4 {
                 let step = plan.steps[round * 4 + k];
                 assert_eq!(step.seat, (dealer + k) % 4);
-                assert_eq!(
-                    step.source_index, round,
-                    "第 {round} 轮应当从这家第 {round} 张的位置出发"
-                );
+                assert_eq!(step.source_index, round * 4 + k, "发牌顺序就是牌墙的顺序");
             }
         }
         let extra = plan.steps[deal_count * 4];
         assert_eq!(extra.seat, dealer);
-        assert_eq!(extra.source_index, deal_count);
+        assert_eq!(extra.source_index, deal_count * 4);
         assert!(
             extra.delay > plan.steps[deal_count * 4 - 1].delay,
             "庄家补的那张要发在最后"
@@ -223,14 +220,34 @@ mod tests {
         }
     }
 
-    /// 自家那段的格子够用：一家的 14 张要落在自家牌墙同一段的 7 墩里。
+    /// 起手牌是一条线取出来的：先把**一段**（34 张）取光，再取下一段。
     #[test]
-    fn 每家从自家那段墙起手() {
+    fn 一列牌墙发完再发下一列() {
         let game = fresh_game(5);
         let plan = DealPlan::for_game(&game);
-        let max_src = plan.steps.iter().map(|s| s.source_index).max().unwrap();
-        // 7 墩 = 14 张，正好够庄家
-        assert!(max_src / 2 < 7, "起手牌不该绕到别家那一段墙");
+        let deal_count = game.rules.deal_count as usize;
+        let total = deal_count * 4 + 1; // 52 + 庄家那张
+        // 序号就是牌墙顺序，连续、不跳号
+        for (i, step) in plan.steps.iter().enumerate() {
+            assert_eq!(
+                step.source_index, i,
+                "第 {i} 张的起点应当是牌墙里的第 {i} 张"
+            );
+        }
+        // 53 张里前 34 张全在第一段，剩下的进第二段
+        let per_side = crate::scene::WALL_SIDE_TILES;
+        let first_side = plan
+            .steps
+            .iter()
+            .filter(|s| s.source_index < per_side)
+            .count();
+        assert_eq!(first_side, per_side.min(total));
+        assert!(
+            plan.steps
+                .iter()
+                .any(|s| s.source_index >= per_side && s.source_index < per_side * 2),
+            "第一段取完要接着取第二段"
+        );
     }
 
     /// 牌墙不够长时不死循环、不 panic。

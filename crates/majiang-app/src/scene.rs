@@ -645,6 +645,8 @@ pub struct TileView {
     pub seat: Option<usize>,
     /// 静止时的位置，抬牌/选中都在它上面叠偏移
     pub base: Vec3,
+    /// 静止时的朝向（从牌墙飞过来的牌要一边飞一边转向它）
+    pub base_rot: Quat,
 }
 
 /// 坐一桌的标记，M6 换相机视角时用。
@@ -674,6 +676,7 @@ pub fn spawn_tile(
             face_up,
             seat,
             base,
+            base_rot: transform.rotation,
         },
     ));
     // 手牌层浮在桌面上方 1.6 m，正好在灯和桌子之间 —— 不排除的话，主光会把整排
@@ -1278,7 +1281,8 @@ pub fn discard_pose(seat: usize, index: usize) -> Transform {
 /// 牌墙某一段：躺平、背朝上，围着桌心一圈。
 /// `layer` = 0 是下层，1 是上层（真牌墙是两墩叠起来的）。
 pub fn wall_pose(side: usize, index: usize, count: usize, layer: usize) -> Transform {
-    // 从 -半长 这一端排起：四边的角保持相接，牌被取走后从另一端缩短
+    // 每一段都从 -半长 这一端排起：牌的位置只跟它是整副牌里的第几张有关，
+    // 被取走的牌就留下一个缺口（那正是取牌的位置）
     let _ = count;
     let offset = -WALL_HALF_SIDE + index as f32 * TILE_PITCH;
     let local = Vec3::new(offset, TILE_T / 2.0 + layer as f32 * TILE_T, WALL_RING);
@@ -1287,47 +1291,37 @@ pub fn wall_pose(side: usize, index: usize, count: usize, layer: usize) -> Trans
     Transform::from_translation(pos + Vec3::Y * TABLE_TOP_Y).with_rotation(rot)
 }
 
-/// 牌墙第 `index` 张（按全局顺序编号）在桌上的位置。
+/// 一圈牌墙里每一段摆多少张（17 墩 = 34 张）。四段合起来是整副 136 张。
+pub const WALL_SIDE_TILES: usize = 34;
+
+/// 整副牌墙的张数
+pub const WALL_TOTAL: usize = WALL_SIDE_TILES * 4;
+
+/// 牌墙里第 `index` 张（0 是**起手那一端**，按第 0、1、2、3 段依次排下去）在桌上的位置。
 ///
-/// 牌墙是一整圈、被**同一条线**消耗的：开局把 136 张按顺序排上去，摸牌从末尾取一张，
-/// 取牌点就沿着圈往前挪。所以"谁摸牌"跟"从哪一段取牌"没关系 —— 大家盯的是同一个缺口。
-/// 这个函数把"第几张"直接映射到世界坐标，摸牌动画的起点就用它。
-pub fn wall_slot(index: usize, total: usize) -> Option<Transform> {
-    if index >= total {
+/// 牌墙是**一条线**，不是四堆：引擎从队头一张张取，一段取完再取下一段
+/// （`Game::wall` 就是个队列）。所以位置只跟"整副牌里的第几张"有关 ——
+/// 已经取走的位置就空着，那正是取牌的地方；剩下多少张不影响它们摆哪儿。
+///
+/// 发牌、摸牌、牌墙渲染全都用这一个映射，三处不会各算一套。
+pub fn wall_slot(index: usize) -> Option<Transform> {
+    if index >= WALL_TOTAL {
         return None;
     }
-    let stacks_total = total.div_ceil(2);
-    let per_side = stacks_total / 4;
-    let extra = stacks_total % 4;
-    let mut idx = 0;
-    for side in 0..4 {
-        let count = per_side + usize::from(side < extra);
-        for i in 0..count {
-            for layer in 0..2 {
-                if idx >= total {
-                    return None;
-                }
-                if idx == index {
-                    return Some(wall_pose(side, i, count, layer));
-                }
-                idx += 1;
-            }
-        }
+    wall_side_slot(index / WALL_SIDE_TILES, index % WALL_SIDE_TILES)
+}
+
+/// 某一**段**牌墙的第 `index` 张（7 墩两张一叠）。
+pub fn wall_side_slot(side: usize, index: usize) -> Option<Transform> {
+    if side >= 4 {
+        return None;
     }
-    None
+    Some(wall_pose(side, index / 2, WALL_SIDE_TILES, index % 2))
 }
 
 /// 某家的右手方向（打牌的那只手）。
 pub fn seat_right(seat: usize) -> Vec3 {
     seat_facing(seat) * Vec3::X
-}
-
-/// 牌墙某一段的第 `index` 张（从这一段起手的那一端数起）。
-///
-/// 发牌动画用它：起手牌是从**自己面前那段墙**上一把一把抓的，不是从别家那一段。
-/// 每墩两张，所以第 i 张在第 i/2 墩的第 i%2 层。
-pub fn wall_side_slot(side: usize, index: usize) -> Transform {
-    wall_pose(side, index / 2, 0, index % 2)
 }
 
 /// 某家"手牌所在的位置"（世界坐标）—— 副露动画里那几张牌从这里飞出来。
@@ -1798,11 +1792,10 @@ mod mesh_tests {
     /// 牌墙槽位：编号越界返回 None；同一套编号下生成与动画取的必须是同一个点。
     #[test]
     fn 牌墙槽位是连续的一圈() {
-        let total = 136;
-        assert!(wall_slot(total, total).is_none());
+        assert!(wall_slot(WALL_TOTAL).is_none());
         let mut prev: Option<Vec3> = None;
-        for i in 0..total {
-            let Some(t) = wall_slot(i, total) else {
+        for i in 0..WALL_TOTAL {
+            let Some(t) = wall_slot(i) else {
                 panic!("第 {i} 张取不到");
             };
             // 都在桌沿那一圈的半径上
