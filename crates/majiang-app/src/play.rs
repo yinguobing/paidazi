@@ -474,6 +474,7 @@ pub fn sync_scene(
                     commands.entity(entity).insert(Appear {
                         offset: from - pose.translation,
                         from_rot: None,
+                        arc: 0.0,
                         delay: k as f32 * 0.02 * anim_scale(),
                         dur: 0.22 * anim_scale(),
                         elapsed: 0.0,
@@ -506,6 +507,7 @@ pub fn sync_scene(
                         offset: scene::seat_right(seat) * 0.20
                             + scene::seat_facing(seat) * Vec3::new(0.0, 0.05, 0.10),
                         from_rot: None,
+                        arc: 0.0,
                         delay: 0.0,
                         dur: 0.22 * anim_scale(),
                         elapsed: 0.0,
@@ -995,10 +997,22 @@ pub struct Appear {
     /// 出发时的朝向：从牌墙上抓起来的牌是躺着的，落位时才转成手牌那样立着。
     /// `None` = 朝向不动（自己手牌从画面下方升上来那种）
     pub from_rot: Option<Quat>,
+    /// 飞行拱高（米）：直线飞会横穿牌墙，走抛物线才是"扔过去"的样子。
+    /// 0 = 贴着直线走（弃牌、副露这些短距离不用拱）
+    pub arc: f32,
     /// 先等多久（秒）再开始滑 —— 玩家摸牌是两段：世界上飞过来 → 手牌层从下方滑出
     pub delay: f32,
     pub dur: f32,
     pub elapsed: f32,
+}
+
+/// 飞牌该抬多高：按水平距离给，短距离不拱、远距离抬起来越过牌墙。
+///
+/// 牌墙高两张牌（`2 * TILE_T`），拱高至少要比它高出一截才不穿墙；
+/// 横穿牌桌的那种长距离再高一点，看着像"扔过去"。
+fn flight_arc(offset: Vec3) -> f32 {
+    let horizontal = Vec3::new(offset.x, 0.0, offset.z).length();
+    (0.045 + horizontal * 0.16).clamp(0.045, 0.18)
 }
 
 /// 一张牌"从牌墙那一格飞到手上" —— 发牌和摸牌共用这一条。
@@ -1030,14 +1044,18 @@ fn fly_to_hand(
         commands.entity(entity).insert(Appear {
             offset: Vec3::new(0.0, -0.24, 0.0),
             from_rot: None,
+            // 从画面下方升上来是直线，不拱
+            arc: 0.0,
             // 等世界上那张飞完，再从画面下方升上来
             delay: delay + dur,
             dur: 0.16 * anim_scale(),
             elapsed: 0.0,
         });
     } else {
+        let offset = src.translation - pose.translation;
         commands.entity(entity).insert(Appear {
-            offset: src.translation - pose.translation,
+            arc: flight_arc(offset),
+            offset,
             from_rot: Some(src.rotation),
             delay,
             dur,
@@ -1072,6 +1090,7 @@ fn spawn_ghost(
                 from,
                 to,
                 dur: deal::FLY * anim_scale(),
+                arc: flight_arc(to - from),
                 delay,
                 elapsed: 0.0,
             },
@@ -1109,6 +1128,8 @@ pub struct Ghost {
     to: Vec3,
     /// 飞行时长
     dur: f32,
+    /// 拱高：直线飞会横穿牌墙，走抛物线才像扔过去
+    arc: f32,
     /// 先等多久再起飞（发牌时十几张牌错开）
     delay: f32,
     elapsed: f32,
@@ -1133,14 +1154,23 @@ pub fn animate_ghost(
         }
         let flying = (ghost.elapsed - ghost.delay).max(0.0);
         let k = (flying / ghost.dur).clamp(0.0, 1.0);
-        transform.translation = ghost.from.lerp(ghost.to, 1.0 - (1.0 - k) * (1.0 - k));
+        transform.translation = ghost.from.lerp(ghost.to, 1.0 - (1.0 - k) * (1.0 - k))
+            + Vec3::Y * (ghost.arc * arc_lift(k));
         if flying >= ghost.dur {
             commands.entity(entity).despawn();
         }
     }
 }
 
-/// 入场动画在进度 `k` 处的位置：从 `base + offset` 缓出到 `base`。
+/// 一条抛物线在进度 `k` 处的抬升：两端为 0，中间最高。
+///
+/// 牌从牌墙飞到手牌得走拱形：直线飞会横穿牌墙（实测截图里牌直接从墙里穿出来）。
+pub fn arc_lift(k: f32) -> f32 {
+    let k = k.clamp(0.0, 1.0);
+    4.0 * k * (1.0 - k)
+}
+
+/// 入场动画在进度 `k` 处的位置：从 `base + offset` 沿抛物线缓出到 `base`。
 ///
 /// 抽成纯函数，好在测试里断言"起点、终点、单调逼近"，不用起渲染。
 pub fn appear_pos(base: Vec3, offset: Vec3, k: f32) -> Vec3 {
@@ -1148,6 +1178,11 @@ pub fn appear_pos(base: Vec3, offset: Vec3, k: f32) -> Vec3 {
     // 缓出：起步快、落位轻
     let ease = 1.0 - (1.0 - k) * (1.0 - k);
     base + offset * (1.0 - ease)
+}
+
+/// 带拱高的入场位置（飞牌用）。
+pub fn appear_pos_arc(base: Vec3, offset: Vec3, arc: f32, k: f32) -> Vec3 {
+    appear_pos(base, offset, k) + Vec3::Y * (arc * arc_lift(k))
 }
 
 /// 入场动画在进度 `k` 处的朝向：从出发点朝向转到静止朝向。
@@ -1219,7 +1254,7 @@ pub fn apply_lift(table: Res<Table>, time: Res<Time>, mut tiles: TileLiftQuery) 
             }
             let t = (appear.elapsed - appear.delay).max(0.0);
             let k = t / appear.dur;
-            pos = appear_pos(view.base, appear.offset, k);
+            pos = appear_pos_arc(view.base, appear.offset, appear.arc, k);
             if let Some(from) = appear.from_rot {
                 transform.rotation = appear_rot(from, view.base_rot, k);
             }
@@ -1575,6 +1610,37 @@ mod tests {
 
         // 换局：快照清掉，同样的一组要重新认成"新出来的"
         assert!(plan(&mut seen, 1, &t)[0].is_some());
+    }
+
+    /// 飞牌走抛物线：两端贴地，中间抬起来 —— 直线飞会横穿牌墙。
+    #[test]
+    fn 飞牌走抛物线() {
+        assert!(arc_lift(0.0).abs() < 1e-6);
+        assert!((arc_lift(0.5) - 1.0).abs() < 1e-6, "中间最高");
+        assert!(arc_lift(1.0).abs() < 1e-6);
+        // 前半程单调上升
+        let mut last = -1.0;
+        for i in 0..=5 {
+            let v = arc_lift(i as f32 / 10.0);
+            assert!(v >= last, "前半程不该往下走");
+            last = v;
+        }
+
+        // 同一段飞行：中途的位置要比直线高，两端不动
+        let base = Vec3::new(0.0, 0.0, 0.0);
+        let offset = Vec3::new(0.42, 0.0, 0.30);
+        let straight = appear_pos(base, offset, 0.5);
+        let arced = appear_pos_arc(base, offset, 0.08, 0.5);
+        assert!(arced.y - straight.y > 0.07, "中途要抬起来越过牌墙");
+        assert!((appear_pos_arc(base, offset, 0.08, 0.0) - (base + offset)).length() < 1e-6);
+        assert!((appear_pos_arc(base, offset, 0.08, 1.0) - base).length() < 1e-6);
+
+        // 拱高按水平距离给：都得比牌墙（两张牌高）高出一截
+        let short = flight_arc(Vec3::new(0.05, 0.0, 0.0));
+        let long = flight_arc(Vec3::new(0.7, 0.0, 0.4));
+        assert!(short >= 2.0 * TILE_T, "短距离也得越过牌墙");
+        assert!(long > short, "长距离拱得更高");
+        assert!(long <= 0.18, "别拱成气球");
     }
 
     #[test]
