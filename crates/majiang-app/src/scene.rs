@@ -747,7 +747,7 @@ pub fn spawn_tile(
 // --- 座位几何 ----------------------------------------------------------
 
 /// 某个座位在桌面上的朝向（本地 +z 指向该座位外侧）。
-fn seat_facing(seat: usize) -> Quat {
+pub fn seat_facing(seat: usize) -> Quat {
     match seat {
         0 => Quat::IDENTITY,
         1 => Quat::from_rotation_y(PI / 2.0),

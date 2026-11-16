@@ -250,10 +250,11 @@ pub fn sync_scene(
                 .unwrap_or(true);
         // 刚摸进来的那张：从手牌里抽出来，隔一条缝放到最右边（欢乐麻将的排法）。
         // 不再靠"抬高 3 mm"标记 —— 抬高这个动作只留给报听候选。
-        let drawn = match &game.pending {
-            Some(Pending::Turn { seat: 0, drawn, .. }) => *drawn,
+        let drawn_here = match &game.pending {
+            Some(Pending::Turn { seat: s, drawn, .. }) if *s == seat => *drawn,
             _ => None,
         };
+        let drawn = drawn_here.filter(|_| seat == 0);
         let drawn = drawn.filter(|t| tiles.contains(t)).and_then(|t| {
             let pos = tiles.iter().position(|x| *x == t)?;
             Some(tiles.remove(pos))
@@ -275,7 +276,7 @@ pub fn sync_scene(
                 scene::hand_pose(seat, i, count)
             };
             let layer = if hand_layer { 1 } else { 0 };
-            spawn_tile(
+            let entity = spawn_tile(
                 &mut commands,
                 &assets,
                 tile,
@@ -284,6 +285,26 @@ pub fn sync_scene(
                 Some(seat),
                 layer,
             );
+            // 摸牌动画：自己的牌从右边滑进来，别人的从自己的方向滑进来
+            let is_drawn = if hand_layer {
+                drawn.is_some() && i + 1 == count
+            } else {
+                Some(tile) == drawn_here
+            };
+            if is_drawn {
+                let offset = if hand_layer {
+                    // 自己的牌从右侧滑进来（手牌层是独立的正交画面，幅度按它自己的尺度给）
+                    Vec3::new(0.14, 0.08, 0.0)
+                } else {
+                    // 别家的手牌贴桌沿，往外滑会飞出台面 —— 改成"抬起来、往桌心挪一点"
+                    scene::seat_facing(seat) * Vec3::new(0.0, 0.09, -0.05)
+                };
+                commands.entity(entity).insert(Appear {
+                    offset,
+                    dur: 0.20 * anim_scale(),
+                    elapsed: 0.0,
+                });
+            }
         }
     }
 
@@ -319,10 +340,18 @@ pub fn sync_scene(
             }
             let entity = spawn_tile(&mut commands, &assets, *tile, pose, true, Some(seat), 0);
             if is_last {
-                commands.entity(entity).insert(Drop {
-                    elapsed: 0.0,
-                    height: 0.045,
-                });
+                commands.entity(entity).insert((
+                    Drop {
+                        elapsed: 0.0,
+                        height: 0.045,
+                    },
+                    // 从打牌那家方向滑过来：看得出"这张刚打出来"
+                    Appear {
+                        offset: scene::seat_facing(seat) * Vec3::new(0.0, 0.05, 0.22),
+                        dur: 0.22 * anim_scale(),
+                        elapsed: 0.0,
+                    },
+                ));
             }
         }
     }
@@ -648,19 +677,58 @@ pub struct Drop {
     pub height: f32,
 }
 
+/// 入场动画：从 `offset` 处滑到静止位置（按 `dur` 缓出）。
+///
+/// 为什么是"重建后挂个组件"而不是增量更新：整桌重建只要几毫秒，比增量同步少一大坨
+/// 状态 bug；动画只需要知道"哪几张是刚出现的"，重建时顺手标记即可。
+#[derive(Component)]
+pub struct Appear {
+    /// 相对静止位置的初始偏移（静止位置见 `TileView::base`）
+    pub offset: Vec3,
+    pub dur: f32,
+    pub elapsed: f32,
+}
+
+/// 入场动画在进度 `k` 处的位置：从 `base + offset` 缓出到 `base`。
+///
+/// 抽成纯函数，好在测试里断言"起点、终点、单调逼近"，不用起渲染。
+pub fn appear_pos(base: Vec3, offset: Vec3, k: f32) -> Vec3 {
+    let k = k.clamp(0.0, 1.0);
+    // 缓出：起步快、落位轻
+    let ease = 1.0 - (1.0 - k) * (1.0 - k);
+    base + offset * (1.0 - ease)
+}
+
+/// 动画时长倍率。`MJ3D_ANIM_SCALE=8` 把动画放慢 8 倍，截屏才抓得到中间帧。
+pub fn anim_scale() -> f32 {
+    std::env::var("MJ3D_ANIM_SCALE")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1.0)
+}
+
+/// 抬牌系统要查的牌：位置、静止位、落下/入场动画组件。
+type TileLiftQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static TileView,
+        &'static mut Transform,
+        Option<&'static mut Drop>,
+        Option<&'static mut Appear>,
+    ),
+>;
+
 /// 抬牌：悬停 4 mm；报听模式下把"点了就能报听"的牌抬 6 mm；顺带把刚落下的牌落定。
-pub fn apply_lift(
-    table: Res<Table>,
-    time: Res<Time>,
-    mut tiles: Query<(Entity, &TileView, &mut Transform, Option<&mut Drop>)>,
-) {
+pub fn apply_lift(table: Res<Table>, time: Res<Time>, mut tiles: TileLiftQuery) {
     let declare_tiles: Vec<Tile> = match &table.game.pending {
         Some(Pending::Turn {
             seat: 0, options, ..
         }) if table.declare_mode => options.declare_tiles.clone(),
         _ => Vec::new(),
     };
-    for (entity, view, mut transform, drop) in &mut tiles {
+    for (entity, view, mut transform, drop, appear) in &mut tiles {
         let declare_hint =
             view.seat == Some(0) && view.face_up && declare_tiles.contains(&view.tile);
         let mut lift = if table.hover == Some(entity) {
@@ -675,7 +743,12 @@ pub fn apply_lift(
             let k = (drop.elapsed / 0.18).clamp(0.0, 1.0);
             lift += drop.height * (1.0 - k * k);
         }
-        transform.translation = view.base + Vec3::Y * lift;
+        let mut pos = view.base;
+        if let Some(mut appear) = appear {
+            appear.elapsed += time.delta_secs();
+            pos = appear_pos(view.base, appear.offset, appear.elapsed / appear.dur);
+        }
+        transform.translation = pos + Vec3::Y * lift;
     }
 }
 
@@ -873,6 +946,23 @@ mod tests {
             result_logged: false,
             shuffle_pending: false,
         }
+    }
+
+    #[test]
+    fn 入场动画从偏移处缓出到静止位置() {
+        let base = Vec3::new(1.0, 0.0, -2.0);
+        let offset = Vec3::new(0.0, 0.06, 0.26);
+        assert!((appear_pos(base, offset, 0.0) - (base + offset)).length() < 1e-6);
+        assert!((appear_pos(base, offset, 1.0) - base).length() < 1e-6);
+        // 越界也夹住，不会飞出去
+        assert!((appear_pos(base, offset, 2.0) - base).length() < 1e-6);
+        // 中点是单调逼近，且靠后段更慢（缓出）
+        let a = appear_pos(base, offset, 0.25);
+        let b = appear_pos(base, offset, 0.5);
+        let c = appear_pos(base, offset, 0.75);
+        let dist = |p: Vec3| (p - base).length();
+        assert!(dist(a) > dist(b) && dist(b) > dist(c));
+        assert!(dist(b) - dist(c) < dist(a) - dist(b), "缓出应该是越来越慢");
     }
 
     #[test]
