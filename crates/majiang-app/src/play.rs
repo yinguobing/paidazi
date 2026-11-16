@@ -303,7 +303,12 @@ pub fn sync_scene(
                     *ghost_seen = Some(key);
                     let wall_len = game.wall.len();
                     if let Some(slot) = scene::wall_slot(wall_len, wall_len + 1) {
-                        let to = scene::discard_pose(0, 0).translation + Vec3::new(0.0, 0.03, 0.02);
+                        // 落点必须是**自己手牌区**的最后一格（桌面右下角），不是弃牌区：
+                        // 弃牌区在桌子中段，落到那儿看起来像"已经打出去了"。
+                        let to = scene::hand_pose(0, count - 1, count).translation + Vec3::Y * 0.02;
+                        if std::env::var("MJ3D_TRACE").is_ok() {
+                            info!("摸牌飞行体 {:?} → {:?}", slot.translation, to);
+                        }
                         spawn_ghost(
                             &mut commands,
                             &assets,
