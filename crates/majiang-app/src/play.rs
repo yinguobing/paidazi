@@ -574,13 +574,14 @@ pub fn sync_scene(
 
     if tuning().trace {
         info!(
-            "rebuild 帧{frame_no}: 手牌{} 副露{} 弃牌{} 墙{} 发牌覆盖{} 待摸{} 阶段{:?} 墙剩{}",
+            "rebuild 帧{frame_no}: 手牌{} 副露{} 弃牌{} 墙{} 发牌覆盖{} 待摸{} 入场{} 阶段{:?} 墙剩{}",
             counts[0],
             counts[1],
             counts[2],
             counts[3],
             counts[4],
             counts[5],
+            stats.entry,
             table.game.phase,
             table.game.wall.len()
         );
@@ -624,6 +625,8 @@ struct AnimStats {
     slides: [usize; 4],
     /// 其中抬起来跳的有几张（插队的那张）
     hops: usize,
+    /// 入场动画（从墙上飞过来 / 从下面升上来）挂了几张 —— 为 0 就是"动画没了"
+    entry: usize,
     meld: usize,
 }
 
@@ -641,6 +644,7 @@ fn apply_anim(
     for anim in &p.anims {
         match anim {
             layout::Anim::Fly { src, delay } => {
+                stats.entry += 1;
                 let offset = src.translation - p.pose.translation;
                 commands.entity(entity).insert(Appear {
                     arc: flight_arc(offset),
@@ -656,6 +660,7 @@ fn apply_anim(
                 ghost_to,
                 delay,
             } => {
+                stats.entry += 1;
                 if !tuning().no_ghost {
                     spawn_ghost(commands, assets, *ghost_from, *ghost_to, delay * scale);
                 }
@@ -1923,7 +1928,13 @@ pub fn ai_driver(time: Res<Time>, mut table: ResMut<Table>) {
         } else {
             0.0
         };
-        let secs = pacing::delay(table.ai_base_ms / 1000.0, kind, seat, table.pace_seq) + wait_draw;
+        let mut secs =
+            pacing::delay(table.ai_base_ms / 1000.0, kind, seat, table.pace_seq) + wait_draw;
+        if wait_draw > 0.0 {
+            // 摸牌那一手：牌从墙上飞过来要 `deal::FLY`，别在它还没落定时就打出去
+            // （不然会看到"动画没了"——牌刚起飞就被下一次重建收掉）
+            secs = secs.max(wait_draw + deal::FLY * anim_scale() + 0.05);
+        }
         table.pace_seq = table.pace_seq.wrapping_add(1);
         if tuning().trace {
             info!("座位 {seat} 想 {secs:.2}s（{kind:?}）{action:?}");
@@ -1933,13 +1944,31 @@ pub fn ai_driver(time: Res<Time>, mut table: ResMut<Table>) {
         return;
     }
 
-    table.ai_timer.tick(time.delta());
+    // 用夹过的 delta 推进：切出去再切回来、或者某一帧卡了半秒，
+    // 那一帧的 delta 会把"思考"整个吃掉 —— 看起来就是"AI 突然秒出一张"
+    let dt = time.delta_secs();
+    let dt = if dt > 0.25 {
+        if tuning().trace {
+            warn!("一帧 {dt:.2}s，AI 的思考时间按 0.25s 记");
+        }
+        0.25
+    } else {
+        dt
+    };
+    table.ai_timer.tick(std::time::Duration::from_secs_f32(dt));
     if !table.ai_timer.is_finished() {
         return;
     }
     let Some(action) = table.pace_action.take() else {
         return;
     };
+    if tuning().trace {
+        info!(
+            "座位 {seat} 落子（设定 {:.2}s，实等 {:.2}s）",
+            table.ai_timer.duration().as_secs_f32(),
+            table.ai_timer.elapsed_secs(),
+        );
+    }
     match table.game.act(seat, action) {
         Ok(_) => table.dirty = true,
         Err(err) => warn!("座位 {seat} 动作失败：{err}"),
@@ -2857,6 +2886,100 @@ mod tests {
             "调完要有一行提示"
         );
         let _ = std::fs::remove_file(&tmp);
+    }
+
+    /// 玩家想很久，不该吃掉 AI 的思考时间。
+    ///
+    /// 用户的报障："我摸牌后等的时间久一点，接下来的 AI 会快速出牌，动画都没了，
+    /// 似乎我等待的时间占用了它们的思考时间。" 这条用真的系统跑一遍：
+    /// 先让玩家的回合空转 30 秒，再出牌，然后量 AI 从"轮到它"到"它动手"用了多久。
+    #[test]
+    fn 玩家想很久不会吃掉ai的思考时间() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        let seats = seats();
+        let mut game = Game::new(Rules::shanxi(), 7, seats, 0);
+        game.start();
+        let drawn = game.players[0].last_drawn.expect("庄家起手多一张");
+        let mut table = Table::new(game, false, false); // 玩家自己打，不 autoplay
+        table.ai_base_ms = 1000.0;
+
+        let mut world = World::new();
+        world.insert_resource(Time::<()>::default());
+        world.insert_resource(table);
+
+        // 玩家盯着手牌想了 30 秒，每 50 ms 跑一帧
+        for _ in 0..600 {
+            world
+                .resource_mut::<Time<()>>()
+                .advance_by(std::time::Duration::from_millis(50));
+            world.run_system_once(ai_driver).unwrap();
+        }
+
+        // 玩家出牌
+        {
+            let mut t = world.resource_mut::<Table>();
+            player_discard(&mut t.game, drawn).expect("打出去");
+            t.dirty = true;
+        }
+
+        // 这一手算出来的等待时长，和它实际等了多久必须对得上
+        let mut world = world;
+        world.run_system_once(ai_driver).unwrap(); // 新的一手：起窗口
+        let wait = world.resource::<Table>().ai_timer.duration().as_secs_f32();
+        let before = world.resource::<Table>().game.log.len();
+        let mut acted_ms = None;
+        for i in 0..200 {
+            world
+                .resource_mut::<Time<()>>()
+                .advance_by(std::time::Duration::from_millis(50));
+            world.run_system_once(ai_driver).unwrap();
+            if world.resource::<Table>().game.log.len() > before {
+                acted_ms = Some((i + 1) * 50);
+                break;
+            }
+        }
+        let acted_ms = acted_ms.expect("AI 该动手了");
+        let expected_ms = (wait * 1000.0) as u32;
+        assert!(
+            acted_ms + 60 >= expected_ms && acted_ms <= expected_ms + 60,
+            "选手说等 {expected_ms} ms，实际 {acted_ms} ms —— 玩家的等待被算进去了"
+        );
+    }
+
+    /// 一帧卡住半秒（切窗口回来、编译着色器）不该把 AI 的思考整个吃掉。
+    #[test]
+    fn 掉帧不会吃掉ai的思考时间() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        let seats = seats();
+        let mut game = Game::new(Rules::shanxi(), 7, seats, 0);
+        game.start();
+        let drawn = game.players[0].last_drawn.expect("庄家起手多一张");
+        let mut table = Table::new(game, false, false);
+        table.ai_base_ms = 1000.0;
+        let mut world = World::new();
+        world.insert_resource(Time::<()>::default());
+        world.insert_resource(table);
+
+        // 玩家出牌，AI 进入"想"的阶段
+        {
+            let mut t = world.resource_mut::<Table>();
+            player_discard(&mut t.game, drawn).expect("打出去");
+            t.dirty = true;
+        }
+        world.run_system_once(ai_driver).unwrap(); // 起窗口
+        let before = world.resource::<Table>().game.log.len();
+        // 紧接着来一帧 5 秒的卡顿（切出去再切回来）
+        world
+            .resource_mut::<Time<()>>()
+            .advance_by(std::time::Duration::from_secs(5));
+        world.run_system_once(ai_driver).unwrap();
+        assert_eq!(
+            world.resource::<Table>().game.log.len(),
+            before,
+            "一帧卡 5 秒就替 AI 把牌打了 —— 思考时间被吃掉"
+        );
     }
 
     /// 延迟队列：到点才交出来，没到点的留在队里。
