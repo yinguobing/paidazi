@@ -130,21 +130,38 @@ impl VoiceBank {
     /// 某个事件该谁说哪句。
     fn clip_for(&self, event: &Event) -> Option<&Handle<AudioSource>> {
         let voice = self.seats.get(event.seat?)?;
-        match event.kind {
-            EventKind::Discard => {
-                let tile = event.tile?;
-                voice.tiles.get(tile.id())
-            }
-            EventKind::Pong => Some(&voice.pong),
-            EventKind::Kong => Some(&voice.kong),
-            EventKind::Declare => Some(&voice.ting),
-            EventKind::Win => Some(if event.self_draw {
-                &voice.zimo
-            } else {
-                &voice.hu
-            }),
-            _ => None,
+        match voice_clip(event)? {
+            VoiceClip::Tile(id) => voice.tiles.get(id as usize),
+            VoiceClip::Pong => Some(&voice.pong),
+            VoiceClip::Kong => Some(&voice.kong),
+            VoiceClip::Hu => Some(&voice.hu),
+            VoiceClip::Zimo => Some(&voice.zimo),
+            VoiceClip::Ting => Some(&voice.ting),
         }
+    }
+}
+
+/// 一个事件该念哪句。抽成纯函数，好在测试里把每种情形走一遍。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VoiceClip {
+    /// 牌名（34 张牌的 id）
+    Tile(u8),
+    Pong,
+    Kong,
+    Hu,
+    Zimo,
+    Ting,
+}
+
+pub fn voice_clip(event: &Event) -> Option<VoiceClip> {
+    match event.kind {
+        EventKind::Discard => Some(VoiceClip::Tile(event.tile?.id() as u8)),
+        EventKind::Pong => Some(VoiceClip::Pong),
+        EventKind::Kong => Some(VoiceClip::Kong),
+        EventKind::Declare => Some(VoiceClip::Ting),
+        EventKind::Win if event.self_draw => Some(VoiceClip::Zimo),
+        EventKind::Win => Some(VoiceClip::Hu),
+        _ => None,
     }
 }
 
@@ -856,6 +873,44 @@ mod tests {
             result_logged: false,
             shuffle_pending: false,
         }
+    }
+
+    #[test]
+    fn 事件对得上念牌音() {
+        // `Event::new` 在引擎里是私有的，这里直接构造结构体
+        let ev = |kind: EventKind, seat: Option<usize>, tile: Option<Tile>| Event {
+            kind,
+            seat,
+            tile,
+            self_draw: false,
+            replacement: false,
+            kong_kind: None,
+            from: None,
+            reason: None,
+        };
+        assert_eq!(voice_clip(&ev(EventKind::Draw, Some(0), None)), None);
+        assert_eq!(
+            voice_clip(&ev(EventKind::Discard, Some(2), Some(Tile::new(9)))),
+            Some(VoiceClip::Tile(9))
+        );
+        assert_eq!(
+            voice_clip(&ev(EventKind::Pong, Some(1), None)),
+            Some(VoiceClip::Pong)
+        );
+        assert_eq!(
+            voice_clip(&ev(EventKind::Kong, Some(1), None)),
+            Some(VoiceClip::Kong)
+        );
+        assert_eq!(
+            voice_clip(&ev(EventKind::Declare, Some(0), None)),
+            Some(VoiceClip::Ting)
+        );
+        let mut win = ev(EventKind::Win, Some(0), None);
+        assert_eq!(voice_clip(&win), Some(VoiceClip::Hu));
+        win.self_draw = true;
+        assert_eq!(voice_clip(&win), Some(VoiceClip::Zimo));
+        // 弃牌事件没带牌就不念
+        assert_eq!(voice_clip(&ev(EventKind::Discard, Some(0), None)), None);
     }
 
     #[test]
