@@ -380,6 +380,37 @@ fn back_draw_k(game: &Game) -> Option<usize> {
     k.checked_sub(1)
 }
 
+/// 手牌上的标记：只用来认出"重建之前这排手牌摆在哪"，摸打时好让它们滑过去。
+///
+/// 弃牌、副露、牌墙都**不**打这个标记 —— 它们各有各的动画，不能跟手牌混在一起。
+#[derive(Component)]
+pub struct InHand;
+
+/// 手牌换位置（整排让位/重新排序）时滑多久。
+pub const HAND_SLIDE: f32 = 0.14;
+
+/// 从"上一手的位置表"里认领这张牌的位置。
+///
+/// 同一种牌的四张长得一模一样，所以只按牌面认：认到的就从表里删掉，
+/// 手里有两张三万就删两张（顺序无所谓，位置本来就是一样的两格）。
+fn take_prev(prev: &mut Vec<(Tile, Vec3)>, tile: Tile) -> Option<Vec3> {
+    let at = prev.iter().position(|(t, _)| *t == tile)?;
+    Some(prev.remove(at).1)
+}
+
+/// 手牌挪位置的动画：从 `from` 滑到 `to`。不拱、不转 —— 它只是在桌面上平移。
+fn slide_to(from: Vec3, to: Vec3) -> Option<Appear> {
+    let offset = from - to;
+    (offset.length() > 1e-4).then(|| Appear {
+        offset,
+        from_rot: None,
+        arc: 0.0,
+        delay: 0.0,
+        dur: HAND_SLIDE * anim_scale(),
+        elapsed: 0.0,
+    })
+}
+
 /// 引擎状态一变就把桌上的牌重摆一遍。
 ///
 /// 136 张牌重建一次只要几毫秒，M6 阶段这样最省事、也最不容易出现"屏幕和引擎不一致"。
@@ -390,9 +421,11 @@ pub fn sync_scene(
     mut table: ResMut<Table>,
     assets: Res<TileAssets>,
     _camera: Option<Res<scene::MainCameraEntity>>,
-    existing: Query<Entity, With<TileView>>,
+    existing: Query<(Entity, &TileView, &Transform, Option<&InHand>), With<TileView>>,
     // 玩家摸牌第一段（世界上飞过去）演过没有：`(日志长度, 牌)`
     mut ghost_seen: Local<Option<(usize, Tile)>>,
+    // 上一帧是哪一局：换局时整排牌都换了，别拿上一局的座位位置硬滑
+    mut last_round: Local<Option<u32>>,
     // 上一帧看到的副露：用来认出"这一组是刚摆出来的"
     mut meld_seen: Local<MeldSnapshot>,
     // 只在 MJ3D_TRACE 时用：把动画是第几帧开始的打出来，好知道该截第几帧
@@ -406,13 +439,29 @@ pub fn sync_scene(
     // 开局发牌的计划只演一次（重建时取走；之后普通摸牌走 is_drawn 那条路）
     let deal = table.deal.take();
     let round_no = table.round_no;
+    let new_round = *last_round != Some(round_no);
+    *last_round = Some(round_no);
 
-    for entity in &existing {
+    // 手牌上一手摆在哪。重建是"全拆重摆"，不记这个的话摸打时整排牌会跳半张
+    // （用户报的："摸牌瞬间和出牌瞬间，牌的位置会跳变，得重新定位"）。
+    // 记的是 **Transform 当前值**而不是目标值：上一段滑动还没走完就接着滑，能接上。
+    let mut prev_hand: [Vec<(Tile, Vec3)>; 4] = Default::default();
+    for (_, view, transform, in_hand) in &existing {
+        if in_hand.is_some()
+            && let Some(seat) = view.seat
+        {
+            prev_hand[seat].push((view.tile, transform.translation));
+        }
+    }
+
+    for (entity, ..) in &existing {
         commands.entity(entity).despawn();
     }
 
     let game = &table.game;
     let mut spawned = 0usize;
+    // 这一轮重建里有多少张手牌是"滑过去"的（MJ3D_TRACE 验收用，按座位记）
+    let mut slides = [0usize; 4];
     // 一局结束时胡的那张牌要抬起来跳：自己在手牌层，别家在摊开的那一行
     let win = match &game.result {
         Some(RoundResult::Win(w)) => Some(w),
@@ -484,6 +533,7 @@ pub fn sync_scene(
                 Some(seat),
                 layer,
             );
+            commands.entity(entity).insert(InHand);
             if reveal {
                 // 一张接一张倒下，像真牌桌上把牌一推
                 commands.entity(entity).insert(Fall {
@@ -539,6 +589,15 @@ pub fn sync_scene(
                     hand_layer,
                     delay,
                 );
+            } else if !deal_active && !new_round && game.phase != Phase::Ended {
+                // 这张牌上一手就在手里，只是位置变了（摸牌整排让位、打牌后重新排）
+                // → 从上一处滑过来。从牌墙飞进来的那张走上面那条路，不在这儿再滑一次。
+                if let Some(from) = take_prev(&mut prev_hand[seat], tile)
+                    && let Some(appear) = slide_to(from, pose.translation)
+                {
+                    slides[seat] += 1;
+                    commands.entity(entity).insert(appear);
+                }
             }
         }
     }
@@ -613,6 +672,13 @@ pub fn sync_scene(
                 ));
             }
         }
+    }
+
+    if std::env::var("MJ3D_TRACE").is_ok() && slides.iter().any(|n| *n > 0) {
+        info!(
+            "手牌滑动 你{} 老炮{} 苏苏{} 老陈{} 张",
+            slides[0], slides[1], slides[2], slides[3]
+        );
     }
 
     // 牌墙
@@ -1916,6 +1982,24 @@ mod tests {
             deal_busy: None,
             hold: false,
         }
+    }
+
+    /// 手牌换位置要"滑过去"：同一种牌认领上一手的位置，认过的删掉。
+    #[test]
+    fn 手牌换位置从上一处滑过去() {
+        let mut prev = vec![(Tile::new(0), Vec3::ZERO), (Tile::new(0), Vec3::X)];
+        assert_eq!(take_prev(&mut prev, Tile::new(0)), Some(Vec3::ZERO));
+        assert_eq!(take_prev(&mut prev, Tile::new(0)), Some(Vec3::X));
+        assert_eq!(take_prev(&mut prev, Tile::new(0)), None, "手里只有两张");
+        assert_eq!(take_prev(&mut prev, Tile::new(5)), None, "没这张牌");
+
+        // 位置没变就不要再挂动画（否则每次重建整排都在晃）
+        assert!(slide_to(Vec3::X, Vec3::X).is_none());
+        let a = slide_to(Vec3::X, Vec3::ZERO).expect("换了位置就该滑");
+        assert_eq!(a.offset, Vec3::X);
+        assert_eq!(a.arc, 0.0, "手牌挪位置不拱");
+        assert_eq!(a.from_rot, None, "手牌不转");
+        assert!(a.dur > 0.0);
     }
 
     /// 庄位推进：连庄不消耗庄位，四个庄位坐满进下一圈，北圈打完一将结束。
