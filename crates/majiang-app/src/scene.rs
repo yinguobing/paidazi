@@ -572,6 +572,13 @@ impl TileAssets {
                     // 任何漫反射/高光都会把墨迹往上抬（实测最暗的笔画从 0 被抬到 63），
                     // 图案立刻发灰。自发光也一样 —— 线性 0.18 就相当于糊了层中灰。
                     unlit: true,
+                    // unlit 出原图，但亮度要跟牌身的象牙对齐，否则牌面比边框暗，
+                    // 看着像"一块灰底贴在白框里"。墨迹是纯黑，乘系数仍是 0。
+                    base_color: Color::linear_rgb(
+                        env_f32("MJ3D_FACE_TINT", 1.35),
+                        env_f32("MJ3D_FACE_TINT", 1.35) * 0.995,
+                        env_f32("MJ3D_FACE_TINT", 1.35) * 0.985,
+                    ),
                     ..default()
                 })
             })
@@ -1017,17 +1024,21 @@ pub fn setup_table_scene(
         .id();
     commands.insert_resource(HandCameraEntity(hand_camera));
 
-    // 手牌层专用补光：从正交相机方向平照，否则浮在桌上方的牌会发灰
+    // 手牌层专用光：跟场景主光同一个方向（左前上方）、5000K。
+    //
+    // 手牌层是独立的"拟真 UI 面板"：只吃这盏灯（+ 全局环境光），场景灯一律看不到
+    // layer 1，所以画面主光怎么调都不会影响手牌亮度；但方位要跟主光一致，
+    // 否则手牌和桌面的明暗方向不一致，一眼就假。
     commands.spawn((
         DirectionalLight {
+            // 5000K 黑体 → sRGB ≈ (255, 228, 206)
+            color: Color::srgb(1.0, 0.894, 0.808),
             illuminance: env_f32("MJ3D_HAND_LIGHT", 6_800.0),
             shadow_maps_enabled: false,
             ..default()
         },
-        // 手牌层是独立的"拟真 UI 面板"：只吃自己这盏灯（+ 全局环境光），
-        // 场景灯一律看不到 layer 1，所以画面主光的方位怎么调都不会影响手牌亮度。
         RenderLayers::layer(1),
-        Transform::from_xyz(0.0, HAND_OVERLAY_Y, 2.0)
+        Transform::from_xyz(-0.9, HAND_OVERLAY_Y + 0.7, 1.6)
             .looking_at(Vec3::new(0.0, HAND_OVERLAY_Y, 0.0), Vec3::Y),
     ));
 
