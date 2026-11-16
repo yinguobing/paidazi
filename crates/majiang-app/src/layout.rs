@@ -159,6 +159,9 @@ pub struct SceneMemory {
 pub struct Cfg {
     /// 玩家自己的手牌放在独立的正交图层（`MJ3D_HAND_LAYER=0` 时退回桌面透视）
     pub hand_layer: bool,
+    /// 快进：这一手一口气跑完了一串动作（四个人都报听时会这样），
+    /// 那就不再演逐张动画 —— 桌子直接落到终态，让念牌音把过程说完。
+    pub fast_forward: bool,
     /// 摸牌入场前先等多久（**没缩放**的秒；`apply_anim` 会乘 `MJ3D_ANIM_SCALE`）。
     /// 上家刚打出去的牌得先落地、停一下，才轮到下家摸 ——
     /// 引擎里"打牌 + 轮到下家摸牌"是一步完成的，节奏只能在这一层补。
@@ -169,6 +172,7 @@ impl Default for Cfg {
     fn default() -> Self {
         Cfg {
             hand_layer: true,
+            fast_forward: false,
             draw_pause: 0.0,
         }
     }
@@ -396,7 +400,7 @@ fn layout_hands(
             let deal_step = deal_queue[seat]
                 .get_mut(&tile.id())
                 .and_then(|q| q.pop_front());
-            if is_drawn && !deal_active {
+            if is_drawn && !deal_active && !cfg.fast_forward {
                 // 同一张牌只演一次 —— 场景重建时别再飞一遍
                 let ghost = (game.log.len(), tile);
                 if mem.ghost_seen != Some(ghost) {
@@ -423,7 +427,7 @@ fn layout_hands(
             }
 
             // 报听：整排扣倒 —— 从立牌转到躺平，一张接一张
-            if lay_down_now {
+            if lay_down_now && !cfg.fast_forward {
                 // 整排一起倒：错开 30 ms 的"波浪"看着像一排锯齿（用户截图里那种）
                 placement.anims.push(Anim::Declare {
                     from: standing,
@@ -638,6 +642,7 @@ fn layout_discards(game: &Game, mem: &mut SceneMemory, cfg: Cfg, out: &mut Vec<P
             // 只在"这一张刚成为最后一张"时演一次。同一次重建之后
             // 再因为别的事情（别人点过、点按钮）重建，它不该再落一遍。
             if is_last
+                && !cfg.fast_forward
                 && let Some(event) = last_discard_event
                 && mem.drop_shown != Some(event)
             {

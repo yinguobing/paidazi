@@ -561,6 +561,8 @@ pub fn sync_scene(
     mut mem: Local<layout::SceneMemory>,
     // 只在 MJ3D_TRACE 时用：把动画是第几帧开始的打出来，好知道该截第几帧
     frames: Option<Res<crate::FpsMeter>>,
+    // 上一次重建时日志有多长：一次涨太多 = 这一手跑了一串动作（都报听时会这样）
+    mut shown_log: Local<usize>,
 ) {
     if !table.dirty {
         return;
@@ -570,7 +572,19 @@ pub fn sync_scene(
     // 开局发牌的计划只演一次（重建时取走；之后普通摸牌走"刚摸到的"那条路）
     let deal = table.deal.take();
 
+    if table.game.log.len() < *shown_log {
+        *shown_log = 0; // 换局
+    }
+    let grew = table.game.log.len().saturating_sub(*shown_log);
+    *shown_log = table.game.log.len();
+    // 一手涨了 4 条以上事件：不是"一个人摸打"，是引擎替报听的几家连着打完了。
+    // 这种时候逐张动画只会互相打架（用户："四个人都听牌时动画断断续续"）。
+    let fast_forward = grew > 3;
+    if fast_forward && tuning().trace {
+        info!("快进：这一手日志涨了 {grew} 条，跳过逐张动画");
+    }
     let cfg = layout::Cfg {
+        fast_forward,
         // 手牌层：正交相机单独一层，不跟桌面同一套透视（默认开，`MJ3D_HAND_LAYER=0` 可退回）
         hand_layer: tuning().hand_layer,
         // 上家打牌落地以后，下家才摸牌（引擎是一步做完的，这里补节奏）。
