@@ -11,6 +11,7 @@
 //! MJ3D_FPS=1 cargo run -p majiang-app                       # 每秒打一行帧率
 //! ```
 
+mod audio_durations;
 mod boot;
 mod deal;
 mod face_offsets;
@@ -116,6 +117,10 @@ fn main() {
         (
             // 两段链：Bevy 的 `chain()` 只支持到 20 个系统一组，拆开还是按顺序执行
             (
+                // 声音先起：这一帧的"声音还有多久"要影响下面的重建与 AI 节奏
+                play::play_event_sounds,
+                play::play_delayed_sfx,
+                play::play_shuffle,
                 play::sync_scene,
                 play::tick_deal,
                 play::tick_wall_taken,
@@ -123,9 +128,6 @@ fn main() {
                 play::update_sparks,
                 play::sync_table_labels,
                 play::animate_ghost,
-                play::play_event_sounds,
-                play::play_delayed_sfx,
-                play::play_shuffle,
                 play::ai_driver,
                 ui::sync_bar,
                 ui::update_bar_layout,

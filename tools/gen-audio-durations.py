@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+"""扫一遍 assets 里的音频，把每段的时长写成 Rust 表。
+
+为什么要这个：**声音也有时长**。念牌要 0.5 s，牌落桌要 0.2 s。真人打牌会等
+"五万"念完再摸牌，而我们原来的节奏完全不管声音多长 —— 动画 0.4 s 就以为
+"这一手结束了"，下一家抢在语音半截就动手。
+
+Bevy 的 `AudioSource` 只有字节，不给时长，所以时长在**生成阶段**量好写进代码：
+`crates/majiang-app/src/audio_durations.rs`。
+
+用法（在仓库根目录）：
+
+    python3 tools/gen-audio-durations.py
+
+素材没变就不用重跑；换了音频再跑一次（README 里有记）。
+"""
+from __future__ import annotations
+
+import json
+import pathlib
+import subprocess
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+ASSETS = ROOT / "assets"
+OUT = ROOT / "crates" / "majiang-app" / "src" / "audio_durations.rs"
+
+
+def seconds(path: pathlib.Path) -> float:
+    """用 ffprobe 量时长（不依赖 python 音频库）。"""
+    out = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "json",
+            str(path),
+        ],
+        capture_output=True,
+        check=True,
+        text=True,
+    ).stdout
+    return round(float(json.loads(out)["format"]["duration"]), 3)
+
+
+def main() -> None:
+    rows: list[tuple[str, float]] = []
+    for path in sorted(ASSETS.rglob("*.ogg")):
+        rel = path.relative_to(ASSETS).as_posix()
+        rows.append((rel, seconds(path)))
+
+    lines = [
+        "//! 每段音频多长（秒）—— **由 `tools/gen-audio-durations.py` 生成，别手改**。",
+        "//!",
+        "//! Bevy 的 `AudioSource` 只有字节、不给时长，所以时长在生成阶段量好写进来。",
+        "//! 节奏要用它：念牌念了 0.5 s，下一家就不该在 0.2 s 的时候摸牌。",
+        "",
+        "/// 按路径排好序，方便二分。",
+        f"pub const DURATIONS: &[(&str, f32)] = &[",
+    ]
+    for rel, sec in rows:
+        lines.append(f'    ("{rel}", {sec}),')
+    lines += [
+        "];",
+        "",
+        "/// 某段音频多长（秒）。查不到返回 `None`（换了素材、表没重跑就会这样）。",
+        "pub fn seconds(asset: &str) -> Option<f32> {",
+        "    DURATIONS",
+        "        .binary_search_by(|(name, _)| (*name).cmp(asset))",
+        "        .ok()",
+        "        .map(|i| DURATIONS[i].1)",
+        "}",
+        "",
+        "#[cfg(test)]",
+        "mod tests {",
+        "    use super::*;",
+        "",
+        "    /// 表是排序的（二分的前提），而且每段都是正数。",
+        "    #[test]",
+        "    fn 表是排好序的() {",
+        "        assert!(DURATIONS.windows(2).all(|w| w[0].0 < w[1].0), \"表没排序\");",
+        "        assert!(DURATIONS.iter().all(|(_, s)| *s > 0.01), \"有零时长的音频\");",
+        "    }",
+        "",
+        "    /// 最常用的几段必须查得到：牌落桌、摸牌、洗牌、念牌音。",
+        "    #[test]",
+        "    fn 常用音频查得到() {",
+        '        for asset in ["sfx/tile_01.ogg", "sfx/shuffle.ogg", "voice/serena/t00.ogg"] {',
+        "            assert!(seconds(asset).is_some(), \"查不到 {asset} 的时长\");",
+        "        }",
+        '        assert!(seconds("sfx/没有这个.ogg").is_none());',
+        "    }",
+        "}",
+    ]
+    OUT.write_text("\n".join(lines) + "\n")
+    print(f"{len(rows)} 段音频 → {OUT}")
+
+
+if __name__ == "__main__":
+    main()

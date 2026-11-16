@@ -199,24 +199,43 @@ pub fn sfx_gain(sfx: Sfx) -> f32 {
 ///
 /// 文件名清单是 `tools/sfx-import.py` 生成的（`sfx_manifest.rs`），别在这儿手写 ——
 /// 否则素材一多，代码和目录就会各说各的。
+/// 一段音频：句柄 + 它有多长。
+///
+/// 时长是给节奏用的 —— 声音也得"落定"了下一家才动手（用户："我牌还没念完他就动了"）。
+#[derive(Clone)]
+pub struct Clip {
+    pub handle: Handle<AudioSource>,
+    pub seconds: f32,
+}
+
+impl Clip {
+    fn load(server: &AssetServer, path: &'static str) -> Self {
+        Clip {
+            handle: server.load(path),
+            // 查不到就当 0.4 s：宁可按"一句话"算，也别把节奏压没
+            seconds: crate::audio_durations::seconds(path).unwrap_or(0.4),
+        }
+    }
+}
+
 #[derive(Resource, Clone)]
 pub struct SoundBank {
-    tile: Vec<Handle<AudioSource>>,
-    draw: Vec<Handle<AudioSource>>,
-    pong: Vec<Handle<AudioSource>>,
-    kong: Vec<Handle<AudioSource>>,
-    shuffle: Vec<Handle<AudioSource>>,
-    win: Vec<Handle<AudioSource>>,
-    ting: Vec<Handle<AudioSource>>,
-    deadwall: Vec<Handle<AudioSource>>,
+    tile: Vec<Clip>,
+    draw: Vec<Clip>,
+    pong: Vec<Clip>,
+    kong: Vec<Clip>,
+    shuffle: Vec<Clip>,
+    win: Vec<Clip>,
+    ting: Vec<Clip>,
+    deadwall: Vec<Clip>,
 }
 
 impl SoundBank {
     pub fn load(server: &AssetServer) -> Self {
         // 清单是 `&'static [&'static str]`：路径必须活到资源加载完，
         // 传临时 `&str` 的话 Handle 会借着一个已经没了的字符串
-        let load = |files: &'static [&'static str]| -> Vec<Handle<AudioSource>> {
-            files.iter().map(|f| server.load(*f)).collect()
+        let load = |files: &'static [&'static str]| -> Vec<Clip> {
+            files.iter().map(|f| Clip::load(server, f)).collect()
         };
         SoundBank {
             tile: load(sfx_manifest::TILE_TAKES),
@@ -231,7 +250,7 @@ impl SoundBank {
     }
 
     /// 这一组的全部 take（随机挑一个用）。
-    pub fn takes(&self, sfx: Sfx) -> &[Handle<AudioSource>] {
+    pub fn takes(&self, sfx: Sfx) -> &[Clip] {
         match sfx {
             Sfx::Tile => &self.tile,
             Sfx::Draw => &self.draw,
@@ -258,6 +277,7 @@ impl SoundBank {
         ]
         .into_iter()
         .flat_map(|s| self.takes(s).iter())
+        .map(|c| &c.handle)
         .collect()
     }
 }
@@ -270,12 +290,12 @@ pub struct VoiceBank {
 
 struct SeatVoice {
     /// 34 张牌的念牌音（t00..t33）
-    tiles: Vec<Handle<AudioSource>>,
-    pong: Handle<AudioSource>,
-    kong: Handle<AudioSource>,
-    hu: Handle<AudioSource>,
-    zimo: Handle<AudioSource>,
-    ting: Handle<AudioSource>,
+    tiles: Vec<Clip>,
+    pong: Clip,
+    kong: Clip,
+    hu: Clip,
+    zimo: Clip,
+    ting: Clip,
 }
 
 /// 四个座位用的音色（素材来自 JS 仓库 `web/player-voices/`，由 Qwen3-TTS 离线生成）
@@ -285,15 +305,23 @@ impl VoiceBank {
     pub fn load(asset_server: &AssetServer) -> Self {
         let seats = VOICE_IDS
             .iter()
-            .map(|voice| SeatVoice {
-                tiles: (0..34)
-                    .map(|i| asset_server.load(format!("voice/{voice}/t{i:02}.ogg")))
-                    .collect(),
-                pong: asset_server.load(format!("voice/{voice}/pong.ogg")),
-                kong: asset_server.load(format!("voice/{voice}/kong.ogg")),
-                hu: asset_server.load(format!("voice/{voice}/hu.ogg")),
-                zimo: asset_server.load(format!("voice/{voice}/zimo.ogg")),
-                ting: asset_server.load(format!("voice/{voice}/ting.ogg")),
+            .map(|voice| {
+                // 念牌音的时长也在表里（0.4~0.9 s）—— 下一家要等它念完
+                let clip = |name: &str| {
+                    let path = format!("voice/{voice}/{name}.ogg");
+                    Clip {
+                        seconds: crate::audio_durations::seconds(&path).unwrap_or(0.5),
+                        handle: asset_server.load(path),
+                    }
+                };
+                SeatVoice {
+                    tiles: (0..34).map(|i| clip(&format!("t{i:02}"))).collect(),
+                    pong: clip("pong"),
+                    kong: clip("kong"),
+                    hu: clip("hu"),
+                    zimo: clip("zimo"),
+                    ting: clip("ting"),
+                }
             })
             .collect();
         VoiceBank { seats }
@@ -306,8 +334,14 @@ impl VoiceBank {
         let mut done = 0;
         let mut total = 0;
         for seat in &self.seats {
-            let mut all: Vec<&Handle<AudioSource>> = seat.tiles.iter().collect();
-            all.extend([&seat.pong, &seat.kong, &seat.hu, &seat.zimo, &seat.ting]);
+            let mut all: Vec<&Handle<AudioSource>> = seat.tiles.iter().map(|c| &c.handle).collect();
+            all.extend([
+                &seat.pong.handle,
+                &seat.kong.handle,
+                &seat.hu.handle,
+                &seat.zimo.handle,
+                &seat.ting.handle,
+            ]);
             total += all.len();
             done += all
                 .iter()
@@ -318,7 +352,7 @@ impl VoiceBank {
     }
 
     /// 某个事件该谁说哪句。
-    fn clip_for(&self, event: &Event) -> Option<&Handle<AudioSource>> {
+    fn clip_for(&self, event: &Event) -> Option<&Clip> {
         let voice = self.seats.get(event.seat?)?;
         match voice_clip(event)? {
             VoiceClip::Tile(id) => voice.tiles.get(id as usize),
@@ -397,6 +431,7 @@ pub fn start_game(
     table.shuffle_pending = true;
     commands.insert_resource(table);
     commands.init_resource::<DelayedSfx>();
+    commands.init_resource::<AudioClock>();
     commands.insert_resource(SettingsFile(crate::settings::path()));
     deal
 }
@@ -509,9 +544,12 @@ fn slide_to(from: Vec3, to: Vec3, arc: f32) -> Option<Slide> {
 /// 桌上该有哪些牌是 `layout::layout()` 算出来的（纯函数，能单测）；这里只做两件事：
 /// 把旧牌全收掉、把新布局落地成实体（挂上各自的动画）。以前这两件事搅在一个
 /// 351 行的函数里，加一条动画就要在里头找位置。
+#[allow(clippy::too_many_arguments)] // Bevy 系统参数多几个很正常
 pub fn sync_scene(
     mut commands: Commands,
     mut table: ResMut<Table>,
+    time: Res<Time>,
+    clock: Res<AudioClock>,
     assets: Res<TileAssets>,
     // 现在桌上还站着的牌（全部收掉重摆）
     existing: Query<Entity, With<TileView>>,
@@ -532,8 +570,9 @@ pub fn sync_scene(
         // 手牌层：正交相机单独一层，不跟桌面同一套透视（默认开，`MJ3D_HAND_LAYER=0` 可退回）
         hand_layer: tuning().hand_layer,
         // 上家打牌落地以后，下家才摸牌（引擎是一步做完的，这里补节奏）。
-        // 传**没缩放**的秒：`apply_anim` 会统一乘动画倍率
-        draw_pause: tuning().draw_pause_base(),
+        // 传**没缩放**的秒：`apply_anim` 会统一乘动画倍率。
+        // 另外要等**声音落定**：念牌还没念完，下一家不该摸牌（用户："我牌还没念完他就动了"）
+        draw_pause: draw_wait(&clock, time.elapsed_secs()),
     };
     let placements = layout::layout(
         &table.game,
@@ -1042,6 +1081,18 @@ pub fn sfx_for(event: &Event) -> Option<Sfx> {
     }
 }
 
+/// 声音落定之后再留一点余量（秒）：余音/混响的尾巴也算在"这一手"里。
+pub const AUDIO_TAIL: f32 = 0.08;
+
+/// 摸牌前要等多久（秒，**没缩放**）：停顿的底，加上"声音还没念完"。
+///
+/// 动画和声音都用它 —— 两边各算一套的话，牌会比声音早到（或反过来）。
+pub fn draw_wait(clock: &AudioClock, now: f32) -> f32 {
+    tuning()
+        .draw_pause_base()
+        .max(clock.remaining(now) + AUDIO_TAIL)
+}
+
 /// 音效从哪个方向来：0 是自己（正前），1 右边，2 对面，3 左边。
 ///
 /// Bevy 0.20 的"空间音频"只是 rodio 的左右声像（没有 HRTF），而且 `1/d²` 的距离
@@ -1079,12 +1130,14 @@ fn take_speed(seq: u32) -> f32 {
 }
 
 /// 引擎日志新增一条事件就播一个声音。用日志长度做游标，不碰动作路径。
+#[allow(clippy::too_many_arguments)]
 pub fn play_event_sounds(
     mut commands: Commands,
     time: Res<Time>,
     table: Res<Table>,
     bank: Option<Res<SoundBank>>,
     voice: Option<Res<VoiceBank>>,
+    mut clock: ResMut<AudioClock>,
     mut delayed: ResMut<DelayedSfx>,
     // (日志游标, take 序号)。放一个 Local 里，省得系统参数多到 clippy 抱怨
     mut progress: Local<(usize, u32)>,
@@ -1102,8 +1155,9 @@ pub fn play_event_sounds(
     for (idx, event) in log.iter().enumerate().skip(progress.0) {
         // 念牌音压在音效之上：报牌比碰撞重要
         if let Some(clip) = voice.as_ref().and_then(|v| v.clip_for(event)) {
+            clock.add(time.elapsed_secs(), clip.seconds);
             commands.spawn((
-                AudioPlayer::new(clip.clone()),
+                AudioPlayer::new(clip.handle.clone()),
                 PlaybackSettings::DESPAWN.with_volume(bevy::audio::Volume::Linear(voice_volume())),
             ));
         }
@@ -1138,11 +1192,13 @@ pub fn play_event_sounds(
         // 不然会先听见摸牌、牌却还在半空
         let mut wait = 0.0;
         if sfx == Sfx::Draw || auto_discard {
+            // 等多久：和动画用同一个数（`draw_wait`），不然牌和声会对不上
+            let base = draw_wait(&clock, time.elapsed_secs()) * anim_scale();
             wait = if auto_discard {
                 // 报听那家：先飞一段"摸"，再落桌
-                tuning().draw_pause() + deal::FLY * anim_scale()
+                base + deal::FLY * anim_scale()
             } else {
-                tuning().draw_pause()
+                base
             };
             delayed.due.push(DueSound {
                 at: time.elapsed_secs() + wait,
@@ -1153,7 +1209,17 @@ pub fn play_event_sounds(
                 volume,
             });
         } else {
-            spawn_sound(&mut commands, &bank, sfx, event.seat, take, speed, volume);
+            spawn_sound(
+                &mut commands,
+                &bank,
+                &mut clock,
+                time.elapsed_secs(),
+                sfx,
+                event.seat,
+                take,
+                speed,
+                volume,
+            );
         }
         if tuning().trace {
             info!(
@@ -1183,6 +1249,25 @@ pub struct DueSound {
     pub volume: f32,
 }
 
+/// 声音什么时候落定。节奏要等它 —— 念牌还没念完，下一家不该动手。
+#[derive(Resource, Default)]
+pub struct AudioClock {
+    /// 所有正在响的声音里，最晚结束的时刻（`Time::elapsed_secs`）
+    pub until: f32,
+}
+
+impl AudioClock {
+    /// 还要等多久（秒）。已经都响完了就是 0。
+    pub fn remaining(&self, now: f32) -> f32 {
+        (self.until - now).max(0.0)
+    }
+
+    /// 记一段新的声音：`now` 开始、`seconds` 长。
+    pub fn add(&mut self, now: f32, seconds: f32) {
+        self.until = self.until.max(now + seconds);
+    }
+}
+
 /// 延迟播放队列。现在只有摸牌用它（上家打牌要落地，下家才摸）。
 #[derive(Resource, Default)]
 pub struct DelayedSfx {
@@ -1199,9 +1284,12 @@ impl DelayedSfx {
 }
 
 /// 真正生成一个音效实体。
+#[allow(clippy::too_many_arguments)]
 fn spawn_sound(
     commands: &mut Commands,
     bank: &SoundBank,
+    clock: &mut AudioClock,
+    now: f32,
     sfx: Sfx,
     seat: Option<usize>,
     take: usize,
@@ -1209,9 +1297,12 @@ fn spawn_sound(
     volume: f32,
 ) {
     // take 由调用方从 `bank.takes(sfx)` 里算出来；拿不到就不响（不 panic）
-    let Some(source) = bank.takes(sfx).get(take).cloned() else {
+    let Some(clip) = bank.takes(sfx).get(take) else {
         return;
     };
+    // 这段声音什么时候落定 —— 下一家动手前要等它
+    clock.add(now, clip.seconds / speed.max(0.01));
+    let source = clip.handle.clone();
     let mut settings = PlaybackSettings::DESPAWN
         .with_volume(bevy::audio::Volume::Linear(volume))
         .with_speed(speed);
@@ -1231,15 +1322,19 @@ pub fn play_delayed_sfx(
     mut commands: Commands,
     time: Res<Time>,
     bank: Option<Res<SoundBank>>,
+    mut clock: ResMut<AudioClock>,
     mut delayed: ResMut<DelayedSfx>,
 ) {
     let Some(bank) = bank else {
         return;
     };
-    for d in delayed.take_due(time.elapsed_secs()) {
+    let now = time.elapsed_secs();
+    for d in delayed.take_due(now) {
         spawn_sound(
             &mut commands,
             &bank,
+            &mut clock,
+            now,
             d.sfx,
             d.seat,
             d.take,
@@ -1332,8 +1427,10 @@ pub fn adjust_pace(
 /// 只有第一次开局在加载界面那边顺手放了一声。
 pub fn play_shuffle(
     mut commands: Commands,
+    time: Res<Time>,
     mut table: ResMut<Table>,
     bank: Option<Res<SoundBank>>,
+    mut clock: ResMut<AudioClock>,
 ) {
     if !table.shuffle_pending || table.hold {
         return;
@@ -1342,16 +1439,20 @@ pub fn play_shuffle(
     let Some(bank) = bank else {
         return;
     };
-    let Some(source) = bank.takes(Sfx::Shuffle).first().cloned() else {
+    if bank.takes(Sfx::Shuffle).is_empty() {
         return;
-    };
-    commands.spawn((
-        AudioPlayer::new(source),
-        PlaybackSettings::DESPAWN.with_volume(bevy::audio::Volume::Linear(
-            sfx_volume() * sfx_gain(Sfx::Shuffle),
-        )),
-        Transform::from_translation(sound_at(None)),
-    ));
+    }
+    spawn_sound(
+        &mut commands,
+        &bank,
+        &mut clock,
+        time.elapsed_secs(),
+        Sfx::Shuffle,
+        None,
+        0,
+        1.0,
+        sfx_volume() * sfx_gain(Sfx::Shuffle),
+    );
     if tuning().trace {
         info!("音效 Shuffle（换局洗牌）");
     }
@@ -1946,7 +2047,7 @@ fn persona_of(seat: usize) -> Persona {
 ///
 /// 等待的秒数由 `pacing::delay` 给：动作分档 × 性格手速 × 随机抖动 × 偶尔长考。
 /// 全程确定性，同一局同一步的时长永远一样（截图和日志才对得上）。
-pub fn ai_driver(time: Res<Time>, mut table: ResMut<Table>) {
+pub fn ai_driver(time: Res<Time>, clock: Res<AudioClock>, mut table: ResMut<Table>) {
     let Some(pending) = table.game.pending.clone() else {
         return;
     };
@@ -1980,6 +2081,8 @@ pub fn ai_driver(time: Res<Time>, mut table: ResMut<Table>) {
         };
         let mut secs =
             pacing::delay(table.ai_base_ms / 1000.0, kind, seat, table.pace_seq) + wait_draw;
+        // 声音还没落定就别动手：念牌念 0.5 s，手快也不能 0.2 s 就出牌
+        secs = secs.max(clock.remaining(time.elapsed_secs()) + AUDIO_TAIL);
         if wait_draw > 0.0 {
             // 摸牌那一手：牌从墙上飞过来要 `deal::FLY`，别在它还没落定时就打出去
             // （不然会看到"动画没了"——牌刚起飞就被下一次重建收掉）
@@ -2965,6 +3068,7 @@ mod tests {
 
         let mut world = World::new();
         world.insert_resource(Time::<()>::default());
+        world.insert_resource(AudioClock::default());
         world.insert_resource(table);
 
         // 玩家盯着手牌想了 30 秒，每 50 ms 跑一帧
@@ -3019,6 +3123,7 @@ mod tests {
         table.ai_base_ms = 1000.0;
         let mut world = World::new();
         world.insert_resource(Time::<()>::default());
+        world.insert_resource(AudioClock::default());
         world.insert_resource(table);
 
         // 玩家出牌，AI 进入"想"的阶段
@@ -3039,6 +3144,34 @@ mod tests {
             before,
             "一帧卡 5 秒就替 AI 把牌打了 —— 思考时间被吃掉"
         );
+    }
+
+    /// 声音也有时长：念牌念 0.5 s，下一家就不能在 0.2 s 时动手。
+    #[test]
+    fn 等声音念完才动手() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        let seats = seats();
+        let mut game = Game::new(Rules::shanxi(), 7, seats, 0);
+        game.start();
+        let drawn = game.players[0].last_drawn.expect("庄家起手多一张");
+        let mut table = Table::new(game, false, false);
+        table.ai_base_ms = 100.0; // 手很快，好看出"等声音"那一段
+        let mut world = World::new();
+        world.insert_resource(Time::<()>::default());
+        world.insert_resource(table);
+        let mut clock = AudioClock::default();
+        clock.add(0.0, 0.5); // 有人正在念牌，念到 0.5 s
+        world.insert_resource(clock);
+
+        {
+            let mut t = world.resource_mut::<Table>();
+            player_discard(&mut t.game, drawn).expect("打出去");
+            t.dirty = true;
+        }
+        world.run_system_once(ai_driver).unwrap();
+        let wait = world.resource::<Table>().ai_timer.duration().as_secs_f32();
+        assert!(wait >= 0.5, "念牌要 0.5 s，AI 却只打算等 {wait:.2} s");
     }
 
     /// 延迟队列：到点才交出来，没到点的留在队里。
