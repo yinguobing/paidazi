@@ -12,6 +12,9 @@ use majiang_core::engine::{Action, Pending, Phase};
 
 use crate::play::{self, Table};
 
+/// 界面字体（思源黑体，10 MB）。加载界面也要等它，所以路径只在这儿写一次。
+pub const FONT_PATH: &str = "fonts/NotoSansSC-Medium.ttf";
+
 /// 顶部信息条的高度（含底下那条暗带）
 pub const HUD_BAR_H: f32 = 58.0;
 
@@ -56,6 +59,10 @@ impl BarButton {
 /// 现在该显示哪些按钮。纯函数，能直接测。
 pub fn buttons_for(table: &Table) -> Vec<BarButton> {
     let mut out = Vec::new();
+    // 牌还在发，按不了（点了也只会被 click_select 吞掉，索性不显示）
+    if table.dealing() {
+        return out;
+    }
     match &table.game.pending {
         Some(Pending::Turn {
             seat: 0, options, ..
@@ -196,8 +203,7 @@ pub struct BarRoot;
 #[derive(Component)]
 pub struct SettlementPanel;
 
-pub fn setup_ui(mut commands: Commands, asset_server: Res<AssetServer>) {
-    let font: Handle<Font> = asset_server.load("fonts/NotoSansSC-Medium.ttf");
+pub fn spawn_ui(commands: &mut Commands, font: Handle<Font>) {
     commands.insert_resource(UiAssets {
         font: font.clone(),
         last_buttons: Vec::new(),
@@ -371,6 +377,9 @@ pub fn status_line(table: &Table) -> String {
     if table.game.phase == Phase::Ended {
         return "本局结束".into();
     }
+    if table.dealing() {
+        return "发牌中…".into();
+    }
     match &table.game.pending {
         Some(Pending::Turn {
             seat: 0, options, ..
@@ -530,6 +539,8 @@ mod tests {
             shuffle_pending: false,
             round_no: 0,
             carry: [0; 4],
+            deal: None,
+            deal_busy: None,
         }
     }
 

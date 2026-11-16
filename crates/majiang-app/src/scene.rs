@@ -1322,6 +1322,23 @@ pub fn seat_right(seat: usize) -> Vec3 {
     seat_facing(seat) * Vec3::X
 }
 
+/// 牌墙某一段的第 `index` 张（从这一段起手的那一端数起）。
+///
+/// 发牌动画用它：起手牌是从**自己面前那段墙**上一把一把抓的，不是从别家那一段。
+/// 每墩两张，所以第 i 张在第 i/2 墩的第 i%2 层。
+pub fn wall_side_slot(side: usize, index: usize) -> Transform {
+    wall_pose(side, index / 2, 0, index % 2)
+}
+
+/// 某家"手牌所在的位置"（世界坐标）—— 副露动画里那几张牌从这里飞出来。
+///
+/// 玩家自己的手牌其实画在正交相机那一层，世界坐标里没有实体；这里取的是
+/// 手牌行的世界位置（跟 `hand_pose` 同一条线），当成"手里的牌在哪"。
+pub fn hand_region(seat: usize, spread: f32) -> Vec3 {
+    let local = Vec3::new(spread, TILE_T / 2.0, TABLE_SIZE / 2.0 - HAND_INSET);
+    seat_facing(seat) * local + Vec3::Y * TABLE_TOP_Y
+}
+
 /// 手牌在**相机本地坐标**里的位置：前方 0.42 m、下方 13 cm。
 /// 挂到相机下面，手牌就不参与桌面的透视 —— 欢乐麻将那种"手牌不严格透视"的观感。
 pub fn hand_overlay_pose(index: usize, count: usize, gap_before_last: f32) -> Transform {

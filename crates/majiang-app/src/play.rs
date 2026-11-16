@@ -10,13 +10,16 @@
 
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
+use std::collections::{HashMap, VecDeque};
 
 use majiang_ai::{Difficulty, Persona, choose_claim, choose_turn_action};
 use majiang_core::engine::{Action, Event, EventKind, Game, Pending, Phase, RoundResult, SeatSpec};
 use majiang_core::hand::evaluate_discard;
+use majiang_core::meld::MeldKind;
 use majiang_core::rules::Rules;
 use majiang_core::tile::{Tile, from_counts};
 
+use crate::deal::{self, DealPlan};
 use crate::scene::{self, TILE_H, TILE_T, TILE_W, TileAssets, TileView, spawn_tile};
 
 /// 规则预设：`MJ3D_RULE=shanxi|taiyuan|yuci|changzhi`，默认山西。
@@ -79,6 +82,18 @@ pub struct Table {
     pub result_logged: bool,
     /// 刚开局/换局，欠一声洗牌
     pub shuffle_pending: bool,
+    /// 开局发牌动画的计划。重建场景时演一次，演完取走。
+    pub deal: Option<DealPlan>,
+    /// 发牌动画还没演完（这段时间不接受点击，AI 也不出牌 ——
+    /// 牌还在半空中就轮到人出牌，看着就像在打飞牌）
+    pub deal_busy: Option<Timer>,
+}
+
+impl Table {
+    /// 是不是正在演发牌动画。
+    pub fn dealing(&self) -> bool {
+        self.deal_busy.is_some()
+    }
 }
 
 /// 四个音效的句柄。素材由 `tools/gen-sfx.mjs` 合成，见 assets/sfx。
@@ -88,6 +103,13 @@ pub struct SoundBank {
     pub draw: Handle<AudioSource>,
     pub shuffle: Handle<AudioSource>,
     pub win: Handle<AudioSource>,
+}
+
+impl SoundBank {
+    /// 四个音效的句柄，加载界面数进度用。
+    pub fn handles(&self) -> [&Handle<AudioSource>; 4] {
+        [&self.tile, &self.draw, &self.shuffle, &self.win]
+    }
 }
 
 /// 念牌音：每个座位一个音色（JS 版是服务端 TTS，这里用离线烘好的 39 条音频）。
@@ -125,6 +147,24 @@ impl VoiceBank {
             })
             .collect();
         VoiceBank { seats }
+    }
+
+    /// 念牌音落地了多少 / 一共多少（加载界面用）。
+    ///
+    /// 156 条音频，全是几百 KB 的小文件；不等它们的话第一声"碰"会是哑的。
+    pub fn progress(&self, server: &AssetServer) -> (usize, usize) {
+        let mut done = 0;
+        let mut total = 0;
+        for seat in &self.seats {
+            let mut all: Vec<&Handle<AudioSource>> = seat.tiles.iter().collect();
+            all.extend([&seat.pong, &seat.kong, &seat.hu, &seat.zimo, &seat.ting]);
+            total += all.len();
+            done += all
+                .iter()
+                .filter(|h| server.is_loaded_with_dependencies(**h))
+                .count();
+        }
+        (done, total)
     }
 
     /// 某个事件该谁说哪句。
@@ -165,29 +205,25 @@ pub fn voice_clip(event: &Event) -> Option<VoiceClip> {
     }
 }
 
-pub fn setup_game(
-    mut commands: Commands,
-    assets: Option<Res<TileAssets>>,
-    asset_server: Res<AssetServer>,
+/// 开局：建牌局、挂音效、发牌。
+///
+/// 由加载界面（`boot::boot_gate`）在素材落地之后调用 —— 不放在 `Startup`，
+/// 是因为开局的那一秒就要用牌面和字体，异步素材还没到。
+pub fn start_game(
+    commands: &mut Commands,
+    _assets: &TileAssets,
+    _asset_server: &AssetServer,
+    bank: SoundBank,
+    voice: Option<VoiceBank>,
 ) {
-    let Some(_assets) = assets else {
-        warn!("TileAssets 还没准备好，开局跳过");
-        return;
-    };
-    let bank = SoundBank {
-        tile: asset_server.load("sfx/tile.ogg"),
-        draw: asset_server.load("sfx/draw.ogg"),
-        shuffle: asset_server.load("sfx/shuffle.ogg"),
-        win: asset_server.load("sfx/win.ogg"),
-    };
     // 开局先响一声洗牌
     commands.spawn((
         AudioPlayer::new(bank.shuffle.clone()),
         PlaybackSettings::DESPAWN,
     ));
     commands.insert_resource(bank);
-    if std::env::var("MJ3D_NO_VOICE").is_err() {
-        commands.insert_resource(VoiceBank::load(&asset_server));
+    if let Some(voice) = voice {
+        commands.insert_resource(voice);
     }
 
     let seats = vec![
@@ -200,6 +236,8 @@ pub fn setup_game(
     let seed = shuffle_seed(0);
     info!("开局 · 洗牌种子 {seed}（MJ3D_SEED={seed} 可复现这一副牌）");
     let mut game = Game::new(rules, seed, seats, 0);
+    // 发牌计划要在 start() 之前算 —— 发完牌牌墙就短了
+    let deal = DealPlan::for_game(&game);
     game.start();
 
     commands.insert_resource(Table {
@@ -213,7 +251,19 @@ pub fn setup_game(
         autoplay: std::env::var("MJ3D_AUTOPLAY").is_ok(),
         result_logged: false,
         shuffle_pending: true,
+        deal_busy: deal_animation_on().then(|| deal_busy_timer(&deal)),
+        deal: deal_animation_on().then_some(deal),
     });
+}
+
+/// 开局发牌动画要不要演。`MJ3D_NO_DEAL=1` 关掉：开局立刻就能打（调别的东西时省时间）。
+fn deal_animation_on() -> bool {
+    std::env::var("MJ3D_NO_DEAL").is_err()
+}
+
+/// 发牌动画该占多久：最后一张飞完，再留一手（玩家手牌那半段是升上来的）。
+fn deal_busy_timer(plan: &DealPlan) -> Timer {
+    Timer::from_seconds((plan.total() + 0.24) * anim_scale(), TimerMode::Once)
 }
 
 /// 引擎状态一变就把桌上的牌重摆一遍。
@@ -231,11 +281,19 @@ pub fn sync_scene(
     existing: Query<Entity, With<TileView>>,
     // 玩家摸牌第一段（世界上飞过去）演过没有：`(日志长度, 牌)`
     mut ghost_seen: Local<Option<(usize, Tile)>>,
+    // 上一帧看到的副露：用来认出"这一组是刚摆出来的"
+    mut meld_seen: Local<MeldSnapshot>,
+    // 只在 MJ3D_TRACE 时用：把动画是第几帧开始的打出来，好知道该截第几帧
+    frames: Option<Res<crate::FpsMeter>>,
 ) {
+    let frame_no = frames.as_ref().map(|f| f.total_frames()).unwrap_or(0);
     if !table.dirty {
         return;
     }
     table.dirty = false;
+    // 开局发牌的计划只演一次（重建时取走；之后普通摸牌走 is_drawn 那条路）
+    let deal = table.deal.take();
+    let round_no = table.round_no;
 
     for entity in &existing {
         commands.entity(entity).despawn();
@@ -243,6 +301,21 @@ pub fn sync_scene(
 
     let game = &table.game;
     let mut spawned = 0usize;
+
+    // 发牌队列：每家每种牌按发牌顺序排队，摆牌时一张一张取出来对时间。
+    // 用队列而不是"第几张牌摆第几格"，是因为手牌按牌面排过序、庄家那张还被挪到了最后。
+    let mut deal_queue: [HashMap<usize, VecDeque<(f32, usize)>>; 4] =
+        std::array::from_fn(|_| HashMap::new());
+    if let Some(plan) = &deal {
+        for step in &plan.steps {
+            deal_queue[step.seat]
+                .entry(step.tile.id())
+                .or_default()
+                .push_back((step.delay, step.source_index));
+        }
+    }
+    // 发牌动画期间，庄家多摸的那张也算"发出来的"，不走普通摸牌那条
+    let deal_active = deal.is_some();
 
     // 手牌
     for (seat, p) in game.players.iter().enumerate() {
@@ -296,7 +369,7 @@ pub fn sync_scene(
             } else {
                 Some(tile) == drawn_here
             };
-            if is_drawn && hand_layer {
+            if is_drawn && hand_layer && !deal_active {
                 // 第一段：世界上从牌墙缺口飞到手边，到点淡出。同一张牌只演一次。
                 let key = (game.log.len(), tile);
                 if std::env::var("MJ3D_NO_GHOST").is_err() && *ghost_seen != Some(key) {
@@ -317,11 +390,12 @@ pub fn sync_scene(
                             tile,
                             slot.translation,
                             to,
+                            0.0,
                         );
                     }
                 }
             }
-            if is_drawn {
+            if is_drawn && !deal_active {
                 let offset = if hand_layer {
                     // 第二段：手牌层坐标里"从下方滑出"（-0.24 已在画面外），滑上来落位。
                     // delay 等的是世界上那段飞行 —— 两段各在自己的坐标系里，接得上。
@@ -351,24 +425,80 @@ pub fn sync_scene(
                     elapsed: 0.0,
                 });
             }
+            // 开局发牌：这张牌从自家那段牌墙抓过来（四张一把，错开出发）
+            if let Some((delay, src_index)) = deal_queue[seat]
+                .get_mut(&tile.id())
+                .and_then(|q| q.pop_front())
+            {
+                let src = scene::wall_side_slot(seat, src_index);
+                let delay = delay * anim_scale();
+                if hand_layer {
+                    // 手牌层跟桌面不是一个坐标系：第一段在世界里飞、到手牌区淡出，
+                    // 第二段在手牌层里从画面下方升上来 —— 跟摸牌那两段是一套
+                    if std::env::var("MJ3D_NO_GHOST").is_err() {
+                        let to = scene::hand_pose(0, i, count).translation + Vec3::Y * 0.02;
+                        spawn_ghost(
+                            &mut commands,
+                            &assets,
+                            &mut materials,
+                            &server,
+                            tile,
+                            src.translation,
+                            to,
+                            delay,
+                        );
+                    }
+                    commands.entity(entity).insert(Appear {
+                        offset: Vec3::new(0.0, -0.24, 0.0),
+                        delay: delay + deal::FLY * anim_scale(),
+                        dur: 0.16 * anim_scale(),
+                        elapsed: 0.0,
+                    });
+                } else {
+                    commands.entity(entity).insert(Appear {
+                        offset: src.translation - pose.translation,
+                        delay,
+                        dur: deal::FLY * anim_scale(),
+                        elapsed: 0.0,
+                    });
+                }
+            }
         }
     }
 
     // 副露：每家躺平在自己手牌前面
     for (seat, p) in game.players.iter().enumerate() {
         let mut leading = 0usize;
-        for meld in &p.melds {
+        // 这一组是不是刚摆出来的（碰/杠）：新的一组整组飞过来，补杠只飞多出来的那张
+        let flights = plan_meld_flights(&mut meld_seen, round_no, seat, p, game);
+        for (mi, meld) in p.melds.iter().enumerate() {
             let tiles = meld.kind.visible_tiles() as usize;
             for k in 0..tiles {
-                spawn_tile(
-                    &mut commands,
-                    &assets,
-                    meld.tile,
-                    scene::meld_pose(seat, leading, k, tiles),
-                    true,
-                    Some(seat),
-                    0,
-                );
+                let pose = scene::meld_pose(seat, leading, k, tiles);
+                let entity =
+                    spawn_tile(&mut commands, &assets, meld.tile, pose, true, Some(seat), 0);
+                // 副露的牌不能点：点上去会把手里的同名牌打出去
+                commands.entity(entity).insert(MeldTile);
+                let from = flights
+                    .get(mi)
+                    .and_then(|f| f.as_ref())
+                    .and_then(|f| f.from.get(k))
+                    .copied()
+                    .flatten();
+                if let Some(from) = from {
+                    if std::env::var("MJ3D_TRACE").is_ok() {
+                        info!(
+                            "副露动画 帧{frame_no} 座位{seat} 第{mi}组 第{k}张 {:?} → {:?}",
+                            from, pose.translation
+                        );
+                    }
+                    commands.entity(entity).insert(Appear {
+                        offset: from - pose.translation,
+                        delay: k as f32 * 0.02 * anim_scale(),
+                        dur: 0.22 * anim_scale(),
+                        elapsed: 0.0,
+                    });
+                }
             }
             leading += tiles + 1;
         }
@@ -421,6 +551,86 @@ pub fn sync_scene(
         };
         spawn_tile(&mut commands, &assets, wall[idx], pose, false, None, 0);
     }
+}
+
+// --- 发牌 / 副露动画 ---------------------------------------------------
+
+/// 发牌动画演完之前，不接受点击、AI 也不出牌。
+pub fn tick_deal(time: Res<Time>, mut table: ResMut<Table>) {
+    let Some(timer) = table.deal_busy.as_mut() else {
+        return;
+    };
+    timer.tick(time.delta());
+    if timer.is_finished() {
+        table.deal_busy = None;
+    }
+}
+
+/// 副露的牌：点它不该把手里的同名牌打出去。
+#[derive(Component)]
+pub struct MeldTile;
+
+/// 上一帧看到的副露（每家一组 `(类, 牌)`），用来认出"刚摆出来的那一组"。
+///
+/// 认"新出来的"而不是盯事件流，是因为补杠不新增一组、只把碰改成杠 ——
+/// 比事件流多一条特判，直接对快照更省事。
+#[derive(Default)]
+pub struct MeldSnapshot {
+    round: u32,
+    seats: [Vec<(MeldKind, Tile)>; 4],
+}
+
+/// 一组副露的入场：每张牌的出发点，`None` 表示这张早就摆在那儿了、别动。
+struct MeldFlight {
+    from: Vec<Option<Vec3>>,
+}
+
+/// 算出每家每组副露要不要演、从哪儿飞。顺手把快照更新到当前状态。
+fn plan_meld_flights(
+    seen: &mut MeldSnapshot,
+    round: u32,
+    seat: usize,
+    player: &majiang_core::engine::Player,
+    game: &Game,
+) -> Vec<Option<MeldFlight>> {
+    if seen.round != round {
+        *seen = MeldSnapshot {
+            round,
+            seats: Default::default(),
+        };
+    }
+    let before = std::mem::take(&mut seen.seats[seat]);
+    let mut out = Vec::with_capacity(player.melds.len());
+    for (mi, meld) in player.melds.iter().enumerate() {
+        let tiles = meld.kind.visible_tiles() as usize;
+        let prev = before.get(mi).copied();
+        let mut from = vec![None; tiles];
+        if prev == Some((meld.kind, meld.tile)) {
+            // 还是原来那一组
+            out.push(None);
+            continue;
+        }
+        // 补杠：那一组本来就是碰，只多补进来一张。别的都是整组新摆出来的。
+        let extension = meld.kind == MeldKind::Added;
+        let first = if extension { tiles - 1 } else { 0 };
+        for (k, slot) in from.iter_mut().enumerate().skip(first) {
+            *slot = Some(
+                if k == 0 && matches!(meld.kind, MeldKind::Pong | MeldKind::Kong) {
+                    // 碰/明杠的头一张是别人打出来的：从那张弃牌还在桌上时的位置飞过来。
+                    // 引擎已经把这张从弃牌堆里拿走了，所以"它当时在第几格"就是这个长度。
+                    let discarder = &game.players[meld.from];
+                    scene::discard_pose(meld.from, discarder.discards.len()).translation
+                } else {
+                    // 剩下的从自己手牌那儿飞过来：手心抬高一截，牌是"从手里按到桌上"的
+                    let spread = (k as f32 - (tiles as f32 - 1.0) / 2.0) * 0.05;
+                    scene::hand_region(seat, spread) + Vec3::Y * 0.05
+                },
+            );
+        }
+        out.push(Some(MeldFlight { from }));
+    }
+    seen.seats[seat] = player.melds.iter().map(|m| (m.kind, m.tile)).collect();
+    out
 }
 
 /// 一个引擎事件该配哪个声音。纯函数，能直接测。
@@ -520,7 +730,7 @@ pub fn ray_hits_tile(ray: &Ray3d, transform: &GlobalTransform) -> Option<f32> {
 pub fn pick_own_hand(
     windows: &Query<&Window, With<PrimaryWindow>>,
     cameras: &Query<(&Camera, &GlobalTransform)>,
-    tiles: &Query<(Entity, &TileView, &GlobalTransform)>,
+    tiles: &Query<(Entity, &TileView, &GlobalTransform, Option<&MeldTile>)>,
 ) -> Option<Entity> {
     let window = windows.single().ok()?;
     let cursor = window.cursor_position()?;
@@ -531,8 +741,9 @@ pub fn pick_own_hand(
         let Ok(ray) = camera.viewport_to_world(camera_tf, cursor) else {
             continue;
         };
-        for (entity, view, transform) in tiles {
-            if view.seat != Some(0) || !view.face_up {
+        for (entity, view, transform, meld) in tiles {
+            // 副露的牌跟手里的牌长一样，但它不在手上，点它不该打牌
+            if view.seat != Some(0) || !view.face_up || meld.is_some() {
                 continue;
             }
             if let Some(t) = ray_hits_tile(&ray, transform)
@@ -548,9 +759,13 @@ pub fn pick_own_hand(
 pub fn update_hover(
     windows: Query<&Window, With<PrimaryWindow>>,
     cameras: Query<(&Camera, &GlobalTransform)>,
-    tiles: Query<(Entity, &TileView, &GlobalTransform)>,
+    tiles: Query<(Entity, &TileView, &GlobalTransform, Option<&MeldTile>)>,
     mut table: ResMut<Table>,
 ) {
+    // 发牌动画没演完，牌还在半空中：这时候不接受拾取
+    if table.dealing() {
+        return;
+    }
     table.hover = pick_own_hand(&windows, &cameras, &tiles);
 }
 
@@ -571,6 +786,10 @@ pub fn click_select(
         table.declare_mode = false;
     }
     if !mouse.just_pressed(MouseButton::Left) {
+        return;
+    }
+    // 发牌动画还没演完：牌还在飞，这时候点下去等于瞎打一张
+    if table.dealing() {
         return;
     }
     // 点在按钮上就交给按钮处理，别同时又去点牌
@@ -721,6 +940,9 @@ pub struct Appear {
 }
 
 /// 生成"玩家摸牌第一段"里的那张飞行体：实体牌（牌身 + 牌面），到点淡出。
+///
+/// `delay` 让发牌动画里十几张牌错开发车（摸牌自己用的时候就是 0）。
+#[allow(clippy::too_many_arguments)]
 fn spawn_ghost(
     commands: &mut Commands,
     assets: &TileAssets,
@@ -729,6 +951,7 @@ fn spawn_ghost(
     tile: Tile,
     from: Vec3,
     to: Vec3,
+    delay: f32,
 ) -> Entity {
     let body = materials.add(StandardMaterial {
         base_color: Color::srgba(0.30, 0.29, 0.26, 1.0),
@@ -753,6 +976,7 @@ fn spawn_ghost(
                 to,
                 dur: 0.22 * anim_scale(),
                 fade: 0.07 * anim_scale(),
+                delay,
                 elapsed: 0.0,
                 mats: vec![body.clone(), face.clone()],
             },
@@ -778,6 +1002,8 @@ pub struct Ghost {
     dur: f32,
     /// 到点之后的淡出时长
     fade: f32,
+    /// 先等多久再起飞（发牌时十几张牌错开）
+    delay: f32,
     elapsed: f32,
     /// 这张牌的三个材质（牌身、牌面），淡出时一起改 alpha
     mats: Vec<Handle<StandardMaterial>>,
@@ -792,10 +1018,11 @@ pub fn animate_ghost(
 ) {
     for (entity, mut ghost, mut transform) in &mut ghosts {
         ghost.elapsed += time.delta_secs();
-        let k = (ghost.elapsed / ghost.dur).clamp(0.0, 1.0);
+        let flying = (ghost.elapsed - ghost.delay).max(0.0);
+        let k = (flying / ghost.dur).clamp(0.0, 1.0);
         transform.translation = ghost.from.lerp(ghost.to, 1.0 - (1.0 - k) * (1.0 - k));
-        if ghost.elapsed > ghost.dur {
-            let f = ((ghost.elapsed - ghost.dur) / ghost.fade).clamp(0.0, 1.0);
+        if flying > ghost.dur {
+            let f = ((flying - ghost.dur) / ghost.fade).clamp(0.0, 1.0);
             let alpha = 1.0 - f;
             for handle in &ghost.mats {
                 if let Some(mut mat) = materials.get_mut(handle) {
@@ -897,6 +1124,10 @@ pub fn ai_driver(time: Res<Time>, mut table: ResMut<Table>) {
     if seat == 0 && !table.autoplay {
         return;
     }
+    // 发牌动画还在演：等牌都落定了再动，不然一开局就看见有人把飞着的牌打出去
+    if table.dealing() {
+        return;
+    }
 
     table.ai_timer.tick(time.delta());
     if !table.ai_timer.is_finished() {
@@ -976,6 +1207,7 @@ pub fn next_round(table: &mut Table) {
         table.round_no + 1
     );
     let mut game = Game::new(rules, seed, seats, dealer);
+    let deal = DealPlan::for_game(&game);
     game.start();
     for (i, p) in game.players.iter_mut().enumerate() {
         p.score = table.carry[i];
@@ -987,6 +1219,8 @@ pub fn next_round(table: &mut Table) {
     table.dirty = true;
     table.result_logged = false;
     table.shuffle_pending = true;
+    table.deal_busy = deal_animation_on().then(|| deal_busy_timer(&deal));
+    table.deal = deal_animation_on().then_some(deal);
     table.ai_timer.reset();
 }
 
@@ -1071,7 +1305,68 @@ mod tests {
             autoplay: false,
             result_logged: false,
             shuffle_pending: false,
+            deal: None,
+            deal_busy: None,
         }
+    }
+
+    #[test]
+    fn 新碰的一组整组飞过来补杠只补一张() {
+        use majiang_core::meld::Meld;
+
+        let mut t = my_turn(vec![]);
+        let tile = Tile::new(5);
+        // 座位 1 碰了座位 0 打出的这张：牌进过弃牌堆，碰的时候被拿走了
+        t.game.players[0].discards.push(tile);
+        t.game.players[0].discards.pop();
+        t.game.players[1]
+            .melds
+            .push(Meld::new(MeldKind::Pong, tile, 0));
+
+        let mut seen = MeldSnapshot::default();
+        let plan = |seen: &mut MeldSnapshot, round: u32, t: &Table| {
+            plan_meld_flights(seen, round, 1, &t.game.players[1], &t.game)
+        };
+
+        // 第一帧：整组新出来，三张一起飞
+        let flights = plan(&mut seen, 0, &t);
+        let flight = flights[0].as_ref().expect("新摆出来的一组要演动画");
+        assert_eq!(flight.from.len(), 3);
+        // 头一张从那张弃牌还在桌上时的位置出发（引擎已经把它从弃牌堆拿走了，
+        // 所以"当时在第几格"就是现在弃牌堆的长度）
+        let discard_at = scene::discard_pose(0, 0).translation;
+        assert!((flight.from[0].unwrap() - discard_at).length() < 1e-6);
+        // 另外两张从自己手牌那片地方出发
+        let hand_center = scene::hand_region(1, 0.0);
+        for (k, slot) in flight.from.iter().enumerate().skip(1) {
+            let from = slot.expect("手里的那两张也要飞");
+            assert!(
+                (from.xz() - hand_center.xz()).length() < 0.06,
+                "第 {k} 张不是从手牌区来的"
+            );
+            assert!(
+                from.y > hand_center.y + 0.03,
+                "从手里出来的牌要抬起来再按下去"
+            );
+        }
+
+        // 牌局没变：下一帧不能再演一遍
+        assert!(plan(&mut seen, 0, &t)[0].is_none());
+
+        // 补杠：碰改成杠，只有多补的那一张要飞
+        t.game.players[1].melds[0].kind = MeldKind::Added;
+        let flights = plan(&mut seen, 0, &t);
+        let flight = flights[0].as_ref().expect("补杠要演");
+        assert_eq!(flight.from.len(), 4);
+        assert!(
+            flight.from[..3].iter().all(|f| f.is_none()),
+            "原来的三张不该动"
+        );
+        assert!(flight.from[3].is_some(), "补进来的那张要飞");
+        assert!(plan(&mut seen, 0, &t)[0].is_none());
+
+        // 换局：快照清掉，同样的一组要重新认成"新出来的"
+        assert!(plan(&mut seen, 1, &t)[0].is_some());
     }
 
     #[test]

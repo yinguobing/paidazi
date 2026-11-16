@@ -27,11 +27,13 @@
 ```bash
 cargo run -p majiang-app                       # 开局局面（坐下视角）
 MJ3D_SCENE=faces cargo run -p majiang-app      # 34 张牌面验收墙
-MJ3D_SHOT=/tmp/x.png cargo run -p majiang-app  # 渲染 240 帧后截屏退出（验收用）
+MJ3D_SHOT=/tmp/x.png cargo run -p majiang-app  # 渲染 600 帧后截屏退出（验收用）
 MJ3D_PITCH=18 MJ3D_FPS=1 cargo run -p majiang-app   # 抬头看三家 + 每秒打帧率
 MJ3D_RULE=yuci cargo run -p majiang-app                # 换规则：shanxi / taiyuan / yuci / changzhi
 MJ3D_SEED=42 cargo run -p majiang-app           # 固定洗牌种子（默认按时间随机，启动时会打印种子）
-cargo test --workspace                         # 全部 69 个测试
+MJ3D_NO_DEAL=1 cargo run -p majiang-app         # 跳过发牌动画，开局立刻能打
+MJ3D_LOAD_HOLD=4 MJ3D_SHOT=/tmp/x.png cargo run -p majiang-app  # 把加载界面按在屏幕上截图
+cargo test --workspace                         # 全部 92 个测试
 tools/package-linux.sh                          # release 打包到 dist/majiang-3d（自带截屏自检）
 cargo run -p majiang-ai --example stats -- 400 # 四 AI 自播 400 局的牌力体检
 ```
@@ -89,7 +91,8 @@ docs/                  计划、规则、素材说明
 
 - `winEndsRound` 在旧引擎里只是个字段，引擎胡了就结束 —— 跟旧版行为一致，但字段本身没生效
 - 轮庄（`dealer = (roundNo - 1) % 4`）在旧版 `server.mjs` 里，还没搬到 Rust（M7）
-- 摸打动画只做了"摸进来 / 打出去"两条；发牌、副露、和牌庆祝还没做
+- 动画做了四条：摸牌两段、出牌、发牌、副露；和牌庆祝还没做
+- 发牌动画期间点牌/AI 都被挡住（1.5 秒），这段时间看着比能点更长
 - 桌心风向块；牌面图案要不要再留一圈象牙边
 - 音效只在代码里接好了，还没戴上耳机听过
 - Windows / macOS 打包（Linux 的 `tools/package-linux.sh` 可用）
@@ -98,6 +101,13 @@ docs/                  计划、规则、素材说明
 
 ## 踩过的坑
 
+- **开局别急着发牌**：牌面（34 张 PNG）、界面字体（10 MB）、念牌音（156 条）都是
+  异步加载，`Startup` 那一刻还没落地。原来在 `Startup` 里直接 `game.start()`，
+  结果发牌动画已经演完、牌面还是空的、顶部信息条一个字没有。
+  现在把 `Table`/HUD 全扣在加载界面后面（`boot.rs`：数 195 件素材全落地 +
+  缓 0.35 s 让第一帧编译着色器），齐了才开局 —— 发牌动画才是从头演给人看的。
+  另外加载界面自己不能用等的那套素材：它先用 Bevy 内嵌字体 + ASCII 显示，
+  Noto 到了再换成中文，否则就是"等字体的时候屏幕上一个字都没有"。
 - **中文换行的 ICU4X 警告**：parley 默认走 `new_for_non_complex_scripts`，中文每次
   排版都往 stderr 打一条 `ICU4X data error: No segmentation model ...`。它写的是裸
   stderr，改 tracing / `RUST_LOG` 过滤压不住（实测 `RUST_LOG=off` 也照打）。

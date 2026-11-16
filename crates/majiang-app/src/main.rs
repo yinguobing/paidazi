@@ -11,6 +11,8 @@
 //! MJ3D_FPS=1 cargo run -p majiang-app                       # 每秒打一行帧率
 //! ```
 
+mod boot;
+mod deal;
 mod face_offsets;
 mod play;
 mod scene;
@@ -75,17 +77,21 @@ fn main() {
     .add_systems(
         Startup,
         (
-            (scene::setup_table_scene, play::setup_game, ui::setup_ui)
+            // 桌子/灯/相机这些同步读到内存的先摆好，同时挂上加载界面；
+            // 牌局和 HUD 要等素材（见 boot）
+            (scene::setup_table_scene, boot::setup_loading)
                 .chain()
                 .run_if(is_table),
             scene::setup_faces_scene.run_if(is_faces),
             scene::setup_shadow_scene.run_if(is_shadow),
         ),
     )
+    .add_systems(Update, boot::boot_gate.run_if(is_table))
     .add_systems(
         Update,
         (
             play::sync_scene,
+            play::tick_deal,
             play::animate_ghost,
             play::play_event_sounds,
             play::ai_driver,
@@ -104,7 +110,9 @@ fn main() {
             scene::sync_hand_camera,
         )
             .chain()
-            .run_if(is_table),
+            .run_if(is_table)
+            // 素材没到齐、`boot::boot_gate` 还没开局时，牌局相关的系统一个都不跑
+            .run_if(resource_exists::<play::Table>),
     );
 
     if let Some(shot) = shot_from_env() {
@@ -184,6 +192,10 @@ pub struct FpsMeter {
 }
 
 impl FpsMeter {
+    pub fn total_frames(&self) -> u32 {
+        self.total_frames
+    }
+
     pub fn steady_fps(&self) -> Option<f64> {
         (self.steady_time > 0.1).then(|| self.steady_frames as f64 / self.steady_time)
     }
