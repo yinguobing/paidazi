@@ -29,6 +29,12 @@ use crate::asset_root;
 /// 台面高度：场景里把桌面放在 y = 0，地板在 -0.72，省得给全世界加偏移。
 pub const TABLE_TOP_Y: f32 = 0.0;
 pub const TABLE_SIZE: f32 = 0.9;
+/// 木纹贴图一张铺多少米（世界尺度 UV 用）
+const WOOD_TILE: f32 = 0.35;
+
+/// 牌面图案相对牌面的缩放：>1 表示图案缩小、四周留出象牙边（约 6% 一圈）
+const FACE_INSET: f32 = 1.06;
+
 /// 台呢贴图的铺分倍数：一张 1k 绒布铺满 0.9 m 太糊，铺 4×4 才看得见纤维
 const FELT_UV_SCALE: f32 = 4.0;
 /// 牌的物理放大系数。
@@ -490,7 +496,7 @@ impl TileAssets {
         // 牌背青绿。注意 sRGB 转线性后会暗一大截：写 (0.09,0.33,0.28) 渲染出来接近黑，
         // 所以这里按"线性空间看着像青绿"来取值，再补一点点自发光当桌面反光。
         // 牌背深绿（后半段那 1/3 + 背面）。比"青玉色"更沉，接近真牌
-        let green_color = Color::srgb(0.04, 0.19, 0.26);
+        let green_color = Color::srgb(0.09, 0.40, 0.26);
         let green = materials.add(StandardMaterial {
             base_color: green_color,
             emissive: LinearRgba::from(green_color) * 0.05,
@@ -505,7 +511,14 @@ impl TileAssets {
             .map(|file| {
                 materials.add(StandardMaterial {
                     base_color_texture: Some(asset_server.load(format!("faces/png/{file}"))),
-                    uv_transform: face_uv,
+                    // 留一圈象牙边：UV 往四周多采一点点，ClampToEdge 会把图像边缘那
+                    // 圈象牙色延拓出去 —— 图案四周就多出一条边，像真牌的留白
+                    uv_transform: face_uv
+                        * Affine2::from_scale_angle_translation(
+                            Vec2::splat(FACE_INSET),
+                            0.0,
+                            Vec2::ZERO,
+                        ),
                     perceptual_roughness: 0.45,
                     ..default()
                 })
@@ -531,7 +544,12 @@ impl TileAssets {
                 let tex: Handle<Image> = asset_server.load(format!("faces/png/{file}"));
                 materials.add(StandardMaterial {
                     base_color_texture: Some(tex.clone()),
-                    uv_transform: face_uv,
+                    uv_transform: face_uv
+                        * Affine2::from_scale_angle_translation(
+                            Vec2::splat(FACE_INSET),
+                            0.0,
+                            Vec2::ZERO,
+                        ),
                     // 自发光用同一张图调制，亮度**跟牌身对齐**（0.30）：
                     // 比牌身亮的话，牌面贴图那块矩形会显成一圈亮边（看着像两条竖线）
                     emissive_texture: Some(tex),
@@ -740,10 +758,11 @@ pub fn setup_table_scene(
         3 => (None, Some(felt_normal)),
         _ => (Some(felt_diffuse), Some(felt_normal)),
     };
-    // 桌沿/桌身的木料改用自己的程序化胡桃纹（见 tools/gen-textures.py）：
-    // Poly Haven 那张 veneer 对比度太低，铺到 1 m 的桌沿上会糊成塑料棕
+    // 木料贴图：`MJ3D_WOOD` 可以现场换（wood_rosewood / wood_dark / table_wood）。
+    // UV 走的是世界尺度（见 wood_box_mesh），木纹不会被拉长。
+    let wood_name = std::env::var("MJ3D_WOOD").unwrap_or_else(|_| "wood_dark".into());
     let wood_diffuse = images.add(load_texture(
-        &format!("{tex_root}/textures/table_wood.jpg"),
+        &format!("{tex_root}/textures/{wood_name}.jpg"),
         true,
         true,
     ));
@@ -808,7 +827,7 @@ pub fn setup_table_scene(
     commands.spawn((
         Mesh3d(meshes.add(Plane3d::default().mesh().size(TABLE_SIZE, TABLE_SIZE))),
         MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: Color::srgb(0.05, 0.33, 0.21),
+            base_color: Color::srgb(0.045, 0.26, 0.17),
             base_color_texture: felt_diffuse.clone(),
             normal_map_texture: felt_normal.clone(),
             // 4×4 铺分：一张 1k 绒布铺满 0.9 m 太糊，铺开以后纤维才看得见
@@ -829,7 +848,6 @@ pub fn setup_table_scene(
     let wood = materials.add(StandardMaterial {
         base_color: Color::srgb(0.86, 0.80, 0.74),
         base_color_texture: Some(wood_diffuse),
-        uv_transform: Affine2::from_scale_angle_translation(Vec2::splat(1.0), 0.0, Vec2::ZERO),
         perceptual_roughness: 0.36,
         clearcoat: 0.12,
         ..default()
@@ -859,7 +877,7 @@ pub fn setup_table_scene(
         ),
     ] {
         commands.spawn((
-            Mesh3d(meshes.add(Cuboid::from_size(size))),
+            Mesh3d(meshes.add(wood_box_mesh(size, WOOD_TILE))),
             MeshMaterial3d(wood.clone()),
             Transform::from_translation(translation),
         ));
@@ -870,7 +888,10 @@ pub fn setup_table_scene(
     let apron_h = 0.085;
     let apron_top = TABLE_TOP_Y - 0.001;
     commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(rim_len, apron_h, rim_len))),
+        Mesh3d(meshes.add(wood_box_mesh(
+            Vec3::new(rim_len, apron_h, rim_len),
+            WOOD_TILE,
+        ))),
         MeshMaterial3d(wood),
         Transform::from_xyz(0.0, apron_top - apron_h / 2.0, 0.0),
     ));
@@ -1234,6 +1255,46 @@ pub fn sync_hand_camera(
     if transform.translation != want.translation {
         *transform = want;
     }
+}
+
+/// 造一个"木纹按世界尺度铺"的方盒网格。
+///
+/// Bevy 自带 `Cuboid` 的 UV 是每面 0..1 —— 1 m 长的桌沿和 45 mm 宽的窄面
+/// 都用同一张图，木纹必然被拉成长条。这里按法线选投影面、用世界坐标当 UV，
+/// 木纹在长边和短边上的实际密度一致，也不会出现"竖直边被拉伸"的情况。
+fn wood_box_mesh(size: Vec3, tile: f32) -> Mesh {
+    use bevy::mesh::VertexAttributeValues;
+
+    let mut mesh = bevy::mesh::Mesh::from(bevy::prelude::Cuboid::from_size(size));
+    let Some(VertexAttributeValues::Float32x3(positions)) =
+        mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+    else {
+        panic!("方盒网格缺位置属性");
+    };
+    let normals = match mesh.attribute(Mesh::ATTRIBUTE_NORMAL) {
+        Some(VertexAttributeValues::Float32x3(n)) => n.clone(),
+        _ => panic!("方盒网格缺法线"),
+    };
+    let uvs: Vec<[f32; 2]> = positions
+        .iter()
+        .zip(&normals)
+        .map(|(p, n)| {
+            let (ax, ay, az) = (n[0].abs(), n[1].abs(), n[2].abs());
+            let (u, v) = if ay >= ax && ay >= az {
+                // 顶/底面：木纹沿 x
+                (p[0], p[2])
+            } else if ax >= az {
+                // 两端：木纹沿 z
+                (p[2], p[1])
+            } else {
+                // 前后侧：木纹沿 x
+                (p[0], p[1])
+            };
+            [u / tile, v / tile]
+        })
+        .collect();
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh
 }
 
 /// 同步读一张贴图并指定采样方式。台呢要按 4×4 铺分才看得清绒布纹理，
