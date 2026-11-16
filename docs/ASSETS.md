@@ -154,6 +154,13 @@ node tools/bake-faces.mjs        # 输出 assets/faces/png/<name>.png
 混音：念牌音 `1.0`（音频本身已经归一化，再乘系数就听不清了），
 牌碰撞音 `0.8` —— 报牌要压过碰撞声。现场可调：`MJ3D_VOICE_VOL` / `MJ3D_SFX_VOL`。
 
+## 桌心方位字
+
+`assets/textures/wind/{east,south,west,north}.png`（256×256，RGBA），由
+`tools/gen-wind-glyphs.py` 用仓库里的思源黑体渲染：字是象牙白，
+**一圈柔光直接烘进 alpha**（两层模糊叠出过渡）。运行时只染 `base_color`，
+所以"轮到这个方位就发光"只是颜色动画，不需要后处理、也不会临时编管线。
+
 ## 桌沿木料
 
 `assets/textures/table_wood.jpg` 是 `tools/gen-textures.py` 程序化生成的：
