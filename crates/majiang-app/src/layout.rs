@@ -72,8 +72,12 @@ pub enum Anim {
         ghost_to: Vec3,
         delay: f32,
     },
-    /// 在牌列里挪位置（摸牌让位、出牌后重排）
-    Slide { from: Vec3 },
+    /// 在牌列里挪位置（摸牌让位、出牌后重排）。
+    ///
+    /// `arc` 是中途要不要抬起来：**只有插队的那张要抬**（它跨过别的牌），
+    /// 整排让位/补位一律贴着挪 —— 用户报的"插入位置右侧的手牌集体小跳跃"
+    /// 就是这里判断错了（按位移大小给拱高，整排被多算了一点点）。
+    Slide { from: Vec3, arc: f32 },
     /// 摊牌：绕底边倒下
     Fall { delay: f32 },
     /// 胡的那张：抬起来跳
@@ -116,8 +120,8 @@ impl Placement {
 pub struct SceneMemory {
     /// 上一手是哪一局：换局时上一局的格子位置全部作废
     round_no: Option<u32>,
-    /// 上一手每张手牌摆在哪（挪位置的起点）
-    hand_pos: HashMap<PlaceKey, Vec3>,
+    /// 上一手每张手牌摆在哪、摆在第几格（挪位置的起点；格子号用来判断有没有插队）
+    hand_pos: HashMap<PlaceKey, (Vec3, usize)>,
     /// 世界里的飞行体只演一次：`(日志长度, 牌)`
     ghost_seen: Option<(usize, Tile)>,
     /// 上一帧看到的副露
@@ -207,12 +211,17 @@ pub fn layout(
         layout_deal_overlay(game, deal, &mut out);
     }
 
-    // 记下这一手每张手牌的位置（下一帧滑动的起点）
+    // 记下这一手每张手牌的位置和格子号（下一帧滑动的起点）
     mem.hand_pos.clear();
+    let mut next_slot = [0usize; 4];
     for p in &out {
-        if p.role == Role::Hand {
-            mem.hand_pos.insert(p.key, p.pose.translation);
+        if p.role != Role::Hand {
+            continue;
         }
+        let seat = p.spec.seat.unwrap_or(0);
+        mem.hand_pos
+            .insert(p.key, (p.pose.translation, next_slot[seat]));
+        next_slot[seat] += 1;
     }
     out
 }
@@ -263,6 +272,8 @@ fn layout_hands(
             tiles.push(t);
         }
         let count = tiles.len();
+        // 这一手先攒在一起：滑动要不要抬，得看"整排挪了多少"，要等全排算完才知道
+        let mut seat_out: Vec<Seated> = Vec::with_capacity(count);
         // 同种牌里的第几张：同一个牌面可能有好几张，得逐个认
         let mut nth: HashMap<Tile, u8> = HashMap::new();
         for (i, tile) in tiles.into_iter().enumerate() {
@@ -322,26 +333,91 @@ fn layout_hands(
                         placement.anims.push(enter_anim(hand_layer, i, count, src, 0.0));
                     }
                 }
-            } else if let Some((delay, index)) = deal_step {
-                if let Some(src) = scene::wall_slot(index, game.dealer) {
-                    placement.anims.push(enter_anim(hand_layer, i, count, src, delay));
-                }
-            } else if !deal_active && !new_round && game.phase != Phase::Ended {
-                // 这张牌上一手就在手里，只是位置变了（摸牌整排让位、出牌后重排）
-                if let Some(from) = mem.hand_pos.get(&key).copied()
-                    && (from - pose.translation).length() > 1e-4
-                {
-                    placement.anims.push(Anim::Slide { from });
-                }
+            } else if let Some((delay, index)) = deal_step
+                && let Some(src) = scene::wall_slot(index, game.dealer)
+            {
+                placement.anims.push(enter_anim(hand_layer, i, count, src, delay));
             }
 
             if winning_left == Some((seat, tile)) {
                 winning_left = None;
                 placement.anims.push(Anim::Highlight);
             }
+            // 挪位置的候选：这一手上一帧就在、只是位置变了
+            let from = if !deal_active && !new_round && game.phase != Phase::Ended {
+                mem.hand_pos.get(&key).copied()
+            } else {
+                None
+            };
+            seat_out.push(Seated {
+                placement,
+                from,
+                slot: i,
+            });
+        }
+
+        // 谁该跳：**插队的那张**。
+        //
+        // 判据是"顺序有没有变"（置换里的逆序），不是"挪得多远"：
+        // 整排让位/补位是整体平移，所有人相对顺序不变 → 一张都不跳；
+        // 新摸的牌从最右边插回牌序，越过了谁，谁的位置就落在它的路上 → 它得抬起来。
+        // 按"位移大于一张牌距"判断踩过坑：整排会因为行重新居中多挪半个牌缝，
+        // 插入位置右边那排被误判成插队，集体小跳一下。
+        let moves: Vec<(usize, usize)> = seat_out
+            .iter()
+            .filter_map(|s| s.from.map(|(_, old)| (old, s.slot)))
+            .collect();
+        for Seated {
+            mut placement,
+            from,
+            slot,
+        } in seat_out
+        {
+            if let Some((from_pos, from_slot)) = from {
+                let hop = if should_hop(from_slot, slot, &moves) {
+                    scene::TILE_H * 1.05
+                } else {
+                    0.0
+                };
+                if (from_pos - placement.pose.translation).length() > 1e-4 {
+                    placement.anims.push(Anim::Slide {
+                        from: from_pos,
+                        arc: hop,
+                    });
+                }
+            }
             out.push(placement);
         }
     }
+}
+
+/// 手牌循环里攒下来的一张：摆放结果、上一手的位置和格子号、这一手的格子号。
+struct Seated {
+    placement: Placement,
+    /// `(位置, 格子号)`：上一手它摆在哪
+    from: Option<(Vec3, usize)>,
+    /// 这一手它占第几格
+    slot: usize,
+}
+
+/// 这张牌从第 `old` 格挪到第 `new` 格，途中越过了几张牌（相对顺序变了的）。
+///
+/// `moves` 是这一手**所有**牌的 `(老格子, 新格子)`。整体平移（大家新旧格子差一样）
+/// 逆序数是 0；插队的那张跟它越过的每一张都构成一对逆序。
+pub fn should_hop(old: usize, new: usize, moves: &[(usize, usize)]) -> bool {
+    // 逆序是成对的：插队那张越过了谁，被越过的那张也算"跟它构成了逆序"。
+    // 所以要再要求"自己挪了不止一格" —— 被越过的那些只挪一格（或原地不动）。
+    old.abs_diff(new) > 1 && crossed(old, new, moves) > 0
+}
+
+pub fn crossed(old: usize, new: usize, moves: &[(usize, usize)]) -> usize {
+    moves
+        .iter()
+        .filter(|(was, now)| {
+            let (d_old, d_new) = (*was as i64 - old as i64, *now as i64 - new as i64);
+            (d_old > 0 && d_new < 0) || (d_old < 0 && d_new > 0)
+        })
+        .count()
 }
 
 /// 这张牌怎么"入场"：手牌层是"幽灵飞一段 + 自己升上来"，桌面上的手牌直接飞。
@@ -598,6 +674,100 @@ mod tests {
             });
             assert!(at.is_some(), "留下的那批都得有消失时刻");
             assert!(at.unwrap() <= plan.total(), "消失时刻不能晚于发牌总时长");
+        }
+    }
+
+    /// 整排平移不跳，插队才跳（用户的报障：插入位置右边那排集体小跳）。
+    ///
+    /// 判据是"顺序有没有变"：整排平移时所有人新旧格子差一样（逆序 0），
+    /// 插队那张跟越过的每一张都构成逆序。
+    #[test]
+    fn 整排平移不跳插队才跳() {
+        // 整排一起往后挪一格（一次摸打里最常见）
+        let shift: Vec<(usize, usize)> = (0..13).map(|i| (i, i + 1)).collect();
+        for i in 0..13 {
+            assert_eq!(crossed(i, i + 1, &shift), 0, "整排平移不该跳");
+        }
+        // 副露：手牌一次少三格，整排一起往前挪三格 —— 还是平移
+        let pong: Vec<(usize, usize)> = (3..13).map(|i| (i, i - 3)).collect();
+        for i in 3..13 {
+            assert_eq!(crossed(i, i - 3, &pong), 0, "整排平移三格也不跳");
+        }
+        // 插队：最右边那张（摸进来的）插到第 2 格，越过了 2..=11
+        let mut insert: Vec<(usize, usize)> = (0..12).map(|i| (i, i)).collect();
+        insert[2..].iter_mut().for_each(|(_, now)| *now += 1);
+        insert.push((12, 2));
+        assert_eq!(crossed(12, 2, &insert), 10, "越过几张就记几对逆序");
+        // 它左边那几张没被越过
+        assert_eq!(crossed(0, 0, &insert), 0);
+        // 插到最右边（紧挨着）不算插队：没有越过任何人
+        let mut last: Vec<(usize, usize)> = (0..13).map(|i| (i, i)).collect();
+        last.push((13, 12));
+        assert_eq!(crossed(13, 12, &last), 0);
+
+        // 跳不跳：插队那张跳，被它越过的那些（只挪一格）不跳
+        assert!(should_hop(12, 2, &insert), "插队那张要跳");
+        assert!(!should_hop(0, 0, &insert), "没动的别跳");
+        assert!(
+            !should_hop(2, 3, &insert),
+            "被越过的那张也会算出逆序，但它只挪一格，不该跳"
+        );
+        assert!(!should_hop(0, 1, &shift), "整排平移不跳");
+        assert!(!should_hop(3, 0, &pong), "整排往前挪三格也不跳");
+    }
+
+    /// 打出一张：整排重排时最多只有一张（插队的那张）跳。
+    #[test]
+    fn 打一张以后最多一张跳() {
+        let mut game = Game::new(Rules::shanxi(), 7, crate::play::seats(), 0);
+        game.start();
+        let mut mem = SceneMemory::default();
+        layout(&game, 0, None, &mut mem, Cfg::default());
+
+        let drawn = game.players[0].last_drawn.expect("庄家起手多摸一张");
+        let mut others: Vec<Tile> = from_counts(&game.players[0].hand)
+            .into_iter()
+            .filter(|t| *t != drawn)
+            .collect();
+        others.sort();
+
+        // 两个方向都验：打最小（插入点在左边）、打最大（插入点在右边）。
+        // 用户报的是"插入位置右边的牌集体跳"，所以右边那半必须一起看。
+        for discard in [others[0], *others.last().unwrap()] {
+            let mut game = Game::new(Rules::shanxi(), 7, crate::play::seats(), 0);
+            game.start();
+            let mut mem = SceneMemory::default();
+            layout(&game, 0, None, &mut mem, Cfg::default());
+            game.act(0, Action::discard(discard)).expect("打到手里");
+            let after = layout(&game, 0, None, &mut mem, Cfg::default());
+            check_hops(&after);
+        }
+    }
+
+    /// 一次重建里，手牌最多一张在跳，而且在动的牌不止一张。
+    fn check_hops(after: &[Placement]) {
+        {
+            let hops = after
+                .iter()
+                .filter(|p| {
+                    p.role == Role::Hand
+                        && p.spec.seat == Some(0)
+                        && p.anims
+                            .iter()
+                            .any(|a| matches!(a, Anim::Slide { arc, .. } if *arc > 0.0))
+                })
+                .count();
+            assert!(hops <= 1, "插队只可能有一张，实际跳了 {hops} 张");
+            // 在动的牌不止一张（整排在让位），它们都不许跳
+            let moving = after
+                .iter()
+                .filter(|p| {
+                    p.role == Role::Hand
+                        && p.spec.seat == Some(0)
+                        && p.anims.iter().any(|a| matches!(a, Anim::Slide { .. }))
+                })
+                .count();
+            assert!(moving > 1, "整排都在动，实际 {moving} 张");
         }
     }
 

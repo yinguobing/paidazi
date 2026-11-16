@@ -409,24 +409,13 @@ pub fn slide_pos(from: Vec3, to: Vec3, k: f32, arc: f32) -> Vec3 {
     from.lerp(to, slide_k(k)) + Vec3::Y * (arc * arc_lift(k))
 }
 
-/// 挪位置该抬多高：**只有真的跨过别的牌才抬**。
-///
-/// 整排让位挪半张、丢一张后补位挪一张，都不经过任何人的位置 → 不抬（贴着牌列挪）。
-/// 摸进来那张插回牌序要跨过好几张，才从牌顶上跳过去。
-/// 用户的原话："跳的应该是新来的牌，原来的手牌不要跳起。"
-fn slide_arc(offset: Vec3) -> f32 {
-    let crossed = (offset.x.abs() - scene::TILE_PITCH).max(0.0);
-    (crossed * 0.6).min(scene::TILE_H * 1.05)
-}
-
 /// 手牌挪位置：从 `from` 滑回静止位（目标就是 `TileView::base`）。
 ///
 /// 位置没变就不挂 —— 否则每次重建整排都会"动一下"。
-fn slide_to(from: Vec3, to: Vec3) -> Option<Slide> {
-    let offset = from - to;
-    (offset.length() > 1e-4).then(|| Slide {
+fn slide_to(from: Vec3, to: Vec3, arc: f32) -> Option<Slide> {
+    ((from - to).length() > 1e-4).then(|| Slide {
         from,
-        arc: slide_arc(offset),
+        arc,
         dur: slide_dur(),
         elapsed: 0.0,
     })
@@ -504,8 +493,8 @@ pub fn sync_scene(
         );
         if stats.slides.iter().any(|n| *n > 0) {
             info!(
-                "手牌滑动 你{} 老炮{} 苏苏{} 老陈{} 张",
-                stats.slides[0], stats.slides[1], stats.slides[2], stats.slides[3]
+                "手牌滑动 你{} 老炮{} 苏苏{} 老陈{} 张（其中 {} 张跳）",
+                stats.slides[0], stats.slides[1], stats.slides[2], stats.slides[3], stats.hops
             );
         }
         if stats.meld > 0 {
@@ -540,6 +529,8 @@ pub fn sync_scene(
 #[derive(Default)]
 struct AnimStats {
     slides: [usize; 4],
+    /// 其中抬起来跳的有几张（插队的那张）
+    hops: usize,
     meld: usize,
 }
 
@@ -585,10 +576,13 @@ fn apply_anim(
                     elapsed: 0.0,
                 });
             }
-            layout::Anim::Slide { from } => {
-                if let Some(slide) = slide_to(*from, p.pose.translation) {
+            layout::Anim::Slide { from, arc } => {
+                if let Some(slide) = slide_to(*from, p.pose.translation, *arc) {
                     if let Some(seat) = p.spec.seat {
                         stats.slides[seat] += 1;
+                    }
+                    if *arc > 0.0 {
+                        stats.hops += 1;
                     }
                     commands.entity(entity).insert(slide);
                 }
@@ -1760,31 +1754,12 @@ mod tests {
         assert!((slide_pos(from, to, 0.5, 0.0) - Vec3::new(0.15, 0.0, 0.0)).length() < 1e-6);
     }
 
-    /// 入场还是从下面升上来（试过从上面跳，用户否掉了）；跳只给"跨过别人的那张"。
+    /// 入场还是从下面升上来（试过从上面跳，用户否掉了）。
     #[test]
-    fn 只有跨过别的牌才跳() {
-        // 入场：从画面下方升上来，不拱（试过从上面跳，被否掉了）
+    fn 入场从下面升上来() {
         let entry = HAND_ENTRY_OFFSET;
         assert!(entry.y < 0.0, "入场要从下面上来：{entry:?}");
         assert_eq!(entry.x, 0.0, "就从目标格正下方升上来");
-
-        // 挪半张（摸牌整排让位）→ 不抬
-        assert_eq!(slide_arc(Vec3::X * scene::TILE_PITCH * 0.5), 0.0);
-        // 挪一张（丢牌后补位）→ 也不抬，否则原来那排会跟着跳
-        assert_eq!(slide_arc(Vec3::X * scene::TILE_PITCH), 0.0);
-
-        // 跨过好几张（新牌插回牌序）→ 抬过牌顶再落下
-        let far = Vec3::X * scene::TILE_PITCH * 5.0;
-        let arc = slide_arc(far);
-        assert!(
-            arc > scene::TILE_H * 0.6,
-            "跨 5 张至少要抬到牌高的 0.6：{arc:.3}"
-        );
-        // 两头贴地、中途抬高
-        let from = Vec3::ZERO;
-        assert_eq!(slide_pos(from, far, 0.0, arc).y, 0.0);
-        assert_eq!(slide_pos(from, far, 1.0, arc).y, 0.0);
-        assert!(slide_pos(from, far, 0.5, arc).y > arc * 0.9);
     }
 
     /// 庄位推进：连庄不消耗庄位，四个庄位坐满进下一圈，北圈打完一将结束。
