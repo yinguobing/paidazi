@@ -386,16 +386,11 @@ fn back_draw_k(game: &Game) -> Option<usize> {
 #[derive(Component)]
 pub struct InHand;
 
-/// 摸进来那张的入场：从目标格**上方**偏右一点跳下来。
+/// 摸进来那张的入场：从画面下方升上来（手牌行底边出来）。
 ///
-/// 原来是从画面下方升上来（offset.y = -0.24），牌是从手牌行底边"顶"出来的，
-/// 而且插回牌序时还得横着从别的牌身上滑过去。用户要的轨迹：从上面跳进那个空位。
-pub fn hand_entry_offset() -> Vec3 {
-    Vec3::new(0.055, 0.16, 0.0)
-}
-
-/// 入场再拱一下，像个"落下来"的动作（不拱就是直直地掉下来）。
-pub const HAND_ENTRY_ARC: f32 = 0.04;
+/// 试过"从上方跳进空位"，用户否掉了：还是从下面升上来顺。
+/// 只把时长从 0.16 s 放到 0.22 s（原来一闪就没）。
+pub const HAND_ENTRY_OFFSET: Vec3 = Vec3::new(0.0, -0.24, 0.0);
 
 /// 手牌换位置（整排让位/重新排序）滑多久。`MJ3D_SLIDE_MS` 可以现场调。
 ///
@@ -436,13 +431,14 @@ pub fn slide_pos(from: Vec3, to: Vec3, k: f32, arc: f32) -> Vec3 {
     from.lerp(to, slide_k(k)) + Vec3::Y * (arc * arc_lift(k))
 }
 
-/// 挪位置该抬多高：横着跨过的牌越多，抬得越高。
+/// 挪位置该抬多高：**只有真的跨过别的牌才抬**。
 ///
-/// 整排让位只挪半张（`offset.x` ≈ 半个牌距）→ 不抬，贴着牌列挪；
-/// 插回牌序要跨过好几张 → 抬过牌顶（`TILE_H`）再落下，别从别的牌身上压过去。
+/// 整排让位挪半张、丢一张后补位挪一张，都不经过任何人的位置 → 不抬（贴着牌列挪）。
+/// 摸进来那张插回牌序要跨过好几张，才从牌顶上跳过去。
+/// 用户的原话："跳的应该是新来的牌，原来的手牌不要跳起。"
 fn slide_arc(offset: Vec3) -> f32 {
-    let crossed = (offset.x.abs() - scene::TILE_PITCH * 0.5).max(0.0);
-    (crossed * 0.55).clamp(0.0, scene::TILE_H * 1.05)
+    let crossed = (offset.x.abs() - scene::TILE_PITCH).max(0.0);
+    (crossed * 0.6).min(scene::TILE_H * 1.05)
 }
 
 /// 从"上一手的位置表"里认领这张牌的位置。
@@ -1500,13 +1496,13 @@ fn fly_to_hand(
             spawn_ghost(commands, assets, src, to, delay);
         }
         commands.entity(entity).insert(Appear {
-            // 从上面跳进空位：牌是从桌上来的，天上落下来比从底边顶上来顺
-            offset: hand_entry_offset(),
+            offset: HAND_ENTRY_OFFSET,
             from_rot: None,
-            arc: HAND_ENTRY_ARC,
-            // 等世界上那张飞完，再从上方落下来
+            // 从画面下方升上来是直线，不拱
+            arc: 0.0,
+            // 等世界上那张飞完，再从画面下方升上来
             delay: delay + dur,
-            dur: 0.26 * anim_scale(),
+            dur: 0.22 * anim_scale(),
             elapsed: 0.0,
         });
     } else {
@@ -2089,31 +2085,31 @@ mod tests {
         assert!((slide_pos(from, to, 0.5, 0.0) - Vec3::new(0.15, 0.0, 0.0)).length() < 1e-6);
     }
 
-    /// 摸进来那张从**上面**跳进空位；插回牌序要从别的牌上面跨过去。
+    /// 入场还是从下面升上来（试过从上面跳，用户否掉了）；跳只给"跨过别人的那张"。
     #[test]
-    fn 入场和插序都从上面走() {
-        // 入场起点在目标格上方（y > 0），而且落在右边那个空位附近（x > 0）
-        let entry = hand_entry_offset();
-        assert!(entry.y > 0.0, "要从上面下来，不是从下面顶上来：{entry:?}");
-        assert!(entry.x > 0.0, "空位在右边，起点也偏右：{entry:?}");
+    fn 只有跨过别的牌才跳() {
+        // 入场：从画面下方升上来，不拱（试过从上面跳，被否掉了）
+        let entry = HAND_ENTRY_OFFSET;
+        assert!(entry.y < 0.0, "入场要从下面上来：{entry:?}");
+        assert_eq!(entry.x, 0.0, "就从目标格正下方升上来");
 
-        // 半张牌的整排让位：不抬（贴着牌列挪）
-        let half = Vec3::X * scene::TILE_PITCH * 0.5;
-        assert_eq!(slide_arc(half), 0.0);
+        // 挪半张（摸牌整排让位）→ 不抬
+        assert_eq!(slide_arc(Vec3::X * scene::TILE_PITCH * 0.5), 0.0);
+        // 挪一张（丢牌后补位）→ 也不抬，否则原来那排会跟着跳
+        assert_eq!(slide_arc(Vec3::X * scene::TILE_PITCH), 0.0);
 
-        // 插回牌序（跨 5 张）：抬过牌顶，中途不能压着别的牌
+        // 跨过好几张（新牌插回牌序）→ 抬过牌顶再落下
         let far = Vec3::X * scene::TILE_PITCH * 5.0;
         let arc = slide_arc(far);
         assert!(
             arc > scene::TILE_H * 0.6,
             "跨 5 张至少要抬到牌高的 0.6：{arc:.3}"
         );
-        // 中途真的抬起来了，两头贴地
+        // 两头贴地、中途抬高
         let from = Vec3::ZERO;
-        let to = far;
-        assert_eq!(slide_pos(from, to, 0.0, arc).y, 0.0);
-        assert_eq!(slide_pos(from, to, 1.0, arc).y, 0.0);
-        assert!(slide_pos(from, to, 0.5, arc).y > arc * 0.9);
+        assert_eq!(slide_pos(from, far, 0.0, arc).y, 0.0);
+        assert_eq!(slide_pos(from, far, 1.0, arc).y, 0.0);
+        assert!(slide_pos(from, far, 0.5, arc).y > arc * 0.9);
     }
 
     /// 庄位推进：连庄不消耗庄位，四个庄位坐满进下一圈，北圈打完一将结束。
