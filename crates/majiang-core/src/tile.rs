@@ -15,6 +15,18 @@ pub const TILE_TYPES: usize = 34;
 /// 字牌的起始编号。
 pub const HONOR_BASE: usize = 27;
 
+/// 四个风牌的字面，顺序就是风序：东 南 西 北。
+///
+/// 圈、座位方位、"东圈"这种说法都从这里取 —— 以前 core 里算番写
+/// `HONOR_BASE + circle`，app 里另有一份同样的字面表，各改各的迟早会错开。
+pub const WIND_NAMES: [&str; 4] = ["东", "南", "西", "北"];
+
+/// 第 `wind` 张风牌（0=东 1=南 2=西 3=北）。越界按北风处理。
+pub const fn wind_tile(wind: usize) -> Tile {
+    let w = if wind < 4 { wind } else { 3 };
+    Tile::new((HONOR_BASE + w) as u8)
+}
+
 /// 34 种牌的计数数组。手牌、副露判定、向听计算都围着它转。
 pub type Counts = [u8; TILE_TYPES];
 
@@ -192,6 +204,22 @@ pub fn counts_to_string(counts: &Counts) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 风牌编号和字面表要对得上：算番、方位字、"东圈"都从这里取。
+    #[test]
+    fn 风牌编号和字面对得上() {
+        assert_eq!(wind_tile(0).name(), "东风");
+        assert_eq!(wind_tile(1).name(), "南风");
+        assert_eq!(wind_tile(2).name(), "西风");
+        assert_eq!(wind_tile(3).name(), "北风");
+        assert_eq!(wind_tile(4), wind_tile(3), "越界按北风");
+        for (i, name) in WIND_NAMES.iter().enumerate() {
+            assert!(
+                wind_tile(i).name().starts_with(name),
+                "{i} 号风对不上 {name}"
+            );
+        }
+    }
 
     #[test]
     fn 牌墙_136_张每种_4_张() {

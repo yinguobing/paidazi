@@ -61,7 +61,9 @@ pub fn has_qinglong(counts: &Counts, melds: &[Meld]) -> bool {
 /// 番值来自 `rules.fan`，改配置就换地方规矩：
 ///   quemen 缺门 / kong_open 明杠 / kong_closed 暗杠 / dealer 庄家
 ///   deal_in 放铳 / wait 夹张边张吊张 / qinglong 青龙 / kong_flower 杠上开花
-///   circle_wind 圈风刻（`circle` 是这一局打的圈：0=东 1=南 2=西 3=北）
+///
+/// 圈风刻不在 `fan` 里 —— 旧引擎没有风，它属于本机规矩（`rules.house.circle_wind`）。
+/// `circle` 是这一局打的圈：0=东 1=南 2=西 3=北。
 #[allow(clippy::too_many_arguments)]
 pub fn score_win(
     counts: &Counts,
@@ -128,15 +130,16 @@ pub fn score_win(
     //
     // 只认圈风 —— 本机规矩不做门风（桌上的东南西北是固定方位，不跟庄位转），
     // 所以这里既没有门风刻，也没有"双风刻"的叠加。
-    if cfg.circle_wind > 0 {
-        let wind = Tile::new(crate::tile::HONOR_BASE as u8 + circle as u8);
+    let circle_wind = rules.house.circle_wind;
+    if circle_wind > 0 {
+        let wind = crate::tile::wind_tile(circle);
         let in_hand = counts[wind.id()] >= 3;
         let melded = melds
             .iter()
             .any(|m| m.tile.id() == wind.id() && (m.kind == MeldKind::Pong || m.kind.is_kong()));
         if in_hand || melded {
-            base += cfg.circle_wind;
-            fan.push(Fan::points("圈风刻", cfg.circle_wind));
+            base += circle_wind;
+            fan.push(Fan::points("圈风刻", circle_wind));
         }
     }
 

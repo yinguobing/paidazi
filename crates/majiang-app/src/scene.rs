@@ -1583,8 +1583,8 @@ pub const WIND_TEXT_LIFT: f32 = 0.001;
 
 /// 四张方位字图的名字，顺序就是风序（东 南 西 北）。
 pub const WIND_FILES: [&str; 4] = ["east", "south", "west", "north"];
-/// 四个字的字面，用来拼"东圈"这种说法。
-pub const WIND_NAMES: [&str; 4] = ["东", "南", "西", "北"];
+/// 四个字的字面（"东圈"就是拿这个拼的）。字义在 core 里 —— 算番和界面必须同一个来源。
+pub use majiang_core::tile::WIND_NAMES;
 
 /// 某个座位在这一桌上固定的方位（0=东 1=南 2=西 3=北）。
 ///

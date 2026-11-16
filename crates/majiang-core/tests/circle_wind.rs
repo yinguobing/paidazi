@@ -1,8 +1,8 @@
 //! 圈风刻。
 //!
 //! 本地规矩只认圈风：这一圈那张风牌成刻 +2 分，门风一概不算。
-//! 旧引擎（JS 那套）没有风的概念，所以预设里 `circle_wind` 默认是 0 ——
-//! 这些用例自己把番值打开，验证"只跟圈有关、跟庄位无关"。
+//! 旧引擎（JS 那套）没有风的概念，所以预设里 `house.circle_wind` 是 0 ——
+//! 这些用例自己按"这桌玩圈风"打开（`rules.house`），验证"只跟圈有关、跟庄位无关"。
 
 use majiang_core::engine::Action;
 use majiang_core::meld::{Meld, MeldKind};
@@ -26,10 +26,10 @@ fn counts(ids: &[u8]) -> Counts {
     to_counts(&tiles)
 }
 
-/// 开了圈风刻（2 分）的规则。
+/// 这桌玩圈风刻（2 分）的规则。
 fn rules_with_circle_wind() -> Rules {
     let mut rules = Rules::shanxi();
-    rules.fan.circle_wind = 2;
+    rules.house.circle_wind = 2;
     rules
 }
 
@@ -181,10 +181,40 @@ fn 关掉圈风就照旧算() {
     ]);
     let (on, _) = score(&hand, &[], 0, 0, &rules);
     let mut off = rules.clone();
-    off.fan.circle_wind = 0;
+    off.house.circle_wind = 0;
     let (base, names) = score(&hand, &[], 0, 0, &off);
     assert!(!names.contains(&"圈风刻"), "{names:?}");
     assert_eq!(on - base, 4, "差的就是关掉的那两分（自摸翻倍）");
+}
+
+/// 客户端就是这么拼规则的：预设 + 本机规矩。
+/// 这条钉住"预设本身不算、盖一下才不算跑偏"。
+#[test]
+fn 预设加本机规矩才算圈风() {
+    let preset = Rules::preset("shanxi").unwrap();
+    assert_eq!(preset.house.circle_wind, 0, "预设必须跟旧引擎一致");
+    let hand = counts(&[
+        wind(1),
+        wind(1),
+        wind(1),
+        man(1),
+        man(2),
+        man(3),
+        man(4),
+        man(5),
+        man(6),
+        pin(1),
+        pin(2),
+        pin(3),
+        pin(9),
+        pin(9),
+    ]);
+    let (plain, names) = score(&hand, &[], 0, 0, &preset);
+    assert!(!names.contains(&"圈风刻"), "{names:?}");
+    let house = preset.with_circle_wind(2);
+    let (scored, names) = score(&hand, &[], 0, 0, &house);
+    assert!(names.contains(&"圈风刻"), "{names:?}");
+    assert_eq!(scored - plain, 4, "自摸翻倍：+2 分 → +4 底分");
 }
 
 /// 端到端：一局里东圈胡了带东刻的牌，`WinResult` 里能看到这笔分。

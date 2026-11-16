@@ -528,9 +528,14 @@ wav 要开 feature —— 这就是之前 panic 的真因：`rodio::Decoder::bui
 **实现**
 
 - 引擎：`Game.circle`（0=东…3=北）只影响算番，不碰任何合法性和状态机；
-  算番在 `score_win(..., circle, ...)` 里查"圈风那张牌"（27+圈）有没有成刻。
-  `Rules.fan.circle_wind` 默认 **0** —— 旧 JS 引擎没有风的概念，预设保持原样，
-  corpus 重放和 `score-golden` 一个字没改；客户端 `rules_from_env()` 把它设成 2。
+  算番在 `score_win(..., circle, ...)` 里查"圈风那张牌"（`tile::wind_tile(circle)`，
+  27+圈）有没有成刻。风牌编号和"东/南/西/北"四个字面都只有 core 一份
+  （`tile::WIND_NAMES`），app 的方位字和"东圈"都从这儿取。
+- **本机规矩跟 JS 预设分开放**：`Rules.house`（`HouseRules`）装旧引擎没有的那些选择，
+  圈风刻就是其中一项。`Rules.fan` 只放旧引擎有的番值，四个预设逐项跟 JS 对齐
+  （有测试钉住"预设不许动 house"）—— 以前把圈风刻塞在 `fan.circle_wind` 里，
+  "JS 预设有几分"和"这桌开不开"变成同一个字段，回放和真桌面只能靠环境变量分家。
+  客户端走 `Rules::preset(key).with_circle_wind(2)`（`MJ3D_CIRCLE_WIND` 可改可关）。
 - 应用层：`Table { circle, zhuang_done, match_over }`，庄位走向抽成纯函数
   `advance(dealer, zhuang_done, circle, keep)` + `keep_dealer(result, dealer)`，
   换局/进圈/一将结束都在这里，测起来不用起 Bevy。

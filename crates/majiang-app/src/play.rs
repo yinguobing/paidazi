@@ -46,14 +46,13 @@ fn shuffle_seed(round_no: u32) -> u32 {
 
 fn rules_from_env() -> Rules {
     let key = &tuning().rule;
-    let mut rules = Rules::preset(key).unwrap_or_else(|| {
+    let rules = Rules::preset(key).unwrap_or_else(|| {
         warn!("未知规则 {key}，用山西");
         Rules::shanxi()
     });
-    // 圈风刻：旧 JS 引擎没有风的概念，所以预设里这一项是 0；
-    // 这桌玩圈风，把它打开（`MJ3D_CIRCLE_WIND=0` 可以关掉对照）。
-    rules.fan.circle_wind = tuning().circle_wind;
-    rules
+    // 圈风刻是本机规矩，不在 JS 预设里（`fan` 只放旧引擎有的那些番值）。
+    // 这桌玩圈风：`MJ3D_CIRCLE_WIND=0` 可以关掉对照，别的数字就是改番值。
+    rules.with_circle_wind(tuning().circle_wind)
 }
 
 /// AI 想多久（秒），来自 `Tuning`。

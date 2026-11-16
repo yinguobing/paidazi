@@ -57,7 +57,7 @@ fn 算番与旧引擎逐条一致() {
             case["selfDraw"].as_bool().unwrap(),
             seat,
             case["dealer"].as_u64().unwrap() as usize,
-            // 旧引擎没有圈风：预设里 `circle_wind = 0`，圈给什么都没影响
+            // 旧引擎没有圈风：预设的 `house.circle_wind` 是 0，圈给什么都没影响
             0,
             case["afterKong"].as_bool().unwrap(),
             &rules,

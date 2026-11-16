@@ -15,7 +15,7 @@ use std::sync::OnceLock;
 pub struct Tuning {
     /// 用哪套规则（`shanxi` / `taiyuan` / `yuci` / `changzhi`）
     pub rule: String,
-    /// 圈风刻值（0 = 关，跟旧 JS 引擎一致）
+    /// 圈风刻的番值（本机规矩；0 = 关，跟旧 JS 引擎一致）
     pub circle_wind: i32,
     /// 固定洗牌种子；`None` = 按时间随机
     pub seed: Option<u32>,
@@ -165,4 +165,27 @@ impl Tuning {
 pub fn tuning() -> &'static Tuning {
     static TUNING: OnceLock<Tuning> = OnceLock::new();
     TUNING.get_or_init(Tuning::from_env)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 默认值就是"不设任何环境变量"：这桌开圈风（本机规矩）、山西规则。
+    #[test]
+    fn 默认值就是这桌的玩法() {
+        let d = Tuning::default();
+        assert_eq!(d.rule, "shanxi");
+        assert_eq!(d.circle_wind, 2, "这桌玩圈风刻，2 分");
+        assert!(!d.no_face && !d.autoplay && !d.no_deal);
+        assert_eq!(d.anim_scale, 1.0);
+        assert_eq!(d.ai_delay_secs(), 0.45);
+    }
+
+    /// 本机规矩要能一句话关掉（对照组用 MJ3D_CIRCLE_WIND=0）。
+    #[test]
+    fn 圈风可以关() {
+        let rules = majiang_core::rules::Rules::shanxi().with_circle_wind(0);
+        assert_eq!(rules.house.circle_wind, 0);
+    }
 }

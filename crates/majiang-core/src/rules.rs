@@ -28,10 +28,6 @@ pub struct FanValues {
     pub wait: i32,
     pub qinglong: i32,
     pub kong_flower: i32,
-    /// 圈风刻（本圈那张风牌成刻）。本地规矩：只认圈风，不认门风。
-    /// 默认 0 = 不计 —— 旧引擎（JS 那套）没有风的概念，默认关着，
-    /// 客户端要把这一项打开才玩圈风（`mj3d` 里是 2 分）。
-    pub circle_wind: i32,
 }
 
 impl Default for FanValues {
@@ -45,9 +41,21 @@ impl Default for FanValues {
             wait: 1,
             qinglong: 5,
             kong_flower: 1,
-            circle_wind: 0,
         }
     }
+}
+
+/// 本机加的那几条规矩 —— **不是**旧引擎的配置项。
+///
+/// 跟 `fan` 分开放是有意的：`fan` 里的数字要跟旧 JS 引擎逐项对得上（corpus 重放
+/// 和数值基线靠的就是它），而"这张桌子玩不玩某项"是本机的选择。
+/// 混在同一个字段里的话，回放和真桌面只能靠环境变量分开，
+/// 说不清那个数字到底是"预设写的"还是"本机开的"。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HouseRules {
+    /// 圈风刻（本圈那张风牌成刻）记几分；0 = 不算，跟旧引擎一致。
+    /// 只认圈风，不做门风 —— 所以没有"门风刻"这一项。
+    pub circle_wind: i32,
 }
 
 /// 一套规则。字段名沿用旧引擎的 camelCase 转 snake_case，含义不变。
@@ -80,6 +88,8 @@ pub struct Rules {
     /// 留给上层：这一局 AI 是否开思考
     pub thinking: bool,
     pub fan: FanValues,
+    /// 本机规矩（旧引擎没有的那些），预设里一律关着
+    pub house: HouseRules,
 }
 
 impl Rules {
@@ -104,6 +114,7 @@ impl Rules {
             locked_tiles: 0,
             thinking: false,
             fan: FanValues::default(),
+            house: HouseRules::default(),
         }
     }
 
@@ -142,6 +153,15 @@ impl Rules {
             thirteen_orphans: true,
             ..Self::shanxi()
         }
+    }
+
+    /// 打开圈风刻（本机规矩）。`points` 是要记的番值，0 = 关。
+    ///
+    /// 预设里一律是 0（跟旧引擎一致），客户端按自家玩法盖上来 ——
+    /// 这样"JS 预设有几分"和"这桌开不开"是两件事，回放和真桌面不会互相牵扯。
+    pub fn with_circle_wind(mut self, points: i32) -> Self {
+        self.house.circle_wind = points;
+        self
     }
 
     /// 按 corpus 里的 `rule` 字段取预设。
@@ -202,6 +222,29 @@ mod tests {
         assert!(!Rules::changzhi().must_declare_tenpai);
         assert_eq!(Rules::preset("changzhi").unwrap().name, "长治推倒胡");
         assert!(Rules::preset("nope").is_none());
+    }
+
+    /// 本机规矩不许混进预设：四个预设都要跟旧 JS 引擎一样（圈风关着）。
+    ///
+    /// corpus 重放和数值基线靠这条 —— 哪天有人"顺手"在预设里打开一项番，
+    /// 这里先红。
+    #[test]
+    fn 预设不动本机规矩() {
+        let off = HouseRules::default();
+        assert_eq!(off.circle_wind, 0);
+        for key in ["shanxi", "taiyuan", "yuci", "changzhi"] {
+            let rules = Rules::preset(key).unwrap();
+            assert_eq!(rules.house, off, "{key} 的本机规矩被动过");
+        }
+    }
+
+    /// 圈风刻的番值由本机给：换个数就换个数，不是写死的 2。
+    #[test]
+    fn 本机可以自己定圈风刻值() {
+        let rules = Rules::shanxi().with_circle_wind(3);
+        assert_eq!(rules.house.circle_wind, 3);
+        assert_eq!(rules.fan, FanValues::default(), "fan 不该被本机规矩带跑");
+        assert_eq!(Rules::shanxi().with_circle_wind(0).house.circle_wind, 0);
     }
 
     #[test]
