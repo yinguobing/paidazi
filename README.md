@@ -35,7 +35,7 @@ MJ3D_NO_DEAL=1 cargo run -p majiang-app         # 跳过发牌动画，开局立
 MJ3D_DEALER=2 cargo run -p majiang-app          # 第一局的庄家换人（验收"牌墙从庄家那段开牌"）
 MJ3D_CIRCLE=1 cargo run -p majiang-app           # 直接从南圈开打（验收圈风刻/圈的字）
 MJ3D_CIRCLE_WIND=0 cargo run -p majiang-app      # 关掉圈风刻，对照旧引擎的算番
-MJ3D_VOICE_VOL=0.6 MJ3D_SFX_VOL=1.0 cargo run -p majiang-app   # 现场调整念牌音/音效音量
+MJ3D_VOICE_VOL=0.6 MJ3D_SFX_VOL=0.8 cargo run -p majiang-app   # 现场调整念牌音/音效音量
 MJ3D_LOAD_HOLD=4 MJ3D_SHOT=/tmp/x.png cargo run -p majiang-app  # 把加载界面按在屏幕上截图
 MJ3D_KONG_AT_START=1 cargo run -p majiang-app    # 开局先暗杠一次（验收杠后补张/墙尾）
 MJ3D_SLIDE_MS=400 cargo run -p majiang-app       # 手牌让位/重排滑动时长（默认 260 ms）
@@ -83,9 +83,9 @@ cargo run -p majiang-ai --example stats -- 400 # 四 AI 自播 400 局的牌力�
 | `MJ3D_ANIM_SCALE` | 1 | 动画倍率（截图时放慢） |
 | `MJ3D_KONG_AT_START` | 关 | 开局先暗杠一次（验收杠后补张/墙尾） |
 | `MJ3D_DEMO_SELECT` | 关 | 不用鼠标也能截到"悬停抬牌/报听提示"：每帧把光标"放"在一张手牌上 |
-| `MJ3D_TRACE` | 关 | 打重建/滑动/副露/牌墙/庆祝的 trace 行；顺带把规则名和相机姿态（俯角/高/距/全景）加在左上角 HUD 后面 |
+| `MJ3D_TRACE` | 关 | 打重建/滑动/副露/牌墙/庆祝/**每个音效**的 trace 行；顺带把规则名和相机姿态（俯角/高/距/全景）加在左上角 HUD 后面 |
 | `MJ3D_FPS` | 关 | 每秒打一次帧率 |
-| `MJ3D_VOICE_VOL` / `MJ3D_SFX_VOL` | 1.0 / 0.8 | 念牌音 / 音效音量 |
+| `MJ3D_VOICE_VOL` / `MJ3D_SFX_VOL` | 1.0 / 1.0 | 念牌音 / 音效总音量（素材已按响度对齐，1.0 就是设计电平） |
 | `MJ3D_NO_VOICE` | 关 | 不加载念牌音 |
 | `MJ3D_LOAD_HOLD` | 0 | 加载界面多停几秒（截加载界面） |
 | `MJ3D_ASSETS` | 自动 | 素材根目录（release 版默认找可执行文件旁边的 `assets/`） |
@@ -138,7 +138,8 @@ docs/                  计划、规则、素材说明
 - 动画做了四条：摸牌两段、出牌、发牌、副露；和牌庆祝还没做
 - 发牌动画期间点牌/AI 都被挡住（1.5 秒），这段时间看着比能点更长
 - 桌心风向块；牌面图案要不要再留一圈象牙边
-- 音效只在代码里接好了，还没戴上耳机听过
+- 音效：录制素材（CC0）已接好、电平按响度对齐；**混音还需要人耳过一遍**——
+  现在只验证了哪个音在什么时候响、响多少 dB，没有验证"好不好听"
 - Windows / macOS 打包（Linux 的 `tools/package-linux.sh` 可用）
 - IBL 的镜面贴图只有一层糊图（物理正确的 mip 链要 KTX2 工具链）
 - 房间背景是全景照片，不是能走动的 3D 房间

@@ -59,3 +59,24 @@ CC0 不要求署名，但来源记在这里，方便以后追溯和替换。
 
 已经转成单声道 OGG（q4），四套音色一共约 1.3 MB。Rust 版给四个座位各配一套音色，
 念牌音量压到 0.55 当背景 —— 跟 JS 版一致。
+
+## 音效（记录在案，CC0）
+
+牌本身的声音（落桌、摸牌、碰、杠、洗牌）来自实录，全部 Freesound **CC0**
+（页面明确写 "Creative Commons 0"，无署名义务）。两批都出自同一位录音者，
+所以 8 个 take 是同一个房间、同一支麦的声音 —— 混着用不会"串味"。
+
+| Freesound | 作者 | 用在哪 | 下载日期 |
+|---|---|---|---|
+| https://freesound.org/s/505963/ | jedg | 落桌 take 1–5（`small single plastic impacts`） | 2026-11-16 |
+| https://freesound.org/s/505964/ | jedg | 落桌 take 6–8；摸牌（`small plastic object impacts`） | 2026-11-16 |
+| https://freesound.org/s/220839/ | RobertWulfman | 洗牌（`Shuffling Dominos`，取最密 2 s） | 2026-11-16 |
+
+处理链见 `tools/sfx-import.py`（切片 → 按响度对齐 → 补低频体 → 转 ogg），
+生成清单在 `assets/sfx/manifest.json`。原始 mp3 不进仓库，按上表链接可重新下载。
+
+## 音效（合成）
+
+`assets/sfx/{win,ting,deadwall}.ogg` 由 `tools/gen-sfx.mjs` 算出来，无外部素材。
+合成放在"非叙事"的提示音上（胡牌、报听、荒庄）—— 这三件事牌桌上没有对应实物，
+要的是可控和可复现；牌和桌是实物，用实录。

@@ -101,9 +101,7 @@ impl Tuning {
         };
         Tuning {
             rule: std::env::var("MJ3D_RULE").unwrap_or_else(|_| "shanxi".into()),
-            circle_wind: num("MJ3D_CIRCLE_WIND")
-                .map(|v| v as i32)
-                .unwrap_or(2),
+            circle_wind: num("MJ3D_CIRCLE_WIND").map(|v| v as i32).unwrap_or(2),
             seed: std::env::var("MJ3D_SEED")
                 .ok()
                 .and_then(|v| v.trim().parse::<u32>().ok()),
@@ -155,9 +153,10 @@ impl Tuning {
         self.voice_vol.unwrap_or(1.0)
     }
 
-    /// 牌碰撞音效的音量。比念牌低一档，别把报牌盖掉。
+    /// 牌碰撞音效的总音量。默认 1.0 = 设计电平：素材在生成阶段已经按
+    /// "起音后 60 ms 的 RMS"对齐过（落桌比念牌低 8 dB），不需要再压一档。
     pub fn sfx_volume(&self) -> f32 {
-        self.sfx_vol.unwrap_or(0.8)
+        self.sfx_vol.unwrap_or(1.0)
     }
 }
 

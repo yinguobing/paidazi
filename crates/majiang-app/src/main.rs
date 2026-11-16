@@ -18,6 +18,7 @@ mod layout;
 mod play;
 mod rounds;
 mod scene;
+mod sfx_manifest;
 mod tile_mesh;
 mod tuning;
 mod ui;
@@ -121,6 +122,7 @@ fn main() {
                 play::sync_table_labels,
                 play::animate_ghost,
                 play::play_event_sounds,
+                play::play_shuffle,
                 play::ai_driver,
                 ui::sync_bar,
                 ui::update_bar_layout,

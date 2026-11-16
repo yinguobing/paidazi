@@ -97,12 +97,7 @@ impl BootAssets {
                 .iter()
                 .map(|n| server.load(format!("textures/wind/{n}.png")))
                 .collect(),
-            sounds: SoundBank {
-                tile: server.load("sfx/tile.ogg"),
-                draw: server.load("sfx/draw.ogg"),
-                shuffle: server.load("sfx/shuffle.ogg"),
-                win: server.load("sfx/win.ogg"),
-            },
+            sounds: SoundBank::load(server),
             voice: if crate::tuning::tuning().no_voice {
                 None
             } else {
@@ -458,11 +453,8 @@ pub fn boot_gate(
                 commands.entity(entity).despawn();
             }
             let _ = &probe_cameras;
-            // 洗牌声跟发牌一起响（建牌局那会儿人还看着加载界面）
-            commands.spawn((
-                AudioPlayer::new(boot.sounds.shuffle.clone()),
-                PlaybackSettings::DESPAWN,
-            ));
+            // 洗牌声不在这儿放：`play::play_shuffle` 会在加载界面撤掉以后跟着发牌响，
+            // 不然声音出来了画面还是黑屏（以前就是"听得到洗牌、看不见桌子"）
             ui::spawn_ui(&mut commands, boot.font.clone());
             if let Some(mut table) = table {
                 table.release();

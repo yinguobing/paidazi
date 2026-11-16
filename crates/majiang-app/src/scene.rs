@@ -1245,6 +1245,10 @@ pub fn setup_table_scene(
         Msaa::Off,
         initial_transform,
         MainCamera,
+        // 空间音频的"耳朵"。**必须自己给间距**：Bevy 默认 4 m，
+        // 而我们的桌子才 0.9 m —— 用默认值等于左右不分，整体音量还会掉 10 dB 以上。
+        // 0.18 m 约等于真人的两耳间距，桌面大小也匹配。
+        SpatialListener::new(0.18),
     ));
     // AcesFitted 会把正对灯光的牌面顶到纯白；TonyMcMapface 的高光过渡柔和得多
     {

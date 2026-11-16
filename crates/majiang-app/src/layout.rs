@@ -327,16 +327,20 @@ fn layout_hands(
                 let ghost = (game.log.len(), tile);
                 if mem.ghost_seen != Some(ghost) {
                     mem.ghost_seen = Some(ghost);
-                    if let Some(src) = draw_source_slot(game)
-                        .and_then(|slot| scene::wall_slot(slot, game.dealer))
+                    if let Some(src) =
+                        draw_source_slot(game).and_then(|slot| scene::wall_slot(slot, game.dealer))
                     {
-                        placement.anims.push(enter_anim(hand_layer, i, count, src, 0.0));
+                        placement
+                            .anims
+                            .push(enter_anim(hand_layer, i, count, src, 0.0));
                     }
                 }
             } else if let Some((delay, index)) = deal_step
                 && let Some(src) = scene::wall_slot(index, game.dealer)
             {
-                placement.anims.push(enter_anim(hand_layer, i, count, src, delay));
+                placement
+                    .anims
+                    .push(enter_anim(hand_layer, i, count, src, delay));
             }
 
             if winning_left == Some((seat, tile)) {
@@ -481,10 +485,7 @@ fn layout_discards(game: &Game, out: &mut Vec<Placement>) {
         for (i, tile) in p.discards.iter().enumerate() {
             let mut pose = scene::discard_pose(seat, i);
             let is_last = i + 1 == p.discards.len()
-                && game
-                    .last_discard
-                    .map(|(s, t)| s == seat && t == *tile)
-                    == Some(true);
+                && game.last_discard.map(|(s, t)| s == seat && t == *tile) == Some(true);
             if is_last {
                 pose.translation.y += 0.006;
             }
@@ -615,11 +616,11 @@ fn plan_meld_flights(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::play::Table;
     use majiang_core::engine::{Action, Event};
     use majiang_core::meld::MeldKind;
-    use std::collections::HashSet;
     use majiang_core::rules::Rules;
-    use crate::play::Table;
+    use std::collections::HashSet;
 
     /// 摆一桌：手牌张数、身份唯一、牌墙就是引擎里剩下的那些。
     #[test]
@@ -654,7 +655,10 @@ mod tests {
             .collect();
         assert_eq!(hands.len(), 14);
         let gap = hands[13].pose.translation.x - hands[12].pose.translation.x;
-        assert!(gap > scene::TILE_PITCH * 1.5, "摸进来的那张要隔开：{gap:.3}");
+        assert!(
+            gap > scene::TILE_PITCH * 1.5,
+            "摸进来的那张要隔开：{gap:.3}"
+        );
     }
 
     /// 发牌那 53 张还挂在墙上，各自到点消失，不会晚于整场发牌时长。
@@ -778,8 +782,12 @@ mod tests {
         game.start();
         let mut mem = SceneMemory::default();
         let before = layout(&game, 0, None, &mut mem, Cfg::default());
-        assert!(before.iter().all(|p| !p.anims.iter().any(|a| matches!(a, Anim::Slide { .. }))),
-            "第一次摆牌没有上一手，不该有滑动");
+        assert!(
+            before
+                .iter()
+                .all(|p| !p.anims.iter().any(|a| matches!(a, Anim::Slide { .. }))),
+            "第一次摆牌没有上一手，不该有滑动"
+        );
 
         let drawn = game.players[0].last_drawn.expect("庄家起手多摸一张");
         game.act(0, Action::discard(drawn)).expect("打到手里");
@@ -787,12 +795,16 @@ mod tests {
         let after = layout(&game, 0, None, &mut mem, Cfg::default());
         let slides = after
             .iter()
-            .filter(|p| p.role == Role::Hand && p.anims.iter().any(|a| matches!(a, Anim::Slide { .. })))
+            .filter(|p| {
+                p.role == Role::Hand && p.anims.iter().any(|a| matches!(a, Anim::Slide { .. }))
+            })
             .count();
         assert!(slides > 0, "打完牌剩下的手牌是重新排的，要滑过去");
         let dropped = after.iter().find(|p| {
             p.role == Role::Discard
-                && p.anims.iter().any(|a| matches!(a, Anim::DiscardDrop { .. }))
+                && p.anims
+                    .iter()
+                    .any(|a| matches!(a, Anim::DiscardDrop { .. }))
         });
         assert!(dropped.is_some(), "刚打出的那张要从右边飞进弃牌区");
     }
@@ -941,5 +953,4 @@ mod tests {
         // 换局：快照清掉，同样的一组要重新认成"新出来的"
         assert!(plan(&mut seen, 1, &t)[0].is_some());
     }
-
 }

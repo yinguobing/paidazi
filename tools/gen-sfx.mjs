@@ -1,17 +1,17 @@
 /**
- * 生成牌桌音效（WAV）。不联网、不引依赖、不需要素材授权 —— 全是算出来的。
+ * 生成"非叙事"音效（WAV → OGG）。不联网、不引依赖、不需要素材授权 —— 全是算出来的。
  *
- * 这一版先做四个最常用的：
- *   tile.wav     牌落桌（短促的"啪"，噪声 + 低频撞击）
- *   draw.wav     摸牌（比落桌轻、短）
- *   shuffle.wav  洗牌（1.2 秒的哗啦声）
- *   win.wav      胡牌（两声上行）
+ * 只做三件牌桌上没有对应实物的事：
+ *   win.wav        胡牌（两声上行）
+ *   ting.wav       报听（一声清亮的"叮"）
+ *   deadwall.wav   荒庄（低沉的一下，不带胜利感）
+ *
+ * 牌本身的声音（落桌、摸牌、碰、杠、洗牌）**不在这里** —— 那些用实录，
+ * 见 `tools/sfx-import.py`。合成和实录的分界线很清楚：牌和桌是实物，要真的；
+ * 提示音是游戏语言，要可控、可复现。
  *
  * 用法（在 majiang-3d 根目录）：
  *   node tools/gen-sfx.mjs
- *
- * 音色目标是"听着像那么回事"，不是录音级。真要更好听，换成 CC0 实录即可 ——
- * 文件名和用途不变，代码不用动。
  */
 import { writeFileSync, mkdirSync, statSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
@@ -53,44 +53,7 @@ function makeRng(seed) {
   };
 }
 
-const env = (t, attack, decay) =>
-  t < attack ? t / attack : Math.exp(-(t - attack) / decay);
-
-/** 牌落桌：低频"咚" + 高频"啪"，尾巴 30 ms 内收干。 */
-function tileHit(seed, gain = 1, decay = 0.035, pitch = 190) {
-  const r = makeRng(seed);
-  const len = Math.round(RATE * 0.16);
-  const out = new Float32Array(len);
-  for (let i = 0; i < len; i++) {
-    const t = i / RATE;
-    const thump = Math.sin(2 * Math.PI * pitch * t) * Math.exp(-t / decay);
-    const click = (r() * 2 - 1) * Math.exp(-t / 0.006) * 0.5;
-    const body = Math.sin(2 * Math.PI * pitch * 2.6 * t) * Math.exp(-t / (decay * 0.5)) * 0.25;
-    out[i] = (thump * 0.7 + click * 0.6 + body) * gain * 0.8;
-  }
-  return out;
-}
-
-/** 洗牌：一堆短促碰撞叠在一起。 */
-function shuffle() {
-  const len = Math.round(RATE * 1.25);
-  const out = new Float32Array(len);
-  const r = makeRng(4242);
-  // 每隔 12~45 ms 掷一次"牌碰牌"
-  let next = 0;
-  while (next < len) {
-    const hit = tileHit(Math.floor(r() * 1e9), 0.25 + r() * 0.25, 0.012, 240 + r() * 260);
-    const offset = next;
-    for (let i = 0; i < hit.length && offset + i < len; i++) out[offset + i] += hit[i];
-    next += Math.round(RATE * (0.012 + r() * 0.033));
-  }
-  // 整体淡出，别硬切
-  for (let i = 0; i < len; i++) {
-    const tail = Math.min(1, (len - i) / (RATE * 0.15));
-    out[i] *= tail;
-  }
-  return out;
-}
+const env = (t, attack, decay) => (t < attack ? t / attack : Math.exp(-(t - attack) / decay));
 
 /** 胡牌：两个上行音，带一点泛音。 */
 function win() {
@@ -104,7 +67,6 @@ function win() {
     const start = Math.round(note.at * RATE);
     for (let i = start; i < len; i++) {
       const t = (i - start) / RATE;
-      if (t < 0) continue;
       const a = env(t, 0.01, note.dur * 0.35);
       const s =
         Math.sin(2 * Math.PI * note.f * t) * 0.6 +
@@ -112,6 +74,37 @@ function win() {
         Math.sin(2 * Math.PI * note.f * 3 * t) * 0.08;
       out[i] += s * a * 0.5;
     }
+  }
+  return out;
+}
+
+/** 报听：一声清亮的"叮"。干净的正弦系，不要噪声 —— 这是语言层的提示，不是牌声。 */
+function ting() {
+  const len = Math.round(RATE * 0.45);
+  const out = new Float32Array(len);
+  const f = 1760.0; // A6
+  for (let i = 0; i < len; i++) {
+    const t = i / RATE;
+    const a = env(t, 0.004, 0.11);
+    // 基音 + 五度上方一点泛音，听起来像小铃
+    out[i] = (Math.sin(2 * Math.PI * f * t) * 0.7 + Math.sin(2 * Math.PI * f * 2.76 * t) * 0.18) * a * 0.55;
+  }
+  return out;
+}
+
+/** 荒庄：低沉的一下。音高往下掉一点，像"泄了口气"，不是胜利。 */
+function deadwall() {
+  const len = Math.round(RATE * 0.8);
+  const out = new Float32Array(len);
+  const rng = makeRng(97);
+  let phase = 0;
+  for (let i = 0; i < len; i++) {
+    const t = i / RATE;
+    const f = 78 - 22 * Math.min(1, t / 0.35); // 78 → 56 Hz
+    phase += (2 * Math.PI * f) / RATE;
+    const a = env(t, 0.006, 0.16);
+    const noise = (rng() * 2 - 1) * Math.exp(-t / 0.02) * 0.12;
+    out[i] = (Math.sin(phase) * 0.8 + Math.sin(phase * 2) * 0.12 + noise) * a * 0.6;
   }
   return out;
 }
@@ -126,12 +119,21 @@ function stats(x) {
   return { peak, rms: Math.sqrt(sum / x.length) };
 }
 
+/** 把整个音按 RMS 拉到 targetDb（合成的是"乐音"，整个时长都算）。 */
+function toRms(x, targetDb) {
+  const { rms } = stats(x);
+  const g = 10 ** (targetDb / 20) / Math.max(rms, 1e-9);
+  const out = new Float32Array(x.length);
+  for (let i = 0; i < x.length; i++) out[i] = x[i] * g;
+  return out;
+}
+
 mkdirSync(OUT, { recursive: true });
+// 目标响度（整体 RMS）。念牌音约 -18 dB：提示音比它低一档，不许盖住人声。
 const files = {
-  'tile.wav': tileHit(1, 0.9),
-  'draw.wav': tileHit(2, 0.55, 0.022, 230),
-  'shuffle.wav': shuffle(),
-  'win.wav': win(),
+  'win.wav': toRms(win(), -20.0),
+  'ting.wav': toRms(ting(), -24.0),
+  'deadwall.wav': toRms(deadwall(), -21.0),
 };
 
 // Bevy 默认只带 vorbis 解码器（wav 要开 feature）。所以 WAV 只当中间产物，

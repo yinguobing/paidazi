@@ -6,3 +6,6 @@
 
 # 音效中间产物（tools/gen-sfx.mjs 生成 .ogg，wav 只是中间格式）
 assets/sfx/*.wav
+
+# 音效试听（临时，选定后再导入 assets/sfx）
+/sfx-audition

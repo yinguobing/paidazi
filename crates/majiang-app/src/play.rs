@@ -21,8 +21,9 @@ use majiang_core::tile::Tile;
 use crate::deal::{self, DealPlan};
 use crate::layout;
 use crate::rounds::Series;
-use crate::tuning::tuning;
 use crate::scene::{self, TILE_H, TILE_T, TILE_W, TileAssets, TileView, spawn_tile};
+use crate::sfx_manifest;
+use crate::tuning::tuning;
 
 /// 规则预设：`MJ3D_RULE=shanxi|taiyuan|yuci|changzhi`，默认山西。
 ///
@@ -35,12 +36,12 @@ use crate::scene::{self, TILE_H, TILE_T, TILE_W, TileAssets, TileView, spawn_til
 /// 默认取系统时间，`MJ3D_SEED=12345` 可以固定下来复现某一副牌。
 fn shuffle_seed(round_no: u32) -> u32 {
     let base = tuning().seed.unwrap_or_else(|| {
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default();
-            // 纳秒低位变得最快；混上秒，连续启动也不会撞
-            (now.as_secs() as u32).rotate_left(13) ^ now.subsec_nanos()
-        });
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        // 纳秒低位变得最快；混上秒，连续启动也不会撞
+        (now.as_secs() as u32).rotate_left(13) ^ now.subsec_nanos()
+    });
     // 同一进程里换局也要换牌墙
     base.wrapping_add(round_no)
 }
@@ -134,19 +135,112 @@ impl Table {
     }
 }
 
-/// 四个音效的句柄。素材由 `tools/gen-sfx.mjs` 合成，见 assets/sfx。
+/// 音效种类。`sound_for()` 返回它，播放时再决定用哪几个 take。
+///
+/// 用枚举而不是字符串：以前名字是手写的 `&'static str`，拼错了只有运行时才看得见
+/// （而且会被 `_ => bank.tile` 悄悄收走，变成"碰"响成"出牌"）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Sfx {
+    /// 牌落桌：出牌
+    Tile,
+    /// 摸牌（含杠后补张）
+    Draw,
+    /// 碰：两张牌
+    Pong,
+    /// 杠：四张牌
+    Kong,
+    /// 洗牌（开局、换局、再来一将）
+    Shuffle,
+    /// 胡牌
+    Win,
+    /// 报听：一声清亮的叮
+    Ting,
+    /// 荒庄：低沉的一下
+    DeadWall,
+}
+
+/// 每类音效相对于念牌音的增益。
+///
+/// 资产本身已经按"起音后 60 ms 的 RMS"对齐过（落桌 -26 dB、人声约 -18 dB），
+/// 这里的数字只管**谁该比谁响**，不是电平归一。
+pub fn sfx_gain(sfx: Sfx) -> f32 {
+    match sfx {
+        Sfx::Tile => 1.0,
+        // 摸牌比落桌轻；补张也走这一档
+        Sfx::Draw => 0.85,
+        // 碰/杠有念牌音报出来，音效只补一层牌声，别抢
+        Sfx::Pong | Sfx::Kong => 0.95,
+        Sfx::Shuffle => 1.6,
+        Sfx::Win => 1.0,
+        Sfx::Ting => 0.9,
+        Sfx::DeadWall => 1.0,
+    }
+}
+
+/// 音效库：每组一堆 take，播放时随机挑一个。
+///
+/// 文件名清单是 `tools/sfx-import.py` 生成的（`sfx_manifest.rs`），别在这儿手写 ——
+/// 否则素材一多，代码和目录就会各说各的。
 #[derive(Resource, Clone)]
 pub struct SoundBank {
-    pub tile: Handle<AudioSource>,
-    pub draw: Handle<AudioSource>,
-    pub shuffle: Handle<AudioSource>,
-    pub win: Handle<AudioSource>,
+    tile: Vec<Handle<AudioSource>>,
+    draw: Vec<Handle<AudioSource>>,
+    pong: Vec<Handle<AudioSource>>,
+    kong: Vec<Handle<AudioSource>>,
+    shuffle: Vec<Handle<AudioSource>>,
+    win: Vec<Handle<AudioSource>>,
+    ting: Vec<Handle<AudioSource>>,
+    deadwall: Vec<Handle<AudioSource>>,
 }
 
 impl SoundBank {
-    /// 四个音效的句柄，加载界面数进度用。
-    pub fn handles(&self) -> [&Handle<AudioSource>; 4] {
-        [&self.tile, &self.draw, &self.shuffle, &self.win]
+    pub fn load(server: &AssetServer) -> Self {
+        // 清单是 `&'static [&'static str]`：路径必须活到资源加载完，
+        // 传临时 `&str` 的话 Handle 会借着一个已经没了的字符串
+        let load = |files: &'static [&'static str]| -> Vec<Handle<AudioSource>> {
+            files.iter().map(|f| server.load(*f)).collect()
+        };
+        SoundBank {
+            tile: load(sfx_manifest::TILE_TAKES),
+            draw: load(sfx_manifest::DRAW_TAKES),
+            pong: load(sfx_manifest::PONG_TAKES),
+            kong: load(sfx_manifest::KONG_TAKES),
+            shuffle: load(sfx_manifest::SHUFFLE_TAKES),
+            win: load(sfx_manifest::WIN_TAKES),
+            ting: load(sfx_manifest::TING_TAKES),
+            deadwall: load(sfx_manifest::DEADWALL_TAKES),
+        }
+    }
+
+    /// 这一组的全部 take（随机挑一个用）。
+    pub fn takes(&self, sfx: Sfx) -> &[Handle<AudioSource>] {
+        match sfx {
+            Sfx::Tile => &self.tile,
+            Sfx::Draw => &self.draw,
+            Sfx::Pong => &self.pong,
+            Sfx::Kong => &self.kong,
+            Sfx::Shuffle => &self.shuffle,
+            Sfx::Win => &self.win,
+            Sfx::Ting => &self.ting,
+            Sfx::DeadWall => &self.deadwall,
+        }
+    }
+
+    /// 全部句柄，加载界面数进度用。
+    pub fn handles(&self) -> Vec<&Handle<AudioSource>> {
+        [
+            Sfx::Tile,
+            Sfx::Draw,
+            Sfx::Pong,
+            Sfx::Kong,
+            Sfx::Shuffle,
+            Sfx::Win,
+            Sfx::Ting,
+            Sfx::DeadWall,
+        ]
+        .into_iter()
+        .flat_map(|s| self.takes(s).iter())
+        .collect()
     }
 }
 
@@ -855,14 +949,58 @@ fn sfx_volume() -> f32 {
     tuning().sfx_volume()
 }
 
-/// 一个引擎事件该配哪个声音。纯函数，能直接测。
-pub fn sound_for(event: &Event) -> Option<&'static str> {
+/// 一个引擎事件该响什么。纯函数，能直接测。
+///
+/// 以前碰、杠、出牌共用 `tile` 一个采样，听着分不出动作；现在各自一组 take，
+/// 碰是两张牌、杠是四张牌（生成阶段就叠好了，见 `tools/sfx-import.py`）。
+pub fn sfx_for(event: &Event) -> Option<Sfx> {
     match event.kind {
-        EventKind::Draw => Some("draw"),
-        EventKind::Discard | EventKind::Pong | EventKind::Kong => Some("tile"),
-        EventKind::Win => Some("win"),
+        EventKind::Draw => Some(Sfx::Draw),
+        EventKind::Discard => Some(Sfx::Tile),
+        EventKind::Pong => Some(Sfx::Pong),
+        EventKind::Kong => Some(Sfx::Kong),
+        EventKind::Declare => Some(Sfx::Ting),
+        EventKind::Win => Some(Sfx::Win),
+        // 荒庄：牌墙摸完，引擎会发一个 `End`（reason = "荒庄"）
+        EventKind::End if event.reason == Some("荒庄") => Some(Sfx::DeadWall),
         _ => None,
     }
+}
+
+/// 音效从哪个方向来：0 是自己（正前），1 右边，2 对面，3 左边。
+///
+/// Bevy 0.20 的"空间音频"只是 rodio 的左右声像（没有 HRTF），而且 `1/d²` 的距离
+/// 衰减在 1 m 内被夹平成 1 —— 我们这张桌子全在 1 m 里，所以**远近只能自己乘**。
+fn seat_gain(seat: Option<usize>) -> f32 {
+    match seat {
+        Some(1) | Some(3) => 0.92,
+        Some(2) => 0.85,
+        _ => 1.0,
+    }
+}
+
+/// 音效在世界里的位置。`None` = 桌心（洗牌、荒庄这种不分座位的）。
+fn sound_at(seat: Option<usize>) -> Vec3 {
+    match seat {
+        Some(seat) => scene::hand_region(seat, 0.0),
+        None => Vec3::Y * scene::TABLE_TOP_Y,
+    }
+}
+
+/// 这一下用哪个 take。
+///
+/// 不用真随机：序号乘一个奇数再取模，跑两遍完全一样（录音/截图验收要可复现），
+/// 而连续几十次出牌的分布看着也够乱。
+fn take_index(seq: u32, takes: usize) -> usize {
+    if takes <= 1 {
+        return 0;
+    }
+    ((seq.wrapping_mul(2_654_435_761) >> 8) as usize) % takes
+}
+
+/// 每次播放的音高/时长微调：0.97~1.03 循环。同一个 take 连响十次也不会像复读机。
+fn take_speed(seq: u32) -> f32 {
+    0.97 + 0.06 * ((seq % 7) as f32 / 6.0)
 }
 
 /// 引擎日志新增一条事件就播一个声音。用日志长度做游标，不碰动作路径。
@@ -872,6 +1010,7 @@ pub fn play_event_sounds(
     bank: Option<Res<SoundBank>>,
     voice: Option<Res<VoiceBank>>,
     mut cursor: Local<usize>,
+    mut seq: Local<u32>,
 ) {
     let Some(bank) = bank else {
         return;
@@ -881,28 +1020,88 @@ pub fn play_event_sounds(
     if log.len() < *cursor {
         *cursor = 0;
     }
+    // 同一帧最多两个牌声：四家同时动作时叠四个采样会削波，听着是"炸"不是"热闹"
+    let mut played = 0;
     for event in &log[*cursor..] {
-        let Some(name) = sound_for(event) else {
-            continue;
-        };
-        let source = match name {
-            "draw" => bank.draw.clone(),
-            "win" => bank.win.clone(),
-            _ => bank.tile.clone(),
-        };
-        commands.spawn((
-            AudioPlayer::new(source),
-            PlaybackSettings::DESPAWN.with_volume(bevy::audio::Volume::Linear(sfx_volume())),
-        ));
-        // 念牌音压过音效：报牌比碰撞声重要
-        if let Some(voice) = voice.as_ref().and_then(|v| v.clip_for(event)) {
+        // 念牌音压在音效之上：报牌比碰撞重要
+        if let Some(clip) = voice.as_ref().and_then(|v| v.clip_for(event)) {
             commands.spawn((
-                AudioPlayer::new(voice.clone()),
+                AudioPlayer::new(clip.clone()),
                 PlaybackSettings::DESPAWN.with_volume(bevy::audio::Volume::Linear(voice_volume())),
             ));
         }
+        let Some(sfx) = sfx_for(event) else {
+            continue;
+        };
+        if played >= 2 {
+            continue;
+        }
+        let takes = bank.takes(sfx);
+        if takes.is_empty() {
+            continue;
+        }
+        played += 1;
+        *seq += 1;
+        let source = takes[take_index(*seq, takes.len())].clone();
+        // 空间音频的代价：rodio 的声像在"正前"会把两只耳朵各乘 0.75（-2.5 dB）。
+        // 不补的话，自己的牌声会凭空比别人轻一档，整套电平表就白算了。
+        let spatial_comp = if event.seat.is_some() { 1.33 } else { 1.0 };
+        let mut settings = PlaybackSettings::DESPAWN
+            .with_volume(bevy::audio::Volume::Linear(
+                sfx_volume() * sfx_gain(sfx) * seat_gain(event.seat) * spatial_comp,
+            ))
+            .with_speed(take_speed(*seq));
+        // 只有"某一家做的事"才需要方位；洗牌、荒庄在桌心
+        if event.seat.is_some() {
+            settings = settings.with_spatial(true);
+        }
+        commands.spawn((
+            AudioPlayer::new(source),
+            settings,
+            Transform::from_translation(sound_at(event.seat)),
+        ));
+        if tuning().trace {
+            info!(
+                "音效 {sfx:?} seat={:?} take={} gain={:.2} speed={:.3}",
+                event.seat,
+                take_index(*seq, takes.len()) + 1,
+                sfx_volume() * sfx_gain(sfx) * seat_gain(event.seat),
+                take_speed(*seq),
+            );
+        }
     }
     *cursor = log.len();
+}
+
+/// 洗牌声：开局、换局、再来一将各响一次。
+///
+/// 以前 `shuffle_pending` 这个字段只是被设成 true，没人读 —— 换局其实是静音的，
+/// 只有第一次开局在加载界面那边顺手放了一声。
+pub fn play_shuffle(
+    mut commands: Commands,
+    mut table: ResMut<Table>,
+    bank: Option<Res<SoundBank>>,
+) {
+    if !table.shuffle_pending || table.hold {
+        return;
+    }
+    table.shuffle_pending = false;
+    let Some(bank) = bank else {
+        return;
+    };
+    let Some(source) = bank.takes(Sfx::Shuffle).first().cloned() else {
+        return;
+    };
+    commands.spawn((
+        AudioPlayer::new(source),
+        PlaybackSettings::DESPAWN.with_volume(bevy::audio::Volume::Linear(
+            sfx_volume() * sfx_gain(Sfx::Shuffle),
+        )),
+        Transform::from_translation(sound_at(None)),
+    ));
+    if tuning().trace {
+        info!("音效 Shuffle（换局洗牌）");
+    }
 }
 
 // --- 拾取 --------------------------------------------------------------
@@ -1701,8 +1900,8 @@ pub fn settlement(table: &Table) -> Settlement {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use majiang_core::tile::from_counts;
     use majiang_core::engine::TurnOptions;
+    use majiang_core::tile::from_counts;
 
     fn tile_at(pos: Vec3, yaw_deg: f32) -> GlobalTransform {
         Transform::from_translation(pos)
@@ -2280,9 +2479,10 @@ mod tests {
 
     #[test]
     fn 音量默认值和开关() {
-        // 语音默认满音量、音效低一档（语音文件本身已经归一化到 -18 dB）
+        // 语音默认满音量；音效也是 1.0 —— 素材在生成阶段已经按响度对齐过
+        // （落桌比人声低 8 dB），不需要在播放时再压一档
         assert!((voice_volume() - 1.0).abs() < 1e-6);
-        assert!((sfx_volume() - 0.8).abs() < 1e-6);
+        assert!((sfx_volume() - 1.0).abs() < 1e-6);
         // 负数当成没填，退回默认（`MJ3D_VOICE_VOL=-1` 时还是 1.0）
         let t = crate::tuning::Tuning {
             voice_vol: None,
@@ -2321,14 +2521,94 @@ mod tests {
                 from: None,
                 reason: None,
             };
-            if let Some(name) = sound_for(&event) {
-                mapped.insert(name);
+            if let Some(sfx) = sfx_for(&event) {
+                mapped.insert(sfx);
             }
         }
-        // 四个动作必须有声音；纯信息类事件（pass/declare/end）可以没有
-        assert!(mapped.contains("tile"), "落桌/碰/杠要响");
-        assert!(mapped.contains("draw"), "摸牌要响");
-        assert!(mapped.contains("win"), "胡牌要响");
+        // 每个动作都要有自己的声音：碰和杠不再跟出牌共用同一个采样
+        for want in [
+            Sfx::Tile,
+            Sfx::Draw,
+            Sfx::Pong,
+            Sfx::Kong,
+            Sfx::Win,
+            Sfx::Ting,
+        ] {
+            assert!(mapped.contains(&want), "{want:?} 要响");
+        }
+        // 荒庄是 End + reason，单独测
+        let draw_end = Event {
+            kind: EventKind::End,
+            seat: None,
+            tile: None,
+            self_draw: false,
+            replacement: false,
+            kong_kind: None,
+            from: None,
+            reason: Some("荒庄"),
+        };
+        assert_eq!(sfx_for(&draw_end), Some(Sfx::DeadWall));
+        // 纯信息类事件（pass / 杠后窗口）不出声
+        for kind in [EventKind::Pass, EventKind::RobKongWindow] {
+            let e = Event {
+                kind,
+                seat: None,
+                tile: None,
+                self_draw: false,
+                replacement: false,
+                kong_kind: None,
+                from: None,
+                reason: None,
+            };
+            assert_eq!(sfx_for(&e), None, "{kind:?} 不该有声音");
+        }
+    }
+
+    /// 每类音效都得有增益、而且听得见（不能是 0）。
+    #[test]
+    fn 每类音效都有音量() {
+        for sfx in [
+            Sfx::Tile,
+            Sfx::Draw,
+            Sfx::Pong,
+            Sfx::Kong,
+            Sfx::Shuffle,
+            Sfx::Win,
+            Sfx::Ting,
+            Sfx::DeadWall,
+        ] {
+            let g = sfx_gain(sfx);
+            assert!(g > 0.5 && g <= 2.0, "{sfx:?} 增益 {g} 不合理");
+        }
+    }
+
+    /// take 轮换必须落在范围内，而且不该总是同一个（否则"多变体"是假的）。
+    #[test]
+    fn take_轮换不越界也不总是同一个() {
+        let n = 8;
+        let picked: Vec<usize> = (1..=40).map(|s| take_index(s, n)).collect();
+        assert!(picked.iter().all(|&i| i < n), "越界：{picked:?}");
+        let distinct: std::collections::BTreeSet<_> = picked.iter().collect();
+        assert!(
+            distinct.len() >= 4,
+            "40 次只挑到 {} 个 take",
+            distinct.len()
+        );
+        assert_eq!(take_index(5, 1), 0, "只有一个 take 时永远用它");
+        // 音高抖动在 ±3% 内，且不是一个常数
+        let speeds: Vec<f32> = (1..=7).map(take_speed).collect();
+        assert!(speeds.iter().all(|s| (0.968..=1.032).contains(s)));
+        assert!(speeds.iter().any(|&s| (s - speeds[0]).abs() > 1e-3));
+    }
+
+    /// 座位方向：自己最响、对面最远；洗牌在桌心（没有座位）。
+    #[test]
+    fn 座位有远近() {
+        assert_eq!(seat_gain(Some(0)), 1.0);
+        assert_eq!(seat_gain(Some(1)), seat_gain(Some(3)), "左右对称");
+        assert!(seat_gain(Some(2)) < seat_gain(Some(1)), "对面比左右轻");
+        assert_eq!(sound_at(None).x, 0.0);
+        assert_eq!(sound_at(None).z, 0.0);
     }
 
     #[test]

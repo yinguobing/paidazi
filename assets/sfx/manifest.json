@@ -1,0 +1,96 @@
+{
+ "note": "由 tools/sfx-import.py 生成。响度按起音后 60 ms 的 RMS 对齐（念牌音约 -18 dB）。",
+ "groups": {
+  "tile": [
+   "sfx/tile_01.ogg",
+   "sfx/tile_02.ogg",
+   "sfx/tile_03.ogg",
+   "sfx/tile_04.ogg",
+   "sfx/tile_05.ogg",
+   "sfx/tile_06.ogg",
+   "sfx/tile_07.ogg",
+   "sfx/tile_08.ogg"
+  ],
+  "draw": [
+   "sfx/draw_01.ogg",
+   "sfx/draw_02.ogg",
+   "sfx/draw_03.ogg"
+  ],
+  "pong": [
+   "sfx/pong.ogg"
+  ],
+  "kong": [
+   "sfx/kong.ogg"
+  ],
+  "shuffle": [
+   "sfx/shuffle.ogg"
+  ],
+  "win": [
+   "sfx/win.ogg"
+  ],
+  "ting": [
+   "sfx/ting.ogg"
+  ],
+  "deadwall": [
+   "sfx/deadwall.ogg"
+  ]
+ },
+ "target_rms_db": {
+  "tile": -26.0,
+  "draw": -30.0,
+  "pong": -24.0,
+  "kong": -24.0,
+  "shuffle": -22.0,
+  "win": "synthetic",
+  "ting": "synthetic",
+  "deadwall": "synthetic"
+ },
+ "takes": [
+  {
+   "file": "sfx/tile_01.ogg",
+   "source": "505963",
+   "at": 2.16
+  },
+  {
+   "file": "sfx/tile_02.ogg",
+   "source": "505963",
+   "at": 3.34
+  },
+  {
+   "file": "sfx/tile_03.ogg",
+   "source": "505963",
+   "at": 10.98
+  },
+  {
+   "file": "sfx/tile_04.ogg",
+   "source": "505963",
+   "at": 14.67
+  },
+  {
+   "file": "sfx/tile_05.ogg",
+   "source": "505963",
+   "at": 16.56
+  },
+  {
+   "file": "sfx/tile_06.ogg",
+   "source": "505964",
+   "at": 2.31
+  },
+  {
+   "file": "sfx/tile_07.ogg",
+   "source": "505964",
+   "at": 7.6
+  },
+  {
+   "file": "sfx/tile_08.ogg",
+   "source": "505964",
+   "at": 10.89
+  }
+ ],
+ "body": {
+  "gain": 0.3,
+  "f0": 150.0,
+  "decay": 0.024
+ },
+ "license": "CC0（Freesound）"
+}
