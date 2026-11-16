@@ -386,8 +386,42 @@ fn back_draw_k(game: &Game) -> Option<usize> {
 #[derive(Component)]
 pub struct InHand;
 
-/// 手牌换位置（整排让位/重新排序）时滑多久。
-pub const HAND_SLIDE: f32 = 0.14;
+/// 手牌换位置（整排让位/重新排序）滑多久。`MJ3D_SLIDE_MS` 可以现场调。
+///
+/// 0.14 s 试过，用户反馈"还是一下就进去了" —— 短距离 + 缓出曲线，第一帧就冲掉大半。
+/// 现在 0.26 s、两头慢的 smoothstep，眼睛能跟上。
+pub const HAND_SLIDE: f32 = 0.26;
+
+fn slide_dur() -> f32 {
+    std::env::var("MJ3D_SLIDE_MS")
+        .ok()
+        .and_then(|v| v.parse::<f32>().ok())
+        .map(|ms| ms / 1000.0)
+        .unwrap_or(HAND_SLIDE)
+        * anim_scale()
+}
+
+/// 手牌换位置的滑动（摸牌整排让位、打牌后重排）。
+///
+/// 不用 `Appear`：它的缓出曲线是"起步最快、落位最慢"，一上来就冲掉 3/4 的距离，
+/// 短距离看着就是"啪一下进去"（用户的原话）。挪位置要两头都慢。
+#[derive(Component)]
+pub struct Slide {
+    from: Vec3,
+    dur: f32,
+    elapsed: f32,
+}
+
+/// 滑动进度：smoothstep —— 两头速度为 0，中间快。眼睛能跟上的关键就是这个曲线。
+pub fn slide_k(k: f32) -> f32 {
+    let k = k.clamp(0.0, 1.0);
+    k * k * (3.0 - 2.0 * k)
+}
+
+/// 滑到哪儿：`from` → `to`，按 `slide_k` 走。
+pub fn slide_pos(from: Vec3, to: Vec3, k: f32) -> Vec3 {
+    from.lerp(to, slide_k(k))
+}
 
 /// 从"上一手的位置表"里认领这张牌的位置。
 ///
@@ -398,15 +432,13 @@ fn take_prev(prev: &mut Vec<(Tile, Vec3)>, tile: Tile) -> Option<Vec3> {
     Some(prev.remove(at).1)
 }
 
-/// 手牌挪位置的动画：从 `from` 滑到 `to`。不拱、不转 —— 它只是在桌面上平移。
-fn slide_to(from: Vec3, to: Vec3) -> Option<Appear> {
-    let offset = from - to;
-    (offset.length() > 1e-4).then(|| Appear {
-        offset,
-        from_rot: None,
-        arc: 0.0,
-        delay: 0.0,
-        dur: HAND_SLIDE * anim_scale(),
+/// 手牌挪位置：从 `from` 滑回静止位（目标就是 `TileView::base`）。
+///
+/// 位置没变就不挂 —— 否则每次重建整排都会"动一下"。
+fn slide_to(from: Vec3, to: Vec3) -> Option<Slide> {
+    ((from - to).length() > 1e-4).then(|| Slide {
+        from,
+        dur: slide_dur(),
         elapsed: 0.0,
     })
 }
@@ -1448,9 +1480,9 @@ fn fly_to_hand(
             from_rot: None,
             // 从画面下方升上来是直线，不拱
             arc: 0.0,
-            // 等世界上那张飞完，再从画面下方升上来
+            // 等世界上那张飞完，再从画面下方升上来（0.16 s 一闪而过，放到 0.22 s）
             delay: delay + dur,
-            dur: 0.16 * anim_scale(),
+            dur: 0.22 * anim_scale(),
             elapsed: 0.0,
         });
     } else {
@@ -1617,6 +1649,7 @@ type TileLiftQuery<'w, 's> = Query<
         Option<&'static mut Appear>,
         Option<&'static mut Highlight>,
         Option<&'static mut Fall>,
+        Option<&'static mut Slide>,
     ),
 >;
 
@@ -1628,7 +1661,9 @@ pub fn apply_lift(table: Res<Table>, time: Res<Time>, mut tiles: TileLiftQuery) 
         }) if table.declare_mode => options.declare_tiles.clone(),
         _ => Vec::new(),
     };
-    for (entity, view, mut transform, mut visibility, drop, appear, highlight, fall) in &mut tiles {
+    for (entity, view, mut transform, mut visibility, drop, appear, highlight, fall, slide) in
+        &mut tiles
+    {
         let declare_hint =
             view.seat == Some(0) && view.face_up && declare_tiles.contains(&view.tile);
         let mut lift = if table.hover == Some(entity) {
@@ -1677,6 +1712,11 @@ pub fn apply_lift(table: Res<Table>, time: Res<Time>, mut tiles: TileLiftQuery) 
             if let Some(from) = appear.from_rot {
                 transform.rotation = appear_rot(from, view.base_rot, k);
             }
+        }
+        // 换位置：从上一处滑到静止位（跟 Appear 不会同时出现）
+        if let Some(mut slide) = slide {
+            slide.elapsed += time.delta_secs();
+            pos = slide_pos(slide.from, view.base, slide.elapsed / slide.dur);
         }
         transform.translation = pos + Vec3::Y * lift;
     }
@@ -1996,10 +2036,33 @@ mod tests {
         // 位置没变就不要再挂动画（否则每次重建整排都在晃）
         assert!(slide_to(Vec3::X, Vec3::X).is_none());
         let a = slide_to(Vec3::X, Vec3::ZERO).expect("换了位置就该滑");
-        assert_eq!(a.offset, Vec3::X);
-        assert_eq!(a.arc, 0.0, "手牌挪位置不拱");
-        assert_eq!(a.from_rot, None, "手牌不转");
-        assert!(a.dur > 0.0);
+        assert_eq!(a.from, Vec3::X);
+        assert!(a.dur >= 0.2, "太短就又成「一下进去」了：{}", a.dur);
+    }
+
+    /// 滑动曲线：两头慢、中间快。起步慢是重点 —— 缓出曲线第一帧就冲掉大半，
+    /// 短距离看着就是"啪一下"。
+    #[test]
+    fn 滑动曲线两头慢() {
+        assert_eq!(slide_k(0.0), 0.0);
+        assert_eq!(slide_k(1.0), 1.0);
+        // 单调
+        let mut last = -1.0;
+        for i in 0..=10 {
+            let k = slide_k(i as f32 / 10.0);
+            assert!(k > last, "进度该单调上升");
+            last = k;
+        }
+        // 前半段比匀速慢（不是一上来就冲出去），后半段比匀速快
+        assert!(slide_k(0.25) < 0.25, "起步要慢：{}", slide_k(0.25));
+        assert!(slide_k(0.75) > 0.75, "收尾要快：{}", slide_k(0.75));
+        // 起点/终点
+        let from = Vec3::new(0.1, 0.0, 0.0);
+        let to = Vec3::new(0.2, 0.0, 0.0);
+        assert_eq!(slide_pos(from, to, 0.0), from);
+        assert_eq!(slide_pos(from, to, 1.0), to);
+        // 走一步是一步，不会跳
+        assert!((slide_pos(from, to, 0.5) - Vec3::new(0.15, 0.0, 0.0)).length() < 1e-6);
     }
 
     /// 庄位推进：连庄不消耗庄位，四个庄位坐满进下一圈，北圈打完一将结束。
