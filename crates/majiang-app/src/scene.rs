@@ -471,13 +471,13 @@ fn rounded_tile_mesh(w: f32, h: f32, t: f32, r: f32) -> Mesh {
 /// 一张牌用到的共享资源。34 个牌面材质 + 两个基础材质 + 三个 mesh。
 #[derive(Resource)]
 pub struct TileAssets {
-    /// 桌心方位字的面片（躺平的一小块，法线朝上）
-    pub wind_quad_mesh: Handle<Mesh>,
-    /// 四个方位各一份材质：一局里"谁坐哪个方位"会变，所以按座位做槽位，
-    /// 换方位时只换贴图、不新建材质
-    pub wind_materials: Vec<Handle<StandardMaterial>>,
-    /// 东南西北四张字图（带柔光）
-    pub wind_faces: Vec<Handle<Image>>,
+    /// 桌心光点的面片（躺平的一小块，法线朝上）
+    pub dot_mesh: Handle<Mesh>,
+    /// 四个光点各一份材质：颜色要各自独立（庄家金、轮到谁都不同）
+    pub dot_materials: Vec<Handle<StandardMaterial>>,
+    /// 三家 AI 各自的座位名牌（座位 0 是自己，不印）
+    pub seat_plate_mesh: Handle<Mesh>,
+    pub seat_plate_materials: Vec<Handle<StandardMaterial>>,
     /// 烟花用的小方块（1×1×1，按粒子缩放）
     pub spark_mesh: Handle<Mesh>,
     /// 烟花/高亮用的几种纯色自发光材质
@@ -646,38 +646,54 @@ impl TileAssets {
         })
         .collect();
 
-        // 桌心方位字：一张 256×256 的字图（字 + 烘进去的柔光），贴在一块躺平的面片上。
+        // 桌心光点 + 边栏名牌：都是烘好的贴图贴在躺平面片上。
         // 用面片而不是 Text2d 的原因：Bevy 的 2D 渲染图只跑 2D 相机，
         // 3D 视图里的 Text2d 根本不会被画出来。
-        let wind_faces: Vec<Handle<Image>> = ["east", "south", "west", "north"]
-            .iter()
-            .map(|n| asset_server.load(format!("textures/wind/{n}.png")))
-            .collect();
-        let wind_materials = wind_faces
-            .iter()
-            .map(|tex| {
+        let dot_tex: Handle<Image> = asset_server.load("textures/labels/dot.png");
+        let dot_materials = (0..4)
+            .map(|_| {
                 materials.add(StandardMaterial {
-                    base_color_texture: Some(tex.clone()),
-                    // 没轮到时几乎看不见，靠 base_color 的 alpha 淡入淡出
+                    base_color_texture: Some(dot_tex.clone()),
                     base_color: Color::srgba(1.0, 1.0, 1.0, 0.0),
                     alpha_mode: AlphaMode::Blend,
                     unlit: true,
-                    // 面片从上面看，不用背面剔除也行，但平放的双面省心
                     cull_mode: None,
                     ..default()
                 })
             })
             .collect();
-        let wind_quad_mesh = meshes.add(
+        let dot_mesh = meshes.add(
             Plane3d::default()
                 .mesh()
-                .size(WIND_QUAD_SIZE, WIND_QUAD_SIZE),
+                .size(WIND_DOT_SIZE, WIND_DOT_SIZE),
+        );
+
+        // 座位 1/2/3 各一块名牌（座位 0 是自己，不印）
+        let seat_plate_materials = (1..4)
+            .map(|seat| {
+                let tex: Handle<Image> =
+                    asset_server.load(format!("textures/labels/seat{seat}.png"));
+                materials.add(StandardMaterial {
+                    base_color_texture: Some(tex),
+                    base_color: Color::srgba(1.0, 1.0, 1.0, 0.0),
+                    alpha_mode: AlphaMode::Blend,
+                    unlit: true,
+                    cull_mode: None,
+                    ..default()
+                })
+            })
+            .collect();
+        let seat_plate_mesh = meshes.add(
+            Plane3d::default()
+                .mesh()
+                .size(SEAT_PLATE_SIZE.0, SEAT_PLATE_SIZE.1),
         );
 
         TileAssets {
-            wind_quad_mesh,
-            wind_materials,
-            wind_faces,
+            dot_mesh,
+            dot_materials,
+            seat_plate_mesh,
+            seat_plate_materials,
             spark_mesh,
             spark_materials,
             body_front_mesh,
@@ -946,17 +962,27 @@ pub fn setup_table_scene(
         RenderLayers::layer(0),
     ));
 
-    // 桌心四个方位字（印在台呢上的字 + 柔光）。位置固定，贴图和颜色由牌局状态驱动
+    // 桌心四个光点 + 边栏三块座位名牌。位置固定，颜色由牌局状态驱动
     for seat in 0..4 {
         commands.spawn((
-            Mesh3d(assets.wind_quad_mesh.clone()),
-            MeshMaterial3d(assets.wind_materials[seat].clone()),
-            wind_glyph_pose(seat),
+            Mesh3d(assets.dot_mesh.clone()),
+            MeshMaterial3d(assets.dot_materials[seat].clone()),
+            wind_dot_pose(seat),
             RenderLayers::layer(0),
-            WindQuad,
             NotShadowCaster,
         ));
     }
+    // 三家 AI 的座位名牌（自己那侧不印）
+    for seat in 1..4 {
+        commands.spawn((
+            Mesh3d(assets.seat_plate_mesh.clone()),
+            MeshMaterial3d(assets.seat_plate_materials[seat - 1].clone()),
+            seat_plate_pose(seat),
+            RenderLayers::layer(0),
+            NotShadowCaster,
+        ));
+    }
+
 
     // --- 桌子 ---------------------------------------------------------
     //
@@ -997,8 +1023,8 @@ pub fn setup_table_scene(
     });
 
     // 桌沿：四根压在台呢外圈、比台呢高 18 mm 的木条
-    let rim_h = 0.018;
-    let rim_w = 0.045;
+    let rim_h = RIM_TOP_Y;
+    let rim_w = RIM_W;
     let rim_len = TABLE_SIZE + rim_w * 2.0;
     let rim_center = TABLE_SIZE / 2.0 + rim_w / 2.0;
     for (translation, size) in [
@@ -1407,26 +1433,46 @@ pub fn wall_slot(index: usize, dealer: usize) -> Option<Transform> {
     Some(wall_pose(side, stack, WALL_SIDE_TILES, layer))
 }
 
-/// 桌心方位字离桌心的距离（米）。印在台呢上，不跟弃牌区打架。
-pub const WIND_TEXT_RADIUS: f32 = 0.105;
-/// 方位字那块面片多大（米）。字图里带一圈柔光，所以比字本身大一点。
-pub const WIND_QUAD_SIZE: f32 = 0.09;
-/// 贴在台呢上抬 1 mm，免得跟绒毛 z-fight
-pub const WIND_TEXT_LIFT: f32 = 0.001;
+/// 桌沿木条的高度 / 宽度（米）。名牌就贴在桌沿顶面。
+pub const RIM_TOP_Y: f32 = 0.018;
+pub const RIM_W: f32 = 0.045;
 
-/// 桌心方位字那块面片的标记（贴图和颜色由牌局状态驱动，
-/// 座位从面片自己的位置就看得出来，所以不带字段）
-#[derive(Component)]
-pub struct WindQuad;
-
-/// 桌心方位字的位置：躺平在自己那一侧，字朝玩家读。
+/// 桌心那个光点离桌心的距离（米）。四个小小的光点，一圈。
+pub const WIND_DOT_RADIUS: f32 = 0.095;
+/// 光点面片多大（米）。图里带一圈柔光，所以比"点"本身大。
+pub const WIND_DOT_SIZE: f32 = 0.030;
+/// 座位名牌离桌心的距离（米）：印在台呢最外圈、牌墙外面那条空边上。
 ///
-/// 桌心**不摆牌**：任何立得起来的牌都会被当成"能拿的牌"。
-/// 也不显示剩余牌数 —— 那个信息归顶部 HUD，桌心只回答"我坐哪个方位、现在轮到谁"。
-pub fn wind_glyph_pose(seat: usize) -> Transform {
-    let pos = seat_facing(seat) * Vec3::new(0.0, 0.0, WIND_TEXT_RADIUS)
-        + Vec3::Y * (TABLE_TOP_Y + WIND_TEXT_LIFT);
-    // Plane3d 默认就躺在 XZ 平面、法线朝上，所以不用再加旋转
+/// 直接印在木质桌沿的顶面上（像嵌进去的一块小牌子）。桌沿顶面高 18 mm，
+/// 名牌抬 1 mm 贴在上面。
+pub const SEAT_PLATE_RADIUS: f32 = TABLE_SIZE / 2.0 + RIM_W / 2.0;
+/// 名牌面片多大（米）。4:1 左右，跟烘出来的字图一致。
+pub const SEAT_PLATE_SIZE: (f32, f32) = (0.14, 0.044);
+/// 光点贴在台呢上抬 1 mm，免得跟绒毛 z-fight
+pub const LABEL_LIFT: f32 = 0.001;
+
+/// 座位名牌的位姿：印在边栏上，每块朝自己那一家（字朝着那家的座位读）。
+///
+/// 左右两块在屏幕上就是竖着的 —— 真牌桌的座位牌也是朝各自玩家的。
+pub fn seat_plate_pose(seat: usize) -> Transform {
+    let pos = seat_facing(seat) * Vec3::new(0.0, 0.0, SEAT_PLATE_RADIUS)
+        + Vec3::Y * (RIM_TOP_Y + LABEL_LIFT);
+    // Plane3d 本来就是平躺的（法线朝上），**不要再加 X 轴旋转** —— 加了就是
+    // 把它立起来当牌子插在桌上（踩过：名牌"竖着站着"）。
+    // 只绕 Y 转，让牌子顺着桌沿的方向摆：左右两块的字因此是横着的，跟真牌桌的
+    // 座位牌一个朝向。
+    let yaw = match seat {
+        1 => -PI / 2.0, // 右手那家
+        3 => PI / 2.0,  // 左手那家
+        _ => 0.0,       // 对面：正对着镜头读
+    };
+    Transform::from_translation(pos).with_rotation(Quat::from_rotation_y(yaw))
+}
+
+/// 桌心光点的位姿：一圈四个，贴在台呢上。
+pub fn wind_dot_pose(seat: usize) -> Transform {
+    let pos = seat_facing(seat) * Vec3::new(0.0, 0.0, WIND_DOT_RADIUS)
+        + Vec3::Y * (TABLE_TOP_Y + LABEL_LIFT);
     Transform::from_translation(pos)
 }
 

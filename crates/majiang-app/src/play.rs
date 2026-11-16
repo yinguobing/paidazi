@@ -290,13 +290,6 @@ pub fn begin_deal(table: &mut Table, plan: DealPlan) {
     table.dirty = true;
 }
 
-/// 某家在这一局是哪个风位：0=东 1=南 2=西 3=北。
-///
-/// 庄家是东，之后**逆时针**排下去（座位号 +1 就是下家，牌桌上在你右手边）。
-pub fn wind_of(seat: usize, dealer: usize) -> usize {
-    (seat + 4 - dealer) % 4
-}
-
 /// 牌墙从队头已经取走多少张。
 ///
 /// 牌墙是一条线（`Game::wall` 是队列）：发牌、摸牌一律 `pop_front`，
@@ -678,17 +671,17 @@ pub fn fall_pose(base: Vec3, base_rot: Quat, k: f32) -> (Vec3, Quat) {
     (pos, rot)
 }
 
-/// 桌心四个方位字：谁坐哪个方位、轮到谁，全在这里体现。
+/// 桌面上的两块信息：桌心四个光点（谁坐庄、轮到谁）+ 边栏三块座位名牌。
 ///
-/// 面片和材质在场景搭建时就摆好了（`scene::WindQuad` + `TileAssets::wind_materials`），
-/// 这里只改两样东西：**贴哪张字图**（庄家一换，方位就换人）和**颜色/透明度**（谁轮到谁亮）。
-/// 不新建材质、不换网格，所以不会在牌局中途临时编译管线。
-pub fn sync_winds(
+/// 面片和材质在场景搭建时就摆好了，这里只改**颜色/透明度**：
+/// 不新建材质、不换网格，牌局中途不会临时编译管线。
+///
+/// 三层含义只有颜色不同：印字（很淡）< 庄家（金）< 轮到谁（亮 + 呼吸）。
+pub fn sync_table_labels(
     table: Option<Res<Table>>,
     assets: Option<Res<TileAssets>>,
     time: Res<Time>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut built_for: Local<Option<usize>>,
     mut glow: Local<[f32; 4]>,
 ) {
     let (Some(table), Some(assets)) = (table, assets) else {
@@ -697,51 +690,48 @@ pub fn sync_winds(
     let dealer = table.game.dealer;
     let turn = table.game.pending.as_ref().map(|p| p.seat());
 
-    if *built_for != Some(dealer) {
-        for (slot, handle) in assets.wind_materials.iter().enumerate() {
-            let wind = wind_of(slot, dealer);
-            if let Some(mut mat) = materials.get_mut(handle) {
-                mat.base_color_texture = Some(assets.wind_faces[wind].clone());
-            }
-        }
-        *built_for = Some(dealer);
-    }
-
-    // 轮到谁，谁那一格亮起来：亮度先平滑地追过去（别一换人就"啪"一下），
-    // 追到位之后还有一层呼吸
+    // 轮到谁，谁亮起来：亮度先平滑追过去（别一换人就"啪"一下），追到位再叠呼吸
     let dt = time.delta_secs();
     let breathe = 0.72 + 0.28 * (time.elapsed_secs() * 3.2).sin().abs();
-    for (slot, handle) in assets.wind_materials.iter().enumerate() {
-        let target = if turn == Some(slot) { 1.0 } else { 0.0 };
-        // 每秒追 12 倍差距：约 0.15 s 亮到位，看着像"灯亮起来"而不是切换
-        glow[slot] += (target - glow[slot]) * (1.0 - (-12.0 * dt).exp());
-        let Some(mut mat) = materials.get_mut(handle) else {
-            continue;
-        };
-        mat.base_color = wind_tint(wind_of(slot, dealer) == 0, glow[slot], breathe);
+    for seat in 0..4 {
+        let target = if turn == Some(seat) { 1.0 } else { 0.0 };
+        glow[seat] += (target - glow[seat]) * (1.0 - (-12.0 * dt).exp());
+    }
+
+    // 桌心光点：四个都亮着（像牌桌中心的指示灯），庄家金、轮到谁最亮
+    for (seat, handle) in assets.dot_materials.iter().enumerate() {
+        if let Some(mut mat) = materials.get_mut(handle) {
+            mat.base_color = dot_tint(seat == dealer, glow[seat], breathe);
+        }
+    }
+    // 边栏名牌：暗金底色常亮，庄家那家亮一档
+    for (i, handle) in assets.seat_plate_materials.iter().enumerate() {
+        let seat = i + 1;
+        if let Some(mut mat) = materials.get_mut(handle) {
+            mat.base_color = nameplate_tint(seat == dealer, glow[seat], breathe);
+        }
     }
 }
 
-/// 桌心方位字的颜色：庄家金色、轮到谁亮、其余是很淡的印字。
-///
-/// 抽成纯函数好测 —— 这三分"信息层级"就是这个设计的全部。
-pub fn wind_tint(is_dealer: bool, active: f32, breathe: f32) -> Color {
-    // `mix(a, b, t)` 是 a→b 插值：从暗到亮，所以是 IDLE→ACTIVE
+/// 桌心光点的颜色：印点（很淡）< 庄家（金）< 轮到谁（亮）。
+pub fn dot_tint(is_dealer: bool, active: f32, breathe: f32) -> Color {
     let t = (active * breathe).clamp(0.0, 1.0);
-    if is_dealer {
-        WIND_DEALER.mix(&WIND_DEALER_ACTIVE, t)
-    } else {
-        WIND_IDLE.mix(&WIND_ACTIVE, t)
-    }
+    let base = Color::srgba(0.86, 0.84, 0.76, 0.10);
+    let dealer = Color::srgba(0.98, 0.82, 0.46, 0.55);
+    let lit = Color::srgba(1.0, 0.97, 0.88, 0.85);
+    let from = if is_dealer { dealer } else { base };
+    from.mix(&lit, t)
 }
 
-/// 没轮到：台呢上的暗字（很淡，像印上去的）
-const WIND_IDLE: Color = Color::srgba(0.88, 0.86, 0.78, 0.16);
-/// 轮到谁：亮起来
-const WIND_ACTIVE: Color = Color::srgba(1.0, 0.97, 0.88, 0.80);
-/// 庄家：金色常亮
-const WIND_DEALER: Color = Color::srgba(0.98, 0.84, 0.52, 0.42);
-const WIND_DEALER_ACTIVE: Color = Color::srgba(1.0, 0.92, 0.66, 0.95);
+/// 名牌的亮度：平时就很清楚，庄家再亮一档，轮到的更亮一点
+pub fn nameplate_tint(is_dealer: bool, active: f32, breathe: f32) -> Color {
+    let t = (active * breathe).clamp(0.0, 1.0);
+    let base = Color::srgba(0.90, 0.88, 0.80, 0.60);
+    let dealer = Color::srgba(0.98, 0.84, 0.52, 0.80);
+    let lit = Color::srgba(1.0, 0.97, 0.88, 0.95);
+    let from = if is_dealer { dealer } else { base };
+    from.mix(&lit, t)
+}
 
 /// 胡的那张牌：抬起来、轻轻跳。纯靠位移/缩放，不换材质 ——
 /// 换材质就是一条新管线，同步编译下会在庆祝那一刻卡一下。
@@ -1884,62 +1874,61 @@ mod tests {
         assert!(plan(&mut seen, 1, &t)[0].is_some());
     }
 
-    /// 风位：庄家是东，之后逆时针（下家）依次南、西、北。
+    /// 桌面标签的亮度层级：印点/印字 < 庄家金 < 轮到谁最亮。
     #[test]
-    fn 风位从庄家起轮() {
-        for dealer in 0..4 {
-            // 庄家自己是东
-            assert_eq!(wind_of(dealer, dealer), 0);
-            // 下家是南，再下家西，最后北 —— 四家各不相同
-            let winds: Vec<usize> = (0..4).map(|k| wind_of((dealer + k) % 4, dealer)).collect();
-            assert_eq!(winds, vec![0, 1, 2, 3], "庄家 {dealer} 的风位排错了");
-        }
-    }
-
-    /// 桌心方位字的层级：印字 < 庄家金 < 轮到谁最亮。
-    #[test]
-    fn 方位字的亮度层级() {
+    fn 桌面标签的亮度层级() {
         let alpha = |c: Color| c.alpha();
-        let idle = wind_tint(false, 0.0, 1.0);
-        let dealer = wind_tint(true, 0.0, 1.0);
-        let active = wind_tint(false, 1.0, 1.0);
-        let dealer_active = wind_tint(true, 1.0, 1.0);
-        assert!(
-            alpha(idle) < alpha(dealer) && alpha(dealer) < alpha(active),
-            "印字 < 庄家 < 轮到谁：{:?} {:?} {:?}",
-            alpha(idle),
-            alpha(dealer),
-            alpha(active)
-        );
-        assert!(alpha(active) < alpha(dealer_active), "庄家轮到时最亮");
-        // 亮度随"轮到"的程度单调上升（平滑过渡就是在扫这个参数）
-        let mut last = -1.0;
-        for i in 0..=5 {
-            let a = alpha(wind_tint(false, i as f32 / 5.0, 1.0));
-            assert!(a > last, "亮度该单调上升");
-            last = a;
+        for tint in [dot_tint as fn(bool, f32, f32) -> Color, nameplate_tint] {
+            let idle = tint(false, 0.0, 1.0);
+            let dealer = tint(true, 0.0, 1.0);
+            let active = tint(false, 1.0, 1.0);
+            assert!(
+                alpha(idle) < alpha(dealer) && alpha(dealer) < alpha(active),
+                "层级不对：{:.2} {:.2} {:.2}",
+                alpha(idle),
+                alpha(dealer),
+                alpha(active)
+            );
+            // 平滑过渡扫的就是这个参数，亮度要一路往上
+            let mut last = -1.0;
+            for i in 0..=5 {
+                let a = alpha(tint(false, i as f32 / 5.0, 1.0));
+                assert!(a > last, "亮度该单调上升");
+                last = a;
+            }
         }
     }
 
-    /// 桌心四个方位字围着桌心印，互不叠压、都贴着台呢。
+    /// 桌心四个光点围着桌心，边栏三块名牌在牌墙外面那条空边上。
     #[test]
-    fn 桌心方位字围成一圈() {
-        let spots: Vec<Vec3> = (0..4)
-            .map(|s| scene::wind_glyph_pose(s).translation)
-            .collect();
-        for p in &spots {
+    fn 桌心光点和边栏名牌的位置() {
+        for seat in 0..4 {
+            let p = scene::wind_dot_pose(seat).translation;
             let r = (p.x * p.x + p.z * p.z).sqrt();
-            assert!((r - scene::WIND_TEXT_RADIUS).abs() < 1e-3, "离桌心 {r:.4}");
-            assert!(p.y < 0.01, "字要贴在台呢上，不该浮起来（{:.4}）", p.y);
+            assert!((r - scene::WIND_DOT_RADIUS).abs() < 1e-3, "光点离桌心 {r:.4}");
+            assert!(p.y < 0.01, "光点要贴在台呢上");
         }
-        // 四个字分居四边，任意两个相隔至少大半个半径
-        for i in 0..4 {
-            for j in i + 1..4 {
-                let d = spots[i].distance(spots[j]);
-                assert!(
-                    d > scene::WIND_TEXT_RADIUS,
-                    "第 {i} 和第 {j} 个字挤在一起了"
-                );
+        let mut plates = Vec::new();
+        for seat in 1..4 {
+            let p = scene::seat_plate_pose(seat).translation;
+            let r = (p.x * p.x + p.z * p.z).sqrt();
+            assert!(
+                (r - scene::SEAT_PLATE_RADIUS).abs() < 1e-3,
+                "名牌离桌心 {r:.4}"
+            );
+            // 牌墙的牌中心在 0.315、半张牌长 0.0216 —— 名牌必须整个在墙外面。
+            // 每块都朝自己那一家，所以径向占的是**牌高**的一半
+            let half = scene::SEAT_PLATE_SIZE.1 / 2.0;
+            assert!(
+                r - half > 0.315 + scene::TILE_H / 2.0,
+                "名牌压到牌墙上了（内沿 {:.3}）",
+                r - half
+            );
+            plates.push(p);
+        }
+        for i in 0..3 {
+            for j in i + 1..3 {
+                assert!(plates[i].distance(plates[j]) > 0.1, "两块名牌挤在一起了");
             }
         }
     }
