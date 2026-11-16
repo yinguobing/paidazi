@@ -143,9 +143,15 @@ impl Tuning {
         }
     }
 
-    /// 摸牌前先停多久（秒）。默认 0.43；`MJ3D_ANIM_SCALE` 会一并放大。
+    /// 摸牌前先停多久（秒，**没缩放**）。布局层的动画延迟用这个 ——
+    /// `apply_anim` 会统一乘 `MJ3D_ANIM_SCALE`，这里再乘一次就重复了（踩过）。
+    pub fn draw_pause_base(&self) -> f32 {
+        self.draw_pause_ms.unwrap_or(430.0) / 1000.0
+    }
+
+    /// 摸牌前的停顿（秒，已按动画倍率放大）。声音、AI 等待用它。
     pub fn draw_pause(&self) -> f32 {
-        (self.draw_pause_ms.unwrap_or(430.0) / 1000.0) * self.anim_scale
+        self.draw_pause_base() * self.anim_scale
     }
 
     /// AI 的出牌基准思考时长（秒）。默认 1.0；验收脚本拉到 0 = 瞬发。

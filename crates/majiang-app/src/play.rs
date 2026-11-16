@@ -531,8 +531,9 @@ pub fn sync_scene(
     let cfg = layout::Cfg {
         // 手牌层：正交相机单独一层，不跟桌面同一套透视（默认开，`MJ3D_HAND_LAYER=0` 可退回）
         hand_layer: tuning().hand_layer,
-        // 上家打牌落地以后，下家才摸牌（引擎是一步做完的，这里补节奏）
-        draw_pause: tuning().draw_pause(),
+        // 上家打牌落地以后，下家才摸牌（引擎是一步做完的，这里补节奏）。
+        // 传**没缩放**的秒：`apply_anim` 会统一乘动画倍率
+        draw_pause: tuning().draw_pause_base(),
     };
     let placements = layout::layout(
         &table.game,
@@ -548,7 +549,7 @@ pub fn sync_scene(
     }
 
     // 落地
-    let mut counts = [0usize; 5];
+    let mut counts = [0usize; 6];
     let mut stats = AnimStats::default();
     for p in &placements {
         let entity = spawn_tile(&mut commands, &assets, p.tile, p.pose, p.spec);
@@ -565,18 +566,21 @@ pub fn sync_scene(
             layout::Role::Discard => counts[2] += 1,
             layout::Role::Wall => counts[3] += 1,
             layout::Role::DealOverlay => counts[4] += 1,
+            // 等着被摸走的那张：算在墙上（它确实还躺在墙上）
+            layout::Role::WallKeep => counts[5] += 1,
         }
         apply_anim(&mut commands, &assets, entity, p, &mut stats);
     }
 
     if tuning().trace {
         info!(
-            "rebuild 帧{frame_no}: 手牌{} 副露{} 弃牌{} 墙{} 发牌覆盖{} 阶段{:?} 墙剩{}",
+            "rebuild 帧{frame_no}: 手牌{} 副露{} 弃牌{} 墙{} 发牌覆盖{} 待摸{} 阶段{:?} 墙剩{}",
             counts[0],
             counts[1],
             counts[2],
             counts[3],
             counts[4],
+            counts[5],
             table.game.phase,
             table.game.wall.len()
         );
@@ -741,6 +745,9 @@ pub fn tick_wall_taken(
     for (entity, mut wall_taken) in &mut taken {
         wall_taken.elapsed += time.delta_secs();
         if wall_taken.elapsed >= wall_taken.at {
+            if tuning().trace {
+                info!("墙牌消失（等摸走的那张）");
+            }
             commands.entity(entity).despawn();
         }
     }

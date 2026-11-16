@@ -43,6 +43,10 @@ pub enum PlaceKey {
     Wall {
         slot: usize,
     },
+    /// 等着被摸走的那张墙牌（和 `Wall` 同格，但到点会消失）
+    WallKeep {
+        slot: usize,
+    },
     /// 发牌时"还挂在墙上、等自己那一手才消失"的牌
     DealOverlay {
         step: usize,
@@ -57,6 +61,8 @@ pub enum Role {
     Discard,
     Wall,
     DealOverlay,
+    /// 马上要被摸走的那张：牌墙上先留着，等飞行开始的那一帧才消失
+    WallKeep,
 }
 
 /// 要演的动画。一张牌可以同时有几种（最后一张弃牌是"飞过来 + 落下"）。
@@ -118,6 +124,8 @@ impl Placement {
 /// 现在只有这一份，加新动画时在 `layout()` 里读/写，不会再有"第 5 个快照"。
 #[derive(Default)]
 pub struct SceneMemory {
+    /// 已经给哪一次摸牌摆过"等着被摸走"的墙牌：`(日志长度, 格子)`
+    wall_keep_seen: Option<(usize, usize)>,
     /// 上一手是哪一局：换局时上一局的格子位置全部作废
     round_no: Option<u32>,
     /// 上一手每张手牌摆在哪、摆在第几格（挪位置的起点；格子号用来判断有没有插队）
@@ -133,7 +141,8 @@ pub struct SceneMemory {
 pub struct Cfg {
     /// 玩家自己的手牌放在独立的正交图层（`MJ3D_HAND_LAYER=0` 时退回桌面透视）
     pub hand_layer: bool,
-    /// 摸牌入场前先等多久。上家刚打出去的牌得先落地、停一下，才轮到下家摸 ——
+    /// 摸牌入场前先等多久（**没缩放**的秒；`apply_anim` 会乘 `MJ3D_ANIM_SCALE`）。
+    /// 上家刚打出去的牌得先落地、停一下，才轮到下家摸 ——
     /// 引擎里"打牌 + 轮到下家摸牌"是一步完成的，节奏只能在这一层补。
     pub draw_pause: f32,
 }
@@ -213,6 +222,7 @@ pub fn layout(
     layout_melds(game, round_no, &mut mem.meld, &mut out);
     layout_discards(game, &mut out);
     layout_wall(game, &mut out);
+    layout_wall_keep(game, cfg, mem, &mut out);
     if let Some(deal) = deal {
         layout_deal_overlay(game, deal, &mut out);
     }
@@ -554,6 +564,43 @@ fn layout_wall(game: &Game, out: &mut Vec<Placement>) {
     }
 }
 
+/// 马上要被摸走的那张：牌墙上先留着，等飞行开始的那一帧才消失。
+///
+/// 用户的要求："牌消失 → 牌飞走"必须一一对应。可牌墙是从引擎的剩余牌渲染的，
+/// 摸牌那一帧它就已经从墙上少了一张 —— 于是会先看见"墙上少一张"，
+/// 过 0.4 s 才有牌飞过来（中间那段就是"牌凭空没了"）。
+///
+/// 所以摸牌前把那张按原样补回墙上，`WallTaken.at = 停顿`：和飞行同一帧消失。
+fn layout_wall_keep(game: &Game, cfg: Cfg, mem: &mut SceneMemory, out: &mut Vec<Placement>) {
+    if !just_drew(game) || cfg.draw_pause <= 0.0 {
+        return;
+    }
+    let Some(slot) = draw_source_slot(game) else {
+        return;
+    };
+    let Some(tile) = game.log.last().and_then(|e| e.tile) else {
+        return;
+    };
+    // 只摆一次：后面同一次摸牌导致的重建别再补一张回来
+    let key = (game.log.len(), slot);
+    if mem.wall_keep_seen == Some(key) {
+        return;
+    }
+    mem.wall_keep_seen = Some(key);
+    let Some(pose) = scene::wall_slot(slot, game.dealer) else {
+        return;
+    };
+    let mut p = Placement::new(
+        PlaceKey::WallKeep { slot },
+        tile,
+        pose,
+        TileSpec::wall(),
+        Role::WallKeep,
+    );
+    p.anims.push(Anim::WallTaken { at: cfg.draw_pause });
+    out.push(p);
+}
+
 /// 发牌期间，被取走的那几张**还躺在牌墙上** —— 它们要等自己那一手才消失。
 ///
 /// 不然会看到："牌墙已经摆成发完牌的样子，牌却从空位里长出来飞走"。
@@ -799,14 +846,11 @@ mod tests {
         }
     }
 
-    /// 摸牌要等上家那张牌落地。
+    /// 找一手"打牌之后直接摸牌"的局面。
     ///
-    /// 引擎里"上家打牌 → 下家摸牌"可以是同一个动作（日志 Discard 后面紧跟 Draw），
-    /// 也可以是"有人能碰"的分支（先问响应，摸牌往后挪）。所以这条测试先去
-    /// 找一个"打牌之后确实直接摸牌"的局面，而不是假设它一定发生。
-    #[test]
-    fn 摸牌先等上家的牌落地() {
-        let mut found = None;
+    /// 引擎里"上家打牌 → 下家摸牌"可以是同一个动作，也可以是"有人能碰"的分支
+    /// （先问响应，摸牌往后挪）。所以这些测试先去搜一个确凿的局面，别假设一定发生。
+    fn 找到刚摸牌的局面() -> Game {
         'search: for seed in 1..200u32 {
             for id in 0..34u8 {
                 let mut game = Game::new(Rules::shanxi(), seed, crate::play::seats(), 0);
@@ -818,13 +862,18 @@ mod tests {
                     continue;
                 }
                 if just_drew(&game) {
-                    found = Some(game);
-                    break 'search;
+                    return game;
                 }
+                continue 'search;
             }
         }
-        let game = found.expect("找不到这种局面：打牌后直接摸牌");
+        panic!("找不到这种局面：打牌后直接摸牌");
+    }
 
+    /// 摸牌要等上家那张牌落地。
+    #[test]
+    fn 摸牌先等上家的牌落地() {
+        let game = 找到刚摸牌的局面();
         let draw_delay = |pause: f32| -> f32 {
             let mut mem = SceneMemory::default();
             let cfg = Cfg {
@@ -832,7 +881,6 @@ mod tests {
                 ..Cfg::default()
             };
             let ps = layout(&game, 0, None, &mut mem, cfg);
-            // 下家（座位 1）刚摸的那张：桌面上走 `Fly`，`delay` 就是等待
             let p = ps
                 .iter()
                 .find(|p| {
@@ -854,6 +902,66 @@ mod tests {
             "摸牌应当等上家的牌落地"
         );
         assert_eq!(draw_delay(0.0), 0.0, "关掉停顿就是立刻摸");
+    }
+
+    /// "牌消失 → 牌飞走"必须一一对应：墙牌留在原处，等飞行开始的那一帧才消失，
+    /// 而且消失的就是飞行起点那一格。
+    #[test]
+    fn 墙牌和摸牌一一对应() {
+        let game = 找到刚摸牌的局面();
+        let mut mem = SceneMemory::default();
+        let ps = layout(
+            &game,
+            0,
+            None,
+            &mut mem,
+            Cfg {
+                draw_pause: 0.43,
+                ..Cfg::default()
+            },
+        );
+        let keep = ps
+            .iter()
+            .find(|p| p.role == Role::WallKeep)
+            .expect("摸牌前那张墙牌得先留着");
+        let at = keep
+            .anims
+            .iter()
+            .find_map(|a| match a {
+                Anim::WallTaken { at } => Some(*at),
+                _ => None,
+            })
+            .expect("留着的墙牌要有消失时刻");
+        assert!((at - 0.43).abs() < 1e-6, "消失时刻 = 摸牌停顿");
+
+        let fly_src = ps
+            .iter()
+            .find_map(|p| {
+                p.anims.iter().find_map(|a| match a {
+                    Anim::Fly { src, .. } => Some(src.translation),
+                    _ => None,
+                })
+            })
+            .expect("下家该有摸牌飞行");
+        assert!(
+            (keep.pose.translation - fly_src).length() < 1e-6,
+            "墙牌消失的位置必须就是飞行起点：{:?} vs {fly_src:?}",
+            keep.pose.translation
+        );
+
+        // 关掉停顿：不留墙牌（摸牌就地开始）
+        let mut mem = SceneMemory::default();
+        let ps = layout(
+            &game,
+            0,
+            None,
+            &mut mem,
+            Cfg {
+                draw_pause: 0.0,
+                ..Cfg::default()
+            },
+        );
+        assert!(ps.iter().all(|p| p.role != Role::WallKeep));
     }
 
     /// 打出一张：剩下的牌整排重排（要滑），这张进弃牌区（要飞过去）。
