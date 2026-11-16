@@ -154,12 +154,16 @@ node tools/bake-faces.mjs        # 输出 assets/faces/png/<name>.png
 混音：念牌音 `1.0`（音频本身已经归一化，再乘系数就听不清了），
 牌碰撞音 `0.8` —— 报牌要压过碰撞声。现场可调：`MJ3D_VOICE_VOL` / `MJ3D_SFX_VOL`。
 
-## 桌心方位字
+## 桌面标签（桌心光点 + 座位名牌）
 
-`assets/textures/wind/{east,south,west,north}.png`（256×256，RGBA），由
-`tools/gen-wind-glyphs.py` 用仓库里的思源黑体渲染：字是象牙白，
-**一圈柔光直接烘进 alpha**（两层模糊叠出过渡）。运行时只染 `base_color`，
-所以"轮到这个方位就发光"只是颜色动画，不需要后处理、也不会临时编管线。
+`assets/textures/labels/{dot,seat1,seat2,seat3}.png`，由 `tools/gen-table-labels.py`
+用仓库里的思源黑体渲染：
+
+- `dot.png`：软边圆点，光晕烘进 alpha，运行时只染 `base_color`（"轮到谁谁亮"就是颜色动画）
+- `seat{1,2,3}.png`：座位名牌，**深色圆角底板 + 象牙字**。底板必须有 ——
+  台呢深绿带绒布纹理，字直接压上去远看就是一片浅色糊影
+
+座位名跟 `play.rs` 的 `SeatSpec` 一致（老炮 / 苏苏 / 老陈），改名要重跑脚本。
 
 ## 桌沿木料
 
