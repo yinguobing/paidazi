@@ -1358,6 +1358,7 @@ pub fn apply_lift(table: Res<Table>, time: Res<Time>, mut tiles: TileLiftQuery) 
     {
         let declare_hint =
             view.seat == Some(0) && view.face_up && declare_tiles.contains(&view.tile);
+        let mut highlighting = false;
         let mut lift = if table.hover == Some(entity) {
             0.004
         } else if declare_hint {
@@ -1368,6 +1369,7 @@ pub fn apply_lift(table: Res<Table>, time: Res<Time>, mut tiles: TileLiftQuery) 
         if let Some(mut highlight) = highlight {
             // 胡的那张：抬起来、一跳一跳。抬 2 cm 是"离开牌列"的意思，
             // 再配一点缩放脉动，一眼能看出胡的是哪张
+            highlighting = true;
             highlight.elapsed += time.delta_secs();
             let pulse = (highlight.elapsed * 4.0).sin();
             lift += 0.020 + 0.006 * pulse;
@@ -1410,7 +1412,23 @@ pub fn apply_lift(table: Res<Table>, time: Res<Time>, mut tiles: TileLiftQuery) 
             slide.elapsed += time.delta_secs();
             pos = slide_pos(slide.from, view.base, slide.elapsed / slide.dur, slide.arc);
         }
-        transform.translation = pos + Vec3::Y * lift;
+        // 只在真的变了才写 Transform。
+        //
+        // 以前每帧对每一张牌无条件赋值，Bevy 的变更检测就形同虚设：
+        // 136 个 Transform 每帧都算"改过"，子实体要跟着传播一遍。
+        // 静止的牌（大部分时间）现在一个字节都不写。
+        let want = pos + Vec3::Y * lift;
+        if transform.translation != want {
+            transform.translation = want;
+        }
+        let want_scale = if highlighting {
+            transform.scale
+        } else {
+            Vec3::ONE
+        };
+        if transform.scale != want_scale {
+            transform.scale = want_scale;
+        }
     }
 }
 
