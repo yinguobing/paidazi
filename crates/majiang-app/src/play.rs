@@ -532,6 +532,9 @@ pub fn sync_scene(
     // 真实牌桌就是这么摊的）。自己那手本来就看得见，不重复摆。
     // 胡牌的那一张会抬起来轻轻跳（`Highlight`），一眼能认出胡的是哪张。
     for (seat, p) in game.players.iter().enumerate().skip(1) {
+        if game.phase != Phase::Ended {
+            break;
+        }
         let first_slot: usize = p
             .melds
             .iter()
