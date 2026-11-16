@@ -771,11 +771,11 @@ fn apply_anim(
                 }
                 stats.entry += 1;
             }
-            layout::Anim::Flip { delay } => {
+            layout::Anim::Flip { from, delay } => {
                 // 已经躺平、背朝上：绕牌的长边翻半圈，翻过来就是牌面
                 commands.entity(entity).insert(Appear {
                     offset: Vec3::ZERO,
-                    from_rot: Some(p.pose.rotation * Quat::from_rotation_x(std::f32::consts::PI)),
+                    from_rot: Some(*from),
                     arc: 0.0,
                     delay: delay * scale,
                     dur: 0.30 * scale,

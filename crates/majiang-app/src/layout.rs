@@ -104,7 +104,7 @@ pub enum Anim {
         delay: f32,
     },
     /// 一局结束：扣倒的牌翻过来（已经躺平了，只翻面，不再"倒下"）
-    Flip { delay: f32 },
+    Flip { from: Quat, delay: f32 },
 }
 
 /// 一张牌：摆在哪、长什么样、要演什么。
@@ -334,6 +334,8 @@ fn layout_hands(
             };
             *n += 1;
 
+            // 一局结束：别家的手牌摊开（自己的本来就看得见）
+            let reveal = game.phase == Phase::Ended && seat != 0;
             // 报听了要把手牌扣倒 —— 但只扣**别家**的。自己那手还得看：
             // 报听以后虽然不改牌，也得知道自己在等哪张。
             let declared = game.players[seat].declared && !hand_layer;
@@ -348,12 +350,15 @@ fn layout_hands(
                 scene::hand_pose(seat, i, count)
             };
             let pose = if declared {
-                // 别家：真躺平，背朝上
-                scene::hand_lay_pose(seat, i, count)
+                // 别家：真躺平。牌局没结束是背朝上（扣倒）；结束了要翻成面朝上
+                if reveal {
+                    scene::hand_reveal_pose(seat, i, count)
+                } else {
+                    scene::hand_lay_pose(seat, i, count)
+                }
             } else {
                 standing
             };
-            let reveal = game.phase == Phase::Ended && seat != 0;
             let spec = if reveal {
                 // 摊牌：别家那手也把牌面贴上（立着时背对我们，倒下才翻出来）
                 TileSpec::face_up(Some(seat))
@@ -368,8 +373,12 @@ fn layout_hands(
 
             if reveal {
                 if declared {
-                    // 报听那家已经躺平、背朝上：翻个面就行（再"倒下"会扭成麻花）
-                    placement.anims.push(Anim::Flip { delay: 0.0 });
+                    // 报听那家已经躺平、背朝上：翻个面就行（再"倒下"会扭成麻花）。
+                    // 起点必须是"背朝上"那个朝向，终点是布局给的"面朝上"
+                    placement.anims.push(Anim::Flip {
+                        from: scene::hand_lay_pose(seat, i, count).rotation,
+                        delay: 0.0,
+                    });
                 } else {
                     // 一张接一张倒下，像真牌桌上把牌一推
                     placement.anims.push(Anim::Fall {
@@ -1191,6 +1200,30 @@ mod tests {
                 .all(|p| !p.anims.iter().any(|a| matches!(a, Anim::Fall { .. }))),
             "已经躺平的牌不能再倒一次"
         );
+
+        // 摊开必须是"躺平、**面朝上**"：牌身是个壳，面朝下又没挂牌背时，
+        // 从背面看就是空的 —— 用户截图里那种"只剩四个边框"
+        let up = scene::hand_reveal_pose(1, 0, hand.len());
+        let down = scene::hand_lay_pose(1, 0, hand.len());
+        for p in &hand {
+            assert!(p.spec.face_up, "摊开的牌要贴正面");
+            assert!(
+                p.pose.rotation.dot(up.rotation).abs() > 0.999,
+                "摊开的朝向要面朝上"
+            );
+            assert!(
+                (p.pose.translation.y - up.translation.y).abs() < 1e-6,
+                "躺平的高度对不上"
+            );
+            let from = p.anims.iter().find_map(|a| match a {
+                Anim::Flip { from, .. } => Some(*from),
+                _ => None,
+            });
+            assert!(
+                from.is_some_and(|f| f.dot(down.rotation).abs() > 0.999),
+                "翻面应当从背朝上开始"
+            );
+        }
     }
 
     /// 报听扣倒：**只扣别家**，自己那手还要看得见；而且只演一次。

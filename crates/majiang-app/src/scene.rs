@@ -1507,6 +1507,16 @@ pub fn hand_lay_pose(seat: usize, index: usize, count: usize) -> Transform {
     Transform::from_translation(pos + Vec3::Y * TABLE_TOP_Y).with_rotation(rot)
 }
 
+/// 报听后扣倒的牌**摊开**时：还是躺平，但面朝上（跟副露同一个朝向）。
+pub fn hand_reveal_pose(seat: usize, index: usize, count: usize) -> Transform {
+    let offset = hand_row_offset(index, count, 0.0);
+    let inset = TABLE_SIZE / 2.0 - HAND_INSET;
+    let local = Vec3::new(offset, TILE_T / 2.0, inset);
+    let pos = seat_facing(seat) * local;
+    let rot = seat_facing(seat) * Quat::from_rotation_x(-PI / 2.0);
+    Transform::from_translation(pos + Vec3::Y * TABLE_TOP_Y).with_rotation(rot)
+}
+
 /// 副露：躺平在自己手牌前面一行。`leading` 是这一组之前所有副露占的格数。
 pub fn meld_pose(seat: usize, leading: usize, tile_index: usize, tiles: usize) -> Transform {
     // 一组副露最多 4 张，加上组间 1 格空隙
