@@ -115,6 +115,13 @@ docs/                  计划、规则、素材说明
   另外：黑屏期间牌局已经建好了，必须 `Table::hold` 把 AI 和点击按住，
   否则等发牌时牌已经被打出去了。加载界面自己也不能用正在等的那套素材
   （Bevy 内嵌字体 + ASCII 起步，Noto 到了换中文）。
+- **退出 SIGSEGV 是 NVIDIA 驱动的收尾竞态**：`gdb` 栈显示主线程在
+  `dlclose(libnvidia-glvkspirv.so)`，而 "Async Compute Task Pool" 的线程还在那个库里
+  （Bevy 默认异步编译着色器）。驱动先卸编译器库、线程还在里面跑 → 段错误。
+  牌桌管线多、启动后几秒都在编，所以最容易中；`faces`/`shadow` 从来不会崩。
+  解法：`RenderPlugin { synchronous_pipeline_compilation: true }`。副作用是加载时间从
+  2.5~3.8 s 掉到 0.9 s（编译停顿全落在加载界面后面）。配套：新动画不要凭空新建材质，
+  否则同步编译下每次都是一次卡顿。
 - **别在删相机的同时让它渲的图失去引用**：加载探针相机渲到一张 16×16 的 `Image`，
   原来"出图后"直接 `despawn` 相机、顺手把资源里的句柄也丢了 —— 退出时 SIGSEGV。
   改成只 `camera.is_active = false`（不渲染了，代价为零），退出交给 Bevy 统一拆。

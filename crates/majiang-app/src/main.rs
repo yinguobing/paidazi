@@ -33,7 +33,10 @@ fn asset_root() -> String {
 
 use bevy::{
     prelude::*,
-    render::view::screenshot::{Capturing, Screenshot, ScreenshotCaptured, save_to_disk},
+    render::{
+        RenderPlugin,
+        view::screenshot::{Capturing, Screenshot, ScreenshotCaptured, save_to_disk},
+    },
 };
 
 fn main() {
@@ -43,6 +46,14 @@ fn main() {
             .set(AssetPlugin {
                 // 开发时资源在仓库根目录；打包后跟可执行文件放一起（M8 再改布局）。
                 file_path: asset_root(),
+                ..default()
+            })
+            // 着色器同步编译。异步编译会留一个后台线程在 NVIDIA 的 SPIR-V 编译器
+            // （libnvidia-glvkspirv）里跑，退出时驱动 dlclose 那个库、线程还在里面，
+            // 直接 SIGSEGV。同步编译就是"要编就当面编"，退出时不会有残留线程。
+            // 启动阶段本来就扣在加载界面后面，这点停顿看不见。
+            .set(RenderPlugin {
+                synchronous_pipeline_compilation: true,
                 ..default()
             })
             .set(WindowPlugin {

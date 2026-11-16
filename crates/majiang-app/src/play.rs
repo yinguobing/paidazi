@@ -312,8 +312,6 @@ pub fn sync_scene(
     mut commands: Commands,
     mut table: ResMut<Table>,
     assets: Res<TileAssets>,
-    server: Res<AssetServer>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
     _camera: Option<Res<scene::MainCameraEntity>>,
     existing: Query<Entity, With<TileView>>,
     // 玩家摸牌第一段（世界上飞过去）演过没有：`(日志长度, 牌)`
@@ -435,10 +433,7 @@ pub fn sync_scene(
                 fly_to_hand(
                     &mut commands,
                     &assets,
-                    &mut materials,
-                    &server,
                     entity,
-                    tile,
                     i,
                     count,
                     src,
@@ -973,10 +968,7 @@ pub struct Appear {
 fn fly_to_hand(
     commands: &mut Commands,
     assets: &TileAssets,
-    materials: &mut Assets<StandardMaterial>,
-    server: &AssetServer,
     entity: Entity,
-    tile: Tile,
     index: usize,
     count: usize,
     src: Transform,
@@ -989,7 +981,7 @@ fn fly_to_hand(
         if std::env::var("MJ3D_NO_GHOST").is_err() {
             // 落点必须是**自己手牌区**的最后一格（桌面右下角），不是弃牌区
             let to = scene::hand_pose(0, index, count).translation + Vec3::Y * 0.02;
-            spawn_ghost(commands, assets, materials, server, tile, src, to, delay);
+            spawn_ghost(commands, assets, src, to, delay);
         }
         commands.entity(entity).insert(Appear {
             offset: Vec3::new(0.0, -0.24, 0.0),
@@ -1010,35 +1002,23 @@ fn fly_to_hand(
     }
 }
 
-/// 生成"玩家摸牌第一段"里的那张飞行体：实体牌（牌身 + 牌面），到点淡出。
+/// 生成"玩家摸牌第一段"里的那张飞行体。
+///
+/// 它是**躺在牌墙上那张牌的复制品**（牌身 + 绿色牌背，全部用共享网格和材质）：
+/// - 用共享材质，是为了启动/发牌时不再凭空多出两种 blend 管线 —— 着色器同步编译
+///   之后，一个新管线就是一次卡顿；而且原来每张幽灵都新建两个材质，用完再删
+/// - 只带牌背不带牌面：牌墙上的牌本来就是背面朝上，飞过来的路上也该是背面
 ///
 /// `delay` 让发牌动画里十几张牌错开发车（摸牌自己用的时候就是 0）。
 #[allow(clippy::too_many_arguments)]
 fn spawn_ghost(
     commands: &mut Commands,
     assets: &TileAssets,
-    materials: &mut Assets<StandardMaterial>,
-    server: &AssetServer,
-    tile: Tile,
     src: Transform,
     to: Vec3,
     delay: f32,
 ) -> Entity {
     let from = src.translation;
-    let body = materials.add(StandardMaterial {
-        base_color: Color::srgba(0.30, 0.29, 0.26, 1.0),
-        alpha_mode: AlphaMode::Blend,
-        perceptual_roughness: 0.3,
-        ..default()
-    });
-    let face = materials.add(StandardMaterial {
-        base_color_texture: Some(
-            server.load(format!("faces/png/{}", scene::FACE_FILES[tile.id()])),
-        ),
-        alpha_mode: AlphaMode::Blend,
-        unlit: true,
-        ..default()
-    });
     let entity = commands
         .spawn((
             // 牌墙上那张是**躺着**的：照抄它的朝向，不然飞行体在牌墙上站着
@@ -1047,47 +1027,54 @@ fn spawn_ghost(
             Ghost {
                 from,
                 to,
-                dur: 0.22 * anim_scale(),
-                fade: 0.07 * anim_scale(),
+                dur: deal::FLY * anim_scale(),
                 delay,
                 elapsed: 0.0,
-                mats: vec![body.clone(), face.clone()],
             },
         ))
         .id();
     commands.entity(entity).with_children(|p| {
-        p.spawn((Mesh3d(assets.body_front_mesh.clone()), MeshMaterial3d(body)));
-        p.spawn((Mesh3d(assets.face_mesh.clone()), MeshMaterial3d(face)));
+        // 跟牌墙上的牌长得一样：前半段象牙 + 后半段深绿 + 绿牌背
+        p.spawn((
+            Mesh3d(assets.body_front_mesh.clone()),
+            MeshMaterial3d(assets.ivory.clone()),
+        ));
+        p.spawn((
+            Mesh3d(assets.body_back_mesh.clone()),
+            MeshMaterial3d(assets.green.clone()),
+        ));
+        p.spawn((
+            Mesh3d(assets.back_mesh.clone()),
+            MeshMaterial3d(assets.green.clone()),
+        ));
     });
     entity
 }
 
-/// 玩家摸牌的第一段：一张实体牌从牌墙缺口飞到桌面近端，到点迅速淡出。
+/// 玩家摸牌的第一段：一张牌从牌墙那一格飞到自己的手牌区。
 ///
 /// 为什么要这么绕：手牌层是独立的正交相机 + 独立图层，世界坐标过不去。
-/// 所以"从牌墙飞过来"只能在世界里演一遍，落到桌面时消失；手牌层再从下方滑出。
+/// 所以"从牌墙飞过来"只能在世界里演一遍，飞到手牌区就不管了；手牌层再从下方滑出。
 /// 两段动画各在自己的坐标系里，接得上、也不用做跨相机投影。
+///
+/// 不做淡出：飞行体落地的那一格在画面外（手牌行下面 / 被手牌盖住），
+/// 直接收掉看不见。以前用透明材质淡出，代价是启动时多编译一种 blend 管线。
 #[derive(Component)]
 pub struct Ghost {
     from: Vec3,
     to: Vec3,
     /// 飞行时长
     dur: f32,
-    /// 到点之后的淡出时长
-    fade: f32,
     /// 先等多久再起飞（发牌时十几张牌错开）
     delay: f32,
     elapsed: f32,
-    /// 这张牌的三个材质（牌身、牌面），淡出时一起改 alpha
-    mats: Vec<Handle<StandardMaterial>>,
 }
 
-/// 飞行体的推进 + 淡出 + 收尾。
+/// 飞行体推进 + 收尾。
 pub fn animate_ghost(
     mut commands: Commands,
     time: Res<Time>,
     mut ghosts: Query<(Entity, &mut Ghost, &mut Transform, &mut Visibility)>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     for (entity, mut ghost, mut transform, mut visibility) in &mut ghosts {
         ghost.elapsed += time.delta_secs();
@@ -1103,22 +1090,8 @@ pub fn animate_ghost(
         let flying = (ghost.elapsed - ghost.delay).max(0.0);
         let k = (flying / ghost.dur).clamp(0.0, 1.0);
         transform.translation = ghost.from.lerp(ghost.to, 1.0 - (1.0 - k) * (1.0 - k));
-        if flying > ghost.dur {
-            let f = ((flying - ghost.dur) / ghost.fade).clamp(0.0, 1.0);
-            let alpha = 1.0 - f;
-            for handle in &ghost.mats {
-                if let Some(mut mat) = materials.get_mut(handle) {
-                    let mut color = mat.base_color;
-                    color.set_alpha(alpha);
-                    mat.base_color = color;
-                }
-            }
-            if f >= 1.0 {
-                for handle in &ghost.mats {
-                    materials.remove(handle);
-                }
-                commands.entity(entity).despawn();
-            }
+        if flying >= ghost.dur {
+            commands.entity(entity).despawn();
         }
     }
 }
