@@ -1315,14 +1315,17 @@ const WALL_CLOCKWISE: [usize; 4] = [0, 3, 2, 1];
 /// - **一墩先取上面那张，再取下面那张**。反过来先取下面的话，上面那张就悬空了。
 ///
 /// 发牌、摸牌、牌墙渲染全都用这一个映射，三处不会各算一套。
-pub fn wall_slot(index: usize) -> Option<Transform> {
+///
+/// `dealer` 决定从**哪一段**开牌：真实牌桌上牌墙是在庄家面前破开的，
+/// 所以顺时针那一圈从庄家面前起算（庄家换人，整圈位置跟着转）。
+pub fn wall_slot(index: usize, dealer: usize) -> Option<Transform> {
     if index >= WALL_TOTAL {
         return None;
     }
     let segment = index / WALL_SIDE_TILES;
     // 段内倒着数：顺时针走的时候，下一段的起点正好接上一段的终点
     let within = WALL_SIDE_TILES - 1 - (index % WALL_SIDE_TILES);
-    let side = WALL_CLOCKWISE[segment];
+    let side = (dealer + WALL_CLOCKWISE[segment]) % 4;
     let stack = within / 2;
     // 上层（1）先取，然后才是下层（0）。`within` 是倒着数的，所以 33%2=1 正好是上层
     let layer = within % 2;
@@ -1802,10 +1805,10 @@ mod mesh_tests {
     /// 牌墙槽位：编号越界返回 None；同一套编号下生成与动画取的必须是同一个点。
     #[test]
     fn 牌墙槽位是连续的一圈() {
-        assert!(wall_slot(WALL_TOTAL).is_none());
+        assert!(wall_slot(WALL_TOTAL, 0).is_none());
         let mut prev: Option<Vec3> = None;
         for i in 0..WALL_TOTAL {
-            let Some(t) = wall_slot(i) else {
+            let Some(t) = wall_slot(i, 0) else {
                 panic!("第 {i} 张取不到");
             };
             // 都在桌沿那一圈的半径上

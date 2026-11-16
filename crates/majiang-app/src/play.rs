@@ -238,7 +238,13 @@ pub fn start_game(
     let rules = rules_from_env();
     let seed = shuffle_seed(0);
     info!("开局 · 洗牌种子 {seed}（MJ3D_SEED={seed} 可复现这一副牌）");
-    let mut game = Game::new(rules, seed, seats, 0);
+    // 第一局的庄家。`MJ3D_DEALER=2` 可以直接坐对面开牌（验收牌墙从庄家那段起）
+    let dealer = std::env::var("MJ3D_DEALER")
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .unwrap_or(0)
+        % 4;
+    let mut game = Game::new(rules, seed, seats, dealer);
     // 发牌计划要在 start() 之前算 —— 发完牌牌墙就短了
     let deal = DealPlan::for_game(&game);
     game.start();
@@ -412,15 +418,16 @@ pub fn sync_scene(
                     (None, 0.0)
                 } else {
                     *ghost_seen = Some(key);
+                    let eaten = wall_front_eaten(game);
                     (
-                        wall_front_eaten(game)
+                        eaten
                             .checked_sub(1)
-                            .and_then(scene::wall_slot),
+                            .and_then(|i| scene::wall_slot(i, game.dealer)),
                         0.0,
                     )
                 }
             } else if let Some((delay, index)) = deal_step {
-                (scene::wall_slot(index), delay * anim_scale())
+                (scene::wall_slot(index, game.dealer), delay * anim_scale())
             } else {
                 (None, 0.0)
             };
@@ -527,8 +534,30 @@ pub fn sync_scene(
     // 已经被取走的格子就空着（那就是取牌的位置），所以牌墙是一列一列空下去的。
     let eaten = wall_front_eaten(game);
     if std::env::var("MJ3D_TRACE").is_ok() {
-        let first = scene::wall_slot(eaten).map(|t| t.translation);
-        let last = scene::wall_slot(eaten + wall.len().saturating_sub(1)).map(|t| t.translation);
+        // 四段各剩多少张：验收"从庄家那段起、顺时针一列一列取"
+        let mut sides = [0usize; 4];
+        for idx in 0..wall.len() {
+            if let Some(t) = scene::wall_slot(eaten + idx, game.dealer) {
+                let p = t.translation;
+                // 按"哪条坐标离桌心更远"判段：角落的牌两条坐标都大，不能只看一条
+                let side = if p.z.abs() > p.x.abs() {
+                    if p.z > 0.0 { 0 } else { 2 }
+                } else if p.x > 0.0 {
+                    1
+                } else {
+                    3
+                };
+                sides[side] += 1;
+            }
+        }
+        info!(
+            "牌墙分段 近{} 右{} 对{} 左{}（庄家 {}）",
+            sides[0], sides[1], sides[2], sides[3], game.dealer
+        );
+        let dealer = game.dealer;
+        let first = scene::wall_slot(eaten, dealer).map(|t| t.translation);
+        let last =
+            scene::wall_slot(eaten + wall.len().saturating_sub(1), dealer).map(|t| t.translation);
         info!(
             "墙 {} 张，队头取走 {eaten}，首 {:?} 末 {last:?}",
             wall.len(),
@@ -536,7 +565,7 @@ pub fn sync_scene(
         );
     }
     for (idx, tile) in wall.iter().enumerate() {
-        let Some(pose) = scene::wall_slot(eaten + idx) else {
+        let Some(pose) = scene::wall_slot(eaten + idx, game.dealer) else {
             break;
         };
         spawn_tile(&mut commands, &assets, *tile, pose, false, None, 0);
@@ -1419,7 +1448,7 @@ mod tests {
     /// 牌墙一圈是按**顺时针**取的，而且一墩里先取上层（不然上层那张会悬空）。
     #[test]
     fn 牌墙顺时针一圈且先取上层() {
-        let at = |i: usize| scene::wall_slot(i).expect("取不到").translation;
+        let at = |i: usize| scene::wall_slot(i, 0).expect("取不到").translation;
         let per = scene::WALL_SIDE_TILES;
 
         // 起点：自己面前那段、靠右手那一头
@@ -1449,6 +1478,27 @@ mod tests {
                 "第 {i} 张跟前一张隔了 {step:.3} m，断了"
             );
         }
+    }
+
+    /// 牌墙从**庄家**那段起算：庄家换人，开牌的位置跟着转，方向还是顺时针。
+    #[test]
+    fn 牌墙从庄家那段开牌() {
+        let start = |dealer: usize| scene::wall_slot(0, dealer).expect("取不到").translation;
+        // 座位 0 面的近侧、座位 1 右手、座位 2 对面、座位 3 左手
+        assert!(start(0).z > 0.2, "庄家 0：从自己面前起");
+        assert!(start(1).x > 0.2, "庄家 1：从右手那段起");
+        assert!(start(2).z < -0.2, "庄家 2：从对面那段起");
+        assert!(start(3).x < -0.2, "庄家 3：从左手那段起");
+        // 方向还是同一个顺时针圈：近 → 左 → 对 → 右 → 近
+        // 所以庄家 1（右手那段）的下一段是近侧，庄家 2（对面）的下一段是右手那段
+        let next = |dealer: usize| {
+            scene::wall_slot(scene::WALL_SIDE_TILES, dealer)
+                .expect("取不到")
+                .translation
+        };
+        assert!(next(1).z > 0.2, "庄家 1 之后是近侧");
+        assert!(next(2).x > 0.2, "庄家 2 之后是右手那段");
+        assert!(next(3).z < -0.2, "庄家 3 之后是对面");
     }
 
     #[test]

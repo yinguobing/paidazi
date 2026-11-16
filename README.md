@@ -32,6 +32,7 @@ MJ3D_PITCH=18 MJ3D_FPS=1 cargo run -p majiang-app   # 抬头看三家 + 每秒�
 MJ3D_RULE=yuci cargo run -p majiang-app                # 换规则：shanxi / taiyuan / yuci / changzhi
 MJ3D_SEED=42 cargo run -p majiang-app           # 固定洗牌种子（默认按时间随机，启动时会打印种子）
 MJ3D_NO_DEAL=1 cargo run -p majiang-app         # 跳过发牌动画，开局立刻能打
+MJ3D_DEALER=2 cargo run -p majiang-app          # 第一局的庄家换人（验收"牌墙从庄家那段开牌"）
 MJ3D_LOAD_HOLD=4 MJ3D_SHOT=/tmp/x.png cargo run -p majiang-app  # 把加载界面按在屏幕上截图
 cargo test --workspace                         # 全部 92 个测试
 tools/package-linux.sh                          # release 打包到 dist/majiang-3d（自带截屏自检）
