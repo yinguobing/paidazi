@@ -11,6 +11,7 @@
 //! MJ3D_FPS=1 cargo run -p majiang-app                       # 每秒打一行帧率
 //! ```
 
+mod face_offsets;
 mod play;
 mod scene;
 mod tile_mesh;

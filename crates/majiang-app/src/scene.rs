@@ -314,6 +314,25 @@ fn mesh_uv_bounds(mesh: &Mesh) -> (Vec2, Vec2) {
 /// 这里把 UV 横向铺满 0~1，纵向按纹素密度等比裁掉一点点（上下各 2.6%）。牌面网格
 /// 保持原来的大小铺在牌面正面，所以牌面上**不会**出现一条网格边界。
 /// 34 张牌面的图案四周留白最少也有 12.9%，裁 2.6% 碰不到任何笔画。
+/// 把采样窗口挪到"图案墨迹的包围盒中心"，修正素材本身的留白不均。
+///
+/// `FACE_OFFSETS` 由 `tools/gen-face-offsets.py` 从素材算出来（每张图墨迹的
+/// 包围盒中心相对画布中心的偏移），一萬上留 168 px、下留 129 px 这种差异就靠它抹平。
+fn face_shift(id: usize) -> Affine2 {
+    let (dx, dy) = crate::face_offsets::FACE_OFFSETS[id];
+    Affine2::from_translation(Vec2::new(dx, dy))
+}
+
+/// 留象牙边：把"采样窗口"绕图像中心放大 `FACE_INSET` 倍。
+///
+/// 窗口放大 → 图案相对牌面变小 → 四周多出一圈象牙色（牌面图像边缘本身就是象牙色，
+/// 采样越界由 ClampToEdge 延拓）。必须绕中心缩放，否则图案会被推偏。
+fn face_inset() -> Affine2 {
+    Affine2::from_translation(Vec2::splat(0.5))
+        * Affine2::from_scale(Vec2::splat(FACE_INSET))
+        * Affine2::from_translation(Vec2::splat(-0.5))
+}
+
 fn face_uv_transform(mesh: &Mesh) -> Affine2 {
     let size = mesh_extent(mesh);
     let (lo, uv) = mesh_uv_bounds(mesh);
@@ -508,17 +527,13 @@ impl TileAssets {
 
         let faces: Vec<_> = FACE_FILES
             .iter()
-            .map(|file| {
+            .enumerate()
+            .map(|(id, file)| {
                 materials.add(StandardMaterial {
                     base_color_texture: Some(asset_server.load(format!("faces/png/{file}"))),
                     // 留一圈象牙边：UV 往四周多采一点点，ClampToEdge 会把图像边缘那
                     // 圈象牙色延拓出去 —— 图案四周就多出一条边，像真牌的留白
-                    uv_transform: face_uv
-                        * Affine2::from_scale_angle_translation(
-                            Vec2::splat(FACE_INSET),
-                            0.0,
-                            Vec2::ZERO,
-                        ),
+                    uv_transform: face_shift(id) * face_inset() * face_uv,
                     perceptual_roughness: 0.45,
                     ..default()
                 })
@@ -526,7 +541,9 @@ impl TileAssets {
             .collect();
         let ivory_overlay = materials.add(StandardMaterial {
             base_color: Color::srgb(0.95, 0.92, 0.84),
-            emissive: LinearRgba::rgb(0.22, 0.21, 0.19),
+            // 注意单位：`LinearRgba` 是**线性**值。0.18 线性 ≈ sRGB 0.47 ——
+            // 那等于给每张牌糊一层中灰，墨迹全被洗白。这里只给 0.05 当"微微自发光"。
+            emissive: LinearRgba::rgb(0.05, 0.048, 0.044),
             perceptual_roughness: 0.28,
             clearcoat: 0.45,
             clearcoat_perceptual_roughness: 0.2,
@@ -540,21 +557,21 @@ impl TileAssets {
         });
         let faces_overlay = FACE_FILES
             .iter()
-            .map(|file| {
+            .enumerate()
+            .map(|(id, file)| {
                 let tex: Handle<Image> = asset_server.load(format!("faces/png/{file}"));
                 materials.add(StandardMaterial {
                     base_color_texture: Some(tex.clone()),
-                    uv_transform: face_uv
-                        * Affine2::from_scale_angle_translation(
-                            Vec2::splat(FACE_INSET),
-                            0.0,
-                            Vec2::ZERO,
-                        ),
-                    // 自发光用同一张图调制，亮度**跟牌身对齐**（0.30）：
+                    uv_transform: face_shift(id) * face_inset() * face_uv,
+                    // 自发光用同一张图调制，亮度**跟牌身对齐**：
                     // 比牌身亮的话，牌面贴图那块矩形会显成一圈亮边（看着像两条竖线）
-                    emissive_texture: Some(tex),
-                    emissive: LinearRgba::rgb(0.30, 0.29, 0.27),
-                    perceptual_roughness: 0.5,
+
+                    // 牌面直接当"印刷层"处理：unlit + 原图。
+                    //
+                    // 为什么不用光照：手牌层是一块"拟真的 UI 面板"，正对着光，
+                    // 任何漫反射/高光都会把墨迹往上抬（实测最暗的笔画从 0 被抬到 63），
+                    // 图案立刻发灰。自发光也一样 —— 线性 0.18 就相当于糊了层中灰。
+                    unlit: true,
                     ..default()
                 })
             })
@@ -807,6 +824,7 @@ pub fn setup_table_scene(
             ..default()
         },
         Transform::from_xyz(-2.2, FLOOR_Y + 2.4, -2.6),
+        RenderLayers::layer(0),
     ));
 
     // 屋子里的灯：挂在**画面能看到的那一侧**（桌子远端上方）。
@@ -820,6 +838,7 @@ pub fn setup_table_scene(
             ..default()
         },
         Transform::from_xyz(-2.2, FLOOR_Y + 2.4, -2.6),
+        RenderLayers::layer(0),
     ));
 
     // --- 桌子 ---------------------------------------------------------
@@ -1001,10 +1020,13 @@ pub fn setup_table_scene(
     // 手牌层专用补光：从正交相机方向平照，否则浮在桌上方的牌会发灰
     commands.spawn((
         DirectionalLight {
-            illuminance: 2200.0,
+            illuminance: env_f32("MJ3D_HAND_LIGHT", 6_800.0),
             shadow_maps_enabled: false,
             ..default()
         },
+        // 手牌层是独立的"拟真 UI 面板"：只吃自己这盏灯（+ 全局环境光），
+        // 场景灯一律看不到 layer 1，所以画面主光的方位怎么调都不会影响手牌亮度。
+        RenderLayers::layer(1),
         Transform::from_xyz(0.0, HAND_OVERLAY_Y, 2.0)
             .looking_at(Vec3::new(0.0, HAND_OVERLAY_Y, 0.0), Vec3::Y),
     ));
@@ -1036,6 +1058,7 @@ pub fn setup_table_scene(
             ..default()
         }
         .build(),
+        RenderLayers::layer(0),
     ));
 
     // 冷色侧光：把牌背和桌沿的立体感勾出来，不投影（免得跟主光打两套影子）
@@ -1047,6 +1070,7 @@ pub fn setup_table_scene(
             ..default()
         },
         Transform::from_xyz(2.4, 3.0, 2.2).looking_at(Vec3::ZERO, Vec3::Y),
+        RenderLayers::layer(0),
     ));
     // 补光：从玩家这一侧往回照，专治三家牌背和牌墙侧面发黑。
     // 不投影 —— 它只负责把背板提亮，不该在桌上画出第二套影子。
@@ -1057,6 +1081,7 @@ pub fn setup_table_scene(
             ..default()
         },
         Transform::from_xyz(0.4, 2.2, 3.5).looking_at(Vec3::new(0.0, 0.0, -0.3), Vec3::Y),
+        RenderLayers::layer(0),
     ));
     // 左右两侧各补一盏低角度的光：专治侧家牌背（竖面）发黑。
     for x in [-3.0f32, 3.0] {
@@ -1675,6 +1700,15 @@ mod mesh_tests {
     }
 
     /// 牌身切成两段后：前段必须是"牌面这一侧 2/3"，后段是"背面 1/3"，接缝在 z = -T/6。
+    /// 牌面偏移表必须跟 FACE_FILES 对得上，且偏移是"小幅修正"（素材本身没偏太多）。
+    #[test]
+    fn 牌面偏移表跟牌面对齐() {
+        assert_eq!(crate::face_offsets::FACE_OFFSETS.len(), FACE_FILES.len());
+        for (dx, dy) in crate::face_offsets::FACE_OFFSETS {
+            assert!(dx.abs() < 0.1 && dy.abs() < 0.1, "偏移过大: {dx} {dy}");
+        }
+    }
+
     #[test]
     fn 牌身前后两段切得对() {
         let scaled = scaled_mesh(crate::tile_mesh::body_mesh(), Vec3::splat(TILE_SCALE));
