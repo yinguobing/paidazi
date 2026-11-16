@@ -220,12 +220,17 @@ pub fn setup_game(
 ///
 /// 136 张牌重建一次只要几毫秒，M6 阶段这样最省事、也最不容易出现"屏幕和引擎不一致"。
 /// M7 会换成事件驱动的增量更新（留给动画的余地）。
+#[allow(clippy::too_many_arguments)]
 pub fn sync_scene(
     mut commands: Commands,
     mut table: ResMut<Table>,
     assets: Res<TileAssets>,
+    server: Res<AssetServer>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
     _camera: Option<Res<scene::MainCameraEntity>>,
     existing: Query<Entity, With<TileView>>,
+    // 玩家摸牌第一段（世界上飞过去）演过没有：`(日志长度, 牌)`
+    mut ghost_seen: Local<Option<(usize, Tile)>>,
 ) {
     if !table.dirty {
         return;
@@ -291,12 +296,31 @@ pub fn sync_scene(
             } else {
                 Some(tile) == drawn_here
             };
+            if is_drawn && hand_layer {
+                // 第一段：世界上从牌墙缺口飞到手边，到点淡出。同一张牌只演一次。
+                let key = (game.log.len(), tile);
+                if std::env::var("MJ3D_NO_GHOST").is_err() && *ghost_seen != Some(key) {
+                    *ghost_seen = Some(key);
+                    let wall_len = game.wall.len();
+                    if let Some(slot) = scene::wall_slot(wall_len, wall_len + 1) {
+                        let to = scene::discard_pose(0, 0).translation + Vec3::new(0.0, 0.03, 0.02);
+                        spawn_ghost(
+                            &mut commands,
+                            &assets,
+                            &mut materials,
+                            &server,
+                            tile,
+                            slot.translation,
+                            to,
+                        );
+                    }
+                }
+            }
             if is_drawn {
                 let offset = if hand_layer {
-                    // 自己的牌从"桌面那一侧"（屏幕上方）滑下来。**不要给 +x 偏移**：
-                    // 手牌行最右那张已经贴着手牌层的右缘（x≈+0.22，可视半宽 0.31），
-                    // 再往右飞就变成"从屏幕外滑进来"了。
-                    Vec3::new(0.0, 0.12, 0.0)
+                    // 第二段：手牌层坐标里"从下方滑出"（-0.24 已在画面外），滑上来落位。
+                    // delay 等的是世界上那段飞行 —— 两段各在自己的坐标系里，接得上。
+                    Vec3::new(0.0, -0.24, 0.0)
                 } else {
                     // 别家的牌从**牌墙被取走的那一格**飞过来 —— 四家摸的是同一个缺口，
                     // 不是"自己面前那段墙"。牌墙总数比现在多一张，被取走的就是最后一张。
@@ -317,6 +341,7 @@ pub fn sync_scene(
                 };
                 commands.entity(entity).insert(Appear {
                     offset,
+                    delay: if hand_layer { 0.24 * anim_scale() } else { 0.0 },
                     dur: 0.20 * anim_scale(),
                     elapsed: 0.0,
                 });
@@ -365,6 +390,7 @@ pub fn sync_scene(
                     Appear {
                         offset: scene::seat_right(seat) * 0.20
                             + scene::seat_facing(seat) * Vec3::new(0.0, 0.05, 0.10),
+                        delay: 0.0,
                         dur: 0.22 * anim_scale(),
                         elapsed: 0.0,
                     },
@@ -683,8 +709,104 @@ pub struct Drop {
 pub struct Appear {
     /// 相对静止位置的初始偏移（静止位置见 `TileView::base`）
     pub offset: Vec3,
+    /// 先等多久（秒）再开始滑 —— 玩家摸牌是两段：世界上飞过来 → 手牌层从下方滑出
+    pub delay: f32,
     pub dur: f32,
     pub elapsed: f32,
+}
+
+/// 生成"玩家摸牌第一段"里的那张飞行体：实体牌（牌身 + 牌面），到点淡出。
+fn spawn_ghost(
+    commands: &mut Commands,
+    assets: &TileAssets,
+    materials: &mut Assets<StandardMaterial>,
+    server: &AssetServer,
+    tile: Tile,
+    from: Vec3,
+    to: Vec3,
+) -> Entity {
+    let body = materials.add(StandardMaterial {
+        base_color: Color::srgba(0.30, 0.29, 0.26, 1.0),
+        alpha_mode: AlphaMode::Blend,
+        perceptual_roughness: 0.3,
+        ..default()
+    });
+    let face = materials.add(StandardMaterial {
+        base_color_texture: Some(
+            server.load(format!("faces/png/{}", scene::FACE_FILES[tile.id()])),
+        ),
+        alpha_mode: AlphaMode::Blend,
+        unlit: true,
+        ..default()
+    });
+    let entity = commands
+        .spawn((
+            Transform::from_translation(from),
+            Visibility::default(),
+            Ghost {
+                from,
+                to,
+                dur: 0.22 * anim_scale(),
+                fade: 0.07 * anim_scale(),
+                elapsed: 0.0,
+                mats: vec![body.clone(), face.clone()],
+            },
+        ))
+        .id();
+    commands.entity(entity).with_children(|p| {
+        p.spawn((Mesh3d(assets.body_front_mesh.clone()), MeshMaterial3d(body)));
+        p.spawn((Mesh3d(assets.face_mesh.clone()), MeshMaterial3d(face)));
+    });
+    entity
+}
+
+/// 玩家摸牌的第一段：一张实体牌从牌墙缺口飞到桌面近端，到点迅速淡出。
+///
+/// 为什么要这么绕：手牌层是独立的正交相机 + 独立图层，世界坐标过不去。
+/// 所以"从牌墙飞过来"只能在世界里演一遍，落到桌面时消失；手牌层再从下方滑出。
+/// 两段动画各在自己的坐标系里，接得上、也不用做跨相机投影。
+#[derive(Component)]
+pub struct Ghost {
+    from: Vec3,
+    to: Vec3,
+    /// 飞行时长
+    dur: f32,
+    /// 到点之后的淡出时长
+    fade: f32,
+    elapsed: f32,
+    /// 这张牌的三个材质（牌身、牌面），淡出时一起改 alpha
+    mats: Vec<Handle<StandardMaterial>>,
+}
+
+/// 飞行体的推进 + 淡出 + 收尾。
+pub fn animate_ghost(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut ghosts: Query<(Entity, &mut Ghost, &mut Transform)>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    for (entity, mut ghost, mut transform) in &mut ghosts {
+        ghost.elapsed += time.delta_secs();
+        let k = (ghost.elapsed / ghost.dur).clamp(0.0, 1.0);
+        transform.translation = ghost.from.lerp(ghost.to, 1.0 - (1.0 - k) * (1.0 - k));
+        if ghost.elapsed > ghost.dur {
+            let f = ((ghost.elapsed - ghost.dur) / ghost.fade).clamp(0.0, 1.0);
+            let alpha = 1.0 - f;
+            for handle in &ghost.mats {
+                if let Some(mut mat) = materials.get_mut(handle) {
+                    let mut color = mat.base_color;
+                    color.set_alpha(alpha);
+                    mat.base_color = color;
+                }
+            }
+            if f >= 1.0 {
+                for handle in &ghost.mats {
+                    materials.remove(handle);
+                }
+                commands.entity(entity).despawn();
+            }
+        }
+    }
 }
 
 /// 入场动画在进度 `k` 处的位置：从 `base + offset` 缓出到 `base`。
@@ -744,7 +866,8 @@ pub fn apply_lift(table: Res<Table>, time: Res<Time>, mut tiles: TileLiftQuery) 
         let mut pos = view.base;
         if let Some(mut appear) = appear {
             appear.elapsed += time.delta_secs();
-            pos = appear_pos(view.base, appear.offset, appear.elapsed / appear.dur);
+            let t = (appear.elapsed - appear.delay).max(0.0);
+            pos = appear_pos(view.base, appear.offset, t / appear.dur);
         }
         transform.translation = pos + Vec3::Y * lift;
     }

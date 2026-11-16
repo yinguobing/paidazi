@@ -86,6 +86,7 @@ fn main() {
         Update,
         (
             play::sync_scene,
+            play::animate_ghost,
             play::play_event_sounds,
             play::ai_driver,
             ui::sync_bar,
