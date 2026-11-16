@@ -541,6 +541,7 @@ mod tests {
             carry: [0; 4],
             deal: None,
             deal_busy: None,
+            hold: false,
         }
     }
 

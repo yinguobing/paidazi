@@ -87,12 +87,20 @@ pub struct Table {
     /// 发牌动画还没演完（这段时间不接受点击，AI 也不出牌 ——
     /// 牌还在半空中就轮到人出牌，看着就像在打飞牌）
     pub deal_busy: Option<Timer>,
+    /// 加载界面还扣着：谁都不许动。3D 那一两秒黑屏期间，牌局已经建好了，
+    /// 这时候让 AI 出牌会把发牌动画的牌局搅乱（等发牌时牌已经打出去了）
+    pub hold: bool,
 }
 
 impl Table {
-    /// 是不是正在演发牌动画。
+    /// 现在不能接受输入（发牌动画中，或加载界面还扣着）。
     pub fn dealing(&self) -> bool {
-        self.deal_busy.is_some()
+        self.hold || self.deal_busy.is_some()
+    }
+
+    /// 加载界面撤了，可以开始打了。
+    pub fn release(&mut self) {
+        self.hold = false;
     }
 }
 
@@ -215,12 +223,7 @@ pub fn start_game(
     _asset_server: &AssetServer,
     bank: SoundBank,
     voice: Option<VoiceBank>,
-) {
-    // 开局先响一声洗牌
-    commands.spawn((
-        AudioPlayer::new(bank.shuffle.clone()),
-        PlaybackSettings::DESPAWN,
-    ));
+) -> DealPlan {
     commands.insert_resource(bank);
     if let Some(voice) = voice {
         commands.insert_resource(voice);
@@ -251,9 +254,13 @@ pub fn start_game(
         autoplay: std::env::var("MJ3D_AUTOPLAY").is_ok(),
         result_logged: false,
         shuffle_pending: true,
-        deal_busy: deal_animation_on().then(|| deal_busy_timer(&deal)),
-        deal: deal_animation_on().then_some(deal),
+        // 发牌动画不在这儿挂：开局那一秒 3D 还可能画不出来（黑屏），
+        // 由加载界面（boot）等到画面真的出来之后再 begin_deal
+        deal_busy: None,
+        deal: None,
+        hold: true,
     });
+    deal
 }
 
 /// 开局发牌动画要不要演。`MJ3D_NO_DEAL=1` 关掉：开局立刻就能打（调别的东西时省时间）。
@@ -264,6 +271,16 @@ fn deal_animation_on() -> bool {
 /// 发牌动画该占多久：最后一张飞完，再留一手（玩家手牌那半段是升上来的）。
 fn deal_busy_timer(plan: &DealPlan) -> Timer {
     Timer::from_seconds((plan.total() + 0.24) * anim_scale(), TimerMode::Once)
+}
+
+/// 把发牌动画挂上去（`MJ3D_NO_DEAL` 时不演）。
+pub fn begin_deal(table: &mut Table, plan: DealPlan) {
+    if !deal_animation_on() {
+        return;
+    }
+    table.deal_busy = Some(deal_busy_timer(&plan));
+    table.deal = Some(plan);
+    table.dirty = true;
 }
 
 /// 引擎状态一变就把桌上的牌重摆一遍。
@@ -729,7 +746,8 @@ pub fn ray_hits_tile(ray: &Ray3d, transform: &GlobalTransform) -> Option<f32> {
 /// 光标下的自己的手牌。只看 seat 0、牌面朝上的牌。
 pub fn pick_own_hand(
     windows: &Query<&Window, With<PrimaryWindow>>,
-    cameras: &Query<(&Camera, &GlobalTransform)>,
+    // 加载阶段的探针相机也在这张表里：它渲的是一张 16x16 的小图，射线打不中东西
+    cameras: &Query<(&Camera, &GlobalTransform), Without<crate::boot::WarmProbeCamera>>,
     tiles: &Query<(Entity, &TileView, &GlobalTransform, Option<&MeldTile>)>,
 ) -> Option<Entity> {
     let window = windows.single().ok()?;
@@ -758,7 +776,7 @@ pub fn pick_own_hand(
 
 pub fn update_hover(
     windows: Query<&Window, With<PrimaryWindow>>,
-    cameras: Query<(&Camera, &GlobalTransform)>,
+    cameras: Query<(&Camera, &GlobalTransform), Without<crate::boot::WarmProbeCamera>>,
     tiles: Query<(Entity, &TileView, &GlobalTransform, Option<&MeldTile>)>,
     mut table: ResMut<Table>,
 ) {
@@ -1219,8 +1237,7 @@ pub fn next_round(table: &mut Table) {
     table.dirty = true;
     table.result_logged = false;
     table.shuffle_pending = true;
-    table.deal_busy = deal_animation_on().then(|| deal_busy_timer(&deal));
-    table.deal = deal_animation_on().then_some(deal);
+    begin_deal(table, deal);
     table.ai_timer.reset();
 }
 
@@ -1307,6 +1324,7 @@ mod tests {
             shuffle_pending: false,
             deal: None,
             deal_busy: None,
+            hold: false,
         }
     }
 

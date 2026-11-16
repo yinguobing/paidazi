@@ -8,7 +8,12 @@
 //! （那时就是一张空桌），牌局 `Table` 和 HUD 都扣在加载界面后面。素材到齐、
 //! 再缓一小口气（第一帧要编译一堆着色器）之后再开局，发牌动画就是从头演到尾的。
 
+use bevy::asset::RenderAssetUsages;
+use bevy::camera::RenderTarget;
+use bevy::image::Image;
 use bevy::prelude::*;
+use bevy::render::gpu_readback::{ReadbackComplete, ReadbackOnce};
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages};
 use bevy::text::{FontSize, FontSource};
 
 use crate::play::{self, SoundBank, VoiceBank};
@@ -17,6 +22,15 @@ use crate::ui;
 
 /// 素材等太久就先开局：宁可少几张贴图，也别让人对着加载界面干等
 const WATCHDOG_SECS: f32 = 12.0;
+/// 3D 一直画不出来时的兜底：再等下去也没意义，先开局
+const WARM_MAX_SECS: f32 = 6.0;
+/// 探针看见画面之后再缓这一下：渲染资源是按帧一批批上传的，
+/// 刚看见桌子的时候可能还有几张贴图没上完
+const READY_GRACE: f32 = 0.4;
+/// 探针每几帧问一次
+const PROBE_EVERY: u32 = 4;
+/// 探针那张图多大（只要"有没有画出东西"，不需要清晰）
+const PROBE_SIZE: u32 = 16;
 /// 素材齐了再缓这一下，把第一帧的着色器编译让出去
 const SETTLE_SECS: f32 = 0.35;
 
@@ -60,8 +74,14 @@ pub struct BootAssets {
     voice: Option<VoiceBank>,
     /// 素材齐了的时刻，用来倒计时 `SETTLE_SECS`
     ready_at: Option<f32>,
-    /// 已经开过局了
-    started: bool,
+    /// 走到哪一步了
+    phase: BootPhase,
+    /// 牌局建好了、还扣着加载界面等 3D 出图的时刻
+    woke_at: Option<f32>,
+    /// 探针第一次看见画面的时刻
+    lit_at: Option<f32>,
+    /// 开局那副牌的发牌计划（等画面出来再演）
+    deal: Option<crate::deal::DealPlan>,
 }
 
 impl BootAssets {
@@ -84,7 +104,10 @@ impl BootAssets {
                 Some(VoiceBank::load(server))
             },
             ready_at: None,
-            started: false,
+            phase: BootPhase::Assets,
+            woke_at: None,
+            lit_at: None,
+            deal: None,
         }
     }
 
@@ -116,8 +139,50 @@ impl BootAssets {
     }
 }
 
+/// 加载走到哪一步了。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BootPhase {
+    /// 还在等素材
+    Assets,
+    /// 素材齐了、牌局也建好了，但 3D 还没画出来 —— 加载界面还扣着
+    Waking,
+    /// 已经开局，加载界面撤了
+    Running,
+}
+
+/// 探针：把主相机的视角渲到一张小图上，再把像素读回来。
+///
+/// 为什么非要读像素：启动后有一两秒 3D 是**黑的**（着色器还在编、批处理还没起来），
+/// 期间 UI 正常、声音正常、主循环也不慢 —— 从外面看只有"黑屏"这一个信号。
+/// 不等到它真的画出东西就发牌，就是"牌已经发好了才看见桌子"。
+#[derive(Resource)]
+pub struct WarmProbe {
+    image: Handle<Image>,
+    /// 读回来过一张有内容的图
+    pub showing: bool,
+    frame: u32,
+}
+
+impl WarmProbe {
+    fn new(image: Handle<Image>) -> Self {
+        Self {
+            image,
+            showing: false,
+            frame: 0,
+        }
+    }
+}
+
+/// 探针相机（渲染到小图，不进窗口）
+#[derive(Component)]
+pub struct WarmProbeCamera;
+
 /// 启动时挂上"要等哪些素材"+ 摆出加载界面。
-pub fn setup_loading(mut commands: Commands, server: Res<AssetServer>) {
+pub fn setup_loading(
+    mut commands: Commands,
+    server: Res<AssetServer>,
+    mut images: ResMut<Assets<Image>>,
+) {
     let boot = BootAssets::load(&server);
     let (_, total) = boot.progress(&server);
     info!("开局前要等 {total} 件素材");
@@ -178,9 +243,83 @@ pub fn setup_loading(mut commands: Commands, server: Res<AssetServer>) {
             ),
         ],
     ));
+
+    // 探针：一张 16x16 的小图 + 一台跟主相机同视角的相机，用来问"3D 到底画出来没有"
+    let mut image = Image::new_fill(
+        Extent3d {
+            width: PROBE_SIZE,
+            height: PROBE_SIZE,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        &[0, 0, 0, 255],
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::default(),
+    );
+    // 要被当成渲染目标画、还要能被读回
+    image.texture_descriptor.usage |= TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC;
+    let image = images.add(image);
+    commands.spawn((
+        WarmProbeCamera,
+        Camera3d::default(),
+        Camera {
+            order: -10,
+            clear_color: ClearColorConfig::Custom(Color::BLACK),
+            ..default()
+        },
+        RenderTarget::Image(image.clone().into()),
+        Transform::default(),
+    ));
+    commands.insert_resource(WarmProbe::new(image));
 }
 
-/// 每帧看一眼素材到齐没有；到齐就撤加载界面、开局。
+/// 探针：每几帧把那张小图读回来，看里面有没有"不是黑"的像素。
+///
+/// 读回来是异步的，所以是"每隔几帧问一次"，不是每帧。
+pub fn probe_scene(
+    mut commands: Commands,
+    probe: Option<ResMut<WarmProbe>>,
+    main: Query<&GlobalTransform, (With<crate::scene::MainCamera>, Without<WarmProbeCamera>)>,
+    mut cameras: Query<&mut Transform, With<WarmProbeCamera>>,
+) {
+    let Some(mut probe) = probe else {
+        return;
+    };
+    if probe.showing {
+        return;
+    }
+    probe.frame += 1;
+    // 探针跟主相机同一个视角（每帧抄一次，省得两边各算一套）
+    if let (Ok(main_tf), Ok(mut probe_tf)) = (main.single(), cameras.single_mut()) {
+        *probe_tf = main_tf.compute_transform();
+    }
+    if !probe.frame.is_multiple_of(PROBE_EVERY) {
+        return;
+    }
+    let image = probe.image.clone();
+    commands
+        .spawn(ReadbackOnce::texture(image))
+        // 探针资源收掉之后，飞在路上的读回还会回来几次 —— 那时候就当没问过
+        .observe(
+            |ev: On<ReadbackComplete>, probe: Option<ResMut<WarmProbe>>| {
+                let Some(mut probe) = probe else {
+                    return;
+                };
+                // 黑屏那几帧整张图都是清屏色；只要有一个像素亮起来，就说明真的在画了
+                let lit = ev
+                    .data
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|px| px[0] > 12 || px[1] > 12 || px[2] > 12);
+                if lit && !probe.showing {
+                    probe.showing = true;
+                }
+            },
+        );
+}
+
+/// 每帧推进加载流程：等素材 → 建牌局（扣着加载界面，让 3D 先画出来）→ 开局发牌。
 #[allow(clippy::too_many_arguments)]
 pub fn boot_gate(
     mut commands: Commands,
@@ -188,11 +327,14 @@ pub fn boot_gate(
     server: Res<AssetServer>,
     assets: Option<Res<TileAssets>>,
     mut boot: ResMut<BootAssets>,
+    table: Option<ResMut<play::Table>>,
+    probe: Option<Res<WarmProbe>>,
     mut texts: Query<(&LoadingText, &mut Text, &mut TextFont)>,
     mut bars: Query<&mut Node, With<LoadingBar>>,
     screen: Query<Entity, With<LoadingScreen>>,
+    probe_cameras: Query<Entity, With<WarmProbeCamera>>,
 ) {
-    if boot.started {
+    if boot.phase == BootPhase::Running {
         return;
     }
     let now = time.elapsed_secs();
@@ -201,17 +343,20 @@ pub fn boot_gate(
 
     // 字体到了就把界面换成中文（内嵌字体只有 ASCII）
     let font_ok = boot.font_ready(&server);
+    let warming = boot.phase == BootPhase::Waking;
     for (kind, mut text, mut font) in &mut texts {
-        let want = match (kind, font_ok) {
-            (LoadingText::Title, true) => "麻将 3D".to_string(),
-            (LoadingText::Title, false) => "MAHJONG 3D".to_string(),
-            (LoadingText::Progress, true) => format!("正在准备素材 {pct}%"),
-            (LoadingText::Progress, false) => format!("loading {pct}%"),
+        let want = match (kind, font_ok, warming) {
+            (LoadingText::Title, true, _) => "麻将 3D".to_string(),
+            (LoadingText::Title, false, _) => "MAHJONG 3D".to_string(),
+            // 素材齐了还在等 3D 出图：这时候不能说 100%，人看到的是黑屏
+            (LoadingText::Progress, true, true) => "正在铺桌面…".to_string(),
+            (LoadingText::Progress, false, true) => "warming up".to_string(),
+            (LoadingText::Progress, true, false) => format!("正在准备素材 {pct}%"),
+            (LoadingText::Progress, false, false) => format!("loading {pct}%"),
         };
         if text.0 != want {
             text.0 = want;
         }
-        // 字体没到就用 Bevy 内嵌的那套（只有 ASCII）：加载界面本身不能等字体
         let want_font: FontSource = if font_ok {
             boot.font.clone().into()
         } else {
@@ -222,32 +367,88 @@ pub fn boot_gate(
         }
     }
     if let Ok(mut bar) = bars.single_mut() {
-        bar.width = percent(pct as f32);
+        // 等 3D 出图那段最长，进度条来回走一走，别让人以为卡死了
+        let want = if warming {
+            20.0 + 55.0 * (now * 1.6).sin().abs()
+        } else {
+            pct as f32
+        };
+        bar.width = percent(want);
     }
 
-    if done < total {
-        boot.ready_at = None;
-        if now < WATCHDOG_SECS {
-            return;
+    match boot.phase {
+        BootPhase::Assets => {
+            if done < total && now < WATCHDOG_SECS {
+                boot.ready_at = None;
+                return;
+            }
+            if done < total {
+                warn!("素材等太久了（{done}/{total}），先往下走，缺的会边打边补");
+            }
+            // 齐了：再给第一帧一点时间编译着色器，不然发牌第一秒会一顿
+            if ready_at_reached(&mut boot, now) {
+                let Some(assets) = assets else {
+                    return;
+                };
+                info!("素材就绪（{done}/{total}），{now:.2} s 开始建牌局");
+                let plan = play::start_game(
+                    &mut commands,
+                    &assets,
+                    &server,
+                    boot.sounds.clone(),
+                    boot.voice.take(),
+                );
+                boot.deal = Some(plan);
+                boot.phase = BootPhase::Waking;
+                boot.woke_at = Some(now);
+            }
         }
-        warn!("素材等太久了（{done}/{total}），先开局，缺的会边打边补");
-    } else {
-        // 齐了：再给第一帧一点时间编译着色器，不然发牌第一秒会一顿
-        let at = *boot.ready_at.get_or_insert(now);
-        if now - at < settle_secs() {
-            return;
+        BootPhase::Waking => {
+            let since = *boot.woke_at.get_or_insert(now);
+            // 探针看见画面了、或者兜底时间到
+            let showing = probe.as_ref().map(|p| p.showing).unwrap_or(true);
+            if showing {
+                // 再缓一下，别在贴图还没传完的那几帧开局
+                let lit = *boot.lit_at.get_or_insert(now);
+                if now - lit < READY_GRACE {
+                    return;
+                }
+            } else if now - since < WARM_MAX_SECS {
+                return;
+            }
+            if !showing {
+                warn!("等了 {WARM_MAX_SECS} s 还没画出东西，先开局");
+            } else {
+                info!("画面出来了（{:.2} s），撤加载界面并开始发牌", now - since);
+            }
+            // 撤加载界面 + 收掉探针
+            for entity in &screen {
+                commands.entity(entity).despawn();
+            }
+            for entity in &probe_cameras {
+                commands.entity(entity).despawn();
+            }
+            commands.remove_resource::<WarmProbe>();
+            // 洗牌声跟发牌一起响（建牌局那会儿人还看着加载界面）
+            commands.spawn((
+                AudioPlayer::new(boot.sounds.shuffle.clone()),
+                PlaybackSettings::DESPAWN,
+            ));
+            ui::spawn_ui(&mut commands, boot.font.clone());
+            if let Some(mut table) = table {
+                table.release();
+                if let Some(plan) = boot.deal.take() {
+                    play::begin_deal(&mut table, plan);
+                }
+            }
+            boot.phase = BootPhase::Running;
         }
+        BootPhase::Running => {}
     }
+}
 
-    let Some(assets) = assets else {
-        return;
-    };
-    boot.started = true;
-    info!("素材就绪（{done}/{total}），{now:.2} s 后开局");
-    for entity in &screen {
-        commands.entity(entity).despawn();
-    }
-    ui::spawn_ui(&mut commands, boot.font.clone());
-    let bank = boot.sounds.clone();
-    play::start_game(&mut commands, &assets, &server, bank, boot.voice.take());
+/// 素材齐了之后再缓 `SETTLE_SECS`（`MJ3D_LOAD_HOLD` 能拉长，用来截加载界面）。
+fn ready_at_reached(boot: &mut BootAssets, now: f32) -> bool {
+    let at = *boot.ready_at.get_or_insert(now);
+    now - at >= settle_secs()
 }

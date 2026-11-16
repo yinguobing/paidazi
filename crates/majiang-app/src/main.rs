@@ -72,6 +72,8 @@ fn main() {
     .insert_resource(bevy::light::PointLightShadowMap { size: 2048 })
     // 方向光的影子也吃分辨率：牌的接触阴影全靠它
     .insert_resource(bevy::light::DirectionalLightShadowMap { size: 2048 })
+    // 动作栏矩形表从启动就在（开局前没有按钮，但系统照样要能跑）
+    .init_resource::<ui::BarLayout>()
     .init_resource::<scene::CameraRig>()
     .init_resource::<scene::PanoRig>()
     .add_systems(
@@ -86,7 +88,12 @@ fn main() {
             scene::setup_shadow_scene.run_if(is_shadow),
         ),
     )
-    .add_systems(Update, boot::boot_gate.run_if(is_table))
+    .add_systems(
+        Update,
+        (boot::probe_scene, boot::boot_gate)
+            .chain()
+            .run_if(is_table),
+    )
     .add_systems(
         Update,
         (
@@ -122,6 +129,9 @@ fn main() {
     }
     app.init_resource::<FpsMeter>()
         .add_systems(Update, measure_fps);
+    if std::env::var("MJ3D_TRACE").is_ok() {
+        app.add_systems(Update, log_stalls);
+    }
     if std::env::var("MJ3D_FPS").is_ok() {
         app.add_systems(Update, fps_log);
     }
@@ -214,6 +224,15 @@ fn shot_from_env() -> Option<Shot> {
         requested: false,
         elapsed: 0.0,
     })
+}
+
+/// 启动阶段卡在哪几帧。第一次出图之前有一两秒在编译着色器/传贴图，
+/// 这几帧的 delta 是几百毫秒 —— 分不清"卡住了"还是"渲染错了"就没法查。
+fn log_stalls(time: Res<Time>, mut frame: Local<u32>) {
+    *frame += 1;
+    if time.delta_secs() > 0.1 {
+        info!("第 {} 帧卡了 {:.2} s", *frame, time.delta_secs());
+    }
 }
 
 fn measure_fps(time: Res<Time>, mut meter: ResMut<FpsMeter>) {
