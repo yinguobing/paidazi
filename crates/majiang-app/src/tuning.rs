@@ -1,0 +1,168 @@
+//! 运行时要读的开关：启动时读一次环境变量，之后全进程只读这一份。
+//!
+//! 以前 `std::env::var("MJ3D_...")` 散在系统里，有的每帧读、有的每张牌读一次
+//! （`spawn_tile` 一张牌读一次 `MJ3D_NO_FACE`，一次重建读 136 次）。
+//! 现在只有这一个入口：改法、查默认值、写文档都只来一个地方。
+//!
+//! 注意区分：**这里收的是运行时要用的开关**；纯视觉/场景搭建的参数
+//! （灯光、木纹、焦距这些）是启动时读一次就定死的，仍旧在 `scene.rs` 里读，
+//! 清单在 README「调试开关」表里。
+
+use std::sync::OnceLock;
+
+/// 全部运行时开关。
+#[derive(Clone, Debug)]
+pub struct Tuning {
+    /// 用哪套规则（`shanxi` / `taiyuan` / `yuci` / `changzhi`）
+    pub rule: String,
+    /// 圈风刻值（0 = 关，跟旧 JS 引擎一致）
+    pub circle_wind: i32,
+    /// 固定洗牌种子；`None` = 按时间随机
+    pub seed: Option<u32>,
+    /// 第一局的庄家
+    pub dealer: usize,
+    /// 从哪一圈开打（验收用）
+    pub circle: usize,
+    /// 自播（四个座位都交给 AI）
+    pub autoplay: bool,
+    /// 跳过发牌动画
+    pub no_deal: bool,
+    /// 不生成"从牌墙飞过来"的幽灵
+    pub no_ghost: bool,
+    /// 不画牌面（只看牌背形状）
+    pub no_face: bool,
+    /// 开局先替玩家暗杠一次（验收杠后补张/墙尾）
+    pub kong_at_start: bool,
+    /// 不用鼠标也能跑（自播用）
+    pub demo_select: bool,
+    /// 玩家手牌放在独立的正交图层
+    pub hand_layer: bool,
+    /// 打 `MJ3D_TRACE` 那些行
+    pub trace: bool,
+    /// 每秒打一次帧率
+    pub fps: bool,
+    /// 不加载念牌音
+    pub no_voice: bool,
+    /// 素材根目录（相对可执行文件或绝对路径）
+    pub assets: Option<String>,
+    /// 动画时长倍率（截图验收时放慢）
+    pub anim_scale: f32,
+    /// 手牌滑动时长（毫秒）；`None` = 用默认 260
+    pub slide_ms: Option<f32>,
+    /// 念牌音音量
+    pub voice_vol: Option<f32>,
+    /// 音效音量
+    pub sfx_vol: Option<f32>,
+    /// 加载界面多停几秒（截加载界面用）
+    pub load_hold: f32,
+    /// AI 想多久（毫秒）；`None` = 450
+    pub ai_delay_ms: Option<f32>,
+}
+
+impl Default for Tuning {
+    /// 不进游戏的那些代码路径（测试、默认构造）用这一份：
+    /// 跟"环境变量全没设"时完全一致。
+    fn default() -> Self {
+        Tuning {
+            rule: "shanxi".to_string(),
+            circle_wind: 2,
+            seed: None,
+            dealer: 0,
+            circle: 0,
+            autoplay: false,
+            no_deal: false,
+            no_ghost: false,
+            no_face: false,
+            kong_at_start: false,
+            demo_select: false,
+            hand_layer: true,
+            trace: false,
+            fps: false,
+            no_voice: false,
+            assets: None,
+            anim_scale: 1.0,
+            slide_ms: None,
+            voice_vol: None,
+            sfx_vol: None,
+            load_hold: 0.0,
+            ai_delay_ms: None,
+        }
+    }
+}
+
+impl Tuning {
+    /// 从环境变量读一份。每项都可以缺省。
+    pub fn from_env() -> Self {
+        let flag = |key: &str| std::env::var(key).is_ok();
+        let num = |key: &str| -> Option<f32> {
+            std::env::var(key)
+                .ok()
+                .and_then(|v| v.trim().parse::<f32>().ok())
+        };
+        Tuning {
+            rule: std::env::var("MJ3D_RULE").unwrap_or_else(|_| "shanxi".into()),
+            circle_wind: num("MJ3D_CIRCLE_WIND")
+                .map(|v| v as i32)
+                .unwrap_or(2),
+            seed: std::env::var("MJ3D_SEED")
+                .ok()
+                .and_then(|v| v.trim().parse::<u32>().ok()),
+            dealer: std::env::var("MJ3D_DEALER")
+                .ok()
+                .and_then(|v| v.trim().parse::<usize>().ok())
+                .unwrap_or(0)
+                % 4,
+            circle: std::env::var("MJ3D_CIRCLE")
+                .ok()
+                .and_then(|v| v.trim().parse::<usize>().ok())
+                .unwrap_or(0)
+                .min(3),
+            autoplay: flag("MJ3D_AUTOPLAY"),
+            no_deal: flag("MJ3D_NO_DEAL"),
+            no_ghost: flag("MJ3D_NO_GHOST"),
+            no_face: flag("MJ3D_NO_FACE"),
+            kong_at_start: flag("MJ3D_KONG_AT_START"),
+            demo_select: flag("MJ3D_DEMO_SELECT"),
+            hand_layer: std::env::var("MJ3D_HAND_LAYER")
+                .map(|v| v != "0")
+                .unwrap_or(true),
+            trace: flag("MJ3D_TRACE"),
+            fps: flag("MJ3D_FPS"),
+            no_voice: flag("MJ3D_NO_VOICE"),
+            assets: std::env::var("MJ3D_ASSETS").ok(),
+            anim_scale: num("MJ3D_ANIM_SCALE").unwrap_or(1.0),
+            slide_ms: num("MJ3D_SLIDE_MS"),
+            voice_vol: num("MJ3D_VOICE_VOL").filter(|v| *v >= 0.0),
+            sfx_vol: num("MJ3D_SFX_VOL").filter(|v| *v >= 0.0),
+            load_hold: num("MJ3D_LOAD_HOLD").unwrap_or(0.0),
+            ai_delay_ms: num("MJ3D_AI_DELAY_MS"),
+        }
+    }
+
+    /// AI 想多久（秒）。默认 0.45（像在思考），验收脚本拉到 0。
+    pub fn ai_delay_secs(&self) -> f32 {
+        self.ai_delay_ms.unwrap_or(450.0) / 1000.0
+    }
+
+    /// 手牌滑动时长（秒，已乘动画倍率）。
+    pub fn slide_dur(&self) -> f32 {
+        (self.slide_ms.unwrap_or(crate::play::HAND_SLIDE_MS) / 1000.0) * self.anim_scale
+    }
+
+    /// 念牌音音量。默认 1.0 —— 音频本身已经归一化到 -18 dB，
+    /// 再乘一个小于 1 的系数就听不清了。
+    pub fn voice_volume(&self) -> f32 {
+        self.voice_vol.unwrap_or(1.0)
+    }
+
+    /// 牌碰撞音效的音量。比念牌低一档，别把报牌盖掉。
+    pub fn sfx_volume(&self) -> f32 {
+        self.sfx_vol.unwrap_or(0.8)
+    }
+}
+
+/// 全局那一份。第一次用到时从环境变量读，之后只读。
+pub fn tuning() -> &'static Tuning {
+    static TUNING: OnceLock<Tuning> = OnceLock::new();
+    TUNING.get_or_init(Tuning::from_env)
+}

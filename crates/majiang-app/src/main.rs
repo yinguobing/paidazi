@@ -18,12 +18,13 @@ mod layout;
 mod play;
 mod scene;
 mod tile_mesh;
+mod tuning;
 mod ui;
 
 /// 资源目录。开发时指向仓库里的 `assets/`，打包后留给 M8 处理。
 fn asset_root() -> String {
-    if let Ok(p) = std::env::var("MJ3D_ASSETS") {
-        return p;
+    if let Some(p) = &tuning::tuning().assets {
+        return p.clone();
     }
     if cfg!(debug_assertions) {
         concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets").to_string()
@@ -152,10 +153,10 @@ fn main() {
     }
     app.init_resource::<FpsMeter>()
         .add_systems(Update, measure_fps);
-    if std::env::var("MJ3D_TRACE").is_ok() {
+    if tuning::tuning().trace {
         app.add_systems(Update, log_stalls);
     }
-    if std::env::var("MJ3D_FPS").is_ok() {
+    if tuning::tuning().fps {
         app.add_systems(Update, fps_log);
     }
 

@@ -60,6 +60,44 @@ cargo run -p majiang-ai --example stats -- 400 # 四 AI 自播 400 局的牌力�
 | 3D 场景 | `MJ3D_SHOT=... cargo run -p majiang-app` | 开局局面 + 34 种牌面各一张截图 |
 | 拾取与玩家路径 | `cargo test -p majiang-app` | 命中盒 5 例 + 玩家路径打完一整局 |
 | 自播一整局 | `MJ3D_AUTOPLAY=1 MJ3D_AI_DELAY_MS=5 cargo run -p majiang-app` | 跑到胡牌，130+ fps |
+
+### 调试开关（`MJ3D_*`）
+
+**运行时开关**全部收在 `crates/majiang-app/src/tuning.rs`：启动时读一次，之后系统只读
+`tuning()`，不在系统里散着 `std::env::var`（以前 `spawn_tile` 一张牌读一次 `MJ3D_NO_FACE`）。
+
+| 开关 | 默认 | 作用 |
+|---|---|---|
+| `MJ3D_RULE` | `shanxi` | 规则预设：shanxi / taiyuan / yuci / changzhi |
+| `MJ3D_SEED` | 时间 | 固定洗牌种子（启动日志会打印） |
+| `MJ3D_DEALER` | 0 | 第一局庄家 |
+| `MJ3D_CIRCLE` | 0 | 从哪一圈开打（0 东 / 1 南 / 2 西 / 3 北） |
+| `MJ3D_CIRCLE_WIND` | 2 | 圈风刻值；0 = 关（跟旧 JS 引擎一致） |
+| `MJ3D_AUTOPLAY` | 关 | 四个座位都交给 AI |
+| `MJ3D_AI_DELAY_MS` | 450 | AI 思考时长 |
+| `MJ3D_NO_DEAL` | 关 | 跳过发牌动画 |
+| `MJ3D_NO_GHOST` | 关 | 不画"从牌墙飞过来"的幽灵 |
+| `MJ3D_NO_FACE` | 关 | 不贴牌面（只看形状/牌背） |
+| `MJ3D_HAND_LAYER` | 开 | 0 = 手牌退回桌面透视（不用手牌层） |
+| `MJ3D_SLIDE_MS` | 260 | 手牌让位/重排滑动时长 |
+| `MJ3D_ANIM_SCALE` | 1 | 动画倍率（截图时放慢） |
+| `MJ3D_KONG_AT_START` | 关 | 开局先暗杠一次（验收杠后补张/墙尾） |
+| `MJ3D_DEMO_SELECT` | 关 | 不用鼠标也能跑（自播用） |
+| `MJ3D_TRACE` | 关 | 打重建/滑动/副露/牌墙/庆祝的 trace 行 |
+| `MJ3D_FPS` | 关 | 每秒打一次帧率 |
+| `MJ3D_VOICE_VOL` / `MJ3D_SFX_VOL` | 1.0 / 0.8 | 念牌音 / 音效音量 |
+| `MJ3D_NO_VOICE` | 关 | 不加载念牌音 |
+| `MJ3D_LOAD_HOLD` | 0 | 加载界面多停几秒（截加载界面） |
+| `MJ3D_ASSETS` | 自动 | 素材根目录（release 版默认找可执行文件旁边的 `assets/`） |
+| `MJ3D_SHOT` / `MJ3D_SHOT_FRAMES` | — | 截图路径 / 第几帧截 |
+
+**启动期一次性读取的视觉参数**（读一次就定死，留在 `scene.rs`，不参与运行时逻辑）：
+`MJ3D_SCENE`（table/faces/shadow）、`MJ3D_PITCH`、`MJ3D_CAM_HEIGHT`、`MJ3D_CAM_BACK`、
+`MJ3D_HFOV`、`MJ3D_PANO_YAW/PITCH/ROLL`、`MJ3D_KEY`、`MJ3D_KELVIN`、`MJ3D_AMBIENT`、
+`MJ3D_IBL`、`MJ3D_FACE_TINT`、`MJ3D_HAND_LIGHT`、`MJ3D_WOOD`、`MJ3D_FELT_TEST`、
+`MJ3D_FELT_UV`、`MJ3D_NO_PANO`、`MJ3D_SSAO_R`、`MJ3D_SSAO_T`、`MJ3D_SHADOW_BIAS`、
+`MJ3D_SHADOW_NORMAL`、`MJ3D_CONTACT_LEN`、`MJ3D_CONTACT_THICK`、`MJ3D_FILL`、
+`MJ3D_DIRTEST`、`MJ3D_SINGLE`、`MJ3D_OVERHEAD`、`MJ3D_DEMO_SELECT`。
 | Linux 打包 | `tools/package-linux.sh` | release 产物离开仓库能跑、能截图 |
 
 两条数值基线（PLAN §2）的实测值：

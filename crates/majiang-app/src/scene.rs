@@ -18,6 +18,8 @@ use bevy::prelude::*;
 use bevy::render::render_resource::Face;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::window::PrimaryWindow;
+
+use crate::tuning::tuning;
 use std::f32::consts::PI;
 
 use majiang_core::tile::Tile;
@@ -873,7 +875,7 @@ pub fn spawn_tile(
         if !casts_shadow {
             back_shell.insert(NotShadowCaster);
         }
-        let mut face = if spec.face_up && std::env::var("MJ3D_NO_FACE").is_err() {
+        let mut face = if spec.face_up && !tuning().no_face {
             p.spawn((
                 Mesh3d(assets.face_mesh.clone()),
                 MeshMaterial3d(if spec.layer == Layer::HandOverlay {

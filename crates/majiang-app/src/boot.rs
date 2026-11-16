@@ -37,10 +37,7 @@ const SETTLE_SECS: f32 = 0.35;
 /// 出图之后再额外按住加载界面多久。`MJ3D_LOAD_HOLD=5` 能把它按在屏幕上，
 /// 好让截图验收看见这个界面本身（平时是 0）。
 fn load_hold_secs() -> f32 {
-    std::env::var("MJ3D_LOAD_HOLD")
-        .ok()
-        .and_then(|v| v.trim().parse().ok())
-        .unwrap_or(0.0)
+    crate::tuning::tuning().load_hold
 }
 
 /// 盖住整个窗口的加载层，素材齐了就整体删掉
@@ -106,7 +103,7 @@ impl BootAssets {
                 shuffle: server.load("sfx/shuffle.ogg"),
                 win: server.load("sfx/win.ogg"),
             },
-            voice: if std::env::var("MJ3D_NO_VOICE").is_ok() {
+            voice: if crate::tuning::tuning().no_voice {
                 None
             } else {
                 Some(VoiceBank::load(server))
@@ -394,7 +391,7 @@ pub fn boot_gate(
     };
     let before = boot.shown_pct;
     boot.shown_pct = boot.shown_pct.max(target);
-    if std::env::var("MJ3D_TRACE").is_ok() && boot.shown_pct - before > 1.0 {
+    if crate::tuning::tuning().trace && boot.shown_pct - before > 1.0 {
         info!("进度条 {:.0}%", boot.shown_pct);
     }
     if let Ok(mut bar) = bars.single_mut() {

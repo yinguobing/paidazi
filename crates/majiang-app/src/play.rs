@@ -20,6 +20,7 @@ use majiang_core::tile::Tile;
 
 use crate::deal::{self, DealPlan};
 use crate::layout;
+use crate::tuning::tuning;
 use crate::scene::{self, TILE_H, TILE_T, TILE_W, TileAssets, TileView, spawn_tile};
 
 /// 规则预设：`MJ3D_RULE=shanxi|taiyuan|yuci|changzhi`，默认山西。
@@ -32,10 +33,7 @@ use crate::scene::{self, TILE_H, TILE_T, TILE_W, TileAssets, TileView, spawn_til
 /// 不该确定 —— 以前这里写死 1000，每次启动都是同一副牌。
 /// 默认取系统时间，`MJ3D_SEED=12345` 可以固定下来复现某一副牌。
 fn shuffle_seed(round_no: u32) -> u32 {
-    let base = std::env::var("MJ3D_SEED")
-        .ok()
-        .and_then(|v| v.trim().parse::<u32>().ok())
-        .unwrap_or_else(|| {
+    let base = tuning().seed.unwrap_or_else(|| {
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_default();
@@ -47,27 +45,20 @@ fn shuffle_seed(round_no: u32) -> u32 {
 }
 
 fn rules_from_env() -> Rules {
-    let key = std::env::var("MJ3D_RULE").unwrap_or_else(|_| "shanxi".into());
-    let mut rules = Rules::preset(&key).unwrap_or_else(|| {
+    let key = &tuning().rule;
+    let mut rules = Rules::preset(key).unwrap_or_else(|| {
         warn!("未知规则 {key}，用山西");
         Rules::shanxi()
     });
     // 圈风刻：旧 JS 引擎没有风的概念，所以预设里这一项是 0；
     // 这桌玩圈风，把它打开（`MJ3D_CIRCLE_WIND=0` 可以关掉对照）。
-    rules.fan.circle_wind = std::env::var("MJ3D_CIRCLE_WIND")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(2);
+    rules.fan.circle_wind = tuning().circle_wind;
     rules
 }
 
-/// AI 想多久。默认 0.45 s（像在思考），验收脚本用 MJ3D_AI_DELAY_MS 拉到 0。
+/// AI 想多久（秒），来自 `Tuning`。
 fn ai_delay_secs() -> f32 {
-    std::env::var("MJ3D_AI_DELAY_MS")
-        .ok()
-        .and_then(|v| v.parse::<f32>().ok())
-        .map(|ms| ms / 1000.0)
-        .unwrap_or(0.45)
+    tuning().ai_delay_secs()
 }
 
 /// 四家的名字（座位 0 是玩家）。界面文案、日志、结算都从这里取。
@@ -282,28 +273,20 @@ pub fn start_game(
     let seed = shuffle_seed(0);
     info!("开局 · 洗牌种子 {seed}（MJ3D_SEED={seed} 可复现这一副牌）");
     // 第一局的庄家。`MJ3D_DEALER=2` 可以直接坐对面开牌（验收牌墙从庄家那段起）
-    let dealer = std::env::var("MJ3D_DEALER")
-        .ok()
-        .and_then(|v| v.trim().parse::<usize>().ok())
-        .unwrap_or(0)
-        % 4;
+    let dealer = tuning().dealer;
     let mut game = Game::new(rules, seed, seats, dealer);
     // 一将从东圈开始；`MJ3D_CIRCLE=1` 可以直接从南圈开打（验收圈风刻/圈的字）
-    game.circle = std::env::var("MJ3D_CIRCLE")
-        .ok()
-        .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or(0)
-        .min(3);
+    game.circle = tuning().circle;
     // 发牌计划要在 start() 之前算 —— 发完牌牌墙就短了
     let deal = DealPlan::for_game(&game);
     game.start();
-    if std::env::var("MJ3D_KONG_AT_START").is_ok() {
+    if tuning().kong_at_start {
         kong_at_start(&mut game);
     }
 
     // 发牌动画不在这儿挂：开局那一秒 3D 还可能画不出来（黑屏），
     // 由加载界面（boot）等到画面真的出来之后再 begin_deal
-    let mut table = Table::new(game, std::env::var("MJ3D_AUTOPLAY").is_ok(), true);
+    let mut table = Table::new(game, tuning().autoplay, true);
     table.shuffle_pending = true;
     commands.insert_resource(table);
     deal
@@ -311,7 +294,7 @@ pub fn start_game(
 
 /// 开局发牌动画要不要演。`MJ3D_NO_DEAL=1` 关掉：开局立刻就能打（调别的东西时省时间）。
 fn deal_animation_on() -> bool {
-    std::env::var("MJ3D_NO_DEAL").is_err()
+    !tuning().no_deal
 }
 
 /// 发牌动画该占多久：最后一张飞完，再留一手（玩家手牌那半段是升上来的）。
@@ -374,16 +357,7 @@ pub const HAND_ENTRY_OFFSET: Vec3 = Vec3::new(0.0, -0.24, 0.0);
 ///
 /// 0.14 s 试过，用户反馈"还是一下就进去了" —— 短距离 + 缓出曲线，第一帧就冲掉大半。
 /// 现在 0.26 s、两头慢的 smoothstep，眼睛能跟上。
-pub const HAND_SLIDE: f32 = 0.26;
-
-fn slide_dur() -> f32 {
-    std::env::var("MJ3D_SLIDE_MS")
-        .ok()
-        .and_then(|v| v.parse::<f32>().ok())
-        .map(|ms| ms / 1000.0)
-        .unwrap_or(HAND_SLIDE)
-        * anim_scale()
-}
+pub const HAND_SLIDE_MS: f32 = 260.0;
 
 /// 手牌换位置的滑动（摸牌整排让位、打牌后重排）。
 ///
@@ -416,7 +390,7 @@ fn slide_to(from: Vec3, to: Vec3, arc: f32) -> Option<Slide> {
     ((from - to).length() > 1e-4).then(|| Slide {
         from,
         arc,
-        dur: slide_dur(),
+        dur: tuning().slide_dur(),
         elapsed: 0.0,
     })
 }
@@ -447,9 +421,7 @@ pub fn sync_scene(
 
     let cfg = layout::Cfg {
         // 手牌层：正交相机单独一层，不跟桌面同一套透视（默认开，`MJ3D_HAND_LAYER=0` 可退回）
-        hand_layer: std::env::var("MJ3D_HAND_LAYER")
-            .map(|v| v != "0")
-            .unwrap_or(true),
+        hand_layer: tuning().hand_layer,
     };
     let placements = layout::layout(&table.game, table.round_no, deal.as_ref(), &mut mem, cfg);
 
@@ -480,7 +452,7 @@ pub fn sync_scene(
         apply_anim(&mut commands, &assets, entity, p, &mut stats);
     }
 
-    if std::env::var("MJ3D_TRACE").is_ok() {
+    if tuning().trace {
         info!(
             "rebuild 帧{frame_no}: 手牌{} 副露{} 弃牌{} 墙{} 发牌覆盖{} 阶段{:?} 墙剩{}",
             counts[0],
@@ -563,7 +535,7 @@ fn apply_anim(
                 ghost_to,
                 delay,
             } => {
-                if std::env::var("MJ3D_NO_GHOST").is_err() {
+                if !tuning().no_ghost {
                     spawn_ghost(commands, assets, *ghost_from, *ghost_to, delay * scale);
                 }
                 // 等世界上那张飞完，再从画面下方升上来
@@ -794,7 +766,7 @@ pub fn celebrate(
     if !matches!(table.game.result, Some(RoundResult::Win(_))) {
         return;
     }
-    if std::env::var("MJ3D_TRACE").is_ok() {
+    if tuning().trace {
         // 帧号给人截图用：烟花只放一两秒，得知道该截第几帧
         let frame = frames.as_ref().map(|f| f.total_frames()).unwrap_or(0);
         info!("庆祝开始 帧{frame}");
@@ -876,24 +848,14 @@ pub fn tick_deal(time: Res<Time>, mut table: ResMut<Table>) {
 #[derive(Component)]
 pub struct MeldTile;
 
-/// 念牌音的音量。默认 1.0 —— 音频本身已经归一化到 -18 dB（见
-/// `tools/normalize-voice.sh`），再乘一个小于 1 的系数就听不清了。
-/// `MJ3D_VOICE_VOL=0.7` 可以现场调。
+/// 念牌音的音量（默认 1.0，音频已经归一化）。
 fn voice_volume() -> f32 {
-    env_volume("MJ3D_VOICE_VOL", 1.0)
+    tuning().voice_volume()
 }
 
-/// 牌碰撞音效的音量。比念牌低一档，别把报牌盖掉。
+/// 牌碰撞音效的音量（比念牌低一档）。
 fn sfx_volume() -> f32 {
-    env_volume("MJ3D_SFX_VOL", 0.8)
-}
-
-fn env_volume(key: &str, default: f32) -> f32 {
-    std::env::var(key)
-        .ok()
-        .and_then(|v| v.trim().parse::<f32>().ok())
-        .filter(|v| *v >= 0.0)
-        .unwrap_or(default)
+    tuning().sfx_volume()
 }
 
 /// 一个引擎事件该配哪个声音。纯函数，能直接测。
@@ -1178,7 +1140,7 @@ pub fn player_discard(game: &mut Game, tile: Tile) -> Result<(), String> {
 /// 验收用：`MJ3D_DEMO_SELECT=1` 时自动把光标"放"在一张手牌上，
 /// 好把悬停抬牌（以及报听模式的提示抬牌）截进图里。
 pub fn demo_select(mut table: ResMut<Table>, tiles: Query<(Entity, &TileView)>) {
-    if std::env::var("MJ3D_DEMO_SELECT").is_err() || table.hover.is_some() {
+    if !tuning().demo_select || table.hover.is_some() {
         return;
     }
     if !matches!(table.game.pending, Some(Pending::Turn { seat: 0, .. })) {
@@ -1363,10 +1325,7 @@ pub fn appear_rot(from: Quat, to: Quat, k: f32) -> Quat {
 
 /// 动画时长倍率。`MJ3D_ANIM_SCALE=8` 把动画放慢 8 倍，截屏才抓得到中间帧。
 pub fn anim_scale() -> f32 {
-    std::env::var("MJ3D_ANIM_SCALE")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(1.0)
+    tuning().anim_scale
 }
 
 /// 抬牌系统要查的牌：位置、静止位、落下/入场动画组件。
@@ -2227,8 +2186,14 @@ mod tests {
         // 语音默认满音量、音效低一档（语音文件本身已经归一化到 -18 dB）
         assert!((voice_volume() - 1.0).abs() < 1e-6);
         assert!((sfx_volume() - 0.8).abs() < 1e-6);
-        // 负数当成没填，退回默认
-        assert!((env_volume("MJ3D_不存在的变量", 0.5) - 0.5).abs() < 1e-6);
+        // 负数当成没填，退回默认（`MJ3D_VOICE_VOL=-1` 时还是 1.0）
+        let t = crate::tuning::Tuning {
+            voice_vol: None,
+            sfx_vol: Some(0.3),
+            ..crate::tuning::Tuning::default()
+        };
+        assert!((t.voice_volume() - 1.0).abs() < 1e-6);
+        assert!((t.sfx_volume() - 0.3).abs() < 1e-6);
     }
 
     #[test]
