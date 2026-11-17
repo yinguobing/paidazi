@@ -1609,17 +1609,11 @@ fn spawn_cameras(commands: &mut Commands, rig: &CameraRig, aspect: f32, env: Env
 
     // 手牌层相机：正交投影（没有灭点），只渲染第 1 层，叠在主画面上。
     // 视口按窗口宽高比算（见 hand_view），不然图案会被拉成椭圆。
-    let (view_w, view_h) = hand_view(aspect);
+    let (_, view_h) = hand_view(aspect);
     let hand_camera = commands
         .spawn((
             Camera3d::default(),
-            Projection::Orthographic(OrthographicProjection {
-                scaling_mode: ScalingMode::Fixed {
-                    width: view_w,
-                    height: view_h,
-                },
-                ..OrthographicProjection::default_3d()
-            }),
+            hand_projection(aspect),
             Camera {
                 order: 1,
                 clear_color: ClearColorConfig::None,
@@ -2543,6 +2537,38 @@ fn hand_view(aspect: f32) -> (f32, f32) {
     (w, h)
 }
 
+/// 手牌相机到牌的距离（米）。`MJ3D_HAND_PERSP=0` 退回正交投影。
+///
+/// 为什么要这个：正交投影没有灭点，一排牌的前后边**一样宽**，看着像贴图
+/// （用户："当前牌的前后一样宽，不符合近大远小的规律"）。
+/// 用透视投影就得给一个真实的"眼到牌"距离 —— 人坐在桌前，手牌大概 45~55 cm。
+pub fn hand_camera_distance() -> f32 {
+    env_f32("MJ3D_HAND_PERSP", 0.55)
+}
+
+/// 手牌层的投影：默认透视（有近大远小），`MJ3D_HAND_PERSP=0` 退回正交。
+///
+/// 透视的竖直 FOV 是按"在牌所在的那个平面上，可见高度正好是 `view_h`"反算的，
+/// 所以换投影不会改变牌在屏幕上的大小 —— 只多了前后边的宽度差。
+pub fn hand_projection(aspect: f32) -> Projection {
+    let (w, h) = hand_view(aspect);
+    let d = hand_camera_distance();
+    if d > 1e-3 {
+        Projection::Perspective(PerspectiveProjection {
+            fov: 2.0 * (h * 0.5 / d).atan(),
+            ..default()
+        })
+    } else {
+        Projection::Orthographic(OrthographicProjection {
+            scaling_mode: ScalingMode::Fixed {
+                width: w,
+                height: h,
+            },
+            ..OrthographicProjection::default_3d()
+        })
+    }
+}
+
 /// 手牌层相机的位姿：y 跟着视口高度走，手牌行永远贴在画面下方同一条线上。
 pub fn hand_camera_transform(view_h: f32) -> Transform {
     let center_y = HAND_OVERLAY_Y - 0.14 + view_h * HAND_ROW_DROP;
@@ -2551,7 +2577,15 @@ pub fn hand_camera_transform(view_h: f32) -> Transform {
     // 抬高一点再看向同一排，牌顶的倒角和厚度就露出来了，牌才"立着"。
     // 仰角由 `MJ3D_HAND_TILT` 给（度），相机在 z=1 m 处，所以抬高 tan(θ) 米。
     let tilt = env_f32("MJ3D_HAND_TILT", 12.0).to_radians();
-    Transform::from_xyz(0.0, center_y + tilt.tan(), 1.0)
+    let d = hand_camera_distance().max(1e-3);
+    // 透视会把整排牌往上推（牌在画面下方、离轴，透视收敛把它的上沿往里收）：
+    // 实测 1440p 下 d=1.2 m 上移 22 px、d=0.5 上移 37 px、d=0.28 上移 55 px。
+    // 把注视点抬高一点就能抵回去 —— 拟合出来是 2.9 + 2.9/d（毫米），
+    // `MJ3D_HAND_ROW_COMP` 可以按倍数微调。
+    let comp =
+        if d > 1e-3 { 0.0029 + 0.0029 / d } else { 0.0 } * env_f32("MJ3D_HAND_ROW_COMP", 1.0);
+    let center_y = center_y + comp;
+    Transform::from_xyz(0.0, center_y + tilt.tan() * d, d)
         .looking_at(Vec3::new(0.0, center_y, 0.0), Vec3::Y)
 }
 
@@ -2569,25 +2603,34 @@ pub fn sync_hand_camera(
     mut hand: Query<(&mut Projection, &mut Transform), With<HandCamera>>,
 ) {
     let aspect = window_aspect(&windows);
-    let (w, h) = hand_view(aspect);
+    let (_, h) = hand_view(aspect);
     let want = hand_camera_transform(h);
     let Ok((mut projection, mut transform)) = hand.single_mut() else {
         return;
     };
-    if let Projection::Orthographic(o) = &mut *projection {
-        let stale = match o.scaling_mode {
-            ScalingMode::Fixed {
-                width: cw,
-                height: ch,
-            } => (cw - w).abs() > 1e-6 || (ch - h).abs() > 1e-6,
-            _ => true,
-        };
-        if stale {
-            o.scaling_mode = ScalingMode::Fixed {
-                width: w,
-                height: h,
-            };
+    let want_proj = hand_projection(aspect);
+    let stale = match (&*projection, &want_proj) {
+        // `ScalingMode` 没实现 PartialEq，按它的两个分量自己比
+        (Projection::Orthographic(a), Projection::Orthographic(b)) => {
+            match (&a.scaling_mode, &b.scaling_mode) {
+                (
+                    ScalingMode::Fixed {
+                        width: aw,
+                        height: ah,
+                    },
+                    ScalingMode::Fixed {
+                        width: bw,
+                        height: bh,
+                    },
+                ) => (aw - bw).abs() > 1e-6 || (ah - bh).abs() > 1e-6,
+                _ => true,
+            }
         }
+        (Projection::Perspective(a), Projection::Perspective(b)) => (a.fov - b.fov).abs() > 1e-6,
+        _ => true,
+    };
+    if stale {
+        *projection = want_proj;
     }
     if transform.translation != want.translation {
         *transform = want;
