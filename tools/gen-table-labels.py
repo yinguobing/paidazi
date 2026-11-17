@@ -12,6 +12,11 @@
 产出：
   assets/textures/labels/dot.png          桌心光点（软边圆点，运行时染色）
   assets/textures/labels/seat{1,2,3}.png  三家 AI 的座位名牌（深色底板 + 象牙字）
+  assets/textures/labels/tray_circle.png / tray_case.png  两块侧托板上的竖排刻字
+  assets/textures/labels/numeral_{01..32}.png  那一格数字（汉字，透明底，漆红）
+
+为什么不运行时排字：3D 视图里 `Text2d` 一行都画不出来（见上），所以数字提前烘成
+32 张透明小图，运行时只换材质的贴图；固定字（第/圈/局）跟它们一起烘在一张图上。
 """
 from pathlib import Path
 
@@ -71,6 +76,60 @@ def plate(name: str) -> Image.Image:
     return Image.alpha_composite(Image.alpha_composite(img, glow), text)
 
 
+# --- 侧托板上的圈/局 ---------------------------------------------------------
+#
+# 直接印在木托板上（用户判过：象牙小牌"字小、跟手牌外形像、抢注意力"），
+# 竖排。**两块板**：远的一块「第 N 圈」、近的一块「第 N 局」——
+# 中间那道分隔线会被读成「一」，所以干脆断开成两块木头。
+# 尺寸跟 `sideboard.rs` 的常量一一对应。
+BOARD_MM = (38.0, 48.0)      # 每块板的顶面（x 外伸 × z 沿桌沿）
+BOARD_PPM = 12               # 12 px/mm → 456 × 576
+INK_RED = (196, 74, 48, 255)  # 漆红：跟玩家名字的象牙色分开
+CHINESE = ["一", "二", "三", "四", "五", "六", "七", "八", "九", "十",
+           "十一", "十二", "十三", "十四", "十五", "十六", "十七", "十八",
+           "十九", "二十", "二十一", "二十二", "二十三", "二十四", "二十五",
+           "二十六", "二十七", "二十八", "二十九", "三十", "三十一", "三十二"]
+#: 一块板上的三格：上「第」、中数字、下「圈 / 局」（板中心为 0）
+SLOT_Z = (-15.0, 0.0, 15.0)
+GLYPH_MM = 12.0
+NUM_MM = (26.0, 15.0)  # 两个字的数字（十一…三十二）横着排在格子里
+
+
+def px(mm: float) -> int:
+    return int(round(mm * BOARD_PPM))
+
+
+def board(bottom: str) -> Image.Image:
+    """一块板的顶面：竖排「第 · 数字位 · 圈/局」。透明底叠在木纹上。
+
+    木头的材质（清漆高光、粗糙度）交给 3D，这里只管漆字。
+    """
+    w, h = px(BOARD_MM[0]), px(BOARD_MM[1])
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    font = ImageFont.truetype(str(FONT), px(GLYPH_MM))
+    cx = px(BOARD_MM[0] / 2.0)
+    for text, z in (("第", SLOT_Z[0]), (bottom, SLOT_Z[2])):
+        l, t, r, b = d.textbbox((0, 0), text, font=font)
+        cy = px(z + BOARD_MM[1] / 2.0)
+        d.text((cx - (r - l) / 2 - l, cy - (b - t) / 2 - t), text, font=font, fill=INK_RED)
+    return img
+
+
+def numeral(n: int) -> Image.Image:
+    """板上的那一格数字：透明底、漆红，单独一张（运行时换贴图）。"""
+    ppm = 24
+    w, h = int(NUM_MM[0] * ppm), int(NUM_MM[1] * ppm)
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    text = CHINESE[n - 1]
+    size = GLYPH_MM * (1.0 if len(text) == 1 else 0.78)
+    font = ImageFont.truetype(str(FONT), int(size * ppm))
+    l, t, r, b = d.textbbox((0, 0), text, font=font)
+    d.text(((w - (r - l)) / 2 - l, (h - (b - t)) / 2 - t), text, font=font, fill=INK_RED)
+    return img
+
+
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     p = OUT / "dot.png"
@@ -80,6 +139,14 @@ def main() -> None:
         p = OUT / f"seat{seat}.png"
         plate(name).save(p)
         print(f"{p.relative_to(ROOT)}  {name}")
+    for name, bottom in (("tray_circle.png", "圈"), ("tray_case.png", "局")):
+        p = OUT / name
+        board(bottom).save(p)
+        print(f"{p.relative_to(ROOT)}  {bottom}")
+    for n in range(1, len(CHINESE) + 1):
+        p = OUT / f"numeral_{n:02}.png"
+        numeral(n).save(p)
+    print(f"{OUT.relative_to(ROOT)}/numeral_01..{len(CHINESE):02}.png  （{len(CHINESE)} 张）")
 
 
 if __name__ == "__main__":

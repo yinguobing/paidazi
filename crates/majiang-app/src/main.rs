@@ -32,6 +32,7 @@ mod replay;
 mod rounds;
 mod scene;
 mod settings;
+mod sideboard;
 mod sfx_manifest;
 mod tile_mesh;
 mod tuning;
@@ -204,6 +205,7 @@ fn main() {
             // 环境声跟着时间走（淡入、呼吸、让路），得每帧推一次；
             // 单独一组是因为上面那两串已经到 Bevy 的 20 元组上限了
             (ambience::start_bed, ambience::toggle_layers, ambience::update_bed).chain(),
+            (sideboard::sync_plaque,).chain(),
             (
                 ui::handle_clicks,
                 // 悬停/按压的外观反馈：跟点击判定共用 `BarLayout` 的矩形

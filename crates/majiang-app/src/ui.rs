@@ -402,12 +402,16 @@ pub fn spawn_ui(commands: &mut Commands, font: Handle<Font>) {
         ));
     }
 
-    // 两块角牌：左上"圈·局 + 牌墙"，右上"本局 / 累计"。
+    // 左上角那块小牌现在**只显示临时状态**（调音量/节奏的反馈、`MJ3D_TRACE` 的调试行、
+    // 报听提示）。圈和局已经挪到桌上的局牌（`sideboard.rs`）——用户不喜欢屏幕角落常驻
+    // 一块牌子，破坏沉浸感。没有状态要显示的时候整块隐藏。
     //
     // 以前是一条 58 px 全宽暗带，把远端牌墙压掉一截 —— 用户："遮挡牌局"。
     // 现在信息只占两个角，中间整片空出来。
     commands
         .spawn((
+            StatusPanel,
+            Visibility::Hidden,
             Node {
                 position_type: PositionType::Absolute,
                 top: px(PLAQUE_INSET),
@@ -441,8 +445,8 @@ pub fn spawn_ui(commands: &mut Commands, font: Handle<Font>) {
                 Visibility::Hidden,
             ));
             parent.spawn((
-                HudText(HudKind::Round),
-                Text::new("第 1 局"),
+                HudText(HudKind::Status),
+                Text::new(""),
                 TextFont {
                     font: font_for_overlay.clone().into(),
                     font_size: FontSize::Px(26.0),
@@ -517,8 +521,8 @@ pub fn spawn_ui(commands: &mut Commands, font: Handle<Font>) {
 /// HUD 上的文字分几块。
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 pub enum HudKind {
-    /// 第几局（左上角牌）
-    Round,
+    /// 那行状态（toast / `MJ3D_TRACE` 的调试行），以前是第一行"第 N 局"
+    Status,
     /// 听牌提示（报听/悬停时才出现）
     Hint,
 }
@@ -526,26 +530,37 @@ pub enum HudKind {
 #[derive(Component)]
 pub struct HudText(pub HudKind);
 
-/// 圈/局 + 牌墙 + 本局/累计分数 + 状态。文字变了才写，免得每帧重建字形。
+/// 左上角那块小牌的根节点：没有状态要显示时整块隐藏。
+#[derive(Component)]
+pub struct StatusPanel;
+
+/// 状态行 + 听牌提示。文字变了才写，免得每帧重建字形。
 ///
-/// 规则名和相机姿态是调参用的数字，跟着 `MJ3D_TRACE` 挂在圈/局那一行后面。
+/// 圈和局已经不在这儿了 —— 搬到桌上的局牌（`sideboard.rs`）。
+/// 规则名和相机姿态是调参用的数字，跟着 `MJ3D_TRACE` 挂在状态行后面。
 pub fn sync_hud(
     table: Res<Table>,
     rig: Res<crate::scene::CameraRig>,
     pano: Res<crate::scene::PanoRig>,
     mut texts: Query<(&HudText, &mut Text, Option<&mut Visibility>)>,
+    // 跟上面那条都碰 `Visibility`：必须显式声明"不带 HudText"，
+    // 否则 Bevy 认为两个查询会同时可变借用同一个组件（启动就 panic）
+    mut panel: Query<&mut Visibility, (With<StatusPanel>, Without<HudText>)>,
 ) {
     let hint = hint_suffix(&table, table.hint).unwrap_or_default();
-    // 牌座上只要"第几局"：圈风跟桌心那个方位字（东南西北）重复，
-    // 用户判过"冗余"。`round_label` 里带圈风的那版还给日志/结算用。
-    let mut round = format!("第 {} 局", table.series.round_no + 1);
+    // 圈和局已经挪到桌上的局牌（`sideboard.rs`）。这块屏幕上的小牌只留临时状态：
+    // 调音量/节奏的反馈、`MJ3D_TRACE` 的调试行。`round_label` 里带圈风的那版
+    // 还给日志和结算用。
+    let mut status = String::new();
     // 刚调完节奏：把新值亮出来一秒多，不然按了没反馈
     if let Some((text, _)) = &table.toast {
-        round.push_str(" · ");
-        round.push_str(text);
+        status.push_str(text);
     }
     if crate::tuning::tuning().trace {
-        round.push_str(&format!(
+        if !status.is_empty() {
+            status.push_str(" · ");
+        }
+        status.push_str(&format!(
             " · {} · 俯角 {:.0}° · 高 {:.2} · 距 {:.2} · 全景 {:.0}°/{:.0}°/{:.0}°",
             table.game.rules.name,
             rig.pitch_deg,
@@ -558,7 +573,7 @@ pub fn sync_hud(
     }
     for (kind, mut text, vis) in &mut texts {
         let want = match kind.0 {
-            HudKind::Round => round.clone(),
+            HudKind::Status => status.clone(),
             HudKind::Hint => hint.clone(),
         };
         if text.0 != want {
@@ -574,6 +589,17 @@ pub fn sync_hud(
             if *visibility != want_vis {
                 *visibility = want_vis;
             }
+        }
+    }
+    // 两行都空着就把整块牌收起来：常驻一块空牌子比没有还难看
+    if let Ok(mut visibility) = panel.single_mut() {
+        let want = if status.is_empty() && hint.is_empty() {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        };
+        if *visibility != want {
+            *visibility = want;
         }
     }
 }

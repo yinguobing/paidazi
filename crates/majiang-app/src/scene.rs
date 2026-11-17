@@ -1180,7 +1180,7 @@ pub fn setup_table_scene(
         &pano,
         &assets,
     );
-    let felt = spawn_table(&mut commands, &mut meshes, &mut materials, &maps);
+    let felt = spawn_table(&mut commands, &mut meshes, &mut materials, &maps, &asset_server);
     // 桌心机关：方位字就长在它们正面，翻转即变筹码
     let plates = crate::mechanism::setup(
         &mut commands,
@@ -1521,6 +1521,7 @@ fn spawn_table(
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
     maps: &TableMaps,
+    asset_server: &AssetServer,
 ) -> Handle<StandardMaterial> {
     let felt_diffuse = maps.felt_diffuse.clone();
     let felt_normal = maps.felt_normal.clone();
@@ -1613,9 +1614,13 @@ fn spawn_table(
             WOOD_TILE,
             GrainAxis::X,
         ))),
-        MeshMaterial3d(wood),
+        MeshMaterial3d(wood.clone()),
         Transform::from_xyz(0.0, apron_top - apron_h / 2.0, 0.0),
     ));
+    // 桌沿外侧的挂件：托板 + 局牌（圈/局）。放在玩家右手边，不占台呢。
+    // 要等木料材质建好，所以放在最后。
+    crate::sideboard::spawn(commands, meshes, materials, &wood, asset_server);
+
     felt_material
 }
 
