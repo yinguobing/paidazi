@@ -124,11 +124,21 @@ pub const WALL_HALF_SIDE: f32 = 17.0 * TILE_PITCH / 2.0;
 /// 地板高度（台面在 720 mm 高处）
 pub const FLOOR_Y: f32 = -0.72;
 
-/// 桌下那块地毯：3.6 × 2.7 m（跟素材的 4:3 同比例，图案不会被拉扁）、11 mm 厚。
+/// 桌下那块地毯：4.8 × 3.6 m（跟素材的 4:3 同比例，图案不会被拉扁）、11 mm 厚。
 ///
-/// 尺寸是按"露出地面的那块石砖不能被看见"定的：2.4 m 见方时桌边往外一圈就是
-/// 石头地砖，从默认视角的两个上角露出来。桌心在正中，四周露 1.35 m / 1.8 m。
-pub const RUG_SIZE: Vec2 = Vec2::new(3.6, 2.7);
+/// 尺寸和位置都是按"画面里不能看见青砖地"算的，不是试出来的：
+/// 默认相机在 (0, 1.03, 0.77)、俯角 55°、水平视野 58°。画面**上沿**那条射线打到
+/// 地面上（y = −0.72）的 z：
+///
+/// - 16:9 窗口：z ≈ −1.50 m
+/// - 16:10 窗口：z ≈ −1.60 m
+/// - 4:3 窗口：z ≈ −1.99 m（垂直视野更大，看到的地面更远）
+///
+/// 所以地毯的远边要 ≤ −2.0 m 才在各种窗口比例下都盖住。现在 3.6 m 深、中心往远侧
+/// 挪 0.3 m → 远边 −2.1 m，近边 +1.5 m（桌子在正中，看着还是"桌子摆在地毯上"）。
+pub const RUG_SIZE: Vec2 = Vec2::new(4.8, 3.6);
+/// 地毯中心往远侧（−Z）挪多少。
+pub const RUG_CENTER_Z: f32 = -0.3;
 pub const RUG_THICK: f32 = 0.011;
 
 /// 从环境变量读一个 f32，读不到就用默认值。
@@ -1316,7 +1326,7 @@ fn spawn_room(
             Mesh3d(meshes.add(Cuboid::new(rug.x, rug.y, rug.z))),
             MeshMaterial3d(body),
             // 抬起 0.5 mm：底面跟地砖共面会打架（看不见，但没必要留着）
-            Transform::from_xyz(0.0, FLOOR_Y + 0.0005 + rug.y / 2.0, 0.0),
+            Transform::from_xyz(0.0, FLOOR_Y + 0.0005 + rug.y / 2.0, RUG_CENTER_Z),
             RenderLayers::layer(0),
             NotShadowCaster,
         ));
@@ -1339,7 +1349,7 @@ fn spawn_room(
         commands.spawn((
             Mesh3d(meshes.add(Plane3d::default().mesh().size(rug.x, rug.z))),
             MeshMaterial3d(top),
-            Transform::from_xyz(0.0, FLOOR_Y + 0.0005 + rug.y + 0.0002, 0.0),
+            Transform::from_xyz(0.0, FLOOR_Y + 0.0005 + rug.y + 0.0002, RUG_CENTER_Z),
             RenderLayers::layer(0),
             // 毯子接桌子的影子，但它自己不投影（影子落在它上面）
             NotShadowCaster,
