@@ -26,7 +26,7 @@
 ## 现在能跑什么
 
 ```bash
-cargo run -p majiang-app                       # 开局局面（坐下视角）
+cargo run --release -p majiang-app             # 正常玩（debug 构建 CPU 高、帧率低）
 # 游戏里：Esc 暂停 · [ ] AI 快慢 · - = 音量（Shift 调念牌音）· H 听牌提示 · F2 存牌谱
 MJ3D_SCENE=faces cargo run -p majiang-app      # 34 张牌面验收墙
 MJ3D_SHOT=/tmp/x.png cargo run -p majiang-app  # 渲染 600 帧后截屏退出（验收用）

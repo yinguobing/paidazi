@@ -54,6 +54,13 @@ use bevy::{
 };
 
 fn main() {
+    // debug 构建是 opt-level 1 + 调试断言：跑起来 CPU 高三成、帧率还低一截。
+    // 用户真玩游戏、量性能都用 release —— 启动就说清楚，别让人对着 debug 的数字怀疑人生。
+    if cfg!(debug_assertions) {
+        info!(
+            "这是 debug 构建（CPU 偏高、帧率偏低）。正常玩用：cargo run --release -p majiang-app"
+        );
+    }
     let mut app = App::new();
     app.add_plugins(
         DefaultPlugins
