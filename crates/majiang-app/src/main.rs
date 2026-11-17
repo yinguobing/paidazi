@@ -431,9 +431,11 @@ fn fps_log(
     if cap > 0.0 && fps < cap * 0.5 && meter.since_start() > 5.0 && !*starving {
         *starving = true;
         warn!(
-            "帧率只有 {fps:.0} fps（上限 {cap:.0}）：合成器/窗口这一层在限速，不是渲染能力不够。\
-             先看窗口是不是被别的窗口挡住、或者会话的合成器卡住了（重启会话可解）；\
-             查证用 `WAYLAND_DEBUG=1` 数 `wl_callback` 每秒来几次"
+            "帧率只有 {fps:.0} fps（上限 {cap:.0}）：不是渲染能力不够 —— 关阴影、关牌面、\
+             挂在加载界面都测过，一律这个数。先跑 \
+             `nvidia-smi --query-gpu=pstate,clocks.sm,clocks.mem --format=csv` 看显卡是不是\
+             被压在待机频率（显存 810 MHz 时这张桌子会从 6.6 ms 变成 143 ms）；\
+             再排窗口被遮挡 / 合成器卡住。详见 docs/PLAN.md 24.12–24.14"
         );
     }
 }
