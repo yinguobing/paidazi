@@ -17,6 +17,7 @@ mod boot;
 mod deal;
 mod driver;
 mod face_offsets;
+mod hint;
 mod input;
 mod layout;
 mod motion;

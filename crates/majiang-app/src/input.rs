@@ -109,6 +109,11 @@ pub fn update_hover(
         return;
     }
     table.hover = pick_own_hand(&windows, &cameras, &tiles);
+    // 提示要用"悬停的是哪张牌"：实体每帧都在变，牌面不会
+    table.hover_tile = table
+        .hover
+        .and_then(|e| tiles.get(e).ok())
+        .map(|(.., v, _)| v.tile);
 }
 
 /// 点自己的手牌 = 直接打出（单击，不再两步）。

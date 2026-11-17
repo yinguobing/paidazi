@@ -398,6 +398,49 @@ pub use crate::play::SEAT_NAMES as NAMES;
 
 /// 顶部那行状态提示：轮到谁、能做什么、AI 在想什么。纯函数，能测。
 pub fn status_line(table: &Table) -> String {
+    let base = base_status(table);
+    match hint_suffix(table, crate::tuning::tuning().hint) {
+        Some(hint) => format!("{base}｜{hint}"),
+        None => base,
+    }
+}
+
+/// 听牌提示（`MJ3D_HINT`）：报听之后在等什么；`full` 档连"打这张能听什么"也给。
+fn hint_suffix(table: &Table, level: crate::hint::Hint) -> Option<String> {
+    if !level.at_least_tenpai() {
+        return None;
+    }
+    let Some(Pending::Turn {
+        seat: 0, options, ..
+    }) = &table.game.pending
+    else {
+        return None;
+    };
+    // 报听之后手牌锁死：说清在等哪几张、还剩几张
+    if let Some(forced) = options.forced {
+        let waits = crate::hint::waits_after(&table.game, 0, forced);
+        if waits.is_empty() {
+            return None;
+        }
+        return Some(format!("等 {}", crate::hint::describe(&waits)));
+    }
+    // 悬停某张：打出去能听什么。默认档只在报听模式里算（平时不打扰）
+    if level == crate::hint::Hint::Tenpai && !table.declare_mode {
+        return None;
+    }
+    let tile = table.hover_tile?;
+    let waits = crate::hint::waits_after(&table.game, 0, tile);
+    if waits.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "打 {} → 听 {}",
+        tile.name(),
+        crate::hint::describe(&waits)
+    ))
+}
+
+fn base_status(table: &Table) -> String {
     if table.game.phase == Phase::Ended {
         return "本局结束".into();
     }
@@ -564,6 +607,41 @@ mod tests {
         let seats = crate::play::seats();
         let game = Game::new(Rules::shanxi(), 7, seats, 0);
         Table::new(game, false, false)
+    }
+
+    /// 报听之后：状态栏要报出"在等哪几张、还剩几张"。
+    #[test]
+    fn 报听后状态栏说清在等什么() {
+        use crate::hint::{Hint, waits_after};
+        let mut t = table();
+        // 条子 123 456 789 + 筒子 123 + 单张 5 筒 + 东风；报听打东风，单吊 5 筒
+        let mut hand = [0u8; 34];
+        hand[18..27].fill(1);
+        hand[9] = 1;
+        hand[10] = 1;
+        hand[11] = 1;
+        hand[13] = 1;
+        hand[27] = 1;
+        t.game.players[0].hand = hand;
+        t.game.players[0].declared = true;
+        t.game.players[0].last_drawn = Some(Tile::new(27));
+        let forced = Tile::new(27);
+        t.game.pending = Some(Pending::Turn {
+            seat: 0,
+            drawn: Some(forced),
+            after_pong: false,
+            after_kong: false,
+            options: t.game.turn_options(0),
+        });
+        assert_eq!(waits_after(&t.game, 0, forced)[0].0, Tile::new(13));
+
+        let line = hint_suffix(&t, Hint::Tenpai).expect("报听之后该有提示");
+        assert!(line.contains("五筒"), "提示里要写等哪张：{line}");
+        assert!(line.contains("余 3 张"), "提示里要写还剩几张：{line}");
+        // 关掉提示就什么都没有
+        assert!(hint_suffix(&t, Hint::Off).is_none());
+        // 状态栏本体仍然说"自动打出刚摸的那张"
+        assert!(status_line(&t).contains("已报听"));
     }
 
     fn labels(buttons: &[BarButton]) -> Vec<&'static str> {

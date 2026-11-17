@@ -81,6 +81,8 @@ pub struct Tuning {
     pub demo_select: bool,
     /// 玩家手牌放在独立的正交图层
     pub hand_layer: bool,
+    /// 听牌提示档位（`MJ3D_HINT=off|tenpai|full`，默认只说"报听了在等什么"）
+    pub hint: crate::hint::Hint,
     /// 打 `MJ3D_TRACE` 那些行
     pub trace: bool,
     /// 每秒打一次帧率
@@ -125,6 +127,7 @@ impl Default for Tuning {
             declare_at_start: DeclareDemo::Off,
             demo_select: false,
             hand_layer: true,
+            hint: crate::hint::Hint::default(),
             trace: false,
             fps: false,
             no_voice: false,
@@ -175,6 +178,7 @@ impl Tuning {
             hand_layer: std::env::var("MJ3D_HAND_LAYER")
                 .map(|v| v != "0")
                 .unwrap_or(true),
+            hint: crate::hint::Hint::parse(std::env::var("MJ3D_HINT").ok().as_deref()),
             trace: flag("MJ3D_TRACE"),
             fps: flag("MJ3D_FPS"),
             no_voice: flag("MJ3D_NO_VOICE"),

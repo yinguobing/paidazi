@@ -78,6 +78,8 @@ pub struct Table {
     pub game: Game,
     /// 鼠标悬停的牌（实体）
     pub hover: Option<Entity>,
+    /// 悬停那张是什么牌（提示要用；实体每帧重取，牌面不用）
+    pub hover_tile: Option<Tile>,
     /// 报听模式：先按「报听」，下一次点牌就是用这张报听，而不是直接打出
     pub declare_mode: bool,
     /// 跨局的状态：第几局、本圈坐了几个庄位、一将打完没有、累计分
@@ -119,6 +121,7 @@ impl Table {
         Table {
             game,
             hover: None,
+            hover_tile: None,
             declare_mode: false,
             series: Series::default(),
             dirty: true,
