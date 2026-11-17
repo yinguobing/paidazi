@@ -323,7 +323,14 @@ pub fn sync_lamp_hud(
     };
     let names = crate::scene::LAMP_NAMES;
     let mut s =
-        String::from("调光  1..4 选灯  , 减  . 加  / 开关\n  Z 冷  X 暖  0 全关  M 全开  P 打印\n");
+        // 用 concat! 而不是带续行的 `\`：续行会把行首缩进吞掉，中文字符宽度又不一致，
+        // 对齐很容易跑偏；这里一行一句，写清楚就行。
+        String::from(concat!(
+            "调光  1..4 选灯   , 减   . 加   / 开关\n",
+            "强度 Z 冷 X 暖   0 全关  M 全开  P 打印\n",
+            "位置 Shift+←/→ 左右   Shift+↑/↓ 前后\n",
+            "     PageUp/PageDown 升降（吊灯只认升降）\n",
+        ));
     for (i, name) in names.iter().enumerate() {
         let mark = if i == t.sel { ">" } else { " " };
         let state = if t.on[i] { "" } else { "（关）" };

@@ -1775,7 +1775,30 @@ pub fn light_hotkeys(
     //   4/6 左右（x）、8/2 前后（z）、9/3 升/降（y），每步 5 cm。
     //   吊灯锁在桌心正上方，只认 9/3（用户："位置上我只调整高度"）。
     const STEP: f32 = 0.05;
+    // 没有小键盘的机器（笔记本）用 Shift+方向键：
+    //   Shift+←/→ 左右、Shift+↑/↓ 前后、PageUp/PageDown 升降。
+    // 方向键平时是相机，**按住 Shift 才推灯** —— camera_control 里会跳过带 Shift 的方向键，
+    // 两套不会打架。
+    let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
     let mut d = Vec3::ZERO;
+    if shift && keys.just_pressed(KeyCode::ArrowLeft) {
+        d.x -= STEP;
+    }
+    if shift && keys.just_pressed(KeyCode::ArrowRight) {
+        d.x += STEP;
+    }
+    if shift && keys.just_pressed(KeyCode::ArrowUp) {
+        d.z -= STEP;
+    }
+    if shift && keys.just_pressed(KeyCode::ArrowDown) {
+        d.z += STEP;
+    }
+    if keys.just_pressed(KeyCode::PageUp) {
+        d.y += STEP;
+    }
+    if keys.just_pressed(KeyCode::PageDown) {
+        d.y -= STEP;
+    }
     if keys.just_pressed(KeyCode::Numpad4) {
         d.x -= STEP;
     }
@@ -2782,22 +2805,26 @@ pub fn camera_control(
         rig.pitch_deg = (rig.pitch_deg - scrolled * 1.5).clamp(15.0, 85.0);
         changed = true;
     }
-    if keys.pressed(KeyCode::ArrowDown) {
-        rig.pitch_deg = (rig.pitch_deg + speed).clamp(15.0, 85.0);
-        changed = true;
-    }
-    if keys.pressed(KeyCode::ArrowUp) {
-        rig.pitch_deg = (rig.pitch_deg - speed).clamp(15.0, 85.0);
-        changed = true;
-    }
-    // 左右键：相机离近边远近；W/S：眼高
-    if keys.pressed(KeyCode::ArrowRight) {
-        rig.back = (rig.back - 0.4 * time.delta_secs()).clamp(0.0, 1.5);
-        changed = true;
-    }
-    if keys.pressed(KeyCode::ArrowLeft) {
-        rig.back = (rig.back + 0.4 * time.delta_secs()).clamp(0.0, 1.5);
-        changed = true;
+    // 按住 Shift 的方向键是"推灯"（见 `light_hotkeys`），相机这边就让开
+    let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+    if !shift {
+        if keys.pressed(KeyCode::ArrowDown) {
+            rig.pitch_deg = (rig.pitch_deg + speed).clamp(15.0, 85.0);
+            changed = true;
+        }
+        if keys.pressed(KeyCode::ArrowUp) {
+            rig.pitch_deg = (rig.pitch_deg - speed).clamp(15.0, 85.0);
+            changed = true;
+        }
+        // 左右键：相机离近边远近；W/S：眼高
+        if keys.pressed(KeyCode::ArrowRight) {
+            rig.back = (rig.back - 0.4 * time.delta_secs()).clamp(0.0, 1.5);
+            changed = true;
+        }
+        if keys.pressed(KeyCode::ArrowLeft) {
+            rig.back = (rig.back + 0.4 * time.delta_secs()).clamp(0.0, 1.5);
+            changed = true;
+        }
     }
     if keys.pressed(KeyCode::KeyW) {
         rig.height = (rig.height + 0.5 * time.delta_secs()).clamp(0.3, 3.0);
