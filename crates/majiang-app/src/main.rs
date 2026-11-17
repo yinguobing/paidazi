@@ -140,6 +140,7 @@ fn main() {
         ..default()
     })
     .init_resource::<chips::ChipFocus>()
+    .init_resource::<mechanism::PlateFocus>()
     .add_systems(Startup, chips::load_chip_assets)
     .insert_resource(SceneMode::from_env())
     // 聚光灯的影子用的是这张贴图（Bevy 走的是点光影子贴图数组），

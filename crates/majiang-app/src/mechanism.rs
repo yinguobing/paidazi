@@ -33,6 +33,16 @@ const FLUSH_LIFT: f32 = 0.0008;
 const FLIP_LIFT: f32 = 0.004;
 /// 翻转时长（秒）
 pub const FLIP_SECS: f32 = 0.34;
+/// 悬停抬高 / 按压下沉（翻出来之后，它是一颗按钮，要能按）
+const HOVER_LIFT: f32 = 0.0022;
+const PRESS_SINK: f32 = 0.0012;
+
+/// 光标停在哪块机关上（按 slot 记），以及是否按着左键。
+#[derive(Resource, Default)]
+pub struct PlateFocus {
+    pub hovered: Option<usize>,
+    pub pressed: bool,
+}
 
 /// 一块机关。`slot` 决定它在桌面上的位置，`label` 决定背面藏的是哪个动作。
 #[derive(Component)]
@@ -45,6 +55,56 @@ pub struct Plate {
     pub p: f32,
     /// 目标：1 要翻出来，0 要翻回去
     pub target: f32,
+}
+
+/// 圆角正方形面片（躺在 XY 平面、法线 +Z、UV 干净地铺 0..1）。
+///
+/// 正面（台呢那面）和背面（筹码那面）都用它 —— 边框要是圆的，
+/// 而且正面得靠 UV 精确对上桌面，所以不能用带倒角的挤出网格。
+fn rounded_face(w: f32, h: f32, r: f32) -> Mesh {
+    use bevy::asset::RenderAssetUsages;
+    use bevy::mesh::{Indices, PrimitiveTopology};
+
+    let r = r.min(w / 2.0).min(h / 2.0);
+    let cx = w / 2.0 - r;
+    let cy = h / 2.0 - r;
+    let tau = std::f32::consts::TAU;
+    let corners = [
+        (cx, cy, 0.0, std::f32::consts::FRAC_PI_2),
+        (-cx, cy, std::f32::consts::FRAC_PI_2, std::f32::consts::PI),
+        (-cx, -cy, std::f32::consts::PI, 1.5 * std::f32::consts::PI),
+        (cx, -cy, 1.5 * std::f32::consts::PI, tau),
+    ];
+    let seg = 8;
+    let mut outline: Vec<[f32; 2]> = Vec::new();
+    for (ox, oy, a0, a1) in corners {
+        for k in 0..seg {
+            let a = a0 + (a1 - a0) * (k as f32 / seg as f32);
+            outline.push([ox + r * a.cos(), oy + r * a.sin()]);
+        }
+    }
+    let mut positions = vec![[0.0, 0.0, 0.0]];
+    let mut normals = vec![[0.0, 0.0, 1.0]];
+    let mut uvs = vec![[0.5, 0.5]];
+    for p in &outline {
+        positions.push([p[0], p[1], 0.0]);
+        normals.push([0.0, 0.0, 1.0]);
+        uvs.push([p[0] / w + 0.5, p[1] / h + 0.5]);
+    }
+    let mut indices = Vec::new();
+    for i in 0..outline.len() as u32 {
+        let a = 1 + i;
+        let b = 1 + (i + 1) % outline.len() as u32;
+        indices.extend_from_slice(&[0, a, b]);
+    }
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+    .with_inserted_indices(Indices::U32(indices))
 }
 
 /// 机关板的位置（世界坐标）。四块和现在的方位字同半径，中间那块在桌心。
@@ -76,6 +136,7 @@ pub struct PlateAssets {
     front_quad: Handle<Mesh>,
     back_quad: Handle<Mesh>,
     fronts: Vec<Handle<StandardMaterial>>,
+    glyph_quad: Handle<Mesh>,
     backs: Vec<(ButtonAction, Handle<StandardMaterial>)>,
     ivory: Handle<StandardMaterial>,
     /// 背面在"还没绑动作"时用的材质（平时是象牙；调试时可以换成红色）
@@ -120,13 +181,20 @@ pub fn setup(
     tiles: &scene::TileAssets,
 ) -> PlateAssets {
     let felt = felt.clone();
-    let quad = meshes.add(Plane3d::default().mesh().size(PLATE, PLATE));
-    // 板身比两张面片**薄**：面片在 ±PLATE_T/2、板身只有 ±1 mm。
-    // 这样静止时正面那片完全盖住板身（不会 z-fighting 露出象牙），
-    // 翻过来之后背面那片也盖住板身，板身只从侧边露出一线厚度。
-    // 板身厚度**沿 Y**（Bevy 的 Plane3d 是躺在 XZ 平面、法线朝 +Y 的），
-    // 所以整块板的"上下"就是世界 Y，"薄"也是薄在 Y 上。
-    let body = meshes.add(Cuboid::new(PLATE, PLATE_T * 0.33, PLATE));
+    // **统一的轴约定**：板的所有网格都建在 XY 平面、厚度沿 Z，
+    // 再由根节点转 -90° 平躺（局部 +Z → 世界 +Y）。
+    // 混用 `Plane3d`（它自带 XZ 平面、法线 +Y）会让个别面片在板面上立起来。
+    let radius = PLATE * 0.05;
+    let quad = meshes.add(rounded_face(PLATE, PLATE, radius));
+    let glyph_quad = meshes.add(Rectangle::new(PLATE, PLATE).mesh());
+    // 板身比两张面片薄：面片在 ±PLATE_T/2，板身只有 ±1 mm，
+    // 静止时正面那片完全盖住板身（不会 z-fighting 露出象牙）。
+    let body = meshes.add(scene::rounded_tile_mesh(
+        PLATE,
+        PLATE,
+        PLATE_T * 0.34,
+        radius,
+    ));
     let ivory = materials.add(StandardMaterial {
         base_color: Color::srgb(0.90, 0.90, 0.87),
         perceptual_roughness: 0.22,
@@ -171,6 +239,15 @@ pub fn setup(
                 clearcoat_perceptual_roughness: 0.2,
                 // 双面：面片朝向由翻转动画决定，不该靠"哪一面算正面"去赌
                 cull_mode: None,
+                // 背面的坐标系是"水平镜像"的：板子绕 Z 翻、面片绕 X 翻，
+                // 两次之后贴图的 u 轴指向屏幕左侧。所以在 UV 上做一次水平镜像
+                // （u → 1−u）抵回来，字才是正的。这个结论是算出来的：
+                //   面片局部 X → 世界 −X（屏幕左）、局部 Y → 世界 −Z（屏幕上）。
+                uv_transform: Affine2::from_scale_angle_translation(
+                    Vec2::new(-1.0, 1.0),
+                    0.0,
+                    Vec2::new(1.0, 0.0),
+                ),
                 ..default()
             }),
         ));
@@ -189,6 +266,7 @@ pub fn setup(
         front_quad: quad.clone(),
         back_quad: quad,
         fronts,
+        glyph_quad,
         backs,
         ivory,
         back_default,
@@ -206,11 +284,10 @@ pub fn setup(
                 p: 0.0,
                 target: 0.0,
             },
-            // **不要预旋转**：Plane3d 本来就躺着，法线朝 +Y。
-            // 第一版给它套了 -90°（那是为"法线朝 +Z 的面片"准备的），
-            // 结果整块板被转成竖着的 —— 静止时看不出来（方位字那片自己盖住了），
-            // 翻起来就露馅。
-            Transform::from_translation(center),
+            // 网格都是在 XY 平面、厚度沿 Z 建的（圆角面片 + 圆角挤出体），
+            // 所以这里**要**转 -90° 让它平躺：局部 +Z → 世界 +Y。
+            Transform::from_translation(center)
+                .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
             Visibility::default(),
             Name::new(format!("plate{slot}")),
         ));
@@ -226,16 +303,17 @@ pub fn setup(
             parent.spawn((
                 Mesh3d(assets.front_quad.clone()),
                 MeshMaterial3d(assets.fronts[slot].clone()),
-                Transform::from_xyz(0.0, PLATE_T * 0.5, 0.0),
+                Transform::from_xyz(0.0, 0.0, PLATE_T * 0.5),
                 bevy::light::NotShadowCaster,
                 PlateFront(slot),
             ));
-            // 背面：筹码的字。绕 Y 转 180°，静止时朝下
+            // 背面：筹码的字。绕 X 翻 180° → 法线朝 -Z（静止朝下、翻开朝上，受光才对）。
+            // 但这样会把贴图上下颠倒，所以在材质里把 UV 旋转 180° 补回来
+            // （见 `backs` 里的 `uv_transform`）。
             parent.spawn((
                 Mesh3d(assets.back_quad.clone()),
                 MeshMaterial3d(assets.back_default.clone()),
-                // 背面：同样一片平面，绕 X 翻 180° → 法线朝 -Y（静止时朝下）
-                Transform::from_xyz(0.0, -PLATE_T * 0.5, 0.0)
+                Transform::from_xyz(0.0, 0.0, -PLATE_T * 0.5)
                     .with_rotation(Quat::from_rotation_x(std::f32::consts::PI)),
                 bevy::light::NotShadowCaster,
                 PlateBack(slot),
@@ -243,15 +321,19 @@ pub fn setup(
             // 方位字贴图：和原来一样，躺在正面之上 1 mm（现在属于机关板了）
             if slot < 4 {
                 parent.spawn((
-                    Mesh3d(tiles.wind_quad_mesh.clone()),
+                    // **注意**：这里不能用 `tiles.wind_quad_mesh`（那是 Plane3d，
+                    // 天生躺在 XZ 平面、法线朝 +Y）。整块板用的是"XY 平面 + Z 厚度"
+                    // 这套轴，再转 -90° 平躺；方位字要是混用 Plane3d，就会在板面上
+                    // 竖起来 —— 静止时表现为"桌心立着五根暗条"。
+                    Mesh3d(assets.glyph_quad.clone()),
                     MeshMaterial3d(tiles.wind_materials[scene::seat_wind(slot)].clone()),
                     // 方位字要跟**原来完全同一个高度**（台面之上 1 mm）：
                     // 抬高度差 0.2 mm，在 55° 俯角下就是 1~2 px 的视差位移，
                     // 静止状态就不再"和旧版一模一样"了。
                     Transform::from_xyz(
                         0.0,
-                        PLATE_T * 0.5 + (scene::WIND_TEXT_LIFT - FLUSH_LIFT),
                         0.0,
+                        PLATE_T * 0.5 + (scene::WIND_TEXT_LIFT - FLUSH_LIFT),
                     ),
                     bevy::light::NotShadowCaster,
                     PlateGlyph(slot),
@@ -316,9 +398,12 @@ pub fn sync_plates(
 /// 翻转动画。`p` 从 0 到 1 绕**自身中线**转 180°，过程中抬 4 mm 越过台呢。
 pub fn animate_plates(
     time: Res<Time>,
+    focus: Res<PlateFocus>,
     mut plates: Query<(&mut Plate, &mut Transform)>,
     mut dbg: Local<f32>,
 ) {
+    let hover = focus.hovered;
+    let pressed = focus.pressed;
     let step = time.delta_secs() / FLIP_SECS.max(1e-3);
     for (mut plate, mut tf) in &mut plates {
         if (plate.p - plate.target).abs() > 1e-4 {
@@ -327,12 +412,26 @@ pub fn animate_plates(
         } else {
             plate.p = plate.target;
         }
-        let base = plate_pos(plate.slot) - Vec3::Y * (PLATE_T * 0.5 - FLUSH_LIFT);
-        let mut pos = base;
-        // 翻到一半时最高：sin(πp)
+        // 收起时和台呢齐平（沉下去一个板厚），翻完**整块浮在台面之上** ——
+        // 用户要的"转出来应该还是按钮：突出桌面"，所以终点不是一个齐平的窗口，
+        // 而是一颗放在桌上的实体按钮（底面贴台呢，中心在 +PLATE_T/2）。
+        let flush = plate_pos(plate.slot) - Vec3::Y * (PLATE_T * 0.5 - FLUSH_LIFT);
+        let raised = plate_pos(plate.slot) + Vec3::Y * (PLATE_T * 0.5);
+        let mut pos = flush.lerp(raised, crate::chips::ease_out(plate.p));
+        // 翻到一半时再抬一下，避免板角扎进台呢
         pos.y += (std::f32::consts::PI * plate.p).sin() * FLIP_LIFT;
-        // 绕**板面内**的 X 轴翻 180°：Plane3d 躺着，X 就在板面内
-        let rot = Quat::from_rotation_x(std::f32::consts::PI * plate.p);
+        // 悬停抬高、按压下沉：只有完全翻出来之后才响应
+        if plate.p > 0.95 && plate.action.is_some() && hover == Some(plate.slot) {
+            pos.y += if pressed {
+                HOVER_LIFT - PRESS_SINK
+            } else {
+                HOVER_LIFT
+            };
+        }
+        // **水平翻转**：绕世界 Z 轴（屏幕上的深度方向）转 180°，
+        // 牌面像书页一样左右翻过去；基准 -90° 让它先平躺。
+        let rot = Quat::from_rotation_z(std::f32::consts::PI * plate.p)
+            * Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
         if tf.translation != pos {
             tf.translation = pos;
         }
@@ -406,16 +505,16 @@ pub fn plate_interaction(
     windows: Query<&Window, With<PrimaryWindow>>,
     cameras: Query<(&Camera, &GlobalTransform), Without<crate::boot::WarmProbeCamera>>,
     plates: Query<(&Plate, &Transform)>,
+    mut focus: ResMut<PlateFocus>,
     mut table: ResMut<crate::play::Table>,
 ) {
-    if !mouse.just_pressed(MouseButton::Left) {
-        return;
-    }
+    focus.pressed = mouse.pressed(MouseButton::Left);
     let Some(cursor) = windows.single().ok().and_then(|w| w.cursor_position()) else {
+        focus.hovered = None;
         return;
     };
     let half = PLATE * 0.5;
-    let mut hit: Option<ButtonAction> = None;
+    let mut hit: Option<(usize, ButtonAction)> = None;
     for (camera, cam_tf) in &cameras {
         let Ok(ray) = camera.viewport_to_world(cam_tf, cursor) else {
             continue;
@@ -432,11 +531,15 @@ pub fn plate_interaction(
             };
             let p = ray.origin + ray.direction * dist;
             if (p.x - tf.translation.x).abs() <= half && (p.z - tf.translation.z).abs() <= half {
-                hit = Some(action);
+                hit = Some((plate.slot, action));
             }
         }
     }
-    if let Some(action) = hit
+    focus.hovered = hit.map(|(slot, _)| slot);
+    if !mouse.just_pressed(MouseButton::Left) {
+        return;
+    }
+    if let Some((_, action)) = hit
         && let Err(err) = crate::ui::resolve(&mut table, action)
     {
         warn!("机关 {action:?} 失败：{err}");

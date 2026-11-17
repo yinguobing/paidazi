@@ -245,7 +245,9 @@ pub fn sync_chips(
     let Some(assets) = assets else {
         return;
     };
-    if std::env::var("MJ3D_NO_CHIPS").is_ok() {
+    // **默认不生成**：动作按钮由桌心的机关（`mechanism.rs`）承担。
+    // 这套"从桌下升起的小牌"留作对照，`MJ3D_CHIPS=1` 才启用。
+    if std::env::var("MJ3D_CHIPS").is_err() || std::env::var("MJ3D_NO_CHIPS").is_ok() {
         for (e, _) in &existing {
             commands.entity(e).despawn();
         }
@@ -340,7 +342,7 @@ pub fn animate_chips(
 }
 
 /// 缓出：t^0.65（起步快、收尾慢），像被手指推过去
-fn ease_out(t: f32) -> f32 {
+pub fn ease_out(t: f32) -> f32 {
     t.clamp(0.0, 1.0).powf(0.65)
 }
 

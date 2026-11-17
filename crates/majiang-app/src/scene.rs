@@ -392,8 +392,7 @@ fn face_uv_transform(mesh: &Mesh) -> Affine2 {
 ///
 /// M8 打磨用。首版渲染时上角有白色尖刺，先留着函数与断言测试定位 ——
 /// 断言"所有顶点不出界、所有三角形面积为正"，尖刺一定会在其中一条上露出来。
-#[allow(dead_code)]
-fn rounded_tile_mesh(w: f32, h: f32, t: f32, r: f32) -> Mesh {
+pub fn rounded_tile_mesh(w: f32, h: f32, t: f32, r: f32) -> Mesh {
     use bevy::asset::RenderAssetUsages;
     use bevy::mesh::{Indices, PrimitiveTopology};
 
@@ -479,6 +478,7 @@ fn rounded_tile_mesh(w: f32, h: f32, t: f32, r: f32) -> Mesh {
 #[derive(Resource)]
 pub struct TileAssets {
     /// 桌心方位字的面片（躺平的一小块，法线朝上）
+    #[allow(dead_code)] // 方位字现在由机关（mechanism.rs）自己建面片，这个留作备用
     pub wind_quad_mesh: Handle<Mesh>,
     /// 四个方位各一份材质：贴的是自己那个字（东/南/西/北），
     /// 座位是**固定**的，所以贴图一辈子不用换，只改颜色
