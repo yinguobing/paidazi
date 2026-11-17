@@ -213,6 +213,7 @@ fn main() {
     }
     if tuning::tuning().trace {
         app.add_systems(Update, log_stalls);
+        app.add_systems(Update, motion::debug_anims);
     }
     if tuning::tuning().fps {
         app.add_systems(Update, fps_log);

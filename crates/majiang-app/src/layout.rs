@@ -672,11 +672,15 @@ fn layout_discards(game: &Game, mem: &mut SceneMemory, cfg: Cfg, out: &mut Vec<P
                             delay: cfg.draw_pause + deal::FLY,
                         });
                     }
-                    // 正常出牌：从打牌那家的**右手侧**飞过来
+                    // 正常出牌：贴着桌面从打牌那家的**右手侧**滑过来，落一下。
+                    //
+                    // 以前 offset 里还有 +5 cm 的高度，和 Drop 的 4.5 cm 叠在一起，
+                    // 牌会在离桌 9.5 cm 的半空飘 0.2 s 才落下 —— 看着像"悬浮在空中"。
+                    // 出牌是"放在桌上"，不是"从天上掉下来"，高度只留 Drop 那一下。
                     None => placement.anims.push(Anim::DiscardDrop {
-                        offset: scene::seat_right(seat) * 0.20
-                            + scene::seat_facing(seat) * Vec3::new(0.0, 0.05, 0.10),
-                        height: 0.045,
+                        offset: scene::seat_right(seat) * 0.18
+                            + scene::seat_facing(seat) * Vec3::new(0.0, 0.0, 0.08),
+                        height: 0.022,
                     }),
                 }
             }

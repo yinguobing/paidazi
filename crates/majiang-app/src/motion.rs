@@ -286,6 +286,7 @@ fn apply_anim(
                     Drop {
                         elapsed: 0.0,
                         height: *height,
+                        dur: 0.16 * scale,
                     },
                     Appear {
                         offset: *offset,
@@ -521,6 +522,9 @@ pub struct MeldTile;
 pub struct Drop {
     pub elapsed: f32,
     pub height: f32,
+    /// 落定要多久。**要跟着 `MJ3D_ANIM_SCALE` 一起缩放** —— 以前这里写死 0.18 s，
+    /// 慢放验收时"落下"早就停了，牌还悬在半路（横向那段还在走）。
+    pub dur: f32,
 }
 
 /// 入场动画：从 `offset` 处滑到静止位置（按 `dur` 缓出）。
@@ -700,6 +704,47 @@ type TileEntryQuery<'w, 's> = Query<
     ),
 >;
 
+/// 临时诊断：每秒打一次"还在动画里的牌"（`MJ3D_TRACE` 时挂上）。
+pub fn debug_anims(
+    time: Res<Time>,
+    tiles: Query<(
+        &TileView,
+        Option<&Appear>,
+        Option<&Drop>,
+        &crate::scene::Pose,
+    )>,
+    mut acc: Local<f32>,
+) {
+    *acc += time.delta_secs();
+    if *acc < 1.0 {
+        return;
+    }
+    *acc = 0.0;
+    for (view, appear, drop, pose) in &tiles {
+        // 只报"还没演完"的：演完了组件还挂着（没人摘），每秒刷一遍没意义。
+        // 一直打印 = 动画卡住了，那就是 bug —— 这行日志就是给这种时候留的。
+        let running = appear.is_some_and(|a| a.elapsed < a.delay + a.dur)
+            || drop.is_some_and(|d| d.elapsed < d.dur);
+        if !running {
+            continue;
+        }
+        let n = view.base_rot * Vec3::Z;
+        info!(
+            "anim seat={:?} tile={} normal=({:.2},{:.2},{:.2}) appear={:?} drop={:?} pos.y={:.3} lift={:.4} base.y={:.3}",
+            view.seat,
+            view.tile.id(),
+            n.x,
+            n.y,
+            n.z,
+            appear.map(|a| a.elapsed),
+            drop.map(|d| d.elapsed),
+            pose.pos.map(|p| p.y).unwrap_or(0.0),
+            pose.lift,
+            view.base.y
+        );
+    }
+}
+
 /// 入场/落位：把"这张牌从哪儿来"算进 `Pose`。
 ///
 /// 只认三条路：`Appear`（从牌墙飞过来、从画面下方升上来）、`Slide`（手牌让位/重排）、
@@ -801,7 +846,8 @@ pub fn animate_lift(table: Res<Table>, time: Res<Time>, mut tiles: TileLiftQuery
         }
         if let Some(mut drop) = drop {
             drop.elapsed += dt;
-            let k = (drop.elapsed / 0.18).clamp(0.0, 1.0);
+            // 收尾用"快落"曲线（k²）：越接近桌面掉得越快，落地那一下才脆
+            let k = (drop.elapsed / drop.dur.max(0.01)).clamp(0.0, 1.0);
             lift += drop.height * (1.0 - k * k);
         }
         // 值没变就不写：静止的牌不该每帧标记"改过"
