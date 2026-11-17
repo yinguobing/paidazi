@@ -1876,23 +1876,23 @@ pub fn apply_light_tune(
     t: Res<LightTuner>,
     mut lights: Query<(
         &Tunable,
-        Option<&mut PointLight>,
+        Option<&mut SpotLight>,
         Option<&mut DirectionalLight>,
         &mut Transform,
     )>,
 ) {
-    for (tag, point, dir, mut transform) in &mut lights {
+    for (tag, spot, dir, mut transform) in &mut lights {
         let k = t.scale[tag.idx] * if t.on[tag.idx] { 1.0 } else { 0.0 };
         let want = tag.base * k;
         let color = kelvin_color(t.kelvin[tag.idx]);
-        if let Some(mut p) = point {
-            if p.intensity != want {
-                p.intensity = want;
+        if let Some(mut sp) = spot {
+            if sp.intensity != want {
+                sp.intensity = want;
             }
-            if p.color != color {
-                p.color = color;
+            if sp.color != color {
+                sp.color = color;
             }
-            // 点光：位置就是位置
+            // 聚光：只挪位置，朝向固定朝下（吊灯就是垂直照下来的）
             if transform.translation != t.pos[tag.idx] {
                 transform.translation = t.pos[tag.idx];
             }
@@ -1952,23 +1952,30 @@ fn spawn_lights(commands: &mut Commands) {
     ));
 
     // —— 1. 吊灯：暖、罩着桌子，光会漏到地上一圈 ——
+    //
+    // 用**聚光**而不是点光：点光的阴影是立方（6 面），而且实测在 0.20.1 里
+    // 只有当"灯本身被某个相机看见"时才会算可见集 —— 我们的灯挂在相机上方，
+    // 永远不在视锥里，于是它的影子从来不存在（固定种子 A/B 像素差 0.0）。
+    // 聚光只有 1 面阴影贴图，还便宜 6 倍。
     let lamp = env_f32("MJ3D_LANTERN", 95_000.0);
     commands.spawn((
-        PointLight {
+        SpotLight {
             intensity: lamp,
-            color: kelvin_color(env_f32("MJ3D_LANTERN_KELVIN", 2700.0)),
+            color: kelvin_color(env_f32("MJ3D_LANTERN_KELVIN", 3600.0)),
             range: env_f32("MJ3D_LANTERN_RANGE", 3.2),
-            // 点光投影 = 6 面立方阴影，贵。但**不投影的灯会把别人的影子填亮**：
-            // 原来只有弱主光投影，强四倍的吊灯照进影子区，影子就变成"外圈暗、中间亮"。
-            // `MJ3D_LAMP_SHADOW=0` 可以关掉它做对照。
+            // 光锥：内 31°、外 54°。外角要够大才罩得住整张桌子（灯高 1.23 m 时
+            // 外角 54° 对应半径 1.69 m，桌子半宽 0.45 m 加上桌沿绰绰有余），
+            // 内角决定"光池中心有多平"，外角决定边缘多软。
+            inner_angle: env_f32("MJ3D_LAMP_INNER", 0.55),
+            outer_angle: env_f32("MJ3D_LAMP_OUTER", 0.95),
             shadow_maps_enabled: std::env::var("MJ3D_LAMP_SHADOW")
                 .map(|v| v != "0")
-                .unwrap_or(false),
+                .unwrap_or(true),
+            shadow_depth_bias: env_f32("MJ3D_LAMP_BIAS", 0.005),
+            shadow_normal_bias: env_f32("MJ3D_LAMP_NORMAL", 0.05),
             ..default()
         },
-        Tunable { idx: 0, base: lamp },
-        // 桌心正上方（用户："吊灯位于桌面中央的正上方，位置上我只调整高度"）
-        Transform::from_xyz(0.0, LAMP_HEIGHT, 0.0),
+        Transform::from_xyz(0.0, LAMP_HEIGHT, 0.0).looking_at(Vec3::new(0.0, 0.0, 0.0), Vec3::Y),
     ));
 
     // —— 2. 主光：斜着照下来，牌在台呢上的影子全靠它 ——
