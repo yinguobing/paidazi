@@ -91,6 +91,8 @@ pub struct Tuning {
     pub fps_cap: u32,
     /// `MJ3D_PAUSED=1`：开局就是暂停状态（截暂停界面用）
     pub start_paused: bool,
+    /// `MJ3D_UI_DEMO=1`：动作栏固定显示 碰/杠/胡/过（只给 UI 打磨截图用）
+    pub ui_demo: bool,
     /// `MJ3D_REPLAY=牌谱.json`：不走正常开局，直接把这局牌重放出来（验收/复现用）
     pub replay_path: Option<String>,
     /// `MJ3D_RECORD=牌谱.json`：一局打完自动存到这里（自播验收牌谱用；平时按 F2）
@@ -142,6 +144,7 @@ impl Default for Tuning {
             hint: crate::hint::Hint::default(),
             fps_cap: 60,
             start_paused: false,
+            ui_demo: false,
             replay_path: None,
             record_path: None,
             trace: false,
@@ -199,6 +202,7 @@ impl Tuning {
                 .ok()
                 .and_then(|v| v.trim().parse().ok())
                 .unwrap_or(60),
+            ui_demo: flag("MJ3D_UI_DEMO"),
             start_paused: flag("MJ3D_PAUSED"),
             replay_path: std::env::var("MJ3D_REPLAY").ok(),
             record_path: std::env::var("MJ3D_RECORD").ok(),

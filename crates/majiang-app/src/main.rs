@@ -174,6 +174,8 @@ fn main() {
                 .chain(),
             (
                 ui::handle_clicks,
+                // 悬停/按压的外观反馈：跟点击判定共用 `BarLayout` 的矩形
+                ui::sync_button_look,
                 input::update_hover,
                 // 验收模式得紧跟在拾取后面：`update_hover` 每帧都会把 hover 重算成
                 // "光标下的牌"，排在后面的话刚摆好的悬停下一帧就被清掉（以前排在最末尾，
