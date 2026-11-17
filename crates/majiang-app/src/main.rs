@@ -241,17 +241,15 @@ fn main() {
     }
     // 实时调光：用户手动调灯（`MJ3D_LIGHT_TUNE=1`）。正常游戏不注册，
     // 连按键都不抢 —— 调灯时按 `,`/`.` 是"减/加这盏灯的强度"，别跟别的手感混在一起
+    // 灯的状态**永远**由 `LightTuner` 这一份资源决定：每帧写回光源，不管调光模式开没开。
+    //
+    // 为什么不再"只在调光时生效"：那样就有两套值 —— 生成时一套（写死在 spawn_lights 里）、
+    // 调光时一套（资源里），用户在游戏里调好的画面和默认画面不是同一个东西，
+    // 而且一旦漏挂组件/拼错变量名，表现就是"参数改了没反应"。现在只有一份。
+    app.insert_resource(scene::LightTuner::from_env())
+        .add_systems(Update, scene::apply_light_tune);
     if scene::LightTuner::enabled() {
-        app.insert_resource(scene::LightTuner::from_env())
-            .add_systems(
-                Update,
-                (
-                    scene::light_hotkeys,
-                    scene::apply_light_tune,
-                    ui::sync_lamp_hud,
-                )
-                    .chain(),
-            );
+        app.add_systems(Update, (scene::light_hotkeys, ui::sync_lamp_hud).chain());
     }
 
     app.run();

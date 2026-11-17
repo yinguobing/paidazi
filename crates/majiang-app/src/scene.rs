@@ -1675,11 +1675,13 @@ impl LightTuner {
 
     /// 初始倍率可以先用环境变量给好（`MJ3D_L_lamp=0` 之类），省得每次开机再按一遍。
     pub fn from_env() -> Self {
-        let m = |name: &str| {
+        // 倍率默认值就是这个灯最终的相对强度。吊灯默认 **1.60** —— 这是用户调好
+        // 的那一档（95000 × 1.60 = 152000），不是 1.0。
+        let m = |name: &str, default: f32| {
             std::env::var(format!("MJ3D_L_{name}"))
                 .ok()
                 .and_then(|v| v.parse().ok())
-                .unwrap_or(1.0)
+                .unwrap_or(default)
         };
         // 位置用 `MJ3D_<NAME>`（KEY_X / LAMP_Y / ...）。
         // 之前这里拼的是 `MJ3D_A_{name}`，于是 `MJ3D_LAMP_Y`、`MJ3D_KEY_X` 这些
@@ -1698,10 +1700,20 @@ impl LightTuner {
         };
         Self {
             sel: 0,
-            scale: [m("lamp"), m("key"), m("moon"), m("fill")],
-            on: [true; 4],
+            scale: [
+                m("lamp", 1.60),
+                m("key", 1.0),
+                m("moon", 1.0),
+                m("fill", 1.0),
+            ],
+            // 2026-11-17 用户手动调出来的一套：**只开吊灯**（×1.60），主光/月光/补光全关。
+            // 他要的是"一盏灯罩着桌子"的单一光源，四周让阴影和雾自己暗下去。
+            // 这四盏灯的开关、强度、色温、位置现在只有这一个来源（`apply_light_tune` 每帧写回），
+            // 不再有"生成时一套值、调光时另一套值"的分叉。
+            on: [true, false, false, false],
             kelvin: [
-                k("lamp", 3600.0),
+                // 用户定：4000K。3600 偏黄，象牙部分会发暖过头
+                k("lamp", 4000.0),
                 k("key", 6000.0),
                 k("moon", 12000.0),
                 k("fill", 9000.0),
@@ -1968,7 +1980,7 @@ fn spawn_lights(commands: &mut Commands) {
     commands.spawn((
         SpotLight {
             intensity: lamp,
-            color: kelvin_color(env_f32("MJ3D_LANTERN_KELVIN", 3600.0)),
+            color: kelvin_color(env_f32("MJ3D_LANTERN_KELVIN", 4000.0)),
             range: env_f32("MJ3D_LANTERN_RANGE", 3.2),
             // 光锥：内 31°、外 54°。外角要够大才罩得住整张桌子（灯高 1.23 m 时
             // 外角 54° 对应半径 1.69 m，桌子半宽 0.45 m 加上桌沿绰绰有余），
@@ -2715,9 +2727,10 @@ pub struct PanoRig {
 impl Default for PanoRig {
     fn default() -> Self {
         PanoRig {
-            yaw_deg: env_f32("MJ3D_PANO_YAW", -66.0),
-            // 玩家现场调出来的值：俯仰 90° 时照片的地平线正好落在桌子远端
-            pitch_deg: env_f32("MJ3D_PANO_PITCH", 90.0),
+            // 2026-11-17 用户调成 0/0/0：背景不再刻意对齐地平线，
+            // 反正俯角 55° 时画面里几乎只有桌面和近处地面。
+            yaw_deg: env_f32("MJ3D_PANO_YAW", 0.0),
+            pitch_deg: env_f32("MJ3D_PANO_PITCH", 0.0),
             roll_deg: env_f32("MJ3D_PANO_ROLL", 0.0),
         }
     }
@@ -2786,9 +2799,9 @@ pub struct CameraRig {
 impl Default for CameraRig {
     fn default() -> Self {
         CameraRig {
-            pitch_deg: env_f32("MJ3D_PITCH", 50.0),
-            height: env_f32("MJ3D_CAM_HEIGHT", 0.88),
-            back: env_f32("MJ3D_CAM_BACK", 0.38),
+            pitch_deg: env_f32("MJ3D_PITCH", 55.0),
+            height: env_f32("MJ3D_CAM_HEIGHT", 1.03),
+            back: env_f32("MJ3D_CAM_BACK", 0.32),
             overhead: std::env::var("MJ3D_OVERHEAD").is_ok(),
         }
     }
