@@ -560,8 +560,11 @@ impl TileAssets {
         });
         // 牌背青绿。注意 sRGB 转线性后会暗一大截：写 (0.09,0.33,0.28) 渲染出来接近黑，
         // 所以这里按"线性空间看着像青绿"来取值，再补一点点自发光当桌面反光。
-        // 牌背深绿（后半段那 1/3 + 背面）。比"青玉色"更沉，接近真牌
-        let green_color = Color::srgb(0.09, 0.40, 0.26);
+        // 牌背：从"深绿"提到"浅青玉"。
+        // 原来是 srgb(0.09,0.40,0.26)，跟台呢 albedo (0.115,0.60,0.40) 是**同一个色相、
+        // 同一个明度**，牌墙在画面上就糊进台呢里（用户："看上去和台呢融在一起了"）。
+        // 真牌是抛光骨/塑料，本来就该比绒布亮一个档；亮起来牌墙才立得住。
+        let green_color = Color::srgb(0.40, 0.66, 0.52);
         let green = materials.add(StandardMaterial {
             base_color: green_color,
             emissive: LinearRgba::from(green_color) * 0.05,
@@ -588,8 +591,12 @@ impl TileAssets {
         let ivory_overlay = materials.add(StandardMaterial {
             base_color: Color::srgb(0.95, 0.92, 0.84),
             // 注意单位：`LinearRgba` 是**线性**值。0.18 线性 ≈ sRGB 0.47 ——
-            // 那等于给每张牌糊一层中灰，墨迹全被洗白。这里只给 0.05 当"微微自发光"。
-            emissive: LinearRgba::rgb(0.05, 0.048, 0.044),
+            // 那等于给每张牌糊一层中灰，墨迹全被洗白。这里只给 0.025 当"微微自发光"。
+            //
+            // 这个值还有一个作用：**压住牌边的亮度**。手牌的牌面是 unlit 的贴图，
+            // 牌身（倒角那一圈）是受光的 —— 自发光给多了，倒角会比牌面还亮，
+            // 一圈边发光，看上去像"光从底下打上来"（用户就说了这个）。
+            emissive: LinearRgba::rgb(0.025, 0.024, 0.022),
             perceptual_roughness: 0.28,
             clearcoat: 0.45,
             clearcoat_perceptual_roughness: 0.2,
@@ -623,7 +630,7 @@ impl TileAssets {
                     // 提亮倍数里带上主光的色温（5000K → 1.0/0.894/0.808），
                     // 不然 unlit 的牌面是中性的白，跟被暖光照着的桌面/牌身对不上
                     base_color: {
-                        let tint = env_f32("MJ3D_FACE_TINT", 1.35);
+                        let tint = env_f32("MJ3D_FACE_TINT", 0.85);
                         let k = key_color().to_linear();
                         Color::linear_rgb(tint * k.red, tint * k.green, tint * k.blue)
                     },
@@ -1626,7 +1633,7 @@ fn spawn_lights(commands: &mut Commands) {
     commands.spawn((
         DirectionalLight {
             color: key_color(),
-            illuminance: env_f32("MJ3D_HAND_LIGHT", 6_800.0),
+            illuminance: env_f32("MJ3D_HAND_LIGHT", 900.0),
             shadow_maps_enabled: false,
             ..default()
         },
@@ -1639,9 +1646,9 @@ fn spawn_lights(commands: &mut Commands) {
     // 不做点光阴影：影子还是交给上面那盏方向光，两盏投影光叠在一起会糊。
     commands.spawn((
         PointLight {
-            intensity: env_f32("MJ3D_LANTERN", 60_000.0),
+            intensity: env_f32("MJ3D_LANTERN", 95_000.0),
             color: Color::srgb(1.0, 0.86, 0.70),
-            range: env_f32("MJ3D_LANTERN_RANGE", 3.8),
+            range: env_f32("MJ3D_LANTERN_RANGE", 3.2),
             shadow_maps_enabled: false,
             ..default()
         },
@@ -1668,7 +1675,7 @@ fn spawn_lights(commands: &mut Commands) {
     // 光池交给 IBL + 环境色补，画面重心靠影子本身撑住。
     commands.spawn((
         DirectionalLight {
-            illuminance: env_f32("MJ3D_KEY", 700.0),
+            illuminance: env_f32("MJ3D_KEY", 260.0),
             color: key_color(),
             shadow_maps_enabled: true,
             shadow_depth_bias: env_f32("MJ3D_SHADOW_BIAS", 0.0003),
