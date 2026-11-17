@@ -362,6 +362,8 @@ pub fn play_event_sounds(
     let first_new = progress.0;
     // 同一帧最多两个牌声：四家同时动作时叠四个采样会削波，听着是"炸"不是"热闹"
     let mut played = 0;
+    // 这一帧念到什么时候：同一批事件里的念牌音排成一列，不叠在一起
+    let mut voice_until = 0.0f32;
     for (idx, event) in log.iter().enumerate().skip(progress.0) {
         // 报听那家的摸和打要是**同一帧**一起冒出来的：他的牌声**和念牌音**都要往后挪，
         // 不然会跟上一家的弃牌声撞在一起（用户："声音和我的弃牌声音同步了"）。
@@ -373,19 +375,43 @@ pub fn play_event_sounds(
             && log[idx - 1].seat == event.seat
             && event.seat.is_some_and(|s| table.game.players[s].declared);
         let now = time.elapsed_secs();
-        let auto_wait = if auto_discard {
-            draw_wait(&clock, now) * anim_scale() + deal::FLY * anim_scale()
+        // 报听那一下引擎一次发两条：`Declare`（"报听"）紧跟 `Discard`（牌名）。
+        // 两个人的声音同时开口就听不清了 —— 牌名排到"报听"念完之后（见下面的 voice_until）。
+        // 另外这两条都要等"刚摸的那张"飞稳，跟摸牌动画同一个数。
+        // 只认"同一帧里刚冒出来的那条摸牌"：上一帧的摸牌早就演完了，
+        // 再等一次会把每张牌名都往后推 0.43 s（第一版就这么错了）。
+        let prev = idx.checked_sub(1).map(|i| &log[i]);
+        let after_draw = idx > first_new
+            && prev.is_some_and(|p| p.kind == EventKind::Draw && p.seat == event.seat);
+        let base_wait = if auto_discard || after_draw {
+            draw_wait(&clock, now) * anim_scale()
+                + if auto_discard {
+                    deal::FLY * anim_scale()
+                } else {
+                    0.0
+                }
         } else {
             0.0
         };
 
         // 念牌音压在音效之上：报牌比碰撞重要
         if let Some(clip) = voice.as_ref().and_then(|v| v.clip_for(event)) {
-            clock.add(now + auto_wait, clip.seconds);
-            if auto_wait > 0.0 {
-                // 自动出牌的念牌音要等"摸"那一段飞完
+            // 同一帧里前一条还在念：排队，别抢话（典型就是 报听 + 牌名）
+            let at = (now + base_wait).max(voice_until);
+            clock.add(at, clip.seconds);
+            // 念完的尾巴留 40 ms，两句连得太紧像一个人喘不上气
+            voice_until = at + clip.seconds + 0.04;
+            if tuning().trace {
+                info!(
+                    "念牌 {:?} seat={:?}（{:.2}s 后开口）",
+                    event.kind,
+                    event.seat,
+                    at - now
+                );
+            }
+            if at > now + 1e-4 {
                 delayed.due.push(DueSound {
-                    at: now + auto_wait,
+                    at,
                     sfx: None,
                     seat: event.seat,
                     take: 0,
@@ -641,3 +667,101 @@ pub fn play_shuffle(
 }
 
 // --- 拾取 --------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::ecs::system::RunSystemOnce;
+    use majiang_core::engine::{Event, Game, SeatSpec};
+    use majiang_core::rules::Rules;
+    use majiang_core::tile::Tile;
+
+    fn clip(seconds: f32) -> Clip {
+        Clip {
+            handle: Handle::default(),
+            seconds,
+        }
+    }
+
+    fn bank() -> SoundBank {
+        SoundBank {
+            tile: vec![clip(0.2)],
+            draw: vec![clip(0.2)],
+            pong: vec![clip(0.3)],
+            kong: vec![clip(0.3)],
+            shuffle: vec![clip(2.0)],
+            win: vec![clip(0.8)],
+            ting: vec![clip(0.4)],
+            deadwall: vec![clip(0.8)],
+        }
+    }
+
+    fn voice_bank() -> VoiceBank {
+        VoiceBank {
+            seats: (0..4)
+                .map(|_| SeatVoice {
+                    tiles: vec![clip(0.5); 34],
+                    pong: clip(0.5),
+                    kong: clip(0.5),
+                    hu: clip(0.5),
+                    zimo: clip(0.5),
+                    // 报听那一句比牌名长一点，正好能看清有没有撞在一起
+                    ting: clip(0.9),
+                })
+                .collect(),
+        }
+    }
+
+    fn event(kind: EventKind, seat: usize) -> Event {
+        Event {
+            kind,
+            seat: Some(seat),
+            tile: Some(Tile::new(5)),
+            self_draw: false,
+            replacement: false,
+            kong_kind: None,
+            from: None,
+            reason: None,
+        }
+    }
+
+    /// 报听那一下引擎一次发两条事件（报听 + 打牌），两条念牌音不能同时开口。
+    #[test]
+    fn 报听和牌名不抢话() {
+        let seats: Vec<SeatSpec> = ["你", "下家", "对家", "上家"]
+            .iter()
+            .map(|n| SeatSpec::new(*n))
+            .collect();
+        let mut game = Game::new(Rules::shanxi(), 7, seats, 0);
+        game.start();
+        game.log.clear();
+        game.log.push(event(EventKind::Draw, 0));
+        game.log.push(event(EventKind::Declare, 0));
+        game.log.push(event(EventKind::Discard, 0));
+
+        let mut world = World::new();
+        world.insert_resource(Time::<()>::default());
+        world.insert_resource(Table::new(game, false, false));
+        world.insert_resource(bank());
+        world.insert_resource(voice_bank());
+        world.insert_resource(Mix::default());
+        world.insert_resource(AudioClock::default());
+        world.insert_resource(DelayedSfx::default());
+
+        world.run_system_once(play_event_sounds).unwrap();
+
+        let due = &world.resource::<DelayedSfx>().due;
+        let voices: Vec<&DueSound> = due.iter().filter(|d| d.voice.is_some()).collect();
+        assert_eq!(voices.len(), 2, "报听和牌名各一条：{due:?}");
+        // 手指一算：报听那条排在"刚摸的牌落稳"之后，牌名再排在它后面
+        assert!(
+            voices[1].at >= voices[0].at + 0.9 - 1e-3,
+            "牌名不能跟报听同时开口：{:?} / {:?}",
+            voices[0].at,
+            voices[1].at
+        );
+        // 音频时钟也要算到后一句念完为止，下一家才不会抢
+        let until = world.resource::<AudioClock>().until;
+        assert!(until >= voices[1].at + 0.5, "时钟该算到牌名念完");
+    }
+}
