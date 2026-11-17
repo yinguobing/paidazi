@@ -263,6 +263,34 @@ def firefly_glow(size: int = 64) -> None:
     print("firefly_glow.png", size, "x", size, "边缘 alpha =", int(img[0, 0, 3]))
 
 
+def hole_depth(size: int = 128) -> None:
+    """机关翻开时露出的那个洞：不要一块纯黑，要有"槽"的层次。
+
+    台呢没法真挖洞（要重建整张网格），所以洞是盖在台呢上的一块面片。
+    纯黑读起来像一块黑布；真实的凹槽是这样：
+    - **边缘一圈稍亮**：槽壁的倒角被灯光扫到；
+    - **往里迅速变暗**：光进不去；
+    - **最里面几乎全黑**，再叠一点点噪点，避免死板的纯色。
+    """
+    y, x = np.mgrid[0:size, 0:size].astype(np.float32)
+    # 到边缘的距离（0 = 边上，1 = 中心），圆角方形：取到最近一条边的距离
+    u = np.minimum(np.minimum(x, size - 1 - x), np.minimum(y, size - 1 - y)) / (size * 0.5)
+    u = np.clip(u, 0.0, 1.0)
+    # 槽壁倒角：边缘 0~8% 有一道亮边，然后指数衰减到内部
+    lip = np.exp(-((u / 0.12) ** 2)) * 0.16
+    inner = 0.030 * (1.0 - u) ** 0.7
+    base = 0.022 + lip + inner
+    # 越远（画面上方）越暗：光从玩家这一侧打过来
+    v = y / size
+    base *= 0.75 + 0.35 * v
+    # 细噪点：别让里面是一整块纯色
+    base += RNG.normal(0.0, 0.004, (size, size)).astype(np.float32)
+    rgb = np.clip(base[:, :, None] * np.array([0.98, 1.0, 0.97]), 0.0, 1.0)
+    img = (rgb * 255).astype(np.uint8)
+    Image.fromarray(img).save(OUT / "hole_depth.png", optimize=True)
+    print("hole_depth.png", size, "x", size)
+
+
 def table_wood(size: int = 1024) -> None:
     """桌面木料：连续的胡桃木纹理（不是拼板）。
 
@@ -300,3 +328,4 @@ if __name__ == "__main__":
     night_sky()
     tree_line()
     firefly_glow()
+    hole_depth()

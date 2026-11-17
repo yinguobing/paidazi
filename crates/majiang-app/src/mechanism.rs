@@ -233,8 +233,12 @@ pub fn setup(
     // 洞：极暗、不反光、unlit —— 台呢是一张平面，没法真的挖洞，
     // 所以用一块深色面片"盖在台呢上面、按钮正面下面"：
     // 按钮落回来时正好把它盖住（看不见），翻走时才露出来（读作镂空）。
+    // 洞：**不是一块纯黑**。贴图里烘了"槽"的层次 —— 边缘一圈被光扫到的亮倒角，
+    // 往里迅速变暗、最里面几乎全黑，再加一点噪点（免得像一块黑布）。
+    let hole_tex: Handle<Image> = server.load("textures/hole_depth.png");
     let hole_material = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.012, 0.014, 0.013),
+        base_color_texture: Some(hole_tex),
+        base_color: Color::WHITE,
         unlit: true,
         cull_mode: None,
         ..default()
@@ -493,7 +497,10 @@ pub fn animate_plates(
     let step = time.delta_secs() / flip_secs().max(1e-3);
     for (mut plate, mut tf) in &mut plates {
         // 检查用：`MJ3D_PLATE_P=0.5` 把所有板钉在翻转到一半的姿态
-        if let Ok(v) = std::env::var("MJ3D_PLATE_P").unwrap_or_default().parse::<f32>() {
+        if let Ok(v) = std::env::var("MJ3D_PLATE_P")
+            .unwrap_or_default()
+            .parse::<f32>()
+        {
             plate.p = v;
         }
         if (plate.p - plate.target).abs() > 1e-4 {
