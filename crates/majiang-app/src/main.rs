@@ -239,7 +239,10 @@ fn main() {
             .add_systems(Update, shot_driver);
     }
     // 机关相关的系统单独一组（上面那串已经快到 Bevy 的 20 元组上限了）
-    app.add_systems(Update, mechanism::debug_plate_faces);
+    app.add_systems(
+        Update,
+        (mechanism::sync_holes, mechanism::debug_plate_faces),
+    );
 
     app.init_resource::<FpsMeter>()
         .add_systems(Update, measure_fps);

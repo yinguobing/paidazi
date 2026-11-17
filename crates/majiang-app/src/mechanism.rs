@@ -37,6 +37,14 @@ const FLUSH_LIFT: f32 = 0.0008;
 const FLIP_LIFT: f32 = 0.002;
 /// 翻转时长（秒）
 pub const FLIP_SECS: f32 = 0.34;
+
+/// 翻转时长（可调）：`MJ3D_PLATE_FLIP=3` 能把过程放慢，用来截中间帧检查。
+fn flip_secs() -> f32 {
+    std::env::var("MJ3D_PLATE_FLIP")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(FLIP_SECS)
+}
 /// 翻出来之后**离台呢多高**（底面到台面的间隙）。0 = 底面贴着台呢。
 ///
 /// 用户看过贴台呢那版后要求"再抬高一点" —— 抬起来才像一颗凸出桌面的按钮。
@@ -156,6 +164,8 @@ pub struct PlateAssets {
     ivory: Handle<StandardMaterial>,
     /// 背面在"还没绑动作"时用的材质（平时是象牙；调试时可以换成红色）
     back_default: Handle<StandardMaterial>,
+    /// 机关翻走时露出来的那个洞
+    hole_material: Handle<StandardMaterial>,
 }
 
 fn label_of(action: ButtonAction) -> &'static str {
@@ -219,6 +229,15 @@ pub fn setup(
         ..default()
     });
     let back_default = ivory.clone();
+    // 洞：极暗、不反光、unlit —— 台呢是一张平面，没法真的挖洞，
+    // 所以用一块深色面片"盖在台呢上面、按钮正面下面"：
+    // 按钮落回来时正好把它盖住（看不见），翻走时才露出来（读作镂空）。
+    let hole_material = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.012, 0.014, 0.013),
+        unlit: true,
+        cull_mode: None,
+        ..default()
+    });
 
     // 正面：克隆台呢材质，只改 uv_transform —— 正面才和桌面严丝合缝
     let mut base = materials.get(&felt).cloned().unwrap_or_default();
@@ -276,6 +295,7 @@ pub fn setup(
         backs.push((ButtonAction::NewMatch, m));
     }
 
+    let hole_material_for_spawn = hole_material.clone();
     let assets = PlateAssets {
         body,
         front_quad: quad.clone(),
@@ -285,7 +305,31 @@ pub fn setup(
         backs,
         ivory,
         back_default,
+        hole_material,
     };
+
+    // —— 每块板下面一个"洞" ——
+    //
+    // 台呢是一张平面，真的挖洞要重建整张网格；这里用一块**深色圆角面**盖在
+    // 台呢之上（+0.4 mm）、按钮正面之下（+0.8 mm）。按钮落回来时正好压住它，
+    // 翻走的那一刻它就露出来 —— 视觉上就是桌面被翻开了一个洞。
+    let hole = meshes.add(rounded_face(PLATE, PLATE, radius));
+    for slot in 0..5 {
+        if std::env::var("MJ3D_PLATE_NO_HOLE").is_ok() {
+            break;
+        }
+        let pos = plate_pos(slot);
+        commands.spawn((
+            Mesh3d(hole.clone()),
+            MeshMaterial3d(hole_material_for_spawn.clone()),
+            // 和板一样要转 -90° 才平躺（`rounded_face` 是 XY 平面、法线 +Z）。
+            // 忘了这一步时，洞会竖着立起来 —— 表现为按钮上横着一条黑带。
+            Transform::from_xyz(pos.x, TABLE_TOP_Y + 0.0004, pos.z)
+                .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
+            bevy::light::NotShadowCaster,
+            PlateHole(slot),
+        ));
+    }
 
     // —— 摆五块板 ——（方位字从 `WindQuad` 搬到机关正面上）
     for slot in 0..5 {
@@ -365,6 +409,10 @@ pub struct PlateFront(pub usize);
 /// 机关背面（筹码那面）。
 #[derive(Component)]
 pub struct PlateBack(pub usize);
+/// 机关翻走时露出来的那个洞（固定在桌面上，不跟着板转）。
+#[derive(Component)]
+pub struct PlateHole(#[allow(dead_code)] pub usize);
+
 /// 方位字贴图（挂在正面之上）。字段留着：以后要做"该方位高亮"时按座位找它。
 #[derive(Component)]
 pub struct PlateGlyph(#[allow(dead_code)] pub usize);
@@ -411,6 +459,28 @@ pub fn sync_plates(
 }
 
 /// 翻转动画。`p` 从 0 到 1 绕**自身中线**转 180°，过程中抬 4 mm 越过台呢。
+/// 洞的显隐：只在"板正在翻"和"板已经翻走"的时候露出来，
+/// 板落回来压住它时干脆隐藏 —— 靠深度顺序去赌太脆（板是 10 mm 厚的实体，
+/// 洞面片会插在它的体积里）。
+pub fn sync_holes(plates: Query<&Plate>, mut holes: Query<(&PlateHole, &mut Visibility)>) {
+    for (hole, mut vis) in &mut holes {
+        let p = plates
+            .iter()
+            .find(|plate| plate.slot == hole.0)
+            .map(|plate| plate.p)
+            .unwrap_or(0.0);
+        // 板完全落回（p≈0）时洞被盖住
+        let want = if p > 0.02 {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        if *vis != want {
+            *vis = want;
+        }
+    }
+}
+
 pub fn animate_plates(
     time: Res<Time>,
     focus: Res<PlateFocus>,
@@ -419,8 +489,14 @@ pub fn animate_plates(
 ) {
     let hover = focus.hovered;
     let pressed = focus.pressed;
-    let step = time.delta_secs() / FLIP_SECS.max(1e-3);
+    let step = time.delta_secs() / flip_secs().max(1e-3);
     for (mut plate, mut tf) in &mut plates {
+        // 检查用：`MJ3D_PLATE_P=0.5` 把所有板钉在翻转到一半的姿态
+        if let Ok(fixed) = std::env::var("MJ3D_PLATE_P") {
+            if let Ok(v) = fixed.parse::<f32>() {
+                plate.p = v;
+            }
+        }
         if (plate.p - plate.target).abs() > 1e-4 {
             let d = (plate.target - plate.p).clamp(-step, step);
             plate.p += d;
