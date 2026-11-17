@@ -159,6 +159,8 @@ fn main() {
                 audio::play_delayed_sfx,
                 audio::play_shuffle,
                 motion::sync_scene,
+                // 标记跟着"牌落地"露出来：紧跟在重建后面，看的是那张牌的入场动画
+                motion::sync_marker_visibility,
                 play::tick_deal,
                 motion::tick_wall_taken,
                 motion::celebrate,

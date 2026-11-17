@@ -159,7 +159,7 @@ pub fn sync_scene(
         if p.spec.marked
             && let layout::PlaceKey::Discard { seat, index } = p.key
         {
-            scene::spawn_discard_marker(&mut commands, &assets, seat, index);
+            scene::spawn_discard_marker(&mut commands, &assets, entity, seat, index);
             if tuning().trace {
                 info!("最新弃牌箭头：{:?}", p.key);
             }
@@ -527,8 +527,41 @@ pub fn update_sparks(
 pub struct MeldTile;
 
 /// 最新弃牌旁边的箭头（两根杆）。重建时跟牌一起收掉 —— 别留给下一帧。
+///
+/// `tile` = 它指着的那张牌：牌还在飞的时候箭头不露脸（见 `sync_marker_visibility`）。
 #[derive(Component)]
-pub struct DiscardMarker;
+pub struct DiscardMarker {
+    pub tile: Entity,
+}
+
+/// 牌是不是还在演入场动画（没落地）。
+///
+/// `Appear` 演完也不会摘（没人摘），所以"演没演完"只能看时间。
+pub fn still_flying(appear: &Appear) -> bool {
+    appear.elapsed < appear.delay + appear.dur
+}
+
+/// 箭头跟着"牌落地"露出来。
+///
+/// 用户："应该在弃牌落地后再显示标记" —— 牌还在半空翻着，旁边先摆一支箭头，
+/// 看着像"标记提前跑出来了"。这里直接问那张牌自己的 `Appear`，不另抄一份时长。
+pub fn sync_marker_visibility(
+    tiles: Query<&Appear>,
+    mut markers: Query<(&DiscardMarker, &mut Visibility)>,
+) {
+    for (marker, mut visibility) in &mut markers {
+        // 没有 `Appear` = 这次重建没演入场动画（牌已经在桌上），那就立刻露出来
+        let flying = tiles.get(marker.tile).is_ok_and(still_flying);
+        let want = if flying {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        };
+        if *visibility != want {
+            *visibility = want;
+        }
+    }
+}
 
 /// 重建时要收掉的东西：桌上所有的牌 + 最新弃牌那支箭头。
 type RebuildableQuery<'w, 's> = Query<'w, 's, Entity, Or<(With<TileView>, With<DiscardMarker>)>>;
@@ -880,3 +913,60 @@ pub fn apply_pose(mut tiles: Query<(&TileView, &scene::Pose, &mut Transform)>) {
 }
 
 // --- AI ----------------------------------------------------------------
+
+#[cfg(test)]
+mod marker_tests {
+    use super::*;
+
+    /// 牌还在飞 → 箭头藏着；牌落地 → 箭头露出来。
+    #[test]
+    fn 箭头等弃牌落地才出现() {
+        let mut app = App::new();
+        app.add_systems(Update, sync_marker_visibility);
+
+        let tile = app
+            .world_mut()
+            .spawn(Appear {
+                offset: Vec3::ZERO,
+                from_rot: None,
+                arc: 0.1,
+                delay: 0.0,
+                dur: 0.26,
+                elapsed: 0.0,
+            })
+            .id();
+        let marker = app
+            .world_mut()
+            .spawn((DiscardMarker { tile }, Visibility::Hidden))
+            .id();
+
+        app.update();
+        assert_eq!(
+            *app.world().get::<Visibility>(marker).unwrap(),
+            Visibility::Hidden,
+            "牌还在半空飞着，箭头不该提前露出来"
+        );
+
+        // 飞完了（`Appear` 演完不会自己摘，靠时间判断）
+        app.world_mut().get_mut::<Appear>(tile).unwrap().elapsed = 0.30;
+        app.update();
+        assert_eq!(
+            *app.world().get::<Visibility>(marker).unwrap(),
+            Visibility::Inherited,
+            "牌落地了，箭头该出现"
+        );
+
+        // 这次重建根本没演入场动画（牌早就在桌上）：立刻露出来
+        let settled = app.world_mut().spawn_empty().id();
+        let quick = app
+            .world_mut()
+            .spawn((DiscardMarker { tile: settled }, Visibility::Hidden))
+            .id();
+        app.update();
+        assert_eq!(
+            *app.world().get::<Visibility>(quick).unwrap(),
+            Visibility::Inherited,
+            "没有入场动画的牌，箭头不该等"
+        );
+    }
+}

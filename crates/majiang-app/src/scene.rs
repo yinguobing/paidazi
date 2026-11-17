@@ -948,9 +948,13 @@ pub fn discard_marker_bars(seat: usize, index: usize) -> [Transform; 2] {
 }
 
 /// 生成最新弃牌的箭头（两根杆，用完一重建就收掉）。
+///
+/// 一开始是**藏着**的：牌还在飞的时候不该有标记，落地才亮出来
+/// （`motion::sync_marker_visibility` 盯着那张牌的 `Appear` 演没演完）。
 pub fn spawn_discard_marker(
     commands: &mut Commands,
     assets: &TileAssets,
+    tile: Entity,
     seat: usize,
     index: usize,
 ) {
@@ -960,7 +964,8 @@ pub fn spawn_discard_marker(
             MeshMaterial3d(assets.marker.clone()),
             bar,
             NotShadowCaster,
-            crate::motion::DiscardMarker,
+            Visibility::Hidden,
+            crate::motion::DiscardMarker { tile },
         ));
     }
 }
