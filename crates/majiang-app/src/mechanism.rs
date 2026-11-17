@@ -25,12 +25,16 @@ use crate::ui::ButtonAction;
 
 /// 机关板边长（米）。和现在的方位字面片一样大，位置也完全对齐。
 pub const PLATE: f32 = 0.09;
-/// 板厚。板身埋在台面以下，只有正面露出来。
-const PLATE_T: f32 = 0.006;
+/// 板厚：**10 mm**。
+///
+/// 用户的原话："其实按钮应该是有厚度的，不用抬高到 10 mm，按钮本身厚度 10 mm 行不行？"
+/// 对 —— 那就不是把它抬起来，而是它本来就是一块 1 cm 厚的象牙钮，底面坐在台呢上。
+/// 收起时整块沉到台面以下（只留正面与台呢齐平），翻出来就是这块厚钮立在你面前。
+const PLATE_T: f32 = 0.010;
 /// 静止时正面比台呢高多少（防 z-fighting，肉眼看不出来）
 const FLUSH_LIFT: f32 = 0.0008;
 /// 翻转过程中抬多高（越过台呢，不然板会从台面里穿出来）
-const FLIP_LIFT: f32 = 0.004;
+const FLIP_LIFT: f32 = 0.002;
 /// 翻转时长（秒）
 pub const FLIP_SECS: f32 = 0.34;
 /// 翻出来之后**离台呢多高**（底面到台面的间隙）。0 = 底面贴着台呢。
@@ -40,7 +44,8 @@ pub fn raised_gap() -> f32 {
     std::env::var("MJ3D_PLATE_RAISE")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(0.010)
+        // 默认 0：底面**坐在台呢上**，突出感全部来自那 10 mm 的厚度
+        .unwrap_or(0.0)
 }
 
 /// 悬停抬高 / 按压下沉（翻出来之后，它是一颗按钮，要能按）
@@ -202,7 +207,7 @@ pub fn setup(
     let body = meshes.add(scene::rounded_tile_mesh(
         PLATE,
         PLATE,
-        PLATE_T * 0.34,
+        PLATE_T * 0.82,
         radius,
     ));
     let ivory = materials.add(StandardMaterial {
