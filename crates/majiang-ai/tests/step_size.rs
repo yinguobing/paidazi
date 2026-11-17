@@ -34,7 +34,7 @@ fn 一次动作最多推进一步() {
         while let Some(pending) = g.pending.clone() {
             guards += 1;
             assert!(guards < 5000, "seed {seed} 打不完，像是死循环");
-            let seat = pending.seat();
+            let seat = pending.acting_seat();
             let persona = Persona::for_seat(seat);
             let action = match pending {
                 Pending::Turn { .. } => choose_turn_action(&g, seat, persona, Difficulty::Normal),

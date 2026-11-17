@@ -85,7 +85,7 @@ fn run(
         while let Some(pending) = g.pending.clone() {
             guard += 1;
             assert!(guard < 5000, "seed {seed} 卡住了");
-            let seat = pending.seat();
+            let seat = pending.acting_seat();
             let persona = if mix {
                 Persona::for_seat(seat)
             } else {

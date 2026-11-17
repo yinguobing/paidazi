@@ -215,9 +215,24 @@ pub enum Pending {
 }
 
 impl Pending {
-    pub fn seat(&self) -> usize {
+    /// 现在**该谁动手**：`Turn` 是轮到他出牌，`Claim` 是被问"要不要碰/杠/胡"的那家。
+    ///
+    /// 想表达"轮到谁（回合）"请用 [`Pending::turn_seat`] —— 这两个语义不一样，
+    /// 以前只有一个 `seat()`，结果界面把"被问的人"当成了"轮到的人"
+    /// （上家一弃牌，能碰的下家先亮，见 `docs/PLAN.md` 26）。
+    pub fn acting_seat(&self) -> usize {
         match self {
             Pending::Turn { seat, .. } | Pending::Claim { seat, .. } => *seat,
+        }
+    }
+
+    /// **回合**落在谁身上：只有 `Turn` 有回合，`Claim`（询问窗）期间是 `None`。
+    ///
+    /// 界面上的"高亮谁"、"轮到谁思考"用这个，别用 `acting_seat`。
+    pub fn turn_seat(&self) -> Option<usize> {
+        match self {
+            Pending::Turn { seat, .. } => Some(*seat),
+            Pending::Claim { .. } => None,
         }
     }
 
@@ -669,8 +684,8 @@ impl Game {
             .pending
             .as_ref()
             .ok_or_else(|| GameError("当前没有等待中的操作".into()))?;
-        if pending.seat() != seat {
-            return Err(GameError(format!("轮到 {}，不是 {}", pending.seat(), seat)));
+        if pending.acting_seat() != seat {
+            return Err(GameError(format!("轮到 {}，不是 {}", pending.acting_seat(), seat)));
         }
 
         let start_len = self.log.len();

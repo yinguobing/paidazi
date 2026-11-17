@@ -694,7 +694,7 @@ fn 玩家路径能打完一整局() {
     while let Some(pending) = game.pending.clone() {
         steps += 1;
         assert!(steps < 3000, "牌局卡住了");
-        let seat = pending.seat();
+        let seat = pending.acting_seat();
         if seat == 0 {
             match &pending {
                 Pending::Turn { .. } => {

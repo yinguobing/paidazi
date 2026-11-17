@@ -1468,7 +1468,7 @@ mod tests {
             game.start();
             for _ in 0..4 {
                 while matches!(game.pending, Some(Pending::Claim { .. })) {
-                    let Some(seat) = game.pending.as_ref().map(|p| p.seat()) else {
+                    let Some(seat) = game.pending.as_ref().map(|p| p.acting_seat()) else {
                         continue 'search;
                     };
                     if game.act(seat, Action::Pass).is_err() {
@@ -1673,7 +1673,7 @@ mod tests {
 
         // 有人能碰/杠："过"一声也会重建 —— 旧的那张更不该再落
         while matches!(game.pending, Some(Pending::Claim { .. })) {
-            let seat = game.pending.as_ref().unwrap().seat();
+            let seat = game.pending.as_ref().unwrap().acting_seat();
             game.act(seat, Action::Pass).expect("过");
             let ps = layout(&game, 0, None, &mut mem, Cfg::default());
             assert_eq!(drops(&ps), 0, "点「过」之后旧弃牌不该重新落下");

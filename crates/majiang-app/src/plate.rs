@@ -24,12 +24,13 @@ pub fn sync_table_labels(
         return;
     };
     let dealer = table.game.dealer;
-    let turn = turn_seat(table.game.pending.as_ref());
+    // 只有"真的轮到他"才亮；询问窗（`Claim`）不换高亮。语义见 `Pending::turn_seat`。
+    let turn = table.game.pending.as_ref().and_then(|p| p.turn_seat());
 
     // 轮到谁，谁亮起来：亮度先平滑追过去（别一换人就"啪"一下），追到位再叠呼吸。
     //
     // **`None` 时不动**：有人要碰/杠/胡的时候 `Pending` 是 `Claim`，那"被问的人"
-    // 不是"轮到的人"。以前直接取 `pending.seat()`，于是上家一弃牌、能碰的下家就
+    // 不是"轮到的人"。以前直接取 `pending.acting_seat()`，于是上家一弃牌、能碰的下家就
     // 先亮一下，等他过了再亮回真正该亮的那家 —— 用户报的"南风先亮、然后我的东风亮"。
     let dt = time.delta_secs();
     let breathe = 0.72 + 0.28 * (time.elapsed_secs() * 3.2).sin().abs();
@@ -37,7 +38,7 @@ pub fn sync_table_labels(
     if crate::tuning::tuning().trace {
         let now = (
             table.game.log.len(),
-            table.game.pending.as_ref().map(|p| (p.kind_str(), p.seat())),
+            table.game.pending.as_ref().map(|p| (p.kind_str(), p.acting_seat())),
         );
         if *seen != Some(now) {
             *seen = Some(now);
@@ -97,17 +98,6 @@ pub fn sync_table_labels(
 
 /// 诊断用：上一次看到的 `(日志长度, 待办类型, 座位)`（`MJ3D_TRACE` 时打日志）。
 type SeenPending = Option<(usize, Option<(&'static str, usize)>)>;
-
-/// 该亮起来的是哪一家 —— 只有"真的轮到他出牌"才算。
-///
-/// `Claim` 是"有人要碰/杠/胡，正在问他要不要"，不是回合。把它当成回合的话，
-/// 上家弃牌、能碰的下家会先亮，等他过了再亮回真正轮到的那家（用户报过）。
-pub fn turn_seat(pending: Option<&majiang_core::engine::Pending>) -> Option<usize> {
-    match pending {
-        Some(majiang_core::engine::Pending::Turn { seat, .. }) => Some(*seat),
-        _ => None,
-    }
-}
 
 /// 某一块方位字上那个"庄家框"该有多不透明。
 ///
@@ -252,52 +242,5 @@ mod nameplate_tests {
         // 旧的庄家金只在对照模式（dealer_gold）里出现，颜色和这两个都不同
         assert_ne!(old_dealer, normal);
         assert_ne!(old_dealer, declared);
-    }
-}
-
-#[cfg(test)]
-mod turn_tests {
-    use super::*;
-    use majiang_core::engine::{ClaimOptions, Pending, TurnOptions};
-    use majiang_core::tile::Tile;
-
-    fn turn(seat: usize) -> Pending {
-        Pending::Turn {
-            seat,
-            drawn: None,
-            after_pong: false,
-            after_kong: false,
-            options: TurnOptions::default(),
-        }
-    }
-
-    fn claim(seat: usize, from: usize) -> Pending {
-        Pending::Claim {
-            seat,
-            from,
-            tile: Tile::new(3),
-            rob_kong: false,
-            options: ClaimOptions {
-                win: false,
-                pong: true,
-                kong: false,
-            },
-        }
-    }
-
-    /// 只有"真的轮到他"才亮。碰/杠/胡的询问窗不换高亮 —— 用户报的
-    /// "上家弃牌后，下家的南风先亮、然后才轮到我的东风"就是把这个当成回合了。
-    #[test]
-    fn 询问窗不算轮到他() {
-        assert_eq!(turn_seat(Some(&turn(2))), Some(2));
-        assert_eq!(turn_seat(None), None);
-        // 南（座位1）要被问"要不要碰"，牌是东（座位0）打的：高亮不该先跳过去
-        assert_eq!(
-            turn_seat(Some(&claim(1, 0))),
-            None,
-            "询问窗不是回合，不能抢高亮"
-        );
-        // 询问窗里被问的正好是刚打完牌那家（自摸杠之类）也不该算回合
-        assert_eq!(turn_seat(Some(&claim(0, 0))), None);
     }
 }

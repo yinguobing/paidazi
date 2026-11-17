@@ -71,7 +71,7 @@ fn main() {
                 panic!("牌局没有终止");
             }
             steps += 1;
-            let seat = pending.seat();
+            let seat = pending.acting_seat();
             let persona = persona_of(seat);
             let action = match pending {
                 Pending::Turn { .. } => choose_turn_action(&g, seat, persona, Difficulty::Normal),

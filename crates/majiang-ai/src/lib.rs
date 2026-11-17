@@ -509,7 +509,7 @@ pub fn auto_play(
             return Err("牌局没有终止，可能存在死循环".into());
         }
         steps += 1;
-        let seat = pending.seat();
+        let seat = pending.acting_seat();
         let persona = persona_of(seat);
         let action = match pending {
             Pending::Turn { .. } => choose_turn_action(game, seat, persona, difficulty),

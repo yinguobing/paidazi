@@ -113,7 +113,7 @@ fn play_declared(g: &mut Game, stop_before: usize) {
         let Some(tile) = pending.forced() else {
             return;
         };
-        let seat = pending.seat();
+        let seat = pending.acting_seat();
         if seat == stop_before {
             return;
         }

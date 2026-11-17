@@ -41,6 +41,12 @@ INK_RATIO = 0.86
 DEFAULT_STRETCH = 1.0
 # 墨色：不是纯黑。纯黑在暖光下会发死，带一点暖褐更像研开的墨
 INK = (36, 30, 24)
+# 「胡」的反色版：红底 + 象牙字。用户 2026-11-17 定：胡是这一局唯一的高光，
+# 做成一整颗朱红漆钮、字是浅的，跟其余五颗象牙钮区分开。
+# 红不是纯红（纯红在 4000K 暖光下会偏橙、像报错框），取偏深的朱：
+RED_PAPER = (150, 42, 34)
+RED_INK = (246, 241, 227)
+
 # 底面：**纯白**。这张图是"乘在材质底色上"的，不是成品色 ——
 # 白纸 × 象牙底色 = 象牙，墨色 × 象牙底色 = 暖黑。
 # 之前烘成成品象牙色（246,241,227）时，贴到筹码面上会和牌身的象牙差一档，
@@ -69,7 +75,13 @@ def bbox(a: np.ndarray, thresh: float = 0.06) -> tuple[int, int, int, int]:
     return int(y0), int(y1) + 1, int(x0), int(x1) + 1
 
 
-def bake_direct(path: Path, size: int) -> Path:
+def bake_direct(
+    path: Path,
+    size: int,
+    paper: tuple[int, int, int] = PAPER,
+    ink: tuple[int, int, int] = INK,
+    suffix: str = "",
+) -> Path:
     """`--no-fit`：**只做白底→乘色图**，不裁、不缩放构图。
 
     用户重新裁好了 1024×1024、字的视觉重心已经在中心，所以这张图里
@@ -80,14 +92,15 @@ def bake_direct(path: Path, size: int) -> Path:
     a = ink_alpha(img)
     rgb = np.zeros((*a.shape, 3), dtype=np.float32)
     for c in range(3):
-        rgb[:, :, c] = INK[c] * a + 255.0 * (1.0 - a)
+        rgb[:, :, c] = ink[c] * a + paper[c] * (1.0 - a)
     out = Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8))
     if out.width != size:
         out = out.resize((size, size), Image.LANCZOS)
     OUT.mkdir(parents=True, exist_ok=True)
-    dst = OUT / f"{path.stem}.png"
+    dst = OUT / f"{path.stem}{suffix}.png"
     out.save(dst, optimize=True)
-    print(f"{path.name:<10} 直接采用（不裁不缩构图）→ {dst.relative_to(ROOT)}")
+    tag = "反色" if suffix else "直接采用（不裁不缩构图）"
+    print(f"{path.name:<10} {tag} → {dst.relative_to(ROOT)}")
     return dst
 
 
@@ -138,6 +151,9 @@ def main() -> None:
     for f in files:
         if direct:
             bake_direct(f, SIZE)
+            # 胡再来一张反色版（红底象牙字）：按钮用，见 `mechanism::backs`
+            if f.stem == "胡":
+                bake_direct(f, SIZE, RED_PAPER, RED_INK, "_red")
         else:
             bake(f, stretch)
 

@@ -165,6 +165,8 @@ pub struct PlateAssets {
     pub frames: Vec<Handle<StandardMaterial>>,
     backs: Vec<(ButtonAction, Handle<StandardMaterial>)>,
     ivory: Handle<StandardMaterial>,
+    /// 「胡」那颗钮的钮身：朱红漆面（只有它的背面用红底象牙字，钮身也得跟着红）
+    hu_body: Handle<StandardMaterial>,
     /// 背面在"还没绑动作"时用的材质（平时是象牙；调试时可以换成红色）
     back_default: Handle<StandardMaterial>,
     /// 机关翻走时露出来的那个洞
@@ -183,15 +185,23 @@ fn label_of(action: ButtonAction) -> &'static str {
     }
 }
 
-/// 方位与动作的固定对应（用户定的）：胡→东、碰→北、过→西、杠→南。
-/// 报听和"继续"用桌心那块。
+/// 动作摆在哪一块机关上（槽位: 0=东 1=南 2=西 3=北 4=桌心）。
+///
+/// 原先的对应是用户定的"胡→东、碰→北、过→西、杠→南，报听/继续在桌心"；
+/// 2026-11-17 把**胡和听对调**：胡占桌心。
+///
+/// **胡在桌心**（用户 2026-11-17 定）：那是最显眼、最居中的一块，留给这一局唯一的
+/// 高光时刻；报听（听）退回自己那一侧 —— 报听是"我自己立个规矩"，本来就该在身前。
 pub fn action_slot(action: ButtonAction) -> usize {
     match action {
-        ButtonAction::Hu => 0,
+        ButtonAction::Hu => 4,
         ButtonAction::Kong => 1,
         ButtonAction::Pass => 2,
         ButtonAction::Pong => 3,
-        ButtonAction::Declare | ButtonAction::NextRound | ButtonAction::NewMatch => 4,
+        // 听（报听）在自己那一侧；"继续/再来一将"留在桌心（和胡共用第 4 块，
+        // 但两者永远不会同时出现：胡只在牌局中、"继续"只在一局结束之后）
+        ButtonAction::Declare => 0,
+        ButtonAction::NextRound | ButtonAction::NewMatch => 4,
     }
 }
 
@@ -233,6 +243,16 @@ pub fn setup(
         ..default()
     });
     let back_default = ivory.clone();
+    // 朱红漆：跟象牙同一个粗糙度/清漆档位，只换颜色 —— 不然它在灯下会比别的钮"塑料"。
+    // (150,42,34) 和背面那张 `胡_red.png` 的底色是同一个数。
+    let hu_body = materials.add(StandardMaterial {
+        base_color: Color::srgb(150.0 / 255.0, 42.0 / 255.0, 34.0 / 255.0),
+        perceptual_roughness: 0.22,
+        clearcoat: 0.45,
+        clearcoat_perceptual_roughness: 0.18,
+        cull_mode: None,
+        ..default()
+    });
     // 洞：极暗、不反光、unlit —— 台呢是一张平面，没法真的挖洞，
     // 所以用一块深色面片"盖在台呢上面、按钮正面下面"：
     // 按钮落回来时正好把它盖住（看不见），翻走时才露出来（读作镂空）。
@@ -270,12 +290,23 @@ pub fn setup(
         ButtonAction::Declare,
         ButtonAction::NextRound,
     ] {
-        let tex: Handle<Image> = server.load(format!("labels/{}.png", label_of(action)));
+        // 「胡」用反色图（红底 + 象牙字）：图里已经是成品色，材质不再乘象牙底
+        let (tex, tint): (Handle<Image>, Color) = if action == ButtonAction::Hu {
+            (
+                server.load(format!("labels/{}_red.png", label_of(action))),
+                Color::WHITE,
+            )
+        } else {
+            (
+                server.load(format!("labels/{}.png", label_of(action))),
+                Color::srgb(0.90, 0.90, 0.87),
+            )
+        };
         backs.push((
             action,
             materials.add(StandardMaterial {
                 base_color_texture: Some(tex),
-                base_color: Color::srgb(0.90, 0.90, 0.87),
+                base_color: tint,
                 perceptual_roughness: 0.28,
                 clearcoat: 0.40,
                 clearcoat_perceptual_roughness: 0.2,
@@ -334,6 +365,7 @@ pub fn setup(
         frames,
         backs,
         ivory,
+        hu_body,
         back_default,
         hole_material,
     };
@@ -387,6 +419,7 @@ pub fn setup(
                 MeshMaterial3d(assets.ivory.clone()),
                 Transform::default(),
                 bevy::light::NotShadowCaster,
+                PlateBody(slot),
             ));
             // 正面：台呢 + 方位字（方位字沿用现在的贴图，位置和大小都没变）
             parent.spawn((
@@ -451,6 +484,9 @@ pub struct PlateFront(pub usize);
 /// 机关背面（筹码那面）。
 #[derive(Component)]
 pub struct PlateBack(pub usize);
+/// 机关钮身（那颗 10 mm 厚的象牙块，只露侧边）。「胡」的时候它换朱红。
+#[derive(Component)]
+pub struct PlateBody(pub usize);
 /// 机关翻走时露出来的那个洞（固定在桌面上，不跟着板转）。
 #[derive(Component)]
 pub struct PlateHole(#[allow(dead_code)] pub usize);
@@ -473,35 +509,48 @@ pub fn sync_plates(
     table: Res<crate::play::Table>,
     assets: Option<Res<PlateAssets>>,
     mut plates: Query<&mut Plate>,
-    mut backs: Query<(&PlateBack, &mut MeshMaterial3d<StandardMaterial>)>,
+    mut backs: Query<(&PlateBack, &mut MeshMaterial3d<StandardMaterial>), Without<PlateBody>>,
+    mut bodies: Query<(&PlateBody, &mut MeshMaterial3d<StandardMaterial>), Without<PlateBack>>,
 ) {
     let Some(assets) = assets else {
         return;
     };
     let wanted = crate::ui::buttons_for(&table);
+    // 每块板这一手挂的是哪个动作（后面钮身/背面都按它选材质）
+    let mut action_of = [None; 5];
     for mut plate in &mut plates {
         let action = wanted
             .iter()
             .map(|b| b.action)
             .find(|a| action_slot(*a) == plate.slot);
+        action_of[plate.slot] = action;
         if plate.action != action {
             plate.action = action;
             plate.target = if action.is_some() { 1.0 } else { 0.0 };
-            // 背面贴图跟着动作换
-            if let Some(action) = action {
-                let mat = assets
-                    .backs
-                    .iter()
-                    .find(|(a, _)| *a == action)
-                    .map(|(_, m)| m.clone());
-                if let Some(mat) = mat {
-                    for (back, mut handle) in &mut backs {
-                        if back.0 == plate.slot {
-                            handle.0 = mat.clone();
-                        }
-                    }
-                }
-            }
+        }
+    }
+    // 背面贴图 + 钮身颜色跟着动作换。
+    // 「胡」是唯一一颗反色的：朱红钮身 + 红底象牙字（用户 2026-11-17 定）。
+    for (back, mut handle) in &mut backs {
+        let Some(action) = action_of[back.0] else { continue };
+        let mat = assets
+            .backs
+            .iter()
+            .find(|(a, _)| *a == action)
+            .map(|(_, m)| m.clone());
+        if let Some(mat) = mat
+            && handle.0 != mat
+        {
+            handle.0 = mat;
+        }
+    }
+    for (body, mut handle) in &mut bodies {
+        let want = match action_of[body.0] {
+            Some(ButtonAction::Hu) => assets.hu_body.clone(),
+            _ => assets.ivory.clone(),
+        };
+        if handle.0 != want {
+            handle.0 = want;
         }
     }
 }
@@ -742,5 +791,43 @@ mod ease_tests {
         let end = flip_ease(0.95) - flip_ease(0.85);
         assert!(mid > start * 3.0, "中段应该比起步快得多：{mid} vs {start}");
         assert!(mid > end * 3.0, "中段应该比收尾快得多：{mid} vs {end}");
+    }
+}
+
+#[cfg(test)]
+mod slot_tests {
+    use super::*;
+
+    /// 槽位映射：桌心（4）给"胡"和"继续"，自己那一侧（0）给"听"。
+    ///
+    /// 用户 2026-11-17 定：胡和听对调 —— 桌心最显眼，留给这一局唯一的高光。
+    #[test]
+    fn 胡在桌心听在自己那侧() {
+        assert_eq!(action_slot(ButtonAction::Hu), 4);
+        assert_eq!(action_slot(ButtonAction::Declare), 0);
+        // 其余三个没动
+        assert_eq!(action_slot(ButtonAction::Kong), 1);
+        assert_eq!(action_slot(ButtonAction::Pass), 2);
+        assert_eq!(action_slot(ButtonAction::Pong), 3);
+        // "继续"仍在桌心，和胡共用第 4 块（两者不会同时出现）
+        assert_eq!(action_slot(ButtonAction::NextRound), 4);
+        assert_eq!(action_slot(ButtonAction::NewMatch), 4);
+
+        // 五个槽位必须被动作各自占满、且只有"胡/继续"这一对共用 4
+        let mut slots: Vec<usize> = [
+            ButtonAction::Hu,
+            ButtonAction::Kong,
+            ButtonAction::Pass,
+            ButtonAction::Pong,
+            ButtonAction::Declare,
+            ButtonAction::NextRound,
+            ButtonAction::NewMatch,
+        ]
+        .iter()
+        .map(|a| action_slot(*a))
+        .collect();
+        slots.sort_unstable();
+        slots.dedup();
+        assert_eq!(slots, vec![0, 1, 2, 3, 4], "七种动作要挤进五个槽位");
     }
 }

@@ -122,7 +122,7 @@ fn play_declared(game: &mut Game) -> Result<(), String> {
         let Some(tile) = pending.forced() else {
             return Ok(());
         };
-        let seat = pending.seat();
+        let seat = pending.acting_seat();
         let action = if game.can_self_win(seat) {
             Action::Win
         } else {
@@ -233,7 +233,7 @@ mod tests {
         while let Some(pending) = g.pending.clone() {
             guard += 1;
             assert!(guard < 4000, "打不完");
-            let seat = pending.seat();
+            let seat = pending.acting_seat();
             let action = match pending {
                 Pending::Turn { .. } => {
                     use majiang_ai::choose_turn_action;

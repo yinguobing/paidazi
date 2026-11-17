@@ -353,7 +353,7 @@ fn 立四_起手锁四张听牌前不能打() {
         assert_eq!(p.locked.len(), 4, "每家锁 4 张");
     }
 
-    let seat = g.pending.as_ref().expect("开局有 pending").seat();
+    let seat = g.pending.as_ref().expect("开局有 pending").acting_seat();
     let locked_tile = g.players[seat].locked[0];
     let err = g
         .act(seat, Action::discard(locked_tile))
@@ -622,4 +622,42 @@ fn 开局庄家多摸的那张算刚摸到的() {
     }
     // 其余三家没有"刚摸到的"
     assert!(game.players[1].last_drawn.is_none());
+}
+
+/// `acting_seat`（该谁动手）和 `turn_seat`（回合在谁身上）是两件事。
+///
+/// 界面曾经只有一个 `seat()`，把两者混用：上家一弃牌、能碰的下家就先亮了，
+/// 等他"过"了才亮回真正轮到的那家（docs/PLAN.md 26）。这里把语义钉住。
+#[test]
+fn 询问窗没有回合() {
+    // 开局：轮到庄家，他既是"该动手的人"也是"回合"
+    let mut g = Game::new(Rules::shanxi(), 7, seats(), 0);
+    g.start();
+    let p = g.pending.as_ref().expect("开局有 pending");
+    assert_eq!(p.acting_seat(), 0);
+    assert_eq!(p.turn_seat(), Some(0));
+
+    // 手搭一个"东打一张、南能碰"的局面：这时候南是 acting_seat，但没有回合
+    g.players[0].hand = counts(&[man(1)]);
+    g.players[1].hand = counts(&[man(1), man(1), pin(3), pin(4)]);
+    g.turn = 0;
+    g.set_turn(0, true);
+    g.act(0, Action::discard(Tile::new(man(1)))).expect("打出去");
+
+    let p = g.pending.as_ref().expect("应该开询问窗");
+    match p {
+        Pending::Claim { seat, from, .. } => {
+            assert_eq!(*seat, 1, "被问的是下家");
+            assert_eq!(*from, 0, "牌是东打的");
+        }
+        Pending::Turn { .. } => panic!("南能碰，应该开询问窗"),
+    }
+    assert_eq!(p.acting_seat(), 1, "该动手的是被问的那家");
+    assert_eq!(p.turn_seat(), None, "询问窗不属于任何人的回合");
+
+    // 他碰了：回合这才落到他身上
+    g.act(1, Action::Pong).expect("碰");
+    let p = g.pending.as_ref().expect("碰完轮到他出牌");
+    assert_eq!(p.acting_seat(), 1);
+    assert_eq!(p.turn_seat(), Some(1), "碰完回合就是他的");
 }

@@ -67,7 +67,7 @@ fn main() {
             let seat = act["s"].as_u64().unwrap() as usize;
             while let Some(p) = g.pending.clone() {
                 let Some(tile) = p.forced() else { break };
-                let s = p.seat();
+                let s = p.acting_seat();
                 let a = if g.can_self_win(s) {
                     Action::Win
                 } else {

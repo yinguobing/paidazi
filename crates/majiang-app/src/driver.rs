@@ -176,7 +176,7 @@ pub fn ai_driver(time: Res<Time>, clock: Res<AudioClock>, mut table: ResMut<Tabl
     let Some(pending) = table.game.pending.clone() else {
         return;
     };
-    let seat = pending.seat();
+    let seat = pending.acting_seat();
     // 发牌动画还在演：等牌都落定了再动，不然一开局就看见有人把飞着的牌打出去
     if table.dealing() || table.paused {
         return;
