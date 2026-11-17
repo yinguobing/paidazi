@@ -266,10 +266,11 @@ fn pick_chip(
                 continue;
             }
             let p = ray.origin + ray.direction * dist;
-            if (p.x - chip.base.x).abs() <= half && (p.z - chip.base.z).abs() <= half {
-                if best.is_none_or(|(d, _)| dist < d) {
-                    best = Some((dist, chip.action));
-                }
+            if (p.x - chip.base.x).abs() <= half
+                && (p.z - chip.base.z).abs() <= half
+                && best.is_none_or(|(d, _)| dist < d)
+            {
+                best = Some((dist, chip.action));
             }
         }
     }
