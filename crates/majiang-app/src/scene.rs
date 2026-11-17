@@ -1626,6 +1626,14 @@ fn spawn_cameras(commands: &mut Commands, rig: &CameraRig, aspect: f32, env: Env
             Msaa::Off,
             RenderLayers::layer(1),
             hand_camera_transform(view_h),
+            // **手牌层自己的环境光**：这类组件挂在相机上会覆盖全局 `GlobalAmbientLight`，
+            // 所以手牌的底色不再跟着场景环境光走 —— 场景怎么调夜、手牌都是同一块亮度。
+            // 之前没有它，手牌是在吃全局环境光（牌身倒角实测随环境光 0→200 变了 +3%）。
+            AmbientLight {
+                color: kelvin_color(env_f32("MJ3D_HAND_KELVIN", 4000.0)),
+                brightness: env_f32("MJ3D_HAND_AMBIENT", 25.0),
+                ..default()
+            },
             HandCamera,
         ))
         .id();
@@ -1633,7 +1641,12 @@ fn spawn_cameras(commands: &mut Commands, rig: &CameraRig, aspect: f32, env: Env
 }
 
 /// 可调光源的名字，下标就是 HUD 里按 1..4 的顺序。
-pub const LAMP_NAMES: [&str; 4] = ["吊灯", "主光", "月光", "补光"];
+pub const LAMP_NAMES: [&str; 5] = ["吊灯", "主光", "月光", "补光", "手牌"];
+
+/// 灯的数量。加第 5 盏"手牌"是因为：手牌在独立图层（layer 1）上，
+/// 肉眼却受**全局环境光**和牌身倒角受光的影响 —— 它需要一套自己的灯，
+/// 而不是靠场景灯漏过来。
+pub const LAMP_COUNT: usize = LAMP_NAMES.len();
 
 /// 挂在可调光源上。调光工具靠它找实体、记出厂强度。
 #[derive(Component)]
@@ -1650,11 +1663,11 @@ pub struct Tunable {
 #[derive(Resource)]
 pub struct LightTuner {
     pub sel: usize,
-    pub scale: [f32; 4],
-    pub on: [bool; 4],
+    pub scale: [f32; LAMP_COUNT],
+    pub on: [bool; LAMP_COUNT],
     /// 每盏灯的色温（K）。象牙发黄就是**色温 + 强度**两件事一起造成的：
     /// 一盏 2700K 的灯当唯一光源，白牌必然变黄（实测 R−B 偏到 +31）。
-    pub kelvin: [f32; 4],
+    pub kelvin: [f32; LAMP_COUNT],
     /// 每盏灯的**物理位置**（米，世界坐标）。灯摆在哪决定了三件事：
     /// 光池落在哪、影子往哪铺、色温怎么爬。所以这是第一个要能调的。
     ///
@@ -1662,7 +1675,10 @@ pub struct LightTuner {
     ///   中央的正上方，位置上我只调整高度"）。点光的位置直接决定光池和影子方向。
     /// - 方向光（idx 1..3）：三轴都能动。方向光没有距离衰减，所以位置只决定**朝向**，
     ///   但改成直接给坐标比给方位/仰角直观 —— 用户要的是"调到左前方"，不是"145°"。
-    pub pos: [Vec3; 4],
+    pub pos: [Vec3; LAMP_COUNT],
+    /// 方向光看向哪里。桌面的灯都看向桌心；**手牌灯要看向手牌**，
+    /// 否则朝桌心看会让它从一个俯角打在手牌上，跟桌面灯一个方向。
+    pub target: [Vec3; LAMP_COUNT],
 }
 
 /// 吊灯的默认高度（世界坐标 y）。地板在 -0.72、桌面在 0，所以这大约是桌上 1.23 m。
@@ -1705,18 +1721,21 @@ impl LightTuner {
                 m("key", 1.0),
                 m("moon", 1.0),
                 m("fill", 1.0),
+                m("hand", 1.0),
             ],
             // 2026-11-17 用户手动调出来的一套：**只开吊灯**（×1.60），主光/月光/补光全关。
             // 他要的是"一盏灯罩着桌子"的单一光源，四周让阴影和雾自己暗下去。
             // 这四盏灯的开关、强度、色温、位置现在只有这一个来源（`apply_light_tune` 每帧写回），
             // 不再有"生成时一套值、调光时另一套值"的分叉。
-            on: [true, false, false, false],
+            on: [true, false, false, false, true],
             kelvin: [
                 // 用户定：4000K。3600 偏黄，象牙部分会发暖过头
                 k("lamp", 4000.0),
                 k("key", 6000.0),
                 k("moon", 12000.0),
                 k("fill", 9000.0),
+                // 手牌灯的色温要跟吊灯一致，否则手牌和桌面"不是同一个房间"
+                k("hand", 4000.0),
             ],
             // 方向光的默认位置就是"半径 3 m、原方位/仰角"换算出来的坐标：
             //   主光 az 145° el 57° → (-1.34, 2.52, 0.94)  玩家这一侧的左上方
@@ -1727,12 +1746,25 @@ impl LightTuner {
                 Vec3::new(a("KEY_X", -1.34), a("KEY_Y", 2.52), a("KEY_Z", 0.94)),
                 Vec3::new(a("MOON_X", 1.91), a("MOON_Y", 1.72), a("MOON_Z", -1.55)),
                 Vec3::new(a("FILL_X", 0.31), a("FILL_Y", 1.59), a("FILL_Z", 2.53)),
+                // 手牌灯：相机这一侧上方，往回照手牌（layer 1 专属）
+                Vec3::new(
+                    a("HAND_X", -0.9),
+                    a("HAND_Y", HAND_OVERLAY_Y + 0.7),
+                    a("HAND_Z", 1.6),
+                ),
+            ],
+            target: [
+                Vec3::ZERO,
+                Vec3::ZERO,
+                Vec3::ZERO,
+                Vec3::ZERO,
+                Vec3::new(0.0, HAND_OVERLAY_Y, 0.0),
             ],
         }
     }
 }
 
-/// 调光按键：1..4 选灯、`,`/`.` 减/加强度、`/` 开关当前这盏、
+/// 调光按键：1..5 选灯、`,`/`.` 减/加强度、`/` 开关当前这盏、
 /// `0` 全关（从零开始）、`M` 全开、`P` 把当前倍率打到日志里（方便抄进代码）。
 pub fn light_hotkeys(
     keys: Res<ButtonInput<KeyCode>>,
@@ -1745,6 +1777,7 @@ pub fn light_hotkeys(
         KeyCode::Digit2,
         KeyCode::Digit3,
         KeyCode::Digit4,
+        KeyCode::Digit5,
     ]
     .into_iter()
     .enumerate()
@@ -1758,10 +1791,10 @@ pub fn light_hotkeys(
         t.on[sel] = !t.on[sel];
     }
     if keys.just_pressed(KeyCode::Digit0) {
-        t.on = [false; 4];
+        t.on = [false; LAMP_COUNT];
     }
     if keys.just_pressed(KeyCode::KeyM) {
-        t.on = [true; 4];
+        t.on = [true; LAMP_COUNT];
     }
     let mut step = 0.0;
     if keys.just_pressed(KeyCode::Comma) || keys.just_pressed(KeyCode::NumpadSubtract) {
@@ -1930,7 +1963,7 @@ pub fn apply_light_tune(
             } else {
                 t.pos[tag.idx]
             };
-            let want_tf = Transform::from_translation(from).looking_at(Vec3::ZERO, Vec3::Y);
+            let want_tf = Transform::from_translation(from).looking_at(t.target[tag.idx], Vec3::Y);
             if transform.translation != want_tf.translation
                 || transform.rotation != want_tf.rotation
             {
@@ -1958,16 +1991,26 @@ fn spawn_lights(commands: &mut Commands) {
     // 手牌层是独立的"拟真 UI 面板"：只吃这盏灯 + 全局环境光，场景灯一律看不到
     // layer 1，所以画面主光怎么调都不会影响手牌亮度；但方位要跟主光一致，
     // 否则手牌和桌面的明暗方向不一致，一眼就假。
+    let hand_light = env_f32("MJ3D_HAND_LIGHT", 900.0);
     commands.spawn((
         DirectionalLight {
             color: key_color(),
-            illuminance: env_f32("MJ3D_HAND_LIGHT", 900.0),
+            illuminance: hand_light,
             shadow_maps_enabled: false,
             ..default()
         },
+        // 第 5 盏：手牌层专用。调光灯能单独开关/调它，不跟场景灯混在一起
+        Tunable {
+            idx: 4,
+            base: hand_light,
+        },
         RenderLayers::layer(1),
-        Transform::from_xyz(-0.9, HAND_OVERLAY_Y + 0.7, 1.6)
-            .looking_at(Vec3::new(0.0, HAND_OVERLAY_Y, 0.0), Vec3::Y),
+        Transform::from_xyz(
+            env_f32("MJ3D_HAND_X", -0.9),
+            env_f32("MJ3D_HAND_Y", HAND_OVERLAY_Y + 0.7),
+            env_f32("MJ3D_HAND_Z", 1.6),
+        )
+        .looking_at(Vec3::new(0.0, HAND_OVERLAY_Y, 0.0), Vec3::Y),
     ));
 
     // —— 1. 吊灯：暖、罩着桌子，光会漏到地上一圈 ——
