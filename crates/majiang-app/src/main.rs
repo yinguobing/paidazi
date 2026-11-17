@@ -14,6 +14,7 @@
 mod audio;
 mod audio_durations;
 mod boot;
+mod chips;
 mod deal;
 mod driver;
 mod face_offsets;
@@ -137,6 +138,8 @@ fn main() {
             .unwrap_or(15.0),
         ..default()
     })
+    .init_resource::<chips::ChipFocus>()
+    .add_systems(Startup, chips::load_chip_assets)
     .insert_resource(SceneMode::from_env())
     // 聚光灯的影子用的是这张贴图（Bevy 走的是点光影子贴图数组），
     // 1024 对 2 cm 的牌来说 texel 太粗，配合小偏置会出锯齿；给到 2048
@@ -184,6 +187,8 @@ fn main() {
                 plate::sync_table_labels,
                 motion::animate_ghost,
                 driver::ai_driver,
+                chips::sync_chips,
+                chips::chip_interaction,
                 ui::sync_bar,
                 ui::update_bar_layout,
             )

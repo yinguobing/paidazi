@@ -493,20 +493,25 @@ pub fn spawn_ui(commands: &mut Commands, font: Handle<Font>) {
         )],
     ));
 
-    commands.spawn((
-        BarRoot,
-        Node {
-            position_type: PositionType::Absolute,
-            bottom: percent(BUTTON_BOTTOM_PERCENT),
-            left: px(0),
-            width: percent(100),
-            height: px(BUTTON_H),
-            justify_content: JustifyContent::Center,
-            align_items: AlignItems::FlexEnd,
-            column_gap: px(BUTTON_GAP),
-            ..default()
-        },
-    ));
+    // 底部动作栏：**默认不生成**。动作已经改成桌上的 3D 筹码（`chips.rs`），
+    // 这块只剩 `MJ3D_UI_2D=1` 时的对照/兜底。留着代码是因为按钮的
+    // "该显示哪些、点了做什么"（`buttons_for` / `resolve`）跟 3D 是共用的。
+    if std::env::var("MJ3D_UI_2D").is_ok() {
+        commands.spawn((
+            BarRoot,
+            Node {
+                position_type: PositionType::Absolute,
+                bottom: percent(BUTTON_BOTTOM_PERCENT),
+                left: px(0),
+                width: percent(100),
+                height: px(BUTTON_H),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::FlexEnd,
+                column_gap: px(BUTTON_GAP),
+                ..default()
+            },
+        ));
+    }
 }
 
 /// HUD 上的文字分几块。

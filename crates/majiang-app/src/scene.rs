@@ -297,7 +297,7 @@ fn split_body_z(mesh: &Mesh, cut: f32) -> (Mesh, Mesh) {
 ///
 /// 牌"变大"必须是物理尺寸变大 —— 网格放大 1.2 倍，桌子、相机、视口全都不动，
 /// 所以牌在画面里占的比例自然变大，透视关系也不变。
-fn scaled_mesh(mut mesh: Mesh, scale: Vec3) -> Mesh {
+pub fn scaled_mesh(mut mesh: Mesh, scale: Vec3) -> Mesh {
     if let Some(bevy::mesh::VertexAttributeValues::Float32x3(pos)) =
         mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION)
     {

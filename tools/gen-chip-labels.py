@@ -31,7 +31,11 @@ OUT = ROOT / "assets" / "labels"
 SRC = Path.home() / "Downloads" / "buttons"
 
 SIZE = 512
-INK_RATIO = 0.72
+INK_RATIO = 0.86
+# 竖向预拉伸：筹码是**平躺**在台呢上的，而相机俯角 55° —— 牌面在画面上被压成
+# cos55° ≈ 0.574 高。所以贴图里先把字竖向拉 1/cos55° ≈ 1.74 倍，机上看起来正好。
+# 代价：改俯角要重新烘（`tools/gen-chip-labels.py --stretch K`）。
+DEFAULT_STRETCH = 1.744
 # 墨色：不是纯黑。纯黑在暖光下会发死，带一点暖褐更像研开的墨
 INK = (36, 30, 24)
 # 底面：**纯白**。这张图是"乘在材质底色上"的，不是成品色 ——
@@ -62,16 +66,17 @@ def bbox(a: np.ndarray, thresh: float = 0.06) -> tuple[int, int, int, int]:
     return int(y0), int(y1) + 1, int(x0), int(x1) + 1
 
 
-def bake(path: Path) -> Path:
+def bake(path: Path, stretch: float) -> Path:
     img = Image.open(path)
     a = ink_alpha(img)
     y0, y1, x0, x1 = bbox(a)
     a = a[y0:y1, x0:x1]
     h, w = a.shape
 
-    # 等比缩放到"最长边 = SIZE × INK_RATIO"，再居中贴进方形纸面
-    scale = (SIZE * INK_RATIO) / max(h, w)
-    nw, nh = max(1, round(w * scale)), max(1, round(h * scale))
+    # 等比缩放到"最长边 = SIZE × INK_RATIO"；判断长短边时把竖向拉伸也算进去，
+    # 这样拉伸后仍然塞得进牌面
+    scale = (SIZE * INK_RATIO) / max(h * stretch, w)
+    nw, nh = max(1, round(w * scale)), max(1, round(h * scale * stretch))
     ink = Image.fromarray((a * 255).astype(np.uint8), "L").resize((nw, nh), Image.LANCZOS)
     alpha = np.asarray(ink, dtype=np.float32) / 255.0
 
@@ -92,12 +97,18 @@ def bake(path: Path) -> Path:
 
 
 def main() -> None:
-    src = Path(sys.argv[1]) if len(sys.argv) > 1 else SRC
+    args = [a for a in sys.argv[1:]]
+    stretch = DEFAULT_STRETCH
+    if "--stretch" in args:
+        i = args.index("--stretch")
+        stretch = float(args[i + 1])
+        del args[i : i + 2]
+    src = Path(args[0]) if args else SRC
     files = sorted(src.glob("*.png"))
     if not files:
         raise SystemExit(f"{src} 里没有 png")
     for f in files:
-        bake(f)
+        bake(f, stretch)
 
 
 if __name__ == "__main__":
