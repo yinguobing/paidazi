@@ -1681,8 +1681,11 @@ impl LightTuner {
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(1.0)
         };
+        // 位置用 `MJ3D_<NAME>`（KEY_X / LAMP_Y / ...）。
+        // 之前这里拼的是 `MJ3D_A_{name}`，于是 `MJ3D_LAMP_Y`、`MJ3D_KEY_X` 这些
+        // 一个都没生效 —— 测"灯高对光池的影响"时三档数值完全一样才发现。
         let a = |name: &str, default: f32| {
-            std::env::var(format!("MJ3D_A_{name}"))
+            std::env::var(format!("MJ3D_{name}"))
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(default)
@@ -1708,10 +1711,10 @@ impl LightTuner {
             //   月光 az -39° el 35° → ( 1.91, 1.72,-1.55)  右后方，勾冷边
             //   补光 az  83° el 32° → ( 0.31, 1.59, 2.53)  玩家这一侧往回照
             pos: [
-                Vec3::new(0.0, a("lamp_y", LAMP_HEIGHT), 0.0),
-                Vec3::new(a("key_x", -1.34), a("key_y", 2.52), a("key_z", 0.94)),
-                Vec3::new(a("moon_x", 1.91), a("moon_y", 1.72), a("moon_z", -1.55)),
-                Vec3::new(a("fill_x", 0.31), a("fill_y", 1.59), a("fill_z", 2.53)),
+                Vec3::new(0.0, a("LAMP_Y", LAMP_HEIGHT), 0.0),
+                Vec3::new(a("KEY_X", -1.34), a("KEY_Y", 2.52), a("KEY_Z", 0.94)),
+                Vec3::new(a("MOON_X", 1.91), a("MOON_Y", 1.72), a("MOON_Z", -1.55)),
+                Vec3::new(a("FILL_X", 0.31), a("FILL_Y", 1.59), a("FILL_Z", 2.53)),
             ],
         }
     }
@@ -1893,8 +1896,12 @@ pub fn apply_light_tune(
                 sp.color = color;
             }
             // 聚光：只挪位置，朝向固定朝下（吊灯就是垂直照下来的）
-            if transform.translation != t.pos[tag.idx] {
-                transform.translation = t.pos[tag.idx];
+            let want_tf = Transform::from_translation(t.pos[tag.idx])
+                .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2));
+            if transform.translation != want_tf.translation
+                || transform.rotation != want_tf.rotation
+            {
+                *transform = want_tf;
             }
         }
         if let Some(mut d) = dir {
@@ -1975,7 +1982,15 @@ fn spawn_lights(commands: &mut Commands) {
             shadow_normal_bias: env_f32("MJ3D_LAMP_NORMAL", 0.05),
             ..default()
         },
-        Transform::from_xyz(0.0, LAMP_HEIGHT, 0.0).looking_at(Vec3::new(0.0, 0.0, 0.0), Vec3::Y),
+        // 换成聚光的时候漏了这个组件 —— 调光工具就找不到这盏灯，
+        // 表现是"吊灯的开关/强度/高度全都没反应"。灯和调光工具的桥就是它。
+        Tunable { idx: 0, base: lamp },
+        RenderLayers::layer(0),
+        // **别用 looking_at(桌心)**：灯就在桌心正上方，forward = -Y 与 up = +Y 共线，
+        // look_at 会退化（结果可能是 NaN 或任意朝向）。直接给"朝下"的旋转：
+        // 相机/灯沿着 -Z 看，绕 X 转 -90° 就是 -Y。
+        Transform::from_xyz(0.0, LAMP_HEIGHT, 0.0)
+            .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
     ));
 
     // —— 2. 主光：斜着照下来，牌在台呢上的影子全靠它 ——
