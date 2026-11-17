@@ -509,7 +509,7 @@ fn layout_hands(
                     placement.pose.translation,
                     lead,
                     since,
-                    true,
+                    Entry::Resume,
                 ));
             } else if is_drawn && !deal_active && !cfg.fast_forward {
                 // 演完了才重建到这里：飞都飞完了，别再飞一遍（同一张牌飞两遍）
@@ -539,7 +539,7 @@ fn layout_hands(
                         placement.pose.translation,
                         delay,
                         0.0,
-                        true,
+                        Entry::Fresh,
                     ));
                 }
             } else if let Some((delay, index)) = deal_step
@@ -553,7 +553,7 @@ fn layout_hands(
                     placement.pose.translation,
                     delay,
                     0.0,
-                    false,
+                    Entry::Fresh,
                 ));
             }
 
@@ -677,6 +677,17 @@ pub fn crossed(old: usize, new: usize, moves: &[(usize, usize)]) -> usize {
 }
 
 /// 这张牌怎么"入场"：手牌层是"幽灵飞一段 + 自己升上来"，桌面上的手牌直接飞。
+/// 一次入场动画是"全新起飞"还是"被打断之后接着演"。
+///
+/// 以前这里是裸 `bool`，结果调用点写反了一次：全新起飞被标成"接着演"，
+/// 于是玩家自己那手**不再放幽灵牌** —— 摸牌动画整个消失（AI 看不出问题，
+/// 他们的动画是牌自己飞，不靠幽灵）。用枚举就没法传反了。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Entry {
+    Fresh,
+    Resume,
+}
+
 /// 这张牌要飞多远、飞多久（没缩放秒）。`enter_anim` 和"记下还在飞的牌"共用。
 fn entry_flight(hand_layer: bool, index: usize, count: usize, src: Transform, target: Vec3) -> (Vec3, f32) {
     if hand_layer {
@@ -697,8 +708,9 @@ fn enter_anim(
     target: Vec3,
     delay: f32,
     elapsed: f32,
-    resumed: bool,
+    entry: Entry,
 ) -> Anim {
+    let resumed = matches!(entry, Entry::Resume);
     let (to, dur) = entry_flight(hand_layer, index, count, src, target);
     if hand_layer {
         Anim::Rise {
@@ -1177,13 +1189,22 @@ mod tests {
             now,
             ..Cfg::default()
         };
-        // 这一手唯一在入场的那张：`(还要等多久才起飞, 已经飞了多久)`
-        let flight = |ps: &[Placement]| -> Option<(f32, f32)> {
+        // 这一手唯一在入场的那张：`(还要等多久才起飞, 已经飞了多久, 是不是接续)`
+        let flight = |ps: &[Placement]| -> Option<(f32, f32, bool)> {
             ps.iter().find_map(|p| {
                 p.anims.iter().find_map(|a| match a {
-                    Anim::Rise { delay, elapsed, .. } | Anim::Fly { delay, elapsed, .. } => {
-                        Some((*delay, *elapsed))
+                    Anim::Rise {
+                        delay,
+                        elapsed,
+                        resumed,
+                        ..
                     }
+                    | Anim::Fly {
+                        delay,
+                        elapsed,
+                        resumed,
+                        ..
+                    } => Some((*delay, *elapsed, *resumed)),
                     _ => None,
                 })
             })
@@ -1192,7 +1213,12 @@ mod tests {
         let mut game = 玩家刚摸牌的局面();
         let mut mem = SceneMemory::default();
         let first = layout(&game, 0, None, &mut mem, cfg(100.0));
-        assert_eq!(flight(&first), Some((0.43, 0.0)), "第一次：等 0.43 s 再飞");
+        assert_eq!(
+            flight(&first),
+            Some((0.43, 0.0, false)),
+            "第一次：等 0.43 s 再飞，而且必须是**全新起飞** —— \
+             标成接续的话玩家那手就不放幽灵牌，摸牌动画整个消失（用户报过）"
+        );
         // 起飞时刻 = 100.0 + 0.43
         let launch = 100.43;
 
@@ -1211,7 +1237,8 @@ mod tests {
 
         let now = launch + 0.17;
         let again = layout(&game, 0, None, &mut mem, cfg(now));
-        let (lead, since) = flight(&again).expect("被打断的那张必须接着演，不能跳过");
+        let (lead, since, resumed) = flight(&again).expect("被打断的那张必须接着演，不能跳过");
+        assert!(resumed, "第二次重建是接续，不是又飞一遍");
         assert_eq!(lead, 0.0, "已经起飞了，不该再等");
         assert!(
             (since - 0.17).abs() < 1e-4,
