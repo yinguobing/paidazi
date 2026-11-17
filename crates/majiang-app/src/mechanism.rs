@@ -165,6 +165,7 @@ pub struct PlateAssets {
     /// 背面在"还没绑动作"时用的材质（平时是象牙；调试时可以换成红色）
     back_default: Handle<StandardMaterial>,
     /// 机关翻走时露出来的那个洞
+    #[allow(dead_code)] // 建完洞之后就不再用了，留着是为了以后能换材质
     hole_material: Handle<StandardMaterial>,
 }
 
@@ -492,10 +493,8 @@ pub fn animate_plates(
     let step = time.delta_secs() / flip_secs().max(1e-3);
     for (mut plate, mut tf) in &mut plates {
         // 检查用：`MJ3D_PLATE_P=0.5` 把所有板钉在翻转到一半的姿态
-        if let Ok(fixed) = std::env::var("MJ3D_PLATE_P") {
-            if let Ok(v) = fixed.parse::<f32>() {
-                plate.p = v;
-            }
+        if let Ok(v) = std::env::var("MJ3D_PLATE_P").unwrap_or_default().parse::<f32>() {
+            plate.p = v;
         }
         if (plate.p - plate.target).abs() > 1e-4 {
             let d = (plate.target - plate.p).clamp(-step, step);
