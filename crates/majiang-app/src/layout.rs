@@ -338,7 +338,17 @@ fn layout_hands(
             Some(Pending::Turn { seat: s, drawn, .. }) if *s == seat => *drawn,
             _ => None,
         };
-        let drawn = drawn_here.filter(|_| seat == 0);
+        // 开局那 14 张不分"摸进来的"。
+        //
+        // 庄家起手就是 14 张（引擎在 `start()` 里发给他的），可它不是"牌局进行中摸的
+        // 那第 14 张" —— 用户："问题出在第14张孤零零的站在最右侧——这是牌局中的做法。
+        // 在牌局刚开始，这一张应当并入13张队列里，形成排好顺序的14张。"
+        //
+        // 判据：日志还是空的。`start()` 不发 `Draw` 事件（那是发牌的一部分），
+        // 所以"开局"恰好就是"一条日志都没有"；打掉第一张以后就再也不成立了。
+        let opening = game.log.is_empty();
+        let separate = drawn_here.is_some() && !opening;
+        let drawn = drawn_here.filter(|_| separate && seat == 0);
         let drawn = drawn.filter(|t| tiles.contains(t)).and_then(|t| {
             let pos = tiles.iter().position(|x| *x == t)?;
             Some(tiles.remove(pos))
@@ -353,7 +363,7 @@ fn layout_hands(
         // 而下一家的手牌已经要腾出摸牌的位置了。真实牌桌上顺序是反的 ——
         // 上家的牌先落地、停一下，下家才摸，摸了才腾位置。所以让位得等
         // `draw_pause`（跟摸牌入场用的是同一个数，见 `draw_pause`）。
-        let slide_delay = if drawn_here.is_some() && !deal_active && !cfg.fast_forward {
+        let slide_delay = if separate && !deal_active && !cfg.fast_forward {
             draw_pause(game, cfg)
         } else {
             0.0
@@ -428,7 +438,8 @@ fn layout_hands(
             let is_drawn = if hand_layer {
                 drawn.is_some() && i + 1 == count
             } else {
-                Some(tile) == drawn_here
+                // 开局那 14 张都是发出来的（`separate` 为假），不是"摸了一张"
+                separate && Some(tile) == drawn_here
             };
             let deal_step = deal_queue[seat]
                 .get_mut(&tile.id())
@@ -985,8 +996,7 @@ mod tests {
     /// 玩家自己的手牌：刚摸的那张排在最右边，跟前面那张隔一条缝。
     #[test]
     fn 摸进来的那张排在最右() {
-        let mut game = Game::new(Rules::shanxi(), 7, crate::play::seats(), 0);
-        game.start();
+        let game = 玩家刚摸牌的局面();
         let mut mem = SceneMemory::default();
         let ps = layout(&game, 0, None, &mut mem, Cfg::default());
         let hands: Vec<&Placement> = ps
@@ -999,6 +1009,38 @@ mod tests {
             gap > scene::TILE_PITCH * 1.5,
             "摸进来的那张要隔开：{gap:.3}"
         );
+    }
+
+    /// 开局的 14 张是"起手"，不是"摸了一张"：并进同一排，按牌序排好。
+    ///
+    /// 用户："问题出在第14张孤零零的站在最右侧——这是牌局中的做法。
+    /// 在牌局刚开始，这一张应当并入13张队列里，形成排好顺序的14张。"
+    #[test]
+    fn 开局的十四张排成一排() {
+        let mut game = Game::new(Rules::shanxi(), 7, crate::play::seats(), 0);
+        game.start();
+        let mut mem = SceneMemory::default();
+        let ps = layout(&game, 0, None, &mut mem, Cfg::default());
+        let hands: Vec<&Placement> = ps
+            .iter()
+            .filter(|p| p.role == Role::Hand && p.spec.seat == Some(0))
+            .collect();
+        assert_eq!(hands.len(), 14, "庄家起手就是 14 张");
+
+        // 一个缝都没有：每两张之间的间距就是牌距
+        for w in hands.windows(2) {
+            let pitch = (w[1].pose.translation.x - w[0].pose.translation.x).abs();
+            assert!(
+                (pitch - scene::TILE_PITCH).abs() < 1e-4,
+                "起手牌要等距排开，实际 {pitch:.4}（牌距 {:.4}）",
+                scene::TILE_PITCH
+            );
+        }
+        // 而且是按牌序排的：从左到右牌面单调递增
+        let ids: Vec<u8> = hands.iter().map(|p| p.tile.id() as u8).collect();
+        let mut sorted = ids.clone();
+        sorted.sort_unstable();
+        assert_eq!(ids, sorted, "起手牌从左到右就是牌序");
     }
 
     /// 发牌那 53 张还挂在墙上，各自到点消失，不会晚于整场发牌时长。
@@ -1119,6 +1161,39 @@ mod tests {
     ///
     /// 引擎里"上家打牌 → 下家摸牌"可以是同一个动作，也可以是"有人能碰"的分支
     /// （先问响应，摸牌往后挪）。所以这些测试先去搜一个确凿的局面，别假设一定发生。
+    /// 找一手"轮到玩家（座位 0）摸完牌、还没打"的局面。
+    fn 玩家刚摸牌的局面() -> Game {
+        'search: for seed in 1..300u32 {
+            let mut game = Game::new(Rules::shanxi(), seed, crate::play::seats(), 0);
+            game.start();
+            for _ in 0..4 {
+                while matches!(game.pending, Some(Pending::Claim { .. })) {
+                    let Some(seat) = game.pending.as_ref().map(|p| p.seat()) else {
+                        continue 'search;
+                    };
+                    if game.act(seat, Action::Pass).is_err() {
+                        continue 'search;
+                    }
+                }
+                let Some(Pending::Turn { seat, drawn, .. }) = game.pending.clone() else {
+                    continue 'search;
+                };
+                let tile = drawn.or_else(|| from_counts(&game.players[seat].hand).first().copied());
+                let Some(tile) = tile else { continue 'search };
+                if game.act(seat, Action::discard(tile)).is_err() {
+                    continue 'search;
+                }
+            }
+            // 打了一圈：现在轮到座位 0，而且刚摸完
+            if matches!(game.pending, Some(Pending::Turn { seat: 0, drawn: Some(_), .. }))
+                && just_drew(&game)
+            {
+                return game;
+            }
+        }
+        panic!("找不到这种局面：轮到玩家摸完牌");
+    }
+
     fn 找到刚摸牌的局面() -> Game {
         'search: for seed in 1..200u32 {
             for id in 0..34u8 {
