@@ -84,7 +84,8 @@ def plate(name: str) -> Image.Image:
 # 尺寸跟 `sideboard.rs` 的常量一一对应。
 BOARD_MM = (32.0, 54.0)      # 每块板的顶面（x 外伸 × z 沿桌沿）
 BOARD_PPM = 12               # 12 px/mm → 384 × 648
-INK_RED = (196, 74, 48, 255)  # 漆红：跟玩家名字的象牙色分开
+INK_RED = (242, 112, 82, 255)  # 漆红：跟玩家名字的象牙色分开；要够亮才压得住黑漆
+PANEL = (10, 7, 5, 255)       # 漆底：字压在中调棕木上只有 2.5:1，垫一层实心的黑漆
 CHINESE = ["一", "二", "三", "四", "五", "六", "七", "八", "九", "十",
            "十一", "十二", "十三", "十四", "十五", "十六", "十七", "十八",
            "十九", "二十", "二十一", "二十二", "二十三", "二十四", "二十五",
@@ -107,6 +108,14 @@ def board(bottom: str) -> Image.Image:
     w, h = px(BOARD_MM[0]), px(BOARD_MM[1])
     img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
+    # 先垫一层近黑的漆底：字直接压在中调红棕木上，肉眼就是"红字压红木"，
+    # 实测对比度只有 1.9:1（WCAG 大字也要 3:1）。垫底之后字是"亮红压在黑漆上"。
+    inset_x, inset_y = px(2.5), px(2.0)
+    d.rounded_rectangle(
+        (inset_x, inset_y, w - inset_x, h - inset_y),
+        radius=px(4.0),
+        fill=PANEL,
+    )
     font = ImageFont.truetype(str(FONT), px(GLYPH_MM))
     cx = px(BOARD_MM[0] / 2.0)
     for text, z in (("第", SLOT_Z[0]), (bottom, SLOT_Z[2])):
