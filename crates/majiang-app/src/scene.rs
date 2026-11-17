@@ -2543,7 +2543,7 @@ fn hand_view(aspect: f32) -> (f32, f32) {
 /// （用户："当前牌的前后一样宽，不符合近大远小的规律"）。
 /// 用透视投影就得给一个真实的"眼到牌"距离 —— 人坐在桌前，手牌大概 45~55 cm。
 pub fn hand_camera_distance() -> f32 {
-    env_f32("MJ3D_HAND_PERSP", 0.55)
+    env_f32("MJ3D_HAND_PERSP", 1.0)
 }
 
 /// 手牌层的投影：默认透视（有近大远小），`MJ3D_HAND_PERSP=0` 退回正交。
