@@ -33,6 +33,9 @@ pub const LAYER_TUNE: [(f32, f32, f32); 3] = [
     (17.1, 4.0, 0.26),
 ];
 
+/// 层的中文名，跟 `LAYERS` 同序：日志、toast 里用它，别在别处再抄一遍。
+pub const LAYER_NAMES: [&str; 3] = ["虫鸣", "风叶", "溪流"];
+
 /// 第二份循环的速度。0.35% ≈ 6 音分，噪声上听不出音高差，但两份的相位
 /// 每 `1/0.0035` 倍循环时长才转一圈（约 42 分钟），周期被打散。
 const DETUNE: f32 = 1.0035;
@@ -63,17 +66,49 @@ pub struct Ambience {
     duck: f32,
     /// `MJ3D_NO_AMBIENCE`：整层关掉（A/B 验收用）
     pub enabled: bool,
+    /// 每层开没开（`MJ3D_AMB_LAYERS` 点单，运行时可单独关掉一层听差别）。
+    /// 关掉的层照样铺着、音量写 0 —— 这样按 `Alt+L` 能当场听 A/B，不用重开。
+    on: Vec<bool>,
 }
 
 impl Ambience {
     pub fn load(server: &AssetServer) -> Self {
+        let enabled = !crate::tuning::tuning().no_ambience;
+        let on = match crate::tuning::tuning().amb_layers.as_deref() {
+            // 没点单：三层都开
+            None => vec![true; LAYERS.len()],
+            Some(spec) => parse_layers(spec),
+        };
+        if let Some(spec) = crate::tuning::tuning().amb_layers.as_deref() {
+            for name in spec.split(',').map(str::trim).filter(|n| !n.is_empty()) {
+                if !LAYERS.iter().any(|b| b.id == name) {
+                    warn!("MJ3D_AMB_LAYERS 里的 `{name}` 不是一层，忽略（可选：insects / leaves / stream）");
+                }
+            }
+        }
         Ambience {
             handles: LAYERS.iter().map(|b| server.load(b.path)).collect(),
             started: false,
             start_at: 0.0,
             voice_until: 0.0,
             duck: 1.0,
-            enabled: !crate::tuning::tuning().no_ambience,
+            enabled,
+            on,
+        }
+    }
+
+    /// 这一层开没开（关掉 = 音量 0，实体还在）。
+    pub fn layer_on(&self, layer: usize) -> bool {
+        self.on.get(layer).copied().unwrap_or(false)
+    }
+
+    /// 开/关一层。返回翻转之后的状态。
+    pub fn toggle_layer(&mut self, layer: usize) -> bool {
+        if let Some(v) = self.on.get_mut(layer) {
+            *v = !*v;
+            *v
+        } else {
+            false
         }
     }
 
@@ -86,6 +121,14 @@ impl Ambience {
     pub fn note_voice(&mut self, until: f32) {
         self.voice_until = self.voice_until.max(until);
     }
+}
+
+/// 把 `MJ3D_AMB_LAYERS=insects,stream` 这样的点单变成"每层开没开"。
+///
+/// 没列出来的层按关处理；空字符串 = 全关（当"静音"用，比 `MJ3D_NO_AMBIENCE` 细一档）。
+pub fn parse_layers(spec: &str) -> Vec<bool> {
+    let wanted: Vec<&str> = spec.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
+    LAYERS.iter().map(|b| wanted.contains(&b.id)).collect()
 }
 
 /// 某层在某一刻的呼吸系数：1 附近，范围 `1 ± depth`。
@@ -158,21 +201,53 @@ pub fn start_bed(
             ));
         }
     }
-    info!(
-        "环境声：三层起来了（{}），{} s 淡入",
-        LAYERS
-            .iter()
-            .map(|b| format!(
-                "{} {:.2}s {:.1} LUFS {:+.0} dB",
-                b.path.rsplit('/').next().unwrap_or("?"),
+    let listed: Vec<String> = LAYERS
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| amb.layer_on(*i))
+        .map(|(i, b)| {
+            format!(
+                "{} {} {:.2}s {:.1} LUFS {:+.0} dB",
+                LAYER_NAMES[i],
+                b.id,
                 b.loop_secs,
                 b.lufs,
                 b.gain_db
-            ))
-            .collect::<Vec<_>>()
-            .join(" / "),
+            )
+        })
+        .collect();
+    info!(
+        "环境声：{} 层起来了（{}），{} s 淡入",
+        listed.len(),
+        if listed.is_empty() {
+            "全关".to_string()
+        } else {
+            listed.join(" / ")
+        },
         FADE_IN
     );
+}
+
+/// `Alt+L`：当场开关风叶层。
+///
+/// 调音用的：三层叠起来好不好听，得在同一局里来回切才听得准 ——
+/// 重开一局的话，"刚才那个感觉"已经没了。关掉的层实体留着，音量写 0。
+pub fn toggle_layers(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut amb: ResMut<Ambience>,
+    mut table: ResMut<crate::play::Table>,
+) {
+    let alt = keys.pressed(KeyCode::AltLeft) || keys.pressed(KeyCode::AltRight);
+    if !alt || !keys.just_pressed(KeyCode::KeyL) {
+        return;
+    }
+    let Some(layer) = LAYERS.iter().position(|b| b.id == "leaves") else {
+        return;
+    };
+    let on = amb.toggle_layer(layer);
+    let text = format!("环境声：{} {}", LAYER_NAMES[layer], if on { "开" } else { "关" });
+    table.toast = Some((text.clone(), 1.6));
+    info!("{text}");
 }
 
 /// 每帧把音量推到该有的值。
@@ -205,7 +280,11 @@ pub fn update_bed(
         if voice.layer >= LAYERS.len() {
             continue;
         }
-        let level = layer_level(voice.layer, elapsed, mix.ambience, fade, amb.duck);
+        let level = if amb.layer_on(voice.layer) {
+            layer_level(voice.layer, elapsed, mix.ambience, fade, amb.duck)
+        } else {
+            0.0
+        };
         levels[voice.layer] = level;
         sink.set_volume(Volume::Linear(level));
     }
@@ -214,9 +293,22 @@ pub fn update_bed(
     // 用 Local 记时刻而不是另开资源：这一行只有诊断用。
     if crate::tuning::tuning().trace && elapsed - *trace_at >= 5.0 {
         *trace_at = elapsed;
+        let shown: Vec<String> = LAYERS
+            .iter()
+            .enumerate()
+            .map(|(i, _)| {
+                if amb.layer_on(i) {
+                    format!("{} {:.3}", LAYER_NAMES[i], levels[i])
+                } else {
+                    format!("{} 关", LAYER_NAMES[i])
+                }
+            })
+            .collect();
         info!(
-            "环境声 淡入 {fade:.2} 让路 {:.2}｜虫鸣 {:.3} 风叶 {:.3} 溪流 {:.3}（总音量 {:.2}）",
-            amb.duck, levels[0], levels[1], levels[2], mix.ambience
+            "环境声 淡入 {fade:.2} 让路 {:.2}｜{}（总音量 {:.2}）",
+            amb.duck,
+            shown.join(" "),
+            mix.ambience
         );
     }
 }
@@ -261,6 +353,22 @@ mod tests {
                 .unwrap_or_else(|e| panic!("{} 读不到：{e}", path.display()))
                 .len();
             assert!(len > 40_000, "{} 只有 {len} 字节，像是没生成", path.display());
+        }
+    }
+
+    /// 点单：列出来的层开，没列的关，拼错的当没写（同时会 warn）。
+    #[test]
+    fn 环境声可以点单() {
+        assert_eq!(parse_layers("insects,stream"), vec![true, false, true]);
+        assert_eq!(parse_layers(" stream "), vec![false, false, true]);
+        assert_eq!(parse_layers("leaves"), vec![false, true, false]);
+        assert_eq!(parse_layers(""), vec![false, false, false], "空串 = 全关");
+        assert_eq!(parse_layers("鸟叫,stream"), vec![false, false, true]);
+        // 层名跟调参数、中文名三处必须对得上（都是按序号对应的）
+        assert_eq!(LAYER_NAMES.len(), LAYERS.len());
+        for b in LAYERS {
+            assert!(LAYER_NAMES.iter().any(|n| !n.is_empty()));
+            assert!(!b.id.is_empty());
         }
     }
 

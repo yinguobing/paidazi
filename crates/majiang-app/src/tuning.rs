@@ -112,6 +112,8 @@ pub struct Tuning {
     pub no_voice: bool,
     /// `MJ3D_NO_AMBIENCE=1`：不铺环境声（A/B 验收、量混音用）
     pub no_ambience: bool,
+    /// `MJ3D_AMB_LAYERS=insects,stream`：只铺这几层（不写就是三层全开）
+    pub amb_layers: Option<String>,
     /// 素材根目录（相对可执行文件或绝对路径）
     pub assets: Option<String>,
     /// 动画时长倍率（截图验收时放慢）
@@ -164,6 +166,7 @@ impl Default for Tuning {
             fps: false,
             no_voice: false,
             no_ambience: false,
+            amb_layers: None,
             assets: None,
             anim_scale: 1.0,
             slide_ms: None,
@@ -227,6 +230,7 @@ impl Tuning {
             fps: flag("MJ3D_FPS"),
             no_voice: flag("MJ3D_NO_VOICE"),
             no_ambience: flag("MJ3D_NO_AMBIENCE"),
+            amb_layers: std::env::var("MJ3D_AMB_LAYERS").ok(),
             assets: std::env::var("MJ3D_ASSETS").ok(),
             anim_scale: num("MJ3D_ANIM_SCALE").unwrap_or(1.0),
             slide_ms: num("MJ3D_SLIDE_MS"),

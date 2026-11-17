@@ -254,6 +254,8 @@ def write_manifest(built: list[dict]) -> None:
         "",
         "/// 一层做好的环境声。",
         "pub struct Built {",
+        "    /// 层名：`MJ3D_AMB_LAYERS=insects,stream` 用这个点单",
+        "    pub id: &'static str,",
         "    /// 相对 `assets/` 的路径",
         "    pub path: &'static str,",
         "    /// 循环一次多长（交叉淡化之后）",
@@ -268,7 +270,7 @@ def write_manifest(built: list[dict]) -> None:
     ]
     for b in built:
         lines.append(
-            f'    Built {{ path: "sfx/ambience/{b["out"]}", '
+            f'    Built {{ id: "{b["id"]}", path: "sfx/ambience/{b["out"]}", '
             f"loop_secs: {b['loop_secs']:.3f}, "
             f"lufs: {b['lufs']:.1f}, gain_db: {b['gain_db']:.1f} }},"
         )
@@ -375,6 +377,8 @@ def main() -> None:
                     help="把混音写到这个 wav")
     ap.add_argument("--plot", type=str, default="",
                     help="把三层包络画成 png")
+    ap.add_argument("--only", type=str, default="",
+                    help="只用这几层算混音（逗号分隔，跟 MJ3D_AMB_LAYERS 一个意思）")
     args = ap.parse_args()
 
     built = [build_layer(layer) for layer in LAYERS]
@@ -390,7 +394,11 @@ def main() -> None:
         )
 
     if args.preview > 0:
-        layers = voice(built, args.preview)
+        used = built
+        if args.only:
+            wanted: set[str] = {x.strip() for x in args.only.split(",") if x.strip()}
+            used = [b for b in built if b["id"] in wanted]
+        layers = voice(used, args.preview)
         mix = np.sum(list(layers.values()), axis=0)
         with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
             wav = pathlib.Path(tmp.name)

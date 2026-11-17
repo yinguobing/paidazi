@@ -5,6 +5,8 @@
 
 /// 一层做好的环境声。
 pub struct Built {
+    /// 层名：`MJ3D_AMB_LAYERS=insects,stream` 用这个点单
+    pub id: &'static str,
     /// 相对 `assets/` 的路径
     pub path: &'static str,
     /// 循环一次多长（交叉淡化之后）
@@ -16,7 +18,7 @@ pub struct Built {
 }
 
 pub const LAYERS: &[Built] = &[
-    Built { path: "sfx/ambience/insects.ogg", loop_secs: 8.807, lufs: -25.9, gain_db: 0.0 },
-    Built { path: "sfx/ambience/leaves.ogg", loop_secs: 7.557, lufs: -26.0, gain_db: -5.0 },
-    Built { path: "sfx/ambience/stream.ogg", loop_secs: 6.807, lufs: -26.0, gain_db: -11.0 },
+    Built { id: "insects", path: "sfx/ambience/insects.ogg", loop_secs: 8.807, lufs: -25.9, gain_db: 0.0 },
+    Built { id: "leaves", path: "sfx/ambience/leaves.ogg", loop_secs: 7.557, lufs: -26.0, gain_db: -5.0 },
+    Built { id: "stream", path: "sfx/ambience/stream.ogg", loop_secs: 6.807, lufs: -26.0, gain_db: -11.0 },
 ];

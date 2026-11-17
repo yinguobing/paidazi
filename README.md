@@ -123,6 +123,7 @@ cargo run -p majiang-ai --example stats -- 400 # 四 AI 自播 400 局的牌力�
 | `MJ3D_FPS` | 关 | 每秒打一次帧率 |
 | `MJ3D_VOICE_VOL` / `MJ3D_SFX_VOL` | 1.0 / 1.0 | 念牌音 / 音效总音量（素材已按响度对齐，1.0 就是设计电平） |
 | `MJ3D_AMB_VOL` | 0.62 | 环境声总音量（三层叠起来约 -31.6 LUFS，比念牌音低 11 dB）。游戏里按 `Alt` + `-`/`=` 也能调 |
+| `MJ3D_AMB_LAYERS` | 三层全开 | `=insects,stream` 只铺这几层（层名：insects / leaves / stream）。游戏里 `Alt` + `L` 可以当场开关风叶 |
 | `MJ3D_NO_AMBIENCE` | 关 | 不铺环境声（A/B 验收用） |
 | `MJ3D_NO_VOICE` | 关 | 不加载念牌音 |
 | `MJ3D_LOAD_HOLD` | 0 | 加载界面多停几秒（截加载界面） |

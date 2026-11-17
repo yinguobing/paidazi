@@ -62,5 +62,6 @@ run_one() {
   sleep 0.5
 }
 
-run_one amb_on ""
+# `ON_ENV="MJ3D_AMB_LAYERS=insects,stream"` 可以量"去掉某一层"之后的声音
+run_one amb_on "${ON_ENV:-}"
 run_one amb_off "MJ3D_NO_AMBIENCE=1"
