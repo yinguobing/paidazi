@@ -1789,11 +1789,6 @@ pub fn wind_glyph_pose(seat: usize) -> Transform {
     Transform::from_translation(pos)
 }
 
-/// 某家的右手方向（打牌的那只手）。
-pub fn seat_right(seat: usize) -> Vec3 {
-    seat_facing(seat) * Vec3::X
-}
-
 /// 某家"手牌所在的位置"（世界坐标）—— 副露动画里那几张牌从这里飞出来。
 ///
 /// 玩家自己的手牌其实画在正交相机那一层，世界坐标里没有实体；这里取的是
@@ -1801,6 +1796,47 @@ pub fn seat_right(seat: usize) -> Vec3 {
 pub fn hand_region(seat: usize, spread: f32) -> Vec3 {
     let local = Vec3::new(spread, TILE_T / 2.0, TABLE_SIZE / 2.0 - HAND_INSET);
     seat_facing(seat) * local + Vec3::Y * TABLE_TOP_Y
+}
+
+/// 人类玩家出牌时，那张牌在世界坐标里的出发点：**桌子的右下方**。
+///
+/// 自己的手牌不在世界坐标系里（它是挂在正交相机上的拟真 UI 层，见
+/// `hand_overlay_pose`），世界坐标里根本找不到"我手里那张牌在哪"。所以拿桌子
+/// 右下方顶替：屏幕上看正好在整排手牌的右端再往右下一点，牌像是从手背后翻出来的。
+///
+/// 别把它挪到牌墙里：这一点到弃牌行之间横着一段牌墙（`WALL_RING`），
+/// 直着飞会穿墙 —— 入场动画必须走抛物线（见 `layout::discard_arc`）。
+pub fn human_discard_origin() -> Vec3 {
+    Vec3::new(
+        TABLE_SIZE / 2.0 - 0.15,
+        TILE_T / 2.0,
+        TABLE_SIZE / 2.0 - 0.01,
+    ) + Vec3::Y * TABLE_TOP_Y
+}
+
+/// 某个世界坐标点正上方有多高的牌墙（`None` = 这一点上面没有墙）。
+///
+/// 墙牌躺平：厚度 `TILE_T` 竖着、牌长 `TILE_H` 沿径向、牌宽 `TILE_W` 沿段方向，
+/// 两墩叠起来，顶面在 `2 * TILE_T`。
+/// 位置直接从 `wall_pose` 推 —— 墙怎么摆，占位就怎么算，两边不会各算一套。
+/// `pad` 是查询者自己的半个身子（沿段、径向两个方向）：**牌不是质点**。
+/// 中心擦着墙边飞过去的时候，牌子本身早就压进墙里了 —— 不撑开这一点，
+/// 慢放截图里能看到牌从墙的边角上"蹭"过去（截图验证过，不是理论问题）。
+pub fn wall_top_at(p: Vec3, pad: Vec2) -> Option<f32> {
+    let along_lim = TILE_W / 2.0 + pad.x;
+    let radial_lim = TILE_H / 2.0 + pad.y;
+    for side in 0..4 {
+        let along = seat_facing(side) * Vec3::X;
+        let radial = seat_facing(side) * Vec3::Z;
+        for stack in 0..(WALL_SIDE_TILES / 2) {
+            let center = wall_pose(side, stack, WALL_SIDE_TILES, 0).translation;
+            let d = Vec3::new(p.x - center.x, 0.0, p.z - center.z);
+            if d.dot(along).abs() <= along_lim && d.dot(radial).abs() <= radial_lim {
+                return Some(TABLE_TOP_Y + 2.0 * TILE_T);
+            }
+        }
+    }
+    None
 }
 
 /// 手牌在**相机本地坐标**里的位置：前方 0.42 m、下方 13 cm。
@@ -2342,7 +2378,7 @@ mod mesh_tests {
     #[test]
     fn 各家右手方向对得上() {
         let check = |seat: usize, want: Vec3| {
-            let got = seat_right(seat);
+            let got = seat_facing(seat) * Vec3::X;
             assert!(
                 (got - want).length() < 1e-5,
                 "座位 {seat}: {got:?} ≠ {want:?}"

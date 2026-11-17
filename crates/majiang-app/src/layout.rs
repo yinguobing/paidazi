@@ -17,6 +17,7 @@ use majiang_core::meld::MeldKind;
 use majiang_core::tile::{Tile, from_counts};
 
 use crate::deal::{self, DealPlan};
+use crate::motion;
 use crate::scene::{self, TileSpec};
 
 /// 一张牌的身份：用来跟上一帧对齐。
@@ -88,8 +89,15 @@ pub enum Anim {
     Fall { delay: f32 },
     /// 胡的那张：抬起来跳
     Highlight,
-    /// 刚打出的那张：从打牌那家的右手侧飞过来，落下
-    DiscardDrop { offset: Vec3, height: f32 },
+    /// 刚打出的那张：从打牌那家的手里飞进弃牌区，抛物线越过牌墙
+    DiscardEntry {
+        /// 出发时的位姿（立着的那种朝向，飞的过程里倒下去）
+        from: Transform,
+        /// `None` = 出发时就摆成弃牌那样（人类玩家：起点在世界坐标里没有"立着的牌"）
+        from_rot: Option<Quat>,
+        /// 拱高：起点和落点之间横着牌墙，不拱就是穿墙
+        arc: f32,
+    },
     /// 副露：一张一张从手里（或别人那张弃牌）飞过来
     MeldFly { from: Vec3, delay: f32 },
     /// 发牌时还留在墙上，到点消失
@@ -601,16 +609,96 @@ fn layout_melds(game: &Game, round_no: u32, seen: &mut MeldSnapshot, out: &mut V
     }
 }
 
-/// 弃牌的入场偏移：**只沿自己那一行横着滑**，不往牌墙那边、也不往上。
+/// 弃牌入场的时长（秒，没缩放）。比摸牌（`deal::FLY`）短一点：出手该脆。
+pub const DISCARD_FLY: f32 = 0.26;
+
+/// 飞越牌墙时牌底离墙顶至少留多少余量（米）。
+const WALL_CLEARANCE: f32 = 0.008;
+
+/// 算出来的拱高再乘一点余量：贴着上限飞，落地前几帧看着像擦着墙顶过。
+const ARC_HEADROOM: f32 = 1.1;
+
+/// 完全不需要越墙时的最小拱高（米）：也得有点"扔"的姿态。
+const MIN_DISCARD_ARC: f32 = 0.05;
+
+/// 弃牌自己占多大（沿段、径向各半个牌身）：判断"头顶有没有墙"时要把它撑开。
 ///
-/// 三个约束，每个都踩过：
-/// - 竖直分量必须为 0：出牌是"放在桌上"。以前 offset.y = +5 cm，再叠 Drop 的 4.5 cm，
-///   牌在离桌 9.5 cm 的半空飘 0.2 s，看着就是"悬浮在空中"
-/// - 径向分量必须为 0：以前还有朝玩家方向的 8 cm，起点比落点更靠外，正好落在牌墙里 ——
-///   以前靠那 5 cm 抬高从墙顶飞过去，去掉高度以后就变成**贴着桌面穿墙**
-/// - 横向（沿行）留 18 cm：从右手侧滑进自己的位置，像真人把牌推过去
-fn discard_entry_offset(seat: usize) -> Vec3 {
-    scene::seat_right(seat) * 0.18
+/// 牌在空中从立着翻成躺着，竖直方向上最坏情况是牌长的一半（斜着的那一瞬），
+/// 再加 2 mm 兜住角度换算的零头。
+fn discard_pad() -> Vec2 {
+    Vec2::new(scene::TILE_W / 2.0, scene::TILE_H / 2.0)
+}
+
+/// 弃牌竖直方向的半个厚度（用来判断"牌底离墙顶还有多少"）。
+fn discard_half_height() -> f32 {
+    scene::TILE_H / 2.0 + 0.002
+}
+
+/// 弃牌入场算拱高时的采样点数。0.4 m 的路径上大约 1.5 mm 一个点，
+/// 足够保证"没有一个采样点穿墙"。
+const ARC_SAMPLES: usize = 256;
+
+/// 弃牌的入口：从**打牌那家自己手牌的右侧**飞进弃牌区，走抛物线。
+///
+/// 为什么要拱起来（用户："前点和落点中间隔了牌墙，所以轨迹是抛物线才对"）：
+/// - 起点在打牌那家手牌行的右端，径向约 0.42 m；
+/// - 落点在弃牌行，径向 0.24 m；
+/// - 中间正好横着自己那一段牌墙，径向 0.293 ~ 0.337 m，两层牌高 4.8 cm。
+///
+/// 所以直线一定穿墙。以前是"抬高 5 cm + 竖直落下"硬翻过去：牌在半空悬着，
+/// 看着像飘；现在高度随进度走抛物线，落地那一下正好是竖直速度最大的地方。
+///
+/// AI 家的起点是**真实的牌**：手牌行里第 `tiles_left` 格（也就是刚摸进来那张）。
+/// 人类玩家自己的手牌在独立图层里（正交相机 + layer 1），世界坐标里没有实体，
+/// 只能用桌子右下方顶替（`scene::human_discard_origin`）。
+fn discard_entry(seat: usize, tiles_left: usize, hand_layer: bool, target: Vec3) -> Anim {
+    let (from, from_rot) = if seat == 0 && hand_layer {
+        (
+            Transform::from_translation(scene::human_discard_origin()),
+            None,
+        )
+    } else {
+        // 打完以后手里还剩 `tiles_left` 张：出发点是"再往右一格"那一张
+        let hand = scene::hand_pose(seat, tiles_left, tiles_left + 1);
+        (hand, Some(hand.rotation))
+    };
+    Anim::DiscardEntry {
+        from,
+        from_rot,
+        arc: discard_arc(from.translation, target),
+    }
+}
+
+/// 弃牌的拱高：**只抬到刚够越过牌墙**，多一点都不要。
+///
+/// 沿路径采样，凡是被牌墙占住的那一点，都按"这一点需要多高"反推拱高，取最大值。
+/// 不叠 `flight_arc` 那种"长距离扔高一点"的装饰高度 —— 弃牌是从手边甩出去的，
+/// 抬得越高越像飘，用户第一次报的就是"牌悬在半空"。
+///
+/// 牌在空中是翻倒的（从立着的牌变成躺平的弃牌），所以最坏情况半高按牌长算，
+/// 不是按厚度算：翻到一半时牌是斜的，最低点比坐着的时候低。
+fn discard_arc(from: Vec3, to: Vec3) -> f32 {
+    let offset = from - to;
+    let half = discard_half_height();
+    let pad = discard_pad();
+    let mut needed = 0.0f32;
+    for i in 0..=ARC_SAMPLES {
+        let k = i as f32 / ARC_SAMPLES as f32;
+        let p = motion::appear_pos(to, offset, k);
+        let Some(top) = scene::wall_top_at(p, pad) else {
+            continue;
+        };
+        let lift = motion::arc_lift(k);
+        // 采样点正好压在起点/终点上时 `lift` 是 0：那两点本来就在墙外，
+        // 拿它反推会除出无穷大。跳过 —— 测试里另有断言保证这两点不在墙里。
+        if lift < 0.02 {
+            continue;
+        }
+        needed = needed.max((top + half + WALL_CLEARANCE - p.y) / lift);
+    }
+    // 起点、落点都在墙外，正常路径必然会在墙上取到一个正值；万一没碰到墙
+    // （比如将来的短距离弃牌），也给个最小拱高，别贴着桌面平移。
+    needed.max(MIN_DISCARD_ARC) * ARC_HEADROOM
 }
 
 /// 弃牌：一桌两行，最后一张打出的牌抬 6 mm。
@@ -684,11 +772,16 @@ fn layout_discards(game: &Game, mem: &mut SceneMemory, cfg: Cfg, out: &mut Vec<P
                             delay: cfg.draw_pause + deal::FLY,
                         });
                     }
-                    // 正常出牌：贴着桌面、沿着**自己那一行**横着滑进来，落一下。
-                    None => placement.anims.push(Anim::DiscardDrop {
-                        offset: discard_entry_offset(seat),
-                        height: 0.022,
-                    }),
+                    // 正常出牌：从自己手牌右侧飞进弃牌区，抛物线越过牌墙。
+                    None => {
+                        let (left, _) = hand_slot(seat);
+                        placement.anims.push(discard_entry(
+                            seat,
+                            left,
+                            cfg.hand_layer,
+                            pose.translation,
+                        ));
+                    }
                 }
             }
             out.push(placement);
@@ -1091,7 +1184,7 @@ mod tests {
                 .filter(|p| {
                     p.anims
                         .iter()
-                        .any(|a| matches!(a, Anim::DiscardDrop { .. }))
+                        .any(|a| matches!(a, Anim::DiscardEntry { .. }))
                 })
                 .count()
         };
@@ -1118,31 +1211,114 @@ mod tests {
         }
     }
 
-    /// 弃牌的入场路径不许朝牌墙那边跑，也不许有竖直位移 ——
-    /// 起点落在牌墙里 = 牌贴着桌面穿墙（用户："牌穿墙而过"）。
+    /// 弃牌入场的几何：起点在打牌那家**手牌的右侧**，落点在弃牌行，
+    /// 中间横着牌墙 —— 所以直线一定穿墙，只能走抛物线（用户原话：
+    /// "起点就是在玩家手牌右侧的……前点和落点中间隔了牌墙，轨迹是抛物线才对"）。
     #[test]
-    fn 弃牌入场不穿牌墙() {
+    fn 弃牌从手牌右侧抛物线越过牌墙() {
         for seat in 0..4 {
-            let slot = scene::discard_pose(seat, 2).translation;
-            let offset = discard_entry_offset(seat);
-            let radial = scene::seat_facing(seat) * Vec3::Z;
-            assert!(offset.y.abs() < 1e-6, "出牌不该有竖直位移：{offset:?}");
-            assert!(
-                offset.dot(radial).abs() < 1e-6,
-                "不许朝牌墙方向偏（起点会落到墙里）：{offset:?}"
-            );
-            // 起点到桌心的径向距离不能比落点大
-            let start = slot + offset;
-            let r = |p: Vec3| (p.x * radial.x + p.z * radial.z).abs();
-            assert!(
-                r(start) <= r(slot) + 1e-6,
-                "座位{seat}：起点比落点更靠外，会穿墙"
-            );
-            // 也不该滑到自己这一行之外（横向 18 cm 还在桌面内）
-            let tangential = scene::seat_right(seat);
-            let t = |p: Vec3| p.x * tangential.x + p.z * tangential.z;
-            assert!((t(start) - t(slot)).abs() <= 0.2, "座位{seat}：横向滑太远");
+            for index in [0usize, 5, 17] {
+                for hand_layer in [true, false] {
+                    // `hand_layer` 只影响玩家自己那一家
+                    if !hand_layer && seat != 0 {
+                        continue;
+                    }
+                    let to = scene::discard_pose(seat, index).translation;
+                    let (from, from_rot, arc) = match discard_entry(seat, 13, hand_layer, to) {
+                        Anim::DiscardEntry {
+                            from,
+                            from_rot,
+                            arc,
+                        } => (from, from_rot, arc),
+                        other => panic!("座位{seat}：弃牌该走入场动画，得到 {other:?}"),
+                    };
+                    let offset = from.translation - to;
+                    // 1) 起点在墙外（靠玩家那一侧）
+                    assert!(
+                        scene::wall_top_at(from.translation, discard_pad()).is_none(),
+                        "座位{seat}：起点落在牌墙占位上 —— 牌会从墙里冒出来"
+                    );
+                    // 2) 直着飞一定穿墙：这条动画不是白拱的
+                    let straight_hits = (0..=ARC_SAMPLES)
+                        .map(|i| i as f32 / ARC_SAMPLES as f32)
+                        .filter(|&k| {
+                            scene::wall_top_at(motion::appear_pos(to, offset, k), discard_pad())
+                                .is_some()
+                        })
+                        .count();
+                    assert!(
+                        straight_hits > 0,
+                        "座位{seat}(index={index}, hand_layer={hand_layer})：\
+                         起点到落点居然不经过牌墙，那这条抛物线就白拱了"
+                    );
+                    // 3) 拱高够：任何落在墙上的采样点，牌底都在墙顶之上
+                    let half = discard_half_height();
+                    for i in 0..=ARC_SAMPLES {
+                        let k = i as f32 / ARC_SAMPLES as f32;
+                        let p = motion::appear_pos_arc(to, offset, arc, k);
+                        if let Some(top) = scene::wall_top_at(p, discard_pad()) {
+                            assert!(
+                                p.y - half >= top + WALL_CLEARANCE - 1e-6,
+                                "座位{seat}(index={index}) k={k:.3}：牌底 {:.3} 低于墙顶 {top:.3} —— 穿墙",
+                                p.y - half
+                            );
+                        }
+                        assert!(
+                            p.y >= scene::TILE_T / 2.0 - 1e-6,
+                            "座位{seat}(index={index}) k={k:.3}：牌陷进桌面了（y={:.3}）",
+                            p.y
+                        );
+                    }
+                    // 4) 拱高别太夸张（超过 25 cm 就是"把牌扔上天"）
+                    assert!(arc > 0.02 && arc < 0.25, "座位{seat}：拱高 {arc:.3} 不合理");
+                    // 5) 起点在**手牌右侧**（人类玩家是桌子右下方）
+                    if from_rot.is_none() {
+                        assert_eq!(seat, 0, "只有玩家自己那家没有世界坐标里的手牌");
+                    } else {
+                        let local = scene::seat_facing(seat).inverse()
+                            * Vec3::new(from.translation.x, 0.0, from.translation.z);
+                        let right = (scene::seat_facing(seat) * Vec3::X).dot(Vec3::new(
+                            from.translation.x,
+                            0.0,
+                            from.translation.z,
+                        ));
+                        assert!(
+                            right > 0.1,
+                            "座位{seat}：起点该在手牌右侧（右手方向 {right:.3}）"
+                        );
+                        assert!(
+                            local.z > 0.38,
+                            "座位{seat}：起点该在手牌那一行上（径向 {:.3}）",
+                            local.z
+                        );
+                    }
+                }
+            }
         }
+    }
+
+    /// 人类玩家的手牌在独立图层里，世界坐标里没有实体：
+    /// 起点固定在桌子右下方（屏幕上=手牌右端再往右下）。
+    #[test]
+    fn 人类玩家从桌子右下方飞牌() {
+        let origin = scene::human_discard_origin();
+        assert!(origin.x > 0.25, "起点该在桌面右侧：x={:.3}", origin.x);
+        assert!(origin.z > 0.4, "起点该在靠近玩家那一边：z={:.3}", origin.z);
+        assert!(
+            scene::wall_top_at(origin, discard_pad()).is_none(),
+            "起点不能落在牌墙里"
+        );
+        // 落在桌面内（别飞到桌子外面去）
+        assert!(origin.x < scene::TABLE_SIZE / 2.0 && origin.z < scene::TABLE_SIZE / 2.0);
+        // 比弃牌落点（0.24）和外圈手牌行（0.42）之间的那条缝更靠外一点点：
+        // 牌是从玩家这一侧、手背后翻出来的
+        let nearest = scene::discard_pose(0, 0).translation;
+        assert!(
+            origin.z > nearest.z + 0.15,
+            "起点该明显比弃牌行更靠近玩家：{:.3} vs {:.3}",
+            origin.z,
+            nearest.z
+        );
     }
 
     /// 报听那家是"摸完立刻打"（引擎一步做完）：弃牌要从牌墙飞出来，
@@ -1198,8 +1374,8 @@ mod tests {
         assert!(
             auto.anims
                 .iter()
-                .any(|a| matches!(a, Anim::DiscardDrop { .. })),
-            "报听的人出牌也该从自己右手边滑出来，跟别人一样"
+                .any(|a| matches!(a, Anim::DiscardEntry { .. })),
+            "报听的人出牌也该从自己手里飞出来，跟别人一样"
         );
     }
 
@@ -1247,8 +1423,8 @@ mod tests {
             !auto
                 .anims
                 .iter()
-                .any(|a| matches!(a, Anim::DiscardDrop { .. })),
-            "不该再走「从右手边滑出来」那套"
+                .any(|a| matches!(a, Anim::DiscardEntry { .. })),
+            "不该再走「从手里飞出来」那套"
         );
         assert!((ghost.1 - 0.43).abs() < 1e-6, "摸牌段在停顿之后");
         assert!(
@@ -1522,9 +1698,9 @@ mod tests {
             p.role == Role::Discard
                 && p.anims
                     .iter()
-                    .any(|a| matches!(a, Anim::DiscardDrop { .. }))
+                    .any(|a| matches!(a, Anim::DiscardEntry { .. }))
         });
-        assert!(dropped.is_some(), "刚打出的那张要从右边飞进弃牌区");
+        assert!(dropped.is_some(), "刚打出的那张要从手牌右侧飞进弃牌区");
     }
 
     /// 牌墙的取法：一条线，队头先取；杠后补张从队尾取，不算进队头。

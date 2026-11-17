@@ -281,22 +281,22 @@ fn apply_anim(
             layout::Anim::Highlight => {
                 commands.entity(entity).insert(Highlight { elapsed: 0.0 });
             }
-            layout::Anim::DiscardDrop { offset, height } => {
-                commands.entity(entity).insert((
-                    Drop {
-                        elapsed: 0.0,
-                        height: *height,
-                        dur: 0.16 * scale,
-                    },
-                    Appear {
-                        offset: *offset,
-                        from_rot: None,
-                        arc: 0.0,
-                        delay: 0.0,
-                        dur: 0.22 * scale,
-                        elapsed: 0.0,
-                    },
-                ));
+            layout::Anim::DiscardEntry {
+                from,
+                from_rot,
+                arc,
+            } => {
+                // 一条抛物线：起点在打牌那家的手里（人类玩家是桌子右下方），
+                // 越过牌墙落进弃牌行。竖直速度最大的一刻正好是落地那一刻 ——
+                // 不用再叠一个"落下"组件，也就不会出现"抬着 5 cm 悬在半空"。
+                commands.entity(entity).insert(Appear {
+                    offset: from.translation - p.pose.translation,
+                    from_rot: *from_rot,
+                    arc: *arc,
+                    delay: 0.0,
+                    dur: layout::DISCARD_FLY * scale,
+                    elapsed: 0.0,
+                });
             }
             layout::Anim::MeldFly { from, delay } => {
                 stats.meld += 1;
@@ -517,16 +517,6 @@ pub fn update_sparks(
 #[derive(Component)]
 pub struct MeldTile;
 
-/// 刚落下的牌：从 `height` 高度掉下来，0.18 s 落定。
-#[derive(Component)]
-pub struct Drop {
-    pub elapsed: f32,
-    pub height: f32,
-    /// 落定要多久。**要跟着 `MJ3D_ANIM_SCALE` 一起缩放** —— 以前这里写死 0.18 s，
-    /// 慢放验收时"落下"早就停了，牌还悬在半路（横向那段还在走）。
-    pub dur: f32,
-}
-
 /// 入场动画：从 `offset` 处滑到静止位置（按 `dur` 缓出）。
 ///
 /// 为什么是"重建后挂个组件"而不是增量更新：整桌重建只要几毫秒，比增量同步少一大坨
@@ -707,12 +697,7 @@ type TileEntryQuery<'w, 's> = Query<
 /// 临时诊断：每秒打一次"还在动画里的牌"（`MJ3D_TRACE` 时挂上）。
 pub fn debug_anims(
     time: Res<Time>,
-    tiles: Query<(
-        &TileView,
-        Option<&Appear>,
-        Option<&Drop>,
-        &crate::scene::Pose,
-    )>,
+    tiles: Query<(&TileView, Option<&Appear>, &crate::scene::Pose)>,
     mut acc: Local<f32>,
 ) {
     *acc += time.delta_secs();
@@ -720,24 +705,22 @@ pub fn debug_anims(
         return;
     }
     *acc = 0.0;
-    for (view, appear, drop, pose) in &tiles {
+    for (view, appear, pose) in &tiles {
         // 只报"还没演完"的：演完了组件还挂着（没人摘），每秒刷一遍没意义。
         // 一直打印 = 动画卡住了，那就是 bug —— 这行日志就是给这种时候留的。
-        let running = appear.is_some_and(|a| a.elapsed < a.delay + a.dur)
-            || drop.is_some_and(|d| d.elapsed < d.dur);
+        let running = appear.is_some_and(|a| a.elapsed < a.delay + a.dur);
         if !running {
             continue;
         }
         let n = view.base_rot * Vec3::Z;
         info!(
-            "anim seat={:?} tile={} normal=({:.2},{:.2},{:.2}) appear={:?} drop={:?} pos.y={:.3} lift={:.4} base.y={:.3}",
+            "anim seat={:?} tile={} normal=({:.2},{:.2},{:.2}) appear={:?} pos.y={:.3} lift={:.4} base.y={:.3}",
             view.seat,
             view.tile.id(),
             n.x,
             n.y,
             n.z,
             appear.map(|a| a.elapsed),
-            drop.map(|d| d.elapsed),
             pose.pos.map(|p| p.y).unwrap_or(0.0),
             pose.lift,
             view.base.y
@@ -809,7 +792,6 @@ type TileLiftQuery<'w, 's> = Query<
         Entity,
         &'static TileView,
         &'static mut scene::Pose,
-        Option<&'static mut Drop>,
         Option<&'static mut Highlight>,
     ),
 >;
@@ -825,7 +807,7 @@ pub fn animate_lift(table: Res<Table>, time: Res<Time>, mut tiles: TileLiftQuery
         _ => Vec::new(),
     };
     let dt = time.delta_secs();
-    for (entity, view, mut pose, drop, highlight) in &mut tiles {
+    for (entity, view, mut pose, highlight) in &mut tiles {
         let declare_hint =
             view.seat == Some(0) && view.face_up && declare_tiles.contains(&view.tile);
         let mut lift = if table.hover == Some(entity) {
@@ -843,12 +825,6 @@ pub fn animate_lift(table: Res<Table>, time: Res<Time>, mut tiles: TileLiftQuery
             let pulse = (highlight.elapsed * 4.0).sin();
             lift += 0.020 + 0.006 * pulse;
             scale = Vec3::splat(1.0 + 0.05 * pulse.max(0.0));
-        }
-        if let Some(mut drop) = drop {
-            drop.elapsed += dt;
-            // 收尾用"快落"曲线（k²）：越接近桌面掉得越快，落地那一下才脆
-            let k = (drop.elapsed / drop.dur.max(0.01)).clamp(0.0, 1.0);
-            lift += drop.height * (1.0 - k * k);
         }
         // 值没变就不写：静止的牌不该每帧标记"改过"
         if pose.lift != lift {
