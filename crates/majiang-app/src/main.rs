@@ -335,6 +335,11 @@ pub struct FpsMeter {
 }
 
 impl FpsMeter {
+    /// 启动到现在多久（秒）
+    pub fn since_start(&self) -> f64 {
+        self.since_start
+    }
+
     pub fn total_frames(&self) -> u32 {
         self.total_frames
     }
@@ -371,7 +376,7 @@ fn log_stalls(time: Res<Time>, mut frame: Local<u32>) {
 /// 帧率上限：这块游戏在 60 fps 以上只是多烧 CPU（回合制的牌桌没有高速运动）。
 ///
 /// 为什么不在 `PresentMode` 上想办法：默认已经是 `Fifo`（vsync），但在 Wayland + NVIDIA
-/// 上实测不封顶（这台机器跑到 ~157 fps，150% CPU）。所以用"睡到下一帧该来的时刻"
+/// 上实测不封顶（这台机器跑到 ~150 fps，150% CPU）。所以用"睡到下一帧该来的时刻"
 /// 这种最土的办法：把一帧的时间补到 `1/fps` 秒。
 fn frame_cap(mut next: Local<Option<std::time::Instant>>) {
     let fps = tuning::tuning().fps_cap as f32;
@@ -402,13 +407,37 @@ fn measure_fps(time: Res<Time>, mut meter: ResMut<FpsMeter>) {
     }
 }
 
-fn fps_log(meter: Res<FpsMeter>) {
-    if let Some(fps) = meter.steady_fps()
-        && meter.total_frames.is_multiple_of(60)
-    {
-        info!("fps ≈ {fps:.0}");
+fn fps_log(
+    meter: Res<FpsMeter>,
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    mut starving: Local<bool>,
+) {
+    let Some(fps) = meter.steady_fps() else {
+        return;
+    };
+    let w = windows.single().ok();
+    if meter.total_frames.is_multiple_of(60) {
+        info!(
+            "fps ≈ {fps:.0}（焦点={:?} 可见={:?} 尺寸={:?}）",
+            w.map(|w| w.focused),
+            w.map(|w| w.visible),
+            w.map(|w| (w.width(), w.height()))
+        );
+    }
+    // 帧率远低于上限 = 合成器根本没在给我们帧回调（2026-11-17 踩过一次：
+    // Wayland 下 `wl_callback.done` 只来 ~5 次/秒，整个游戏被压到 7 fps）。
+    // 这时候关阴影、关牌面、换 present mode 都没用 —— 只能从合成器那边解决。
+    let cap = tuning::tuning().fps_cap as f64;
+    if cap > 0.0 && fps < cap * 0.5 && meter.since_start() > 5.0 && !*starving {
+        *starving = true;
+        warn!(
+            "帧率只有 {fps:.0} fps（上限 {cap:.0}）：合成器/窗口这一层在限速，不是渲染能力不够。\
+             先看窗口是不是被别的窗口挡住、或者会话的合成器卡住了（重启会话可解）；\
+             查证用 `WAYLAND_DEBUG=1` 数 `wl_callback` 每秒来几次"
+        );
     }
 }
+
 
 fn shot_driver(
     mut commands: Commands,
