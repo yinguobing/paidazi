@@ -178,6 +178,9 @@ fn main() {
     }
     app.init_resource::<FpsMeter>()
         .add_systems(Update, measure_fps);
+    if tuning::tuning().fps_cap > 0 {
+        app.add_systems(Last, frame_cap);
+    }
     if tuning::tuning().trace {
         app.add_systems(Update, log_stalls);
     }
@@ -281,6 +284,30 @@ fn log_stalls(time: Res<Time>, mut frame: Local<u32>) {
     *frame += 1;
     if time.delta_secs() > 0.1 {
         info!("第 {} 帧卡了 {:.2} s", *frame, time.delta_secs());
+    }
+}
+
+/// 帧率上限：这块游戏在 60 fps 以上只是多烧 CPU（回合制的牌桌没有高速运动）。
+///
+/// 为什么不在 `PresentMode` 上想办法：默认已经是 `Fifo`（vsync），但在 Wayland + NVIDIA
+/// 上实测不封顶（这台机器跑到 ~157 fps，150% CPU）。所以用"睡到下一帧该来的时刻"
+/// 这种最土的办法：把一帧的时间补到 `1/fps` 秒。
+fn frame_cap(mut next: Local<Option<std::time::Instant>>) {
+    let fps = tuning::tuning().fps_cap as f32;
+    if fps <= 0.0 {
+        return;
+    }
+    let budget = std::time::Duration::from_secs_f32(1.0 / fps);
+    let now = std::time::Instant::now();
+    // 用绝对时刻排队，而不是"这一帧还剩多少"：用 delta 算会一帧睡满、一帧不睡，
+    // 两帧对消，实际跑出来是一半的帧率（30 的设定跑出 47 fps，踩过）
+    let next_frame = next.get_or_insert(now);
+    if *next_frame > now {
+        std::thread::sleep(*next_frame - now);
+        *next_frame += budget;
+    } else {
+        // 已经落后了（加载、卡顿）：从这一帧重新排队，别追帧
+        *next_frame = now + budget;
     }
 }
 

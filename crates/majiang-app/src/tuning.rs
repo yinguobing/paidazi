@@ -83,6 +83,12 @@ pub struct Tuning {
     pub hand_layer: bool,
     /// 听牌提示档位（`MJ3D_HINT=off|tenpai|full`，默认只说"报听了在等什么"）
     pub hint: crate::hint::Hint,
+    /// 帧率上限（`MJ3D_FPS_CAP`，默认 60；0 = 不封顶）。
+    ///
+    /// 为什么要有：Wayland + NVIDIA 上 vsync 实测不生效，游戏会一路跑到 157 fps、
+    /// 吃 150% CPU。60 以上对一张回合制的牌桌没有意义（实测 60 → 79%、30 → 62%）。
+    /// 想看顺滑的视角移动可以 `MJ3D_FPS_CAP=120`。
+    pub fps_cap: u32,
     /// `MJ3D_PAUSED=1`：开局就是暂停状态（截暂停界面用）
     pub start_paused: bool,
     /// `MJ3D_REPLAY=牌谱.json`：不走正常开局，直接把这局牌重放出来（验收/复现用）
@@ -134,6 +140,7 @@ impl Default for Tuning {
             demo_select: false,
             hand_layer: true,
             hint: crate::hint::Hint::default(),
+            fps_cap: 60,
             start_paused: false,
             replay_path: None,
             record_path: None,
@@ -188,6 +195,10 @@ impl Tuning {
                 .map(|v| v != "0")
                 .unwrap_or(true),
             hint: crate::hint::Hint::parse(std::env::var("MJ3D_HINT").ok().as_deref()),
+            fps_cap: std::env::var("MJ3D_FPS_CAP")
+                .ok()
+                .and_then(|v| v.trim().parse().ok())
+                .unwrap_or(60),
             start_paused: flag("MJ3D_PAUSED"),
             replay_path: std::env::var("MJ3D_REPLAY").ok(),
             record_path: std::env::var("MJ3D_RECORD").ok(),
@@ -258,6 +269,7 @@ mod tests {
         assert!(!d.no_face && !d.autoplay && !d.no_deal);
         assert_eq!(d.anim_scale, 1.0);
         assert_eq!(d.ai_delay_secs(), 1.0);
+        assert_eq!(d.fps_cap, 60, "默认封顶 60：不封顶会烧到 150% CPU");
     }
 
     /// `MJ3D_DECLARE`：旧的 `1` 还是"下家报听"，`all` 是四家都报听。
