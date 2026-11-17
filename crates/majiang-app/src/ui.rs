@@ -42,8 +42,6 @@ const TEXT_BRASS: Color = Color::srgb(0.812, 0.694, 0.451);
 /// 角牌离屏幕边的距离
 pub const PLAQUE_INSET: f32 = 18.0;
 pub const PLAQUE_RADIUS: f32 = 5.0;
-/// 状态条的高度（只在有话说的时候出现）
-
 pub const BUTTON_W: f32 = 112.0;
 pub const BUTTON_H: f32 = 40.0;
 pub const BUTTON_GAP: f32 = 10.0;
