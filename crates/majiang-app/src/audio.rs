@@ -149,6 +149,8 @@ impl SoundBank {
 #[derive(Resource)]
 pub(crate) struct VoiceBank {
     seats: Vec<SeatVoice>,
+    /// 每个座位用的音色 id（trace 里打出来，改错了才看得见）
+    ids: Vec<&'static str>,
 }
 
 struct SeatVoice {
@@ -161,12 +163,18 @@ struct SeatVoice {
     ting: Clip,
 }
 
-/// 四个座位用的音色（素材来自 JS 仓库 `web/player-voices/`，由 Qwen3-TTS 离线生成）
-const VOICE_IDS: [&str; 4] = ["vivian", "serena", "dylan", "eric"];
+/// 座位 → 音色，顺序跟 `play::SEAT_NAMES` 一致（0 是你、1 老炮、2 苏苏、3 老陈）。
+///
+/// 素材来自 JS 仓库 `web/player-voices/`，Qwen3-TTS 离线生成，每套音色有标签：
+/// vivian 女声·标准、serena 女声·轻柔、dylan 男声·北京话、eric 男声·四川话。
+///
+/// 2026-11-18 用户要求把老炮和苏苏的调过来：老炮（凶、爱碰爱杠）配北京话男声，
+/// 苏苏（算得清、嘴上装弱）配轻柔女声 —— 原来这一对是反的。
+const VOICE_BY_SEAT: [&str; 4] = ["vivian", "dylan", "serena", "eric"];
 
 impl VoiceBank {
     pub fn load(asset_server: &AssetServer) -> Self {
-        let seats = VOICE_IDS
+        let seats = VOICE_BY_SEAT
             .iter()
             .map(|voice| {
                 // 念牌音的时长也在表里（0.4~0.9 s）—— 下一家要等它念完
@@ -187,7 +195,24 @@ impl VoiceBank {
                 }
             })
             .collect();
-        VoiceBank { seats }
+        info!(
+            "念牌音色：{}",
+            crate::play::SEAT_NAMES
+                .iter()
+                .zip(VOICE_BY_SEAT)
+                .map(|(seat, voice)| format!("{seat} {voice}"))
+                .collect::<Vec<_>>()
+                .join(" · ")
+        );
+        VoiceBank {
+            seats,
+            ids: VOICE_BY_SEAT.to_vec(),
+        }
+    }
+
+    /// 这个座位用哪套音色。
+    pub fn id_of(&self, seat: usize) -> Option<&'static str> {
+        self.ids.get(seat).copied()
     }
 
     /// 念牌音落地了多少 / 一共多少（加载界面用）。
@@ -413,8 +438,12 @@ pub fn play_event_sounds(
             // 念完的尾巴留 40 ms，两句连得太紧像一个人喘不上气
             voice_until = at + clip.seconds + 0.04;
             if tuning().trace {
+                let voice_id = event
+                    .seat
+                    .and_then(|s| voice.as_ref().and_then(|v| v.id_of(s)))
+                    .unwrap_or("?");
                 info!(
-                    "念牌 {:?} seat={:?}（{:.2}s 后开口）",
+                    "念牌 {:?} seat={:?}（{voice_id}）（{:.2}s 后开口）",
                     event.kind,
                     event.seat,
                     at - now
@@ -709,6 +738,7 @@ mod tests {
 
     fn voice_bank() -> VoiceBank {
         VoiceBank {
+            ids: (0..4).map(|_| "test").collect(),
             seats: (0..4)
                 .map(|_| SeatVoice {
                     tiles: vec![clip(0.5); 34],
@@ -734,6 +764,28 @@ mod tests {
             from: None,
             reason: None,
         }
+    }
+
+    /// 座位和音色的对应关系是**有意的**，不是目录顺序：老炮用北京话男声、苏苏用轻柔女声。
+    ///
+    /// 这条测试挂在这里，是因为这四个字符串一被"顺手排个序"就会静默换人 ——
+    /// 不会报错，只会打一局之后才觉得"声音怎么不对"。
+    #[test]
+    fn 谁用哪个音色() {
+        let table: Vec<(&str, &str)> = crate::play::SEAT_NAMES
+            .iter()
+            .copied()
+            .zip(VOICE_BY_SEAT)
+            .collect();
+        assert_eq!(
+            table,
+            vec![
+                ("你", "vivian"),
+                ("老炮", "dylan"),
+                ("苏苏", "serena"),
+                ("老陈", "eric")
+            ]
+        );
     }
 
     /// 报听那一下引擎一次发两条事件（报听 + 打牌），两条念牌音不能同时开口。

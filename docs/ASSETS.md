@@ -139,9 +139,23 @@ node tools/bake-faces.mjs        # 输出 assets/faces/png/<name>.png
 ## 念牌音
 
 `assets/voice/<voice>/t00..t33.ogg` + `pong/kong/hu/zimo/ting.ogg`，四套音色
-（vivian / serena / dylan / eric）分别给四个座位。素材来自 JS 仓库的 Qwen3-TTS 生成结果，
-转单声道 OGG 后每套约 330 KB。Bevy 侧只开了 `vorbis` 解码，所以统一用 OGG：
-换 mp3 要么开 `mp3` 特性、要么就得多一套解码器。
+分别给四个座位。素材来自 JS 仓库的 Qwen3-TTS 生成结果，转单声道 OGG 后每套约 330 KB。
+Bevy 侧只开了 `vorbis` 解码，所以统一用 OGG：换 mp3 要么开 `mp3` 特性、
+要么就得多一套解码器。
+
+座位和音色的对应（`audio.rs::VOICE_BY_SEAT`，顺序跟 `play::SEAT_NAMES` 一致）：
+
+| 座位 | 音色 | 标签 |
+|---|---|---|
+| 0 你 | vivian | 女声 · 标准 |
+| 1 老炮 | dylan | 男声 · 北京话 |
+| 2 苏苏 | serena | 女声 · 轻柔 |
+| 3 老陈 | eric | 男声 · 四川话 |
+
+标签来自 JS 仓库 `/api/voices` 那五个音色的说明（`ryan` 没生成齐，没用）。
+2026-11-18 用户要求把老炮和苏苏对调 —— 原来老炮配的是轻柔女声、苏苏配的是北京话男声，
+跟两个角色的性格是反的。`MJ3D_TRACE=1` 打一行 `念牌音色：你 vivian · 老炮 dylan · …`
+就能确认改到位了。
 
 播放逻辑在 `play::play_event_sounds`：跟音效共用一条事件流，
 弃牌念牌名、碰/杠/报听念动词、自摸念"自摸"、别人点炮念"胡"。
