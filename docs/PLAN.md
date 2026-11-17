@@ -341,7 +341,7 @@ wav 要开 feature —— 这就是之前 panic 的真因：`rodio::Decoder::bui
 
 ## 11. 下一步
 
-1. ~~打包与发布~~ / ~~CI~~ / ~~LICENSE~~：2026-11-17 已补（`dist/` 99 MB、三道闸、MIT）；
+1. ~~打包与发布~~ / ~~CI~~ / ~~LICENSE~~：2026-11-17 已补（`dist/` 83 MB、三道闸、MIT）；
    还差打 tag `v0.2.0` 和 GitHub Release
 2. 一局结束 → 下一局的过渡：现在新牌是"啪"一下摆好，可以给整桌一个短动画
 3. 荒庄流程再顺一遍（墙摸完 → 结算 → 连庄）
@@ -1222,6 +1222,40 @@ pub struct TurnOptions {
 
 教训：**"抬起来"和"悬着"是两件事** —— 关键是高度随时间怎么变，不是有没有高度。
 另外，报"穿墙"的时候先算几何（起点/落点/障碍各在哪一圈），别急着调参数。
+
+### 包体积：82 MB → 66 MB，靠关掉没用的 Bevy 子系统（2026-11-17）
+
+用户问"安装包怎么这么大"，拆开量了一下：99 MB = 82 MB 二进制 + 17 MB 素材
+（字体 11、贴图 3.6、念牌音 1.8、牌面 1.4）。大头是**静态链接的引擎**，不是素材。
+
+原因很具体：`bevy = { version = "0.20", features = [...] }` 是**默认特性全开**，
+而 Bevy 的 `default = ["2d", "3d", "ui", "audio"]` 这四个特性组会顺带把
+gltf、scene、animation、picking、gilrs（手柄）、gizmos、sprite、state、sysinfo
+全编进去 —— 我们一个都没用到（网格全是程序化生成的，拾取是自写射线，
+动画是手写 `Pose`/`Appear`，没做主菜单所以没有 `States`）。
+
+改成 `default-features = false` + 逐项列真用到的（见 `Cargo.toml` 的注释），
+`bevy_*` crate 从 66 个降到 51 个：
+
+| 指标 | 之前 | 之后 |
+|---|---|---|
+| 二进制 | 85.6 MB | **68.9 MB**（-19%） |
+| 整包 `dist/` | 99 MB | **83 MB** |
+| `cargo build --release` 增量 | ~3:00 | **2:24** |
+| 体积换来的编译时间 | — | 依赖少了，编译反而更快 |
+
+有意留着的：`complex_script_segmentation`（不开的话中文断行每帧刷 ICU4X 错误）、
+`ktx2` + `zstd_rust` + `tonemapping_luts`（TonyMcMapface 的 LUT 是 KTX2 压缩的）、
+`x11` + `wayland`（本机 Wayland，别人机器可能只有 X）、`vorbis` + `wav`（
+音效和念牌音就这两种；flac/mp3/aac 不编）。
+
+**没做的**（用户明确：还在快速迭代，优先编译速度和可调试性）：
+- `panic = "abort"`（省 1~2 MB，但崩溃没回溯）
+- 字体子集化（11 MB → 约 1 MB，收益最大，但漏一个字就是豆腐块）
+- `opt-level = "s"` / fat LTO（变慢、编译更久）
+
+验证：截图（台呢/牌墙/手牌/HUD/箭头/影子全正常，58 fps）、`MJ3D_TRACE` 里
+念牌音和音效都在放、190+ 测试全绿。
 
 ### 拾取只认"自己手里的牌"（2026-11-17）
 

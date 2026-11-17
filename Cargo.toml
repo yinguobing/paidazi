@@ -19,7 +19,56 @@ majiang-core = { path = "crates/majiang-core" }
 # 不开这个特性，中文换行时 ICU4X 找不到 CJ 分词模型，每次排版都往 stderr 打一条
 # "ICU4X data error: No segmentation model ..."（走 log + 直接写 stderr，过滤压不住）。
 # jpeg：台呢/木纹素材是 JPG（1k 每张 100~200 KB，比 PNG 省一半体积）
-bevy = { version = "0.20", features = ["complex_script_segmentation", "jpeg"] }
+# 只开真用到的 Bevy 子系统。默认的 `2d` / `3d` / `ui` 三个特性组会顺带编进
+# gltf、scene、animation、picking、gilrs（手柄）、gizmos、sprite、state、
+# sysinfo —— 这些我们一个都没用到，但每个都是几 MB 的静态代码。
+#
+# `complex_script_segmentation` 必须留着：不开的话 `bevy_text` → parley 的中文断行
+# 每帧往 stderr 打一条 ICU4X 错误（见下）。
+# 音频只开 vorbis + wav：念牌音和音效就是这两种，flac/mp3/aac/mp4 不编进去。
+bevy = { version = "0.20", default-features = false, features = [
+    # 应用骨架
+    "bevy_asset",
+    "bevy_log",
+    "async_executor",
+    "multi_threaded",
+    "std",
+    "reflect_auto_register",
+    # 窗口与输入（x11 + wayland 都留：本机是 Wayland，别人的机器可能只有 X）
+    "bevy_winit",
+    "bevy_window",
+    "bevy_input_focus",
+    "x11",
+    "wayland",
+    # 渲染：3D + 后处理。不用 gltf/mikktspace（网格全是程序化生成的）
+    "bevy_render",
+    "bevy_camera",
+    "bevy_core_pipeline",
+    "bevy_pbr",
+    "bevy_light",
+    "bevy_anti_alias",
+    "bevy_image",
+    "bevy_mesh",
+    "bevy_shader",
+    "bevy_material",
+    "bevy_color",
+    # 色调映射的 LUT（TonyMcMapface）是 KTX2 + zstd 压缩的
+    "ktx2",
+    "zstd_rust",
+    "tonemapping_luts",
+    # UI + 文字
+    "bevy_ui",
+    "bevy_ui_render",
+    "bevy_text",
+    "default_font",
+    "complex_script_segmentation",
+    # 音频与图片格式
+    "bevy_audio",
+    "vorbis",
+    "wav",
+    "png",
+    "jpeg",
+] }
 serde_json = "1"
 sha2 = "0.10"
 
