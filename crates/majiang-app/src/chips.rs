@@ -28,8 +28,13 @@ pub fn chip_w() -> f32 {
         .and_then(|v| v.parse().ok())
         .unwrap_or(CHIP_W_DEFAULT)
 }
-/// 筹码的倾角。**平躺**（0°）—— 试过立起来 55°：屏幕上正好被手牌那一排挡住。
-/// 俯视造成的竖向压缩改成在贴图里预拉伸（见 `tools/gen-chip-labels.py`）。
+/// 筹码的倾角：**平铺，0°**。
+///
+/// 用户两次否掉了"矫正"：不要贴图预拉伸，也不要倾斜 ——
+/// "这个按钮就平铺，桌面上的其它牌不都是平铺嘛"。
+/// 所以俯角带来的竖向压缩（cos55° ≈ 0.57）就**保留着**：
+/// 它本来就是"一块平放在桌上的象牙牌"该有的样子，跟桌面上其他平铺的牌一致。
+/// 字因此偏扁，但那是视角，不是变形。
 pub const CHIP_TILT_DEG: f32 = 0.0;
 pub const CHIP_T: f32 = 0.014;
 /// 筹码之间的缝：比牌的缝（1.2 mm）宽得多，不然一排小方牌会连成一条。
@@ -145,12 +150,18 @@ pub fn load_chip_assets(
     // `face_mesh` 是正面那张薄片。这里非等比缩放到 42×42×14 —— 倒角会被拉一点，
     // 但筹码本来就比牌更"墩"，看不出问题。
     let body = crate::tile_mesh::body_mesh();
-    let face = crate::tile_mesh::face_mesh();
     let sx = chip_w() / 0.026;
     let sy = chip_w() / 0.036;
     let sz = CHIP_T / 0.020;
     let body = meshes.add(crate::scene::scaled_mesh(body, Vec3::new(sx, sy, sz)));
-    let face = meshes.add(crate::scene::scaled_mesh(face, Vec3::new(sx, sy, sz)));
+    // 牌面**不用牌的 face_mesh**：那张网格的 UV 需要一个专门的仿射校正
+    // （`scene::face_uv_transform`）才能铺满贴图；第一版忘了这一步，
+    // 贴图只在 UV 的一小块里采样，字被横向压窄（用户一眼看出来"文字变形了"）。
+    // 这里直接用一块正方形面片，UV 干净地铺满 0..1，不需要任何校正。
+    // 面片铺满整个牌面（略小一点点），边缘正好落在倒角上 —— 铺到 90% 会露出
+    // 一圈"贴纸边"，SSAO 还会在那 0.1 mm 的台阶上勾一条暗线。
+    let label = chip_w() * 0.995;
+    let face = meshes.add(Rectangle::new(label, label).mesh());
 
     let ivory = materials.add(StandardMaterial {
         base_color: Color::srgb(0.90, 0.90, 0.87),
@@ -280,7 +291,8 @@ pub fn sync_chips(
                     Mesh3d(assets.face.clone()),
                     MeshMaterial3d(assets.face_of(action)),
                     ChipFace,
-                    Transform::from_xyz(0.0, 0.0, 0.0001),
+                    // 贴在牌身正面（局部 +z = 世界 +y），抬 0.1 mm 免得 z-fighting
+                    Transform::from_xyz(0.0, 0.0, CHIP_T * 0.5 + 0.00002),
                 ));
             });
     }

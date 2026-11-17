@@ -21,6 +21,7 @@ mod face_offsets;
 mod hint;
 mod input;
 mod layout;
+mod mechanism;
 mod motion;
 mod pacing;
 mod plate;
@@ -187,6 +188,9 @@ fn main() {
                 plate::sync_table_labels,
                 motion::animate_ghost,
                 driver::ai_driver,
+                mechanism::sync_plates,
+                mechanism::animate_plates,
+                mechanism::plate_interaction,
                 chips::sync_chips,
                 chips::chip_interaction,
                 chips::animate_chips,

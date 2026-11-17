@@ -73,7 +73,7 @@ const WOOD_TILE: f32 = 0.35;
 const FACE_INSET: f32 = 1.06;
 
 /// 台呢贴图的铺分倍数：一张 1k 绒布铺满 0.9 m 太糊，铺 4×4 才看得见纤维
-const FELT_UV_SCALE: f32 = 4.0;
+pub const FELT_UV_SCALE: f32 = 4.0;
 /// 牌的物理放大系数。
 ///
 /// 真牌是 26 × 36 × 20 mm，但在"半个身子俯视整张桌子"的视角下，牌在屏幕上只有
@@ -1154,7 +1154,17 @@ pub fn setup_table_scene(
         &pano,
         &assets,
     );
-    spawn_table(&mut commands, &mut meshes, &mut materials, &maps);
+    let felt = spawn_table(&mut commands, &mut meshes, &mut materials, &maps);
+    // 桌心机关：方位字就长在它们正面，翻转即变筹码
+    let plates = crate::mechanism::setup(
+        &mut commands,
+        &asset_server,
+        &mut meshes,
+        &mut materials,
+        &felt,
+        &assets,
+    );
+    commands.insert_resource(plates);
     spawn_cameras(&mut commands, &rig, window_aspect(&windows), env);
     spawn_lights(&mut commands);
 
@@ -1176,6 +1186,11 @@ impl EnvMaps {
         }
     }
 }
+
+/// 台呢那块材质的句柄。机关（`mechanism.rs`）要克隆它、只改 `uv_transform`，
+/// 正面才跟台呢严丝合缝。
+#[derive(Resource)]
+pub struct FeltMaterial(pub Handle<StandardMaterial>);
 
 /// 台呢与木料的贴图（CC0，来自 Poly Haven，见 `assets/NOTICE.md`）。
 struct TableMaps {
@@ -1410,17 +1425,9 @@ fn spawn_room(
         RenderLayers::layer(0),
     ));
 
-    // 桌心四个方位字 + 边栏三块座位名牌。位置固定，颜色由牌局状态驱动
-    for seat in 0..4 {
-        commands.spawn((
-            WindQuad,
-            Mesh3d(assets.wind_quad_mesh.clone()),
-            MeshMaterial3d(assets.wind_materials[seat_wind(seat)].clone()),
-            wind_glyph_pose(seat),
-            RenderLayers::layer(0),
-            NotShadowCaster,
-        ));
-    }
+    // 桌心四个方位字已经搬到机关的正面（`mechanism.rs`）：它们不再是一张浮在台呢上的
+    // 贴图，而是"藏成台呢的机关板"上的字 —— 翻转时整块板跟着翻。
+    // 老的 `WindQuad` 只剩标记类型留给兼容，不再生成实体。
     // 三家 AI 的座位名牌（自己那侧不印）
     for seat in 1..4 {
         commands.spawn((
@@ -1439,7 +1446,7 @@ fn spawn_table(
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
     maps: &TableMaps,
-) {
+) -> Handle<StandardMaterial> {
     let felt_diffuse = maps.felt_diffuse.clone();
     let felt_normal = maps.felt_normal.clone();
     let wood_diffuse = maps.wood_diffuse.clone();
@@ -1447,24 +1454,28 @@ fn spawn_table(
     // 原来的"一块绿板子"没有厚度感，牌像是贴在空中的。
 
     // 台呢：0.90×0.90，绒布贴图（布纹本身偏中性，这里上绿）
+    let felt_material = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.115, 0.60, 0.40),
+        base_color_texture: felt_diffuse.clone(),
+        normal_map_texture: felt_normal.clone(),
+        // 4×4 铺分：一张 1k 绒布铺满 0.9 m 太糊，铺开以后纤维才看得见
+        uv_transform: Affine2::from_scale_angle_translation(
+            Vec2::splat(env_f32("MJ3D_FELT_UV", FELT_UV_SCALE)),
+            0.0,
+            Vec2::ZERO,
+        ),
+        perceptual_roughness: 0.88,
+        ..default()
+    });
     commands.spawn((
         Mesh3d(meshes.add(Plane3d::default().mesh().size(TABLE_SIZE, TABLE_SIZE))),
-        MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: Color::srgb(0.115, 0.60, 0.40),
-            base_color_texture: felt_diffuse.clone(),
-            normal_map_texture: felt_normal.clone(),
-            // 4×4 铺分：一张 1k 绒布铺满 0.9 m 太糊，铺开以后纤维才看得见
-            uv_transform: Affine2::from_scale_angle_translation(
-                Vec2::splat(env_f32("MJ3D_FELT_UV", FELT_UV_SCALE)),
-                0.0,
-                Vec2::ZERO,
-            ),
-            perceptual_roughness: 0.88,
-            ..default()
-        })),
+        MeshMaterial3d(felt_material.clone()),
         Transform::from_xyz(0.0, TABLE_TOP_Y, 0.0),
         TableRoot,
     ));
+    // 机关要做成"藏在台呢里"：它们的正面必须用**同一个台呢材质**，
+    // 只改 UV 偏移采样到正确的那一小块，才能做到平时完全看不出接缝。
+    commands.insert_resource(FeltMaterial(felt_material.clone()));
 
     // 木料：桌面框、桌沿、桌身共用一套（胡桃木，颜色压深）
     // 木料：铺 2×，不然 1k 木纹摊在 1 m 长的桌沿上就糊成了纯色（看着像塑料）
@@ -1530,6 +1541,7 @@ fn spawn_table(
         MeshMaterial3d(wood),
         Transform::from_xyz(0.0, apron_top - apron_h / 2.0, 0.0),
     ));
+    felt_material
 }
 
 /// 两台相机：主相机（透视 + 环境光 + SSAO/接触阴影）和手牌层的正交相机。
