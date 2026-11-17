@@ -1654,7 +1654,24 @@ pub struct LightTuner {
     /// 每盏灯的色温（K）。象牙发黄就是**色温 + 强度**两件事一起造成的：
     /// 一盏 2700K 的灯当唯一光源，白牌必然变黄（实测 R−B 偏到 +31）。
     pub kelvin: [f32; 4],
+    /// 方向光的方位角（度）与仰角（度）。**约定按画面/玩家来**（玩家坐在 +z、朝 −z 看）：
+    ///
+    /// ```text
+    ///                 az 270°（桌子对面）
+    ///                      ↑
+    ///   az 180° ← 画面左 ──┼── 画面右 → az 0°
+    ///                      ↓
+    ///                 az  90°（玩家身后）
+    /// ```
+    ///
+    /// 所以"玩家这一侧的左上方"= az 135~180°，"越过桌子看过去的左前角"= az 215~250°。
+    /// 仰角是高度角（90° = 正上方）。
+    pub azimuth: [f32; 4],
+    pub elevation: [f32; 4],
 }
+
+/// 方向灯摆多远：只影响朝向，不影响强度（方向光没有距离衰减）。
+const DIR_LIGHT_RADIUS: f32 = 3.0;
 
 impl LightTuner {
     pub fn enabled() -> bool {
@@ -1668,6 +1685,12 @@ impl LightTuner {
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(1.0)
+        };
+        let a = |name: &str, default: f32| {
+            std::env::var(format!("MJ3D_A_{name}"))
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(default)
         };
         let k = |name: &str, default: f32| {
             std::env::var(format!("MJ3D_K_{name}"))
@@ -1684,6 +1707,13 @@ impl LightTuner {
                 k("key", 6000.0),
                 k("moon", 12000.0),
                 k("fill", 9000.0),
+            ],
+            azimuth: [0.0, a("key", 145.0), a("moon", -39.0), a("fill", 83.0)],
+            elevation: [
+                90.0,
+                a("elev_key", 57.0),
+                a("elev_moon", 35.0),
+                a("elev_fill", 32.0),
             ],
         }
     }
@@ -1738,6 +1768,29 @@ pub fn light_hotkeys(keys: Res<ButtonInput<KeyCode>>, mut t: ResMut<LightTuner>)
         let sel = t.sel;
         t.kelvin[sel] = (t.kelvin[sel] + dk).clamp(1500.0, 20000.0);
     }
+    // 方位/仰角：Q/E 转，R/T 抬降（只对方向光有意义；吊灯固定挂在桌心上方）
+    let mut daz = 0.0;
+    if keys.just_pressed(KeyCode::KeyQ) {
+        daz -= 5.0;
+    }
+    if keys.just_pressed(KeyCode::KeyE) {
+        daz += 5.0;
+    }
+    if daz != 0.0 {
+        let sel = t.sel;
+        t.azimuth[sel] = (t.azimuth[sel] + daz).rem_euclid(360.0);
+    }
+    let mut del = 0.0;
+    if keys.just_pressed(KeyCode::KeyR) {
+        del -= 5.0;
+    }
+    if keys.just_pressed(KeyCode::KeyT) {
+        del += 5.0;
+    }
+    if del != 0.0 {
+        let sel = t.sel;
+        t.elevation[sel] = (t.elevation[sel] + del).clamp(5.0, 88.0);
+    }
     if keys.just_pressed(KeyCode::KeyP) {
         info!(
             "调光结果 —— 倍率 [{:.2}, {:.2}, {:.2}, {:.2}] · 色温 [{:.0}, {:.0}, {:.0}, {:.0}] · 开关 {:?}",
@@ -1761,9 +1814,10 @@ pub fn apply_light_tune(
         &Tunable,
         Option<&mut PointLight>,
         Option<&mut DirectionalLight>,
+        &mut Transform,
     )>,
 ) {
-    for (tag, point, dir) in &mut lights {
+    for (tag, point, dir, mut transform) in &mut lights {
         let k = t.scale[tag.idx] * if t.on[tag.idx] { 1.0 } else { 0.0 };
         let want = tag.base * k;
         let color = kelvin_color(t.kelvin[tag.idx]);
@@ -1781,6 +1835,17 @@ pub fn apply_light_tune(
             }
             if d.color != color {
                 d.color = color;
+            }
+            // 方向光：把方位/仰角换算回"从哪边照过来"。只动朝向，不动强度。
+            let az = t.azimuth[tag.idx].to_radians();
+            let el = t.elevation[tag.idx].to_radians();
+            let dir_vec = Vec3::new(az.cos() * el.cos(), el.sin(), az.sin() * el.cos());
+            let want_tf = Transform::from_translation(dir_vec * DIR_LIGHT_RADIUS)
+                .looking_at(Vec3::ZERO, Vec3::Y);
+            if transform.translation != want_tf.translation
+                || transform.rotation != want_tf.rotation
+            {
+                *transform = want_tf;
             }
         }
     }

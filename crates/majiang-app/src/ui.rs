@@ -325,8 +325,14 @@ pub fn sync_lamp_hud(
     for (i, name) in names.iter().enumerate() {
         let mark = if i == t.sel { ">" } else { " " };
         let state = if t.on[i] { "" } else { "（关）" };
+        // 吊灯是点光，挂在桌心上方，没有"方位"这回事，所以只印方向光的角度
+        let angle = if i == 0 {
+            String::new()
+        } else {
+            format!(" {:.0}°/{:.0}°", t.azimuth[i], t.elevation[i])
+        };
         s.push_str(&format!(
-            "{mark} {i_one} {name:<4} ×{scale:.2} {kelvin:.0}K{state}\n",
+            "{mark} {i_one} {name:<4} ×{scale:.2} {kelvin:.0}K{angle}{state}\n",
             i_one = i + 1,
             scale = t.scale[i],
             kelvin = t.kelvin[i],
