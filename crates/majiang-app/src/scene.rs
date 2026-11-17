@@ -563,6 +563,10 @@ impl TileAssets {
             perceptual_roughness: 0.22,
             clearcoat: 0.45,
             clearcoat_perceptual_roughness: 0.18,
+            // 牌身是按 z 切成前后两段壳的（见 `split_body_z`），切面是**开口**的。
+            // 单面渲染时，投影那一遍从光的方向看过去，背面被剔除，影子中间会漏出
+            // 一块亮的（"空心影子"）。双面渲染把两段壳补成"看不见的实体"。
+            cull_mode: None,
             ..default()
         });
         // 牌背青绿。注意 sRGB 转线性后会暗一大截：写 (0.09,0.33,0.28) 渲染出来接近黑，
@@ -575,6 +579,7 @@ impl TileAssets {
         let green_color = Color::srgb(0.090, 0.280, 0.200);
         let green = materials.add(StandardMaterial {
             base_color: green_color,
+            cull_mode: None,
             emissive: LinearRgba::from(green_color) * 0.05,
             perceptual_roughness: 0.34,
             // 牌背是哑光塑料，清漆只留一点点，不然会被环境光洗成灰绿
@@ -1581,14 +1586,15 @@ fn spawn_cameras(commands: &mut Commands, rig: &CameraRig, aspect: f32, env: Env
         camera_entity.insert(Tonemapping::TonyMcMapface);
     }
     // 屏幕空间环境光遮蔽 + 接触阴影：牌根、桌沿、牌与牌之间的缝会暗下去
-    {
+    // 这两个是屏幕空间效果，跟光源无关。诊断开关：`MJ3D_NO_SSAO` / `MJ3D_NO_CONTACT`
+    if std::env::var("MJ3D_NO_SSAO").is_err() {
         camera_entity.insert(ScreenSpaceAmbientOcclusion {
             radius: env_f32("MJ3D_SSAO_R", 0.075),
             constant_object_thickness: env_f32("MJ3D_SSAO_T", 0.012),
             ..default()
         });
     }
-    {
+    if std::env::var("MJ3D_NO_CONTACT").is_err() {
         camera_entity.insert(ContactShadows {
             linear_steps: 16,
             thickness: env_f32("MJ3D_CONTACT_THICK", 0.018),
@@ -1933,7 +1939,8 @@ fn spawn_lights(commands: &mut Commands) {
         DirectionalLight {
             illuminance: key,
             color: key_color(),
-            shadow_maps_enabled: true,
+            // `MJ3D_NO_KEY_SHADOW=1` 关掉投影（诊断用：判断"影子有问题"是不是投影贴图）
+            shadow_maps_enabled: std::env::var("MJ3D_NO_KEY_SHADOW").is_err(),
             shadow_depth_bias: env_f32("MJ3D_SHADOW_BIAS", 0.0003),
             shadow_normal_bias: env_f32("MJ3D_SHADOW_NORMAL", 0.02),
             ..default()

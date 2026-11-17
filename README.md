@@ -103,6 +103,7 @@ cargo run -p majiang-ai --example stats -- 400 # 四 AI 自播 400 局的牌力�
 | `MJ3D_A_key` / `_moon` / `_fill` | 145/-39/83 | 方向光的方位角（度）：0=画面右、90=玩家身后、180=画面左、270=桌子对面 |
 | `MJ3D_A_elev_key` / `_elev_moon` / `_elev_fill` | 57/35/32 | 方向光的仰角（度） |
 | `MJ3D_LANTERN_KELVIN` | 3600 | 桌上那盏吊灯的色温（`MJ3D_K_lamp` 的别名，历史包袱，两者取后者） |
+| `MJ3D_NO_KEY_SHADOW` / `MJ3D_NO_CONTACT` / `MJ3D_NO_SSAO` | 关 | **诊断开关**：分别关掉主光的投影贴图 / 屏幕空间接触阴影 / SSAO。查"影子不对"时逐个关，就知道是哪一环画的 |
 | `MJ3D_FIREFLY_FORCE` | 关 | 萤火虫常亮。默认九成时间是暗的，调"光点多大"必须开这个，否则截十张图未必抓到一只亮着的 |
 | `MJ3D_TRACE` | 关 | 打重建/滑动/副露/牌墙/庆祝/**每个音效**的 trace 行；顺带把规则名和相机姿态（俯角/高/距/全景）加在左上角 HUD 后面 |
 | `MJ3D_FPS` | 关 | 每秒打一次帧率 |
