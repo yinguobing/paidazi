@@ -23,9 +23,9 @@ use crate::play::Table;
 use crate::rounds::Series;
 
 /// 每块托板从桌框外沿往外伸多少（米）。一列竖排，所以窄。
-pub const TRAY_PROTRUDE: f32 = 0.038;
+pub const TRAY_PROTRUDE: f32 = 0.032;
 /// 每块托板沿桌沿方向多长（三格：第 / 数字 / 圈或局）。
-pub const TRAY_LEN: f32 = 0.048;
+pub const TRAY_LEN: f32 = 0.054;
 /// 两块板中间空出多少（米）。空着才读得出是"两块木头"，而不是一段隔断。
 pub const TRAY_GAP: f32 = 0.012;
 /// 托板多厚。顶面跟桌沿齐平（`RIM_TOP_Y`）—— "长出来"的感觉全靠这一条。
@@ -34,7 +34,7 @@ pub const TRAY_THICK: f32 = 0.012;
 /// 中段是老炮的名牌，近端是空的。
 pub const TRAY_Z: f32 = 0.25;
 /// 数字那一格多大（26 × 15 mm）：两个字的数字（十一…三十二）横着排。
-pub const NUM_SIZE: Vec2 = Vec2::new(0.026, 0.015);
+pub const NUM_SIZE: Vec2 = Vec2::new(0.024, 0.015);
 /// 两块板各自的中心 z：远的（负 z）是「圈」，近的是「局」。
 pub fn board_z(i: usize) -> f32 {
     let away = TRAY_GAP / 2.0 + TRAY_LEN / 2.0;
