@@ -69,6 +69,28 @@ def bbox(a: np.ndarray, thresh: float = 0.06) -> tuple[int, int, int, int]:
     return int(y0), int(y1) + 1, int(x0), int(x1) + 1
 
 
+def bake_direct(path: Path, size: int) -> Path:
+    """`--no-fit`：**只做白底→乘色图**，不裁、不缩放构图。
+
+    用户重新裁好了 1024×1024、字的视觉重心已经在中心，所以这张图里
+    "字在哪、多大"就是最终效果 —— 我们只把它变成"会乘材质底色的图"：
+    纸 → 纯白（乘象牙还是象牙），墨 → 暖黑（乘象牙得到暖黑）。
+    """
+    img = Image.open(path)
+    a = ink_alpha(img)
+    rgb = np.zeros((*a.shape, 3), dtype=np.float32)
+    for c in range(3):
+        rgb[:, :, c] = INK[c] * a + 255.0 * (1.0 - a)
+    out = Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8))
+    if out.width != size:
+        out = out.resize((size, size), Image.LANCZOS)
+    OUT.mkdir(parents=True, exist_ok=True)
+    dst = OUT / f"{path.stem}.png"
+    out.save(dst, optimize=True)
+    print(f"{path.name:<10} 直接采用（不裁不缩构图）→ {dst.relative_to(ROOT)}")
+    return dst
+
+
 def bake(path: Path, stretch: float) -> Path:
     img = Image.open(path)
     a = ink_alpha(img)
@@ -106,12 +128,18 @@ def main() -> None:
         i = args.index("--stretch")
         stretch = float(args[i + 1])
         del args[i : i + 2]
+    direct = "--no-fit" in args
+    if direct:
+        args.remove("--no-fit")
     src = Path(args[0]) if args else SRC
     files = sorted(src.glob("*.png"))
     if not files:
         raise SystemExit(f"{src} 里没有 png")
     for f in files:
-        bake(f, stretch)
+        if direct:
+            bake_direct(f, SIZE)
+        else:
+            bake(f, stretch)
 
 
 if __name__ == "__main__":

@@ -78,6 +78,8 @@ pub struct PlateAssets {
     fronts: Vec<Handle<StandardMaterial>>,
     backs: Vec<(ButtonAction, Handle<StandardMaterial>)>,
     ivory: Handle<StandardMaterial>,
+    /// 背面在"还没绑动作"时用的材质（平时是象牙；调试时可以换成红色）
+    back_default: Handle<StandardMaterial>,
 }
 
 fn label_of(action: ButtonAction) -> &'static str {
@@ -122,17 +124,23 @@ pub fn setup(
     // 板身比两张面片**薄**：面片在 ±PLATE_T/2、板身只有 ±1 mm。
     // 这样静止时正面那片完全盖住板身（不会 z-fighting 露出象牙），
     // 翻过来之后背面那片也盖住板身，板身只从侧边露出一线厚度。
-    let body = meshes.add(Cuboid::new(PLATE, PLATE, PLATE_T * 0.33));
+    // 板身厚度**沿 Y**（Bevy 的 Plane3d 是躺在 XZ 平面、法线朝 +Y 的），
+    // 所以整块板的"上下"就是世界 Y，"薄"也是薄在 Y 上。
+    let body = meshes.add(Cuboid::new(PLATE, PLATE_T * 0.33, PLATE));
     let ivory = materials.add(StandardMaterial {
         base_color: Color::srgb(0.90, 0.90, 0.87),
         perceptual_roughness: 0.22,
         clearcoat: 0.45,
         clearcoat_perceptual_roughness: 0.18,
+        cull_mode: None,
         ..default()
     });
+    let back_default = ivory.clone();
 
     // 正面：克隆台呢材质，只改 uv_transform —— 正面才和桌面严丝合缝
-    let base = materials.get(&felt).cloned().unwrap_or_default();
+    let mut base = materials.get(&felt).cloned().unwrap_or_default();
+    // 正面那片也双面：翻到一半时从下往上看不能透
+    base.cull_mode = None;
     let fronts = (0..5)
         .map(|slot| {
             let pos = plate_pos(slot);
@@ -161,6 +169,8 @@ pub fn setup(
                 perceptual_roughness: 0.28,
                 clearcoat: 0.40,
                 clearcoat_perceptual_roughness: 0.2,
+                // 双面：面片朝向由翻转动画决定，不该靠"哪一面算正面"去赌
+                cull_mode: None,
                 ..default()
             }),
         ));
@@ -181,6 +191,7 @@ pub fn setup(
         fronts,
         backs,
         ivory,
+        back_default,
     };
 
     // —— 摆五块板 ——（方位字从 `WindQuad` 搬到机关正面上）
@@ -195,8 +206,11 @@ pub fn setup(
                 p: 0.0,
                 target: 0.0,
             },
-            Transform::from_translation(center)
-                .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
+            // **不要预旋转**：Plane3d 本来就躺着，法线朝 +Y。
+            // 第一版给它套了 -90°（那是为"法线朝 +Z 的面片"准备的），
+            // 结果整块板被转成竖着的 —— 静止时看不出来（方位字那片自己盖住了），
+            // 翻起来就露馅。
+            Transform::from_translation(center),
             Visibility::default(),
             Name::new(format!("plate{slot}")),
         ));
@@ -212,16 +226,17 @@ pub fn setup(
             parent.spawn((
                 Mesh3d(assets.front_quad.clone()),
                 MeshMaterial3d(assets.fronts[slot].clone()),
-                Transform::from_xyz(0.0, 0.0, PLATE_T * 0.5),
+                Transform::from_xyz(0.0, PLATE_T * 0.5, 0.0),
                 bevy::light::NotShadowCaster,
                 PlateFront(slot),
             ));
             // 背面：筹码的字。绕 Y 转 180°，静止时朝下
             parent.spawn((
                 Mesh3d(assets.back_quad.clone()),
-                MeshMaterial3d(assets.ivory.clone()),
-                Transform::from_xyz(0.0, 0.0, -PLATE_T * 0.5)
-                    .with_rotation(Quat::from_rotation_y(std::f32::consts::PI)),
+                MeshMaterial3d(assets.back_default.clone()),
+                // 背面：同样一片平面，绕 X 翻 180° → 法线朝 -Y（静止时朝下）
+                Transform::from_xyz(0.0, -PLATE_T * 0.5, 0.0)
+                    .with_rotation(Quat::from_rotation_x(std::f32::consts::PI)),
                 bevy::light::NotShadowCaster,
                 PlateBack(slot),
             ));
@@ -235,8 +250,8 @@ pub fn setup(
                     // 静止状态就不再"和旧版一模一样"了。
                     Transform::from_xyz(
                         0.0,
-                        0.0,
                         PLATE_T * 0.5 + (scene::WIND_TEXT_LIFT - FLUSH_LIFT),
+                        0.0,
                     ),
                     bevy::light::NotShadowCaster,
                     PlateGlyph(slot),
@@ -253,9 +268,9 @@ pub struct PlateFront(pub usize);
 /// 机关背面（筹码那面）。
 #[derive(Component)]
 pub struct PlateBack(pub usize);
-/// 方位字贴图（挂在正面之上）。
+/// 方位字贴图（挂在正面之上）。字段留着：以后要做"该方位高亮"时按座位找它。
 #[derive(Component)]
-pub struct PlateGlyph(pub usize);
+pub struct PlateGlyph(#[allow(dead_code)] pub usize);
 
 /// 每帧看一次动作集合：该翻的翻出来，不该翻的翻回去。
 ///
@@ -316,8 +331,8 @@ pub fn animate_plates(
         let mut pos = base;
         // 翻到一半时最高：sin(πp)
         pos.y += (std::f32::consts::PI * plate.p).sin() * FLIP_LIFT;
-        let rot = Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)
-            * Quat::from_rotation_x(std::f32::consts::PI * plate.p);
+        // 绕**板面内**的 X 轴翻 180°：Plane3d 躺着，X 就在板面内
+        let rot = Quat::from_rotation_x(std::f32::consts::PI * plate.p);
         if tf.translation != pos {
             tf.translation = pos;
         }
@@ -343,6 +358,49 @@ pub fn animate_plates(
 }
 
 /// 点机关：只认已经完全翻出来（p > 0.9）且有动作的板。
+/// 调试：把每块板的面片世界朝向打出来（判断到底是不是立着）
+pub fn debug_plate_faces(
+    plates: Query<(&Plate, &GlobalTransform)>,
+    fronts: Query<(&PlateFront, &GlobalTransform)>,
+    backs: Query<(&PlateBack, &GlobalTransform)>,
+    mut done: Local<bool>,
+    time: Res<Time>,
+    mut waited: Local<f32>,
+) {
+    if std::env::var("MJ3D_PLATE_DEBUG").is_err() || *done {
+        return;
+    }
+    *waited += time.delta_secs();
+    if *waited < 2.0 {
+        return;
+    }
+    *done = true;
+    for (plate, tf) in &plates {
+        info!(
+            "机关{} 根: y={:.4} 法线(Z)={:?}",
+            plate.slot,
+            tf.translation().y,
+            tf.rotation() * Vec3::Z
+        );
+    }
+    for (f, tf) in &fronts {
+        info!(
+            "  正面{}: y={:.4} 法线={:?}",
+            f.0,
+            tf.translation().y,
+            tf.rotation() * Vec3::Z
+        );
+    }
+    for (b, tf) in &backs {
+        info!(
+            "  背面{}: y={:.4} 法线={:?}",
+            b.0,
+            tf.translation().y,
+            tf.rotation() * Vec3::Z
+        );
+    }
+}
+
 pub fn plate_interaction(
     mouse: Res<ButtonInput<MouseButton>>,
     windows: Query<&Window, With<PrimaryWindow>>,

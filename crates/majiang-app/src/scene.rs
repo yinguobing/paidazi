@@ -1190,7 +1190,7 @@ impl EnvMaps {
 /// 台呢那块材质的句柄。机关（`mechanism.rs`）要克隆它、只改 `uv_transform`，
 /// 正面才跟台呢严丝合缝。
 #[derive(Resource)]
-pub struct FeltMaterial(pub Handle<StandardMaterial>);
+pub struct FeltMaterial(#[allow(dead_code)] pub Handle<StandardMaterial>);
 
 /// 台呢与木料的贴图（CC0，来自 Poly Haven，见 `assets/NOTICE.md`）。
 struct TableMaps {
@@ -2399,7 +2399,8 @@ pub fn circle_name(circle: usize) -> String {
     format!("{}圈", WIND_NAMES[circle.min(3)])
 }
 
-/// 桌心方位字的标记（贴图是固定的，颜色由牌局状态驱动）
+/// 桌心方位字已经并入机关（`mechanism.rs`），这个类型保留给以后可能的独立贴字。
+#[allow(dead_code)]
 #[derive(Component)]
 pub struct WindQuad;
 /// 座位名牌离桌心的距离（米）：印在台呢最外圈、牌墙外面那条空边上。
@@ -2431,6 +2432,7 @@ pub fn seat_plate_pose(seat: usize) -> Transform {
 }
 
 /// 桌心方位字的位姿：一圈四个，贴在台呢上，字朝镜头读。
+#[allow(dead_code)]
 pub fn wind_glyph_pose(seat: usize) -> Transform {
     let pos = seat_facing(seat) * Vec3::new(0.0, 0.0, WIND_TEXT_RADIUS)
         + Vec3::Y * (TABLE_TOP_Y + WIND_TEXT_LIFT);
