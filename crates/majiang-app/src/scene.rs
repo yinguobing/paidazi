@@ -563,10 +563,6 @@ impl TileAssets {
             perceptual_roughness: 0.22,
             clearcoat: 0.45,
             clearcoat_perceptual_roughness: 0.18,
-            // 牌身是按 z 切成前后两段壳的（见 `split_body_z`），切面是**开口**的。
-            // 单面渲染时，投影那一遍从光的方向看过去，背面被剔除，影子中间会漏出
-            // 一块亮的（"空心影子"）。双面渲染把两段壳补成"看不见的实体"。
-            cull_mode: None,
             ..default()
         });
         // 牌背青绿。注意 sRGB 转线性后会暗一大截：写 (0.09,0.33,0.28) 渲染出来接近黑，
@@ -579,7 +575,6 @@ impl TileAssets {
         let green_color = Color::srgb(0.090, 0.280, 0.200);
         let green = materials.add(StandardMaterial {
             base_color: green_color,
-            cull_mode: None,
             emissive: LinearRgba::from(green_color) * 0.05,
             perceptual_roughness: 0.34,
             // 牌背是哑光塑料，清漆只留一点点，不然会被环境光洗成灰绿
@@ -1923,7 +1918,12 @@ fn spawn_lights(commands: &mut Commands) {
             intensity: lamp,
             color: kelvin_color(env_f32("MJ3D_LANTERN_KELVIN", 2700.0)),
             range: env_f32("MJ3D_LANTERN_RANGE", 3.2),
-            shadow_maps_enabled: false,
+            // 点光投影 = 6 面立方阴影，贵。但**不投影的灯会把别人的影子填亮**：
+            // 原来只有弱主光投影，强四倍的吊灯照进影子区，影子就变成"外圈暗、中间亮"。
+            // `MJ3D_LAMP_SHADOW=0` 可以关掉它做对照。
+            shadow_maps_enabled: std::env::var("MJ3D_LAMP_SHADOW")
+                .map(|v| v != "0")
+                .unwrap_or(false),
             ..default()
         },
         Tunable { idx: 0, base: lamp },
