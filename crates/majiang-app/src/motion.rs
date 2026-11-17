@@ -238,15 +238,24 @@ fn apply_anim(
     let scale = anim_scale();
     for anim in &p.anims {
         match anim {
-            layout::Anim::Fly { src, delay } => {
+            layout::Anim::Fly { src, delay, dur } => {
                 stats.entry += 1;
                 let offset = src.translation - p.pose.translation;
+                if tuning().trace {
+                    info!(
+                        "飞行 {:.2} m → {:.3}s（{:?}）",
+                        offset.length(),
+                        dur,
+                        p.key
+                    );
+                }
                 commands.entity(entity).insert(Appear {
                     arc: flight_arc(offset),
                     offset,
                     from_rot: Some(src.rotation),
                     delay: delay * scale,
-                    dur: deal::FLY * scale,
+                    // 飞多快看距离（`deal::fly_secs`）：手边那一格比对面那一格短四成
+                    dur: dur * scale,
                     elapsed: 0.0,
                 });
             }
@@ -254,17 +263,33 @@ fn apply_anim(
                 ghost_from,
                 ghost_to,
                 delay,
+                dur,
             } => {
                 stats.entry += 1;
+                if tuning().trace {
+                    info!(
+                        "幽灵 {:.2} m → {:.3}s（{:?}）",
+                        (ghost_from.translation - ghost_to).length(),
+                        dur,
+                        p.key
+                    );
+                }
                 if !tuning().no_ghost {
-                    spawn_ghost(commands, assets, *ghost_from, *ghost_to, delay * scale);
+                    spawn_ghost(
+                        commands,
+                        assets,
+                        *ghost_from,
+                        *ghost_to,
+                        delay * scale,
+                        dur * scale,
+                    );
                 }
                 // 等世界上那张飞完，再从画面下方升上来
                 commands.entity(entity).insert(Appear {
                     offset: HAND_ENTRY_OFFSET,
                     from_rot: None,
                     arc: 0.0,
-                    delay: (delay + deal::FLY) * scale,
+                    delay: (delay + dur) * scale,
                     dur: 0.22 * scale,
                     elapsed: 0.0,
                 });
@@ -320,7 +345,9 @@ fn apply_anim(
             }
             layout::Anim::GhostLeg { from, to, delay } => {
                 if !tuning().no_ghost {
-                    spawn_ghost(commands, assets, *from, *to, delay * scale);
+                    // 幽灵飞多快也看距离 —— 跟"摸牌那张"用同一个曲线
+                    let dur = deal::fly_secs((*to - from.translation).length());
+                    spawn_ghost(commands, assets, *from, *to, delay * scale, dur * scale);
                 }
                 stats.entry += 1;
             }
@@ -605,6 +632,7 @@ fn spawn_ghost(
     src: Transform,
     to: Vec3,
     delay: f32,
+    dur: f32,
 ) -> Entity {
     let from = src.translation;
     let entity = commands
@@ -615,7 +643,7 @@ fn spawn_ghost(
             Ghost {
                 from,
                 to,
-                dur: deal::FLY * anim_scale(),
+                dur,
                 arc: flight_arc(to - from),
                 delay,
                 elapsed: 0.0,

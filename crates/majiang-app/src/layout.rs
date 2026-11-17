@@ -71,13 +71,22 @@ pub enum Role {
 /// 时间都是**没缩放**的秒；`MJ3D_ANIM_SCALE` 由落地那边统一乘。
 #[derive(Clone, Debug, PartialEq)]
 pub enum Anim {
-    /// 从牌墙那一格飞过来（发牌、摸牌、杠后补张）：桌面上的手牌和发牌都走这条
-    Fly { src: Transform, delay: f32 },
+    /// 从牌墙那一格飞过来（发牌、摸牌、杠后补张）：桌面上的手牌和发牌都走这条。
+    ///
+    /// `dur` 是飞行时长 —— 按出发点到落点的距离算（`deal::fly_secs`），
+    /// 不是固定值：手边那一格 0.157 s，对面那一格 0.279 s。
+    Fly {
+        src: Transform,
+        delay: f32,
+        dur: f32,
+    },
     /// 玩家自己的手牌：世界里飞一段（幽灵），手牌层从画面下方升上来
     Rise {
         ghost_from: Transform,
         ghost_to: Vec3,
         delay: f32,
+        /// 幽灵在世界上飞多久；升上来要等它飞完
+        dur: f32,
     },
     /// 在牌列里挪位置（摸牌让位、出牌后重排）。
     ///
@@ -458,6 +467,7 @@ fn layout_hands(
                             i,
                             count,
                             src,
+                            placement.pose.translation,
                             draw_pause(game, cfg),
                         ));
                     }
@@ -465,9 +475,14 @@ fn layout_hands(
             } else if let Some((delay, index)) = deal_step
                 && let Some(src) = scene::wall_slot(index, game.dealer)
             {
-                placement
-                    .anims
-                    .push(enter_anim(hand_layer, i, count, src, delay));
+                placement.anims.push(enter_anim(
+                    hand_layer,
+                    i,
+                    count,
+                    src,
+                    placement.pose.translation,
+                    delay,
+                ));
             }
 
             // 报听：整排扣倒 —— 从立牌转到躺平，一张接一张
@@ -562,7 +577,14 @@ pub fn crossed(old: usize, new: usize, moves: &[(usize, usize)]) -> usize {
 }
 
 /// 这张牌怎么"入场"：手牌层是"幽灵飞一段 + 自己升上来"，桌面上的手牌直接飞。
-fn enter_anim(hand_layer: bool, index: usize, count: usize, src: Transform, delay: f32) -> Anim {
+fn enter_anim(
+    hand_layer: bool,
+    index: usize,
+    count: usize,
+    src: Transform,
+    target: Vec3,
+    delay: f32,
+) -> Anim {
     if hand_layer {
         // 落点必须是**自己手牌区**的最后一格（桌面右下角），不是弃牌区
         let ghost_to = scene::hand_pose(0, index, count).translation + Vec3::Y * 0.02;
@@ -570,9 +592,14 @@ fn enter_anim(hand_layer: bool, index: usize, count: usize, src: Transform, dela
             ghost_from: src,
             ghost_to,
             delay,
+            dur: deal::fly_secs((src.translation - ghost_to).length()),
         }
     } else {
-        Anim::Fly { src, delay }
+        Anim::Fly {
+            src,
+            delay,
+            dur: deal::fly_secs((src.translation - target).length()),
+        }
     }
 }
 
@@ -801,9 +828,15 @@ fn layout_discards(game: &Game, mem: &mut SceneMemory, cfg: Cfg, out: &mut Vec<P
                             to: hand.translation,
                             delay: cfg.draw_pause,
                         });
+                        // 幽灵先飞完那一段（时长看距离），才轮到这张牌飞进弃牌区
+                        let ghost_dur =
+                            deal::fly_secs((hand.translation - wall.translation).length());
                         placement.anims.push(Anim::Fly {
                             src: hand,
-                            delay: cfg.draw_pause + deal::FLY,
+                            delay: cfg.draw_pause + ghost_dur,
+                            dur: deal::fly_secs(
+                                (hand.translation - pose.translation).length(),
+                            ),
                         });
                     }
                     // 正常出牌：从自己手牌右侧飞进弃牌区，抛物线越过牌墙。
@@ -1009,6 +1042,53 @@ mod tests {
             gap > scene::TILE_PITCH * 1.5,
             "摸进来的那张要隔开：{gap:.3}"
         );
+    }
+
+    /// 摸牌那一段的时长**确实**接到了动画上：等于 `fly_secs(出发点到落点的距离)`。
+    ///
+    /// 用户交代过："参数改了没反应，先怀疑线没接上。"这条测的就是那根线。
+    #[test]
+    fn 摸牌时长按距离接到动画上() {
+        let game = 玩家刚摸牌的局面();
+        let mut mem = SceneMemory::default();
+        let ps = layout(
+            &game,
+            0,
+            None,
+            &mut mem,
+            Cfg {
+                draw_pause: 0.43,
+                ..Cfg::default()
+            },
+        );
+        let (src, delay, dur, target) = ps
+            .iter()
+            .find_map(|p| {
+                p.anims.iter().find_map(|a| match a {
+                    // 自己那手走"幽灵 + 升起"（`hand_layer`），别家才走桌面上的 `Fly`
+                    Anim::Rise {
+                        ghost_from,
+                        ghost_to,
+                        delay,
+                        dur,
+                    } => Some((*ghost_from, *delay, *dur, *ghost_to)),
+                    Anim::Fly { src, delay, dur } => {
+                        Some((*src, *delay, *dur, p.pose.translation))
+                    }
+                    _ => None,
+                })
+            })
+            .expect("玩家该摸了一张");
+        let want = deal::fly_secs((src.translation - target).length());
+        assert!(
+            (dur - want).abs() < 1e-6,
+            "飞行时长要是 fly_secs(距离)，实际 {dur:.3} 期望 {want:.3}"
+        );
+        assert!(
+            (deal::FLY_MIN..=deal::FLY_MAX).contains(&dur),
+            "飞行时长越界：{dur:.3}"
+        );
+        assert_eq!(delay, 0.43, "停顿还是那 0.43 s");
     }
 
     /// 开局的 14 张是"起手"，不是"摸了一张"：并进同一排，按牌序排好。
@@ -1691,7 +1771,7 @@ mod tests {
             .anims
             .iter()
             .find_map(|a| match a {
-                Anim::Fly { src, delay } => Some((*src, *delay)),
+                Anim::Fly { src, delay, .. } => Some((*src, *delay)),
                 _ => None,
             })
             .expect("弃牌要从手上飞进弃牌区");
@@ -1703,9 +1783,11 @@ mod tests {
             "不该再走「从手里飞出来」那套"
         );
         assert!((ghost.1 - 0.43).abs() < 1e-6, "摸牌段在停顿之后");
+        // 打牌段等幽灵飞完：幽灵飞多久由距离决定，不是固定值
+        let ghost_dur = crate::deal::fly_secs((fly.0.translation - ghost.0.translation).length());
         assert!(
-            (fly.1 - (0.43 + crate::deal::FLY)).abs() < 1e-6,
-            "打牌段在摸牌段之后"
+            (fly.1 - (0.43 + ghost_dur)).abs() < 1e-6,
+            "打牌段在摸牌段之后（幽灵飞 {ghost_dur:.3}s）"
         );
         assert!(
             (fly.0.translation - ghost.0.translation).length() > 0.1,

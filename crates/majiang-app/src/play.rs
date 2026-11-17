@@ -290,7 +290,10 @@ fn deal_animation_on() -> bool {
 
 /// 发牌动画该占多久：最后一张飞完，再留一手（玩家手牌那半段是升上来的）。
 fn deal_busy_timer(plan: &DealPlan) -> Timer {
-    Timer::from_seconds((plan.total() + 0.24) * anim_scale(), TimerMode::Once)
+    // 多留的一手：`total()` 按基准飞行时长（`deal::FLY`）算，而实际每张的时长看距离，
+    // 最远的那张会比基准多出 `FLY_MAX - FLY`，手牌层那半还要再等它飞完才升上来。
+    let headroom = 0.24 + (crate::deal::FLY_MAX - crate::deal::FLY);
+    Timer::from_seconds((plan.total() + headroom) * anim_scale(), TimerMode::Once)
 }
 
 /// 把发牌动画挂上去（`MJ3D_NO_DEAL` 时不演）。
