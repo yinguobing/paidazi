@@ -1726,7 +1726,7 @@ impl LightTuner {
                 m("key", 1.0),
                 m("moon", 1.0),
                 m("fill", 1.0),
-                m("hand", 1.0),
+                m("hand", 5.0),
             ],
             // 2026-11-17 用户手动调出来的一套：**只开吊灯**（×1.60），主光/月光/补光全关。
             // 他要的是"一盏灯罩着桌子"的单一光源，四周让阴影和雾自己暗下去。
@@ -1740,7 +1740,7 @@ impl LightTuner {
                 k("moon", 12000.0),
                 k("fill", 9000.0),
                 // 手牌灯的色温要跟吊灯一致，否则手牌和桌面"不是同一个房间"
-                k("hand", 4000.0),
+                k("hand", 4700.0),
             ],
             // 方向光的默认位置就是"半径 3 m、原方位/仰角"换算出来的坐标：
             //   主光 az 145° el 57° → (-1.34, 2.52, 0.94)  玩家这一侧的左上方
@@ -1752,11 +1752,7 @@ impl LightTuner {
                 Vec3::new(a("MOON_X", 1.91), a("MOON_Y", 1.72), a("MOON_Z", -1.55)),
                 Vec3::new(a("FILL_X", 0.31), a("FILL_Y", 1.59), a("FILL_Z", 2.53)),
                 // 手牌灯：相机这一侧上方，往回照手牌（layer 1 专属）
-                Vec3::new(
-                    a("HAND_X", -0.9),
-                    a("HAND_Y", HAND_OVERLAY_Y + 0.7),
-                    a("HAND_Z", 1.6),
-                ),
+                Vec3::new(a("HAND_X", -0.20), a("HAND_Y", 3.25), a("HAND_Z", 3.20)),
             ],
             target: [
                 Vec3::ZERO,
@@ -2550,7 +2546,13 @@ fn hand_view(aspect: f32) -> (f32, f32) {
 /// 手牌层相机的位姿：y 跟着视口高度走，手牌行永远贴在画面下方同一条线上。
 pub fn hand_camera_transform(view_h: f32) -> Transform {
     let center_y = HAND_OVERLAY_Y - 0.14 + view_h * HAND_ROW_DROP;
-    Transform::from_xyz(0.0, center_y, 1.0).looking_at(Vec3::new(0.0, center_y, 0.0), Vec3::Y)
+    // **从上方略俯视手牌。** 原来是水平正视：正交相机 + 正对，牌面之外什么都看不到，
+    // 一排牌就是一张纸（用户："手牌当前的视角看上去像纸——因为只看得到正面"）。
+    // 抬高一点再看向同一排，牌顶的倒角和厚度就露出来了，牌才"立着"。
+    // 仰角由 `MJ3D_HAND_TILT` 给（度），相机在 z=1 m 处，所以抬高 tan(θ) 米。
+    let tilt = env_f32("MJ3D_HAND_TILT", 12.0).to_radians();
+    Transform::from_xyz(0.0, center_y + tilt.tan(), 1.0)
+        .looking_at(Vec3::new(0.0, center_y, 0.0), Vec3::Y)
 }
 
 /// 窗口宽高比；拿不到窗口就按 16:9 算。
