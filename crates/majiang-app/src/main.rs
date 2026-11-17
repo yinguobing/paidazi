@@ -189,6 +189,7 @@ fn main() {
                 driver::ai_driver,
                 chips::sync_chips,
                 chips::chip_interaction,
+                chips::animate_chips,
                 ui::sync_bar,
                 ui::update_bar_layout,
             )

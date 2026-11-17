@@ -34,8 +34,23 @@ pub const CHIP_TILT_DEG: f32 = 0.0;
 pub const CHIP_T: f32 = 0.014;
 /// 筹码之间的缝：比牌的缝（1.2 mm）宽得多，不然一排小方牌会连成一条。
 pub const CHIP_GAP: f32 = 0.013;
-/// 筹码中心到桌心的距离（沿玩家方向）。落在"副露带"和"手牌"之间那条空带上。
+/// 筹码**露出来**时中心到桌心的距离。实测：z=0.30 时整颗都在手牌上沿（y=1205）之上，
+/// z=0.34 就会被自己那排手牌吃掉。
 pub const CHIP_R_DEFAULT: f32 = 0.300;
+
+/// 筹码**收起来**时的位置：藏在自己手牌的后面（z 更大 = 离相机更近 =
+/// 屏幕上更低 = 被手牌那一排挡住）。这颗棋子是真的存在，只是被牌挡住看不见。
+pub const CHIP_HIDDEN_R: f32 = 0.400;
+
+/// 推出来/收回去的时长（秒）。`MJ3D_CHIP_SLIDE` 可调（截动效中间帧时放慢用）
+pub fn chip_slide_secs() -> f32 {
+    std::env::var("MJ3D_CHIP_SLIDE")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0.18)
+}
+/// 推出来时抬多高（像被手指推上台面，不是滑轨平移）
+const CHIP_HOP: f32 = 0.0030;
 pub fn chip_r() -> f32 {
     std::env::var("MJ3D_CHIP_R")
         .ok()
@@ -53,11 +68,19 @@ fn chip_rotation() -> Quat {
     Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2 + tilt)
 }
 
-/// 一颗筹码。`base` 是它的静止位置，动画只在这上面加减。
+/// 一颗筹码。
+///
+/// `p` 是"露出来多少"：0 = 完全收在手牌后面，1 = 完全在台面上。
+/// 位置 = lerp(hidden, shown, ease(p))，再叠一个抛物线小跳；悬停/按压在动画位置
+/// 之上再加偏移，两者不打架。
 #[derive(Component)]
 pub struct Chip {
     pub action: ButtonAction,
-    pub base: Vec3,
+    pub shown: Vec3,
+    pub hidden: Vec3,
+    pub p: f32,
+    /// 目标是 1（要露出来）还是 0（该收回去）
+    pub target: f32,
 }
 
 /// 筹码的牌面（贴书法的那个子实体）。悬停时用它做高亮。
@@ -172,7 +195,7 @@ pub fn load_chip_assets(
 /// 一副筹码的摆位：n 颗沿玩家这一侧的弧线排开（这里用直线，桌子边缘是直的）。
 ///
 /// 纯函数，可以单测：给定几颗、返回每颗的静止位置。
-pub fn chip_layout(n: usize) -> Vec<Vec3> {
+pub fn chip_layout(n: usize) -> Vec<(Vec3, Vec3)> {
     let pitch = chip_w() + CHIP_GAP;
     let total = (n as f32 - 1.0).max(0.0) * pitch;
     // 倾斜之后筹码下半截会扎进台呢，按倾角把中心抬起来：半高 × sin(倾角)
@@ -181,48 +204,60 @@ pub fn chip_layout(n: usize) -> Vec<Vec3> {
     (0..n)
         .map(|i| {
             let x = -total * 0.5 + i as f32 * pitch;
-            Vec3::new(x, y, chip_r())
+            (Vec3::new(x, y, chip_r()), Vec3::new(x, y, CHIP_HIDDEN_R))
         })
         .collect()
 }
 
-/// 动作集合一变就重建筹码。
+/// 动作集合一变就调整筹码：要的推出来，不要的收回去，收完才销毁。
+///
+/// 为什么不再"集合一变就全删重建"：那样出现就是"啪"地跳出来，没有过渡，
+/// 而且用户看不见筹码是**从哪来的**。现在它们从手牌后面推出来。
 pub fn sync_chips(
     mut commands: Commands,
     table: Res<crate::play::Table>,
     assets: Option<Res<ChipAssets>>,
-    existing: Query<Entity, With<Chip>>,
+    mut existing: Query<(Entity, &mut Chip)>,
 ) {
     let Some(assets) = assets else {
         return;
     };
-    // 量位置用：把筹码整个收掉，就能量出手牌那一排到底压到哪
     if std::env::var("MJ3D_NO_CHIPS").is_ok() {
-        for e in &existing {
+        for (e, _) in &existing {
             commands.entity(e).despawn();
         }
         return;
     }
     let wanted = crate::ui::buttons_for(&table);
-    let have = existing.iter().count();
-    // 集合没变就不动（每帧重建会有闪烁，也会白白重算阴影）
-    if have == wanted.len() && have > 0 {
-        return;
+
+    // 已有的先按"还想不想要"分：留着的 target = 1
+    let mut keep: Vec<ButtonAction> = Vec::new();
+    for (_, mut chip) in &mut existing {
+        let want = wanted.iter().any(|b| b.action == chip.action);
+        chip.target = if want { 1.0 } else { 0.0 };
+        if want {
+            keep.push(chip.action);
+        }
     }
-    for e in &existing {
-        commands.entity(e).despawn();
-    }
-    if wanted.is_empty() {
-        return;
-    }
+
+    // 缺的补上：一出现就站在"收起"位，然后靠动画推出来
     let layout = chip_layout(wanted.len());
-    for (chip, pos) in wanted.into_iter().zip(layout) {
+    for (chip, (shown, hidden)) in wanted.iter().zip(layout) {
+        if keep.contains(&chip.action) {
+            continue;
+        }
         let action = chip.action;
         commands
             .spawn((
-                Transform::from_translation(pos).with_rotation(chip_rotation()),
+                Transform::from_translation(hidden).with_rotation(chip_rotation()),
                 Visibility::default(),
-                Chip { action, base: pos },
+                Chip {
+                    action,
+                    shown,
+                    hidden,
+                    p: 0.0,
+                    target: 1.0,
+                },
             ))
             .with_children(|parent| {
                 parent.spawn((
@@ -233,11 +268,56 @@ pub fn sync_chips(
                     Mesh3d(assets.face.clone()),
                     MeshMaterial3d(assets.face_of(action)),
                     ChipFace,
-                    // 牌面片正好贴在牌身正面上，稍微抬 0.1 mm 免得 z-fighting
                     Transform::from_xyz(0.0, 0.0, 0.0001),
                 ));
             });
     }
+}
+
+/// 推进抽屉动画：`p` 朝 `target` 走，位置在"收起位"和"台面位"之间插值，
+/// 再叠一个抛物线小跳。收完（p=0 且 target=0）才销毁。
+pub fn animate_chips(
+    time: Res<Time>,
+    focus: Res<ChipFocus>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    mut commands: Commands,
+    mut chips: Query<(Entity, &mut Chip, &mut Transform)>,
+) {
+    let step = time.delta_secs() / chip_slide_secs().max(1e-3);
+    for (entity, mut chip, mut tf) in &mut chips {
+        // 露出来和收回去都用同一条缓动：先快后慢
+        if (chip.p - chip.target).abs() > 1e-4 {
+            let d = (chip.target - chip.p).clamp(-step, step);
+            chip.p += d;
+        } else {
+            chip.p = chip.target;
+        }
+        if chip.p <= 0.001 && chip.target <= 0.001 {
+            commands.entity(entity).despawn();
+            continue;
+        }
+        let e = ease_out(chip.p);
+        let mut pos = chip.hidden.lerp(chip.shown, e);
+        // 推出来时有一个小跳：sin(πp) 在中间最高，两头为 0
+        pos.y += (std::f32::consts::PI * chip.p).sin() * CHIP_HOP;
+
+        // 悬停/按压：只有完全露出来之后才响应，免得滑到一半被"点"到
+        if chip.p > 0.95 && focus.hovered == Some(chip.action) {
+            pos.y += if mouse.pressed(MouseButton::Left) {
+                HOVER_LIFT - PRESS_SINK
+            } else {
+                HOVER_LIFT
+            };
+        }
+        if tf.translation != pos {
+            tf.translation = pos;
+        }
+    }
+}
+
+/// 缓出：t^0.65（起步快、收尾慢），像被手指推过去
+fn ease_out(t: f32) -> f32 {
+    t.clamp(0.0, 1.0).powf(0.65)
 }
 
 /// 光标压在哪颗筹码上（屏幕坐标 → 世界射线 → 各筹码顶面的矩形）。
@@ -247,7 +327,7 @@ pub fn sync_chips(
 fn pick_chip(
     cursor: Vec2,
     cameras: &Query<(&Camera, &GlobalTransform), Without<crate::boot::WarmProbeCamera>>,
-    chips: &Query<&Chip>,
+    chips: &Query<(&Chip, &Transform)>,
 ) -> Option<ButtonAction> {
     let half = chip_w() * 0.5;
     let mut best: Option<(f32, ButtonAction)> = None;
@@ -255,8 +335,12 @@ fn pick_chip(
         let Ok(ray) = camera.viewport_to_world(cam_tf, cursor) else {
             continue;
         };
-        for chip in chips {
-            let top = chip.base.y + CHIP_T * 0.5;
+        for (chip, tf) in chips {
+            // 还在滑进来的不算：否则会出现"碰"从手牌后面滑出的半路上被点中
+            if chip.p < 0.95 {
+                continue;
+            }
+            let top = tf.translation.y + CHIP_T * 0.5;
             let Some(dist) =
                 ray.intersect_plane(Vec3::new(0.0, top, 0.0), InfinitePlane3d::new(Vec3::Y))
             else {
@@ -266,8 +350,8 @@ fn pick_chip(
                 continue;
             }
             let p = ray.origin + ray.direction * dist;
-            if (p.x - chip.base.x).abs() <= half
-                && (p.z - chip.base.z).abs() <= half
+            if (p.x - tf.translation.x).abs() <= half
+                && (p.z - tf.translation.z).abs() <= half
                 && best.is_none_or(|(d, _)| dist < d)
             {
                 best = Some((dist, chip.action));
@@ -282,8 +366,7 @@ pub fn chip_interaction(
     mouse: Res<ButtonInput<MouseButton>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     cameras: Query<(&Camera, &GlobalTransform), Without<crate::boot::WarmProbeCamera>>,
-    chips: Query<&Chip>,
-    mut visual: Query<(&Chip, &mut Transform)>,
+    chips: Query<(&Chip, &Transform)>,
     mut focus: ResMut<ChipFocus>,
     mut table: ResMut<crate::play::Table>,
 ) {
@@ -291,29 +374,65 @@ pub fn chip_interaction(
     let hovered = cursor.and_then(|c| pick_chip(c, &cameras, &chips));
     focus.hovered = hovered;
 
-    let pressed = mouse.pressed(MouseButton::Left) && hovered.is_some();
-    for (chip, mut tf) in &mut visual {
-        let hovered_here = hovered == Some(chip.action);
-        let dy = if hovered_here {
-            if pressed {
-                HOVER_LIFT - PRESS_SINK
-            } else {
-                HOVER_LIFT
-            }
-        } else {
-            0.0
-        };
-        let want = chip.base + Vec3::Y * dy;
-        if tf.translation != want {
-            tf.translation = want;
-        }
-    }
-
     // 点下去就执行：动作是即时生效的（碰/杠/胡/过/继续都是"点了就算"）
     if mouse.just_pressed(MouseButton::Left)
         && let Some(action) = hovered
         && let Err(err) = crate::ui::resolve(&mut table, action)
     {
         warn!("筹码 {action:?} 失败：{err}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 筹码必须藏得比"露出来"更靠近玩家 —— 那一侧屏幕上被自己手牌挡着。
+    #[test]
+    fn 收起时藏到手牌后面() {
+        let layout = chip_layout(4);
+        assert_eq!(layout.len(), 4);
+        for (shown, hidden) in &layout {
+            assert!(hidden.z > shown.z, "收起位要比露出位更靠玩家");
+            assert!(
+                hidden.z > 0.36,
+                "得藏进手牌那一排后面（实测 0.40 完全看不见）"
+            );
+            assert!((shown.x - hidden.x).abs() < 1e-6, "来回只沿 z 轴，x 不变");
+        }
+        // 左右对称
+        assert!((layout[0].0.x + layout[3].0.x).abs() < 1e-6);
+    }
+
+    #[test]
+    fn 缓动单调且两端对齐() {
+        assert!((ease_out(0.0)).abs() < 1e-6);
+        assert!((ease_out(1.0) - 1.0).abs() < 1e-6);
+        let mut last = -1.0;
+        for i in 0..=20 {
+            let v = ease_out(i as f32 / 20.0);
+            assert!(v >= last, "缓动必须单调");
+            last = v;
+        }
+        // 前段快、后段慢：一半时间走的路程要超过一半
+        assert!(ease_out(0.5) > 0.5);
+    }
+
+    #[test]
+    fn 推出来时中间会抬一下() {
+        let (shown, hidden) = chip_layout(1)[0];
+        let y_at = |p: f32| {
+            let mut pos = hidden.lerp(shown, ease_out(p));
+            pos.y += (std::f32::consts::PI * p).sin() * CHIP_HOP;
+            pos.y
+        };
+        let straight = hidden.y.lerp(shown.y, ease_out(0.5));
+        assert!(
+            y_at(0.5) > straight,
+            "中途要比直线插值高一点，才像被推上台面"
+        );
+        // 两头不能悬空
+        assert!((y_at(0.0) - hidden.y).abs() < 1e-6);
+        assert!((y_at(1.0) - shown.y).abs() < 1e-5);
     }
 }
