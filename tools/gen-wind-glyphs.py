@@ -7,6 +7,12 @@ Text2d 根本不会被画出来（实测在桌心什么都看不见）。用一�
 
 用法：tools/gen-wind-glyphs.py
 产出：assets/textures/wind/{east,south,west,north}.png（256×256，RGBA）
+      assets/textures/wind/frame.png（同一个尺寸的圆角描边环，标庄家用）
+
+**为什么庄家用"框"而不是金色**（用户 2026-11-17 的判断）：桌面四个方位字现在
+同时表达两件事 —— 谁坐庄（金色）和轮到谁（更亮 + 呼吸）。两件都靠颜色/明度，
+叠加时"庄家"这条信息会被"轮到谁"整个盖掉。拆成两条通道：
+**框 = 庄家（静态）**、**发光 = 轮到谁（呼吸）**，互不覆盖。
 """
 from pathlib import Path
 
@@ -51,6 +57,32 @@ def make(char: str) -> Image.Image:
     return Image.alpha_composite(halo, core)
 
 
+# 框的几何（都在 256 px 的贴图里算）：字心 178 px ≈ 62.6 mm，板 90 mm，
+# 所以 1 mm ≈ 2.84 px。留边 7 mm、线宽 2.5 mm、圆角 8 mm —— 线再细，
+# 55° 俯角、一米开外就只剩 1~2 px，动起来会闪。
+FRAME_INSET_PX = round(7.0 * 256 / 90)
+FRAME_LINE_PX = round(2.5 * 256 / 90)
+FRAME_RADIUS_PX = round(8.0 * 256 / 90)
+
+
+def make_frame() -> Image.Image:
+    """圆角描边的环。烘中性白，运行时靠材质 base_color 染色（跟字一样）。"""
+    big = 4  # 4× 超采样再缩，圆角才不毛
+    size = SIZE * big
+    inset = FRAME_INSET_PX * big
+    line = FRAME_LINE_PX * big
+    radius = FRAME_RADIUS_PX * big
+    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    draw.rounded_rectangle(
+        [inset, inset, size - inset, size - inset],
+        radius=radius,
+        outline=INK,
+        width=line,
+    )
+    return img.resize((SIZE, SIZE), Image.LANCZOS)
+
+
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     for name, char in (("east", "东"), ("south", "南"), ("west", "西"), ("north", "北")):
@@ -58,6 +90,10 @@ def main() -> None:
         path = OUT / f"{name}.png"
         img.save(path)
         print(f"{path.relative_to(ROOT)}  {img.size}")
+
+    path = OUT / "frame.png"
+    make_frame().save(path)
+    print(f"{path.relative_to(ROOT)}  {SIZE}×{SIZE}（圆角框，标庄家）")
 
 
 if __name__ == "__main__":

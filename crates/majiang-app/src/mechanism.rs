@@ -160,6 +160,9 @@ pub struct PlateAssets {
     back_quad: Handle<Mesh>,
     fronts: Vec<Handle<StandardMaterial>>,
     glyph_quad: Handle<Mesh>,
+    /// 庄家的圆角框（四块方位字各一份材质，好单独控制透明度）。
+    /// 下标就是座位号：`seat_wind(seat) == seat % 4`。
+    pub frames: Vec<Handle<StandardMaterial>>,
     backs: Vec<(ButtonAction, Handle<StandardMaterial>)>,
     ivory: Handle<StandardMaterial>,
     /// 背面在"还没绑动作"时用的材质（平时是象牙；调试时可以换成红色）
@@ -291,6 +294,27 @@ pub fn setup(
             }),
         ));
     }
+    // 庄家的圆角框：一张中性白的描边环，四块字各一份材质（透明度要单独控）。
+    // 为什么是框不是金色：桌面四个字现在同时说"谁坐庄"和"轮到谁"，两条都靠颜色，
+    // 叠加时庄家会被"轮到谁"盖掉。拆成两条通道：**框 = 庄家（静态）**、
+    // **发光 = 轮到谁（呼吸）**，同时成立也看得清。
+    let frame_tex: Handle<Image> = server.load("textures/wind/frame.png");
+    let frames = (0..4)
+        .map(|_| {
+            materials.add(StandardMaterial {
+                base_color_texture: Some(frame_tex.clone()),
+                // 平时全透明（下面 `plate.rs` 每帧按"谁坐庄"改这个 alpha）
+                base_color: Color::srgba(1.0, 0.96, 0.88, 0.0),
+                alpha_mode: AlphaMode::Blend,
+                unlit: true,
+                // 只从正面看得见：板一翻过去（变成按钮）框就自然消失，
+                // 不会隔着板子透到象牙背面上去
+                cull_mode: Some(bevy::render::render_resource::Face::Back),
+                ..default()
+            })
+        })
+        .collect();
+
     // 新一将复用"继续"
     if let Some((_, m)) = backs
         .iter()
@@ -307,6 +331,7 @@ pub fn setup(
         back_quad: quad,
         fronts,
         glyph_quad,
+        frames,
         backs,
         ivory,
         back_default,
@@ -402,6 +427,18 @@ pub fn setup(
                     bevy::light::NotShadowCaster,
                     PlateGlyph(slot),
                 ));
+                // 庄家的框：跟字同一个面片大小、抬 0.2 mm 盖在字上面
+                parent.spawn((
+                    Mesh3d(assets.glyph_quad.clone()),
+                    MeshMaterial3d(assets.frames[scene::seat_wind(slot)].clone()),
+                    Transform::from_xyz(
+                        0.0,
+                        0.0,
+                        PLATE_T * 0.5 + (scene::WIND_TEXT_LIFT - FLUSH_LIFT) + 0.0004,
+                    ),
+                    bevy::light::NotShadowCaster,
+                    PlateFrame(slot),
+                ));
             }
         });
     }
@@ -421,6 +458,12 @@ pub struct PlateHole(#[allow(dead_code)] pub usize);
 /// 方位字贴图（挂在正面之上）。字段留着：以后要做"该方位高亮"时按座位找它。
 #[derive(Component)]
 pub struct PlateGlyph(#[allow(dead_code)] pub usize);
+
+/// 庄家的圆角框（同样挂在正面之上，比字再高 0.4 mm）。
+///
+/// 框只表示"这家坐庄"，**不呼吸、不变色**；"轮到谁"还是靠方位字的发光。
+#[derive(Component)]
+pub struct PlateFrame(#[allow(dead_code)] pub usize);
 
 /// 每帧看一次动作集合：该翻的翻出来，不该翻的翻回去。
 ///

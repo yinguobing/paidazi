@@ -14,9 +14,11 @@ use crate::scene::TileAssets;
 pub fn sync_table_labels(
     table: Option<Res<Table>>,
     assets: Option<Res<TileAssets>>,
+    plates: Option<Res<crate::mechanism::PlateAssets>>,
     time: Res<Time>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut glow: Local<[f32; 4]>,
+    mut frame_glow: Local<[f32; 4]>,
 ) {
     let (Some(table), Some(assets)) = (table, assets) else {
         return;
@@ -38,6 +40,25 @@ pub fn sync_table_labels(
             mat.base_color = wind_tint(seat == dealer, glow[seat], breathe);
         }
     }
+    // 庄家的圆角框：**静态**（不呼吸、不变色），只表示"这家坐庄"。
+    // 换庄时淡入淡出 0.25 s，别"啪"一下。
+    //
+    // 为什么把庄家从金色改成框：方位字同时要表达"谁坐庄"和"轮到谁"，
+    // 两条都靠颜色，庄家是且轮到他时金色会被白色整个盖掉。拆成两条通道之后
+    // 两个语义可以同时成立：里面亮着（轮到他）+ 外面框着（他是庄）。
+    if let Some(plates) = plates.as_ref() {
+        for (seat, handle) in plates.frames.iter().enumerate() {
+            let target = wind_frame_alpha(
+                seat == dealer,
+                crate::tuning::tuning().wind_frame,
+            );
+            frame_glow[seat] += (target - frame_glow[seat]) * (1.0 - (-8.0 * dt).exp());
+            if let Some(mut mat) = materials.get_mut(handle) {
+                mat.base_color = Color::srgba(1.0, 0.96, 0.88, frame_glow[seat]);
+            }
+        }
+    }
+
     // 边栏名牌：暗金底色常亮，庄家那家亮一档
     for (i, handle) in assets.seat_plate_materials.iter().enumerate() {
         let seat = i + 1;
@@ -47,6 +68,22 @@ pub fn sync_table_labels(
         }
     }
 }
+
+/// 某一块方位字上那个"庄家框"该有多不透明。
+///
+/// 框只回答"这家坐庄"，**不随时间变化**（呼吸是"轮到谁"的特权）；
+/// `MJ3D_WIND_FRAME_OFF=1` 退回旧的"庄家金色"，用来做对照截图。
+pub fn wind_frame_alpha(is_dealer: bool, enabled: bool) -> f32 {
+    if enabled && is_dealer {
+        WIND_FRAME_ALPHA
+    } else {
+        0.0
+    }
+}
+
+/// 庄家那个圆角框的不透明度。0.5 是量出来的：低于 0.35 在 55° 俯角、一米距离下
+/// 只剩 1~2 px 的线、动起来会闪；高于 0.7 又会把"轮到谁"的发光压下去。
+pub const WIND_FRAME_ALPHA: f32 = 0.5;
 
 /// 桌心方位字的颜色：印字（很淡）< 庄家（金）< 轮到谁（亮 + 呼吸）。
 ///
@@ -76,4 +113,22 @@ pub fn nameplate_tint(is_dealer: bool, declared: bool, active: f32, breathe: f32
         base
     };
     from.mix(&lit, t)
+}
+
+#[cfg(test)]
+mod frame_tests {
+    use super::*;
+
+    /// 框 = 庄家（静态）。不能呼吸、不能变色 —— 那是"轮到谁"的通道。
+    #[test]
+    fn 框只标庄家() {
+        assert_eq!(wind_frame_alpha(true, true), WIND_FRAME_ALPHA);
+        assert_eq!(wind_frame_alpha(false, true), 0.0, "不坐庄就没有框");
+        assert_eq!(wind_frame_alpha(true, false), 0.0, "MJ3D_WIND_FRAME_OFF 关掉");
+        // 太淡看不见（线只有 1~2 px），太浓会把"轮到谁"的发光压下去
+        assert!(
+            (0.35..=0.7).contains(&WIND_FRAME_ALPHA),
+            "框的不透明度 {WIND_FRAME_ALPHA} 超出可用范围"
+        );
+    }
 }

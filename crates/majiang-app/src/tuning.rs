@@ -93,6 +93,9 @@ pub struct Tuning {
     pub start_paused: bool,
     /// `MJ3D_UI_DEMO=1`：动作栏固定显示 碰/杠/胡/过（只给 UI 打磨截图用）
     pub ui_demo: bool,
+    /// `MJ3D_WIND_FRAME=0`：关掉"庄家用圆角框标出来"，退回旧的"庄家用金色"。
+    /// 只给对照截图用 —— 平时都开。
+    pub wind_frame: bool,
     /// `MJ3D_FIREFLY_FORCE=1`：萤火虫常亮（默认是随机闪灭）。
     /// 调"光点多大多亮"时必须开这个 —— 默认状态下九成时间它们是不可见的，
     /// 截十张图也未必抓到一只亮着的。
@@ -149,6 +152,7 @@ impl Default for Tuning {
             fps_cap: 60,
             start_paused: false,
             ui_demo: false,
+            wind_frame: true,
             firefly_force: false,
             replay_path: None,
             record_path: None,
@@ -208,6 +212,7 @@ impl Tuning {
                 .and_then(|v| v.trim().parse().ok())
                 .unwrap_or(60),
             ui_demo: flag("MJ3D_UI_DEMO"),
+            wind_frame: !flag("MJ3D_WIND_FRAME_OFF"),
             firefly_force: flag("MJ3D_FIREFLY_FORCE"),
             start_paused: flag("MJ3D_PAUSED"),
             replay_path: std::env::var("MJ3D_REPLAY").ok(),
