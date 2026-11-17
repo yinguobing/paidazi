@@ -49,7 +49,9 @@ pub fn sfx_gain(sfx: Sfx) -> f32 {
         Sfx::Draw => 0.85,
         // 碰/杠有念牌音报出来，音效只补一层牌声，别抢
         Sfx::Pong | Sfx::Kong => 0.95,
-        Sfx::Shuffle => 1.6,
+        // 洗牌：素材真峰 -1.2 dBFS，增益不能超过 1.14。
+        // 以前是 1.6 —— 端到端录音里峰值到 1.345（11 个采样越过满刻度），削了。
+        Sfx::Shuffle => 1.10,
         Sfx::Win => 1.0,
         Sfx::Ting => 0.9,
         Sfx::DeadWall => 1.0,
