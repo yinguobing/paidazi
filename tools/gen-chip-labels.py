@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""把白底黑字的书法字图，转成能直接烘到 3D 筹码面上的牌面贴图。
+
+来源：用户下载的 6 张图（`~/Downloads/buttons/*.png`，2304×1728，白底黑字）。
+它们不能直接当贴图用 —— 白底会变成一块白方块，而且字在画面里的位置/大小每张都不一样。
+这里做三件事：
+
+1. **白底 → 透明**：alpha = 1 − 亮度。书法是黑字白底，这样边缘的飞白也被保留下来
+   （不是硬抠二值，笔画边缘的抗锯齿和枯笔都能留住）。
+2. **按墨迹裁边**：每张图里字的占比不同（"碰"占得满、"过"偏上），先量出墨迹的
+   包围盒，再裁到那个框。否则每颗筹码上的字大小会不一样。
+3. **居中排进方形牌面**：字占牌面的 `INK_RATIO`（0.72），墨色 `INK_COLOR`，
+   底是象牙 —— 结果是"一颗象牙筹码上刻着一个字"，可以直接贴到牌的正面。
+
+输出：`assets/labels/<字>.png`（512×512，RGB，无 alpha —— 底面已经烘好，
+挂在 3D 面上不需要透明通道，也就不会有透明排序问题）。
+
+用法：
+    python3 tools/gen-chip-labels.py            # 从默认目录读
+    python3 tools/gen-chip-labels.py 某目录     # 换源目录
+"""
+
+import sys
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+ROOT = Path(__file__).resolve().parent.parent
+OUT = ROOT / "assets" / "labels"
+SRC = Path.home() / "Downloads" / "buttons"
+
+SIZE = 512
+INK_RATIO = 0.72
+# 墨色：不是纯黑。纯黑在暖光下会发死，带一点暖褐更像研开的墨
+INK = (36, 30, 24)
+# 底面：**纯白**。这张图是"乘在材质底色上"的，不是成品色 ——
+# 白纸 × 象牙底色 = 象牙，墨色 × 象牙底色 = 暖黑。
+# 之前烘成成品象牙色（246,241,227）时，贴到筹码面上会和牌身的象牙差一档，
+# 牌面会露出一块方块。
+PAPER = (255, 255, 255)
+
+
+def ink_alpha(img: Image.Image) -> np.ndarray:
+    """白底黑字 → alpha。alpha = 1 − 亮度/255，再按 1% 分位归一化。"""
+    lum = np.asarray(img.convert("L"), dtype=np.float32) / 255.0
+    a = 1.0 - lum
+    # 纸不是纯白（有的图带一点灰），把最亮的一小撮压到 0，避免整张图都蒙一层
+    lo = np.percentile(a, 99.0)
+    if lo > 0:
+        a = np.clip(a / lo, 0.0, 1.0)
+    return a
+
+
+def bbox(a: np.ndarray, thresh: float = 0.06) -> tuple[int, int, int, int]:
+    """墨迹包围盒（含 1% 边距）。太小的噪点不算 —— 书法图边缘常有扫描灰。"""
+    m = a > thresh
+    ys, xs = np.where(m)
+    if len(ys) == 0:
+        raise ValueError("整张图没有墨迹")
+    y0, y1, x0, x1 = ys.min(), ys.max(), xs.min(), xs.max()
+    return int(y0), int(y1) + 1, int(x0), int(x1) + 1
+
+
+def bake(path: Path) -> Path:
+    img = Image.open(path)
+    a = ink_alpha(img)
+    y0, y1, x0, x1 = bbox(a)
+    a = a[y0:y1, x0:x1]
+    h, w = a.shape
+
+    # 等比缩放到"最长边 = SIZE × INK_RATIO"，再居中贴进方形纸面
+    scale = (SIZE * INK_RATIO) / max(h, w)
+    nw, nh = max(1, round(w * scale)), max(1, round(h * scale))
+    ink = Image.fromarray((a * 255).astype(np.uint8), "L").resize((nw, nh), Image.LANCZOS)
+    alpha = np.asarray(ink, dtype=np.float32) / 255.0
+
+    canvas = np.zeros((SIZE, SIZE, 3), dtype=np.float32)
+    canvas[:] = PAPER
+    oy, ox = (SIZE - nh) // 2, (SIZE - nw) // 2
+    patch = canvas[oy : oy + nh, ox : ox + nw]
+    for c in range(3):
+        patch[:, :, c] = INK[c] * alpha + PAPER[c] * (1.0 - alpha)
+    canvas[oy : oy + nh, ox : ox + nw] = patch
+
+    OUT.mkdir(parents=True, exist_ok=True)
+    dst = OUT / f"{path.stem}.png"
+    Image.fromarray(np.clip(canvas, 0, 255).astype(np.uint8)).save(dst, optimize=True)
+    # 报一下字占了多少，方便看有没有裁歪
+    print(f"{path.name:<10} 墨迹 {w}×{h} → 牌面 {nw}×{nh}  ({dst.relative_to(ROOT)})")
+    return dst
+
+
+def main() -> None:
+    src = Path(sys.argv[1]) if len(sys.argv) > 1 else SRC
+    files = sorted(src.glob("*.png"))
+    if not files:
+        raise SystemExit(f"{src} 里没有 png")
+    for f in files:
+        bake(f)
+
+
+if __name__ == "__main__":
+    main()
