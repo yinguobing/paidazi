@@ -485,7 +485,7 @@ pub struct TileAssets {
     pub spark_mesh: Handle<Mesh>,
     /// 烟花/高亮用的几种纯色自发光材质
     pub spark_materials: Vec<Handle<StandardMaterial>>,
-    /// 最新弃牌那支箭头（unlit 琥珀色：跟烟花同一套管线，不多编译一次）
+    /// 最新弃牌那支箭头（unlit 白色：跟烟花同一套管线，不多编译一次）
     pub marker: Handle<StandardMaterial>,
     pub body_front_mesh: Handle<Mesh>,
     pub body_back_mesh: Handle<Mesh>,
@@ -652,7 +652,8 @@ impl TileAssets {
         .collect();
 
         let marker = materials.add(StandardMaterial {
-            base_color: Color::srgb(1.0, 0.70, 0.16),
+            // 白色：台呢是深绿、牌是象牙，白箭头最干净（用户："白色就好，简洁一点"）
+            base_color: Color::srgb(1.0, 0.98, 0.95),
             unlit: true,
             ..default()
         });
@@ -908,7 +909,10 @@ pub const MARKER_GAP: f32 = 0.005;
 /// 两根杆张开的角度（半角，度）
 const MARKER_HALF_ANGLE_DEG: f32 = 30.0;
 
-/// 箭头尖指在哪：最新那张弃牌的**右边一格**（牌行往这个方向长，那一格必然还空着）。
+/// 箭头尖指在哪：最新那张弃牌**朝桌心那一侧的边上**（屏幕上就是牌的"顶部"）。
+///
+/// 那一侧为什么一定是空的：弃牌行是从玩家往外、一行一行朝桌心长的，
+/// 最新这张永远是最后一张 —— 比它更靠桌心的位置还没有牌。
 ///
 /// 为什么不用"牌上面/牌旁边抬起来的小图标"：这张牌本身要是被挪了位置，
 /// 玩家就会看成"动画没演完"。箭头躺在台呢上，跟牌是分开的，不会有这个歧义。
@@ -917,26 +921,28 @@ pub fn marker_tip(seat: usize, index: usize) -> Vec3 {
     let row = index / per_row;
     let col = index % per_row;
     let offset = (col as f32 - (per_row as f32 - 1.0) / 2.0) * DISCARD_PITCH;
+    let radial = TABLE_SIZE / 2.0 - HAND_INSET - 0.18 - row as f32 * DISCARD_ROW;
     let local = Vec3::new(
-        offset + TILE_W / 2.0 + MARKER_GAP,
+        offset,
         TABLE_TOP_Y + MARKER_HEIGHT / 2.0,
-        TABLE_SIZE / 2.0 - HAND_INSET - 0.18 - row as f32 * DISCARD_ROW,
+        radial - TILE_H / 2.0 - MARKER_GAP,
     );
     seat_facing(seat) * local
 }
 
-/// 箭头的两根杆（V 形，尖在 `marker_tip`，开口朝外）。
+/// 箭头的两根杆（V 形）：尖在 `marker_tip` 上、朝回指着牌，两根杆往桌心方向张开。
 ///
-/// 复用烟花那套小方块网格和金色 unlit 材质 —— 不新增网格、不新增管线。
+/// 复用烟花那套小方块网格和一支白色 unlit 材质 —— 不新增网格、不新增管线。
 pub fn discard_marker_bars(seat: usize, index: usize) -> [Transform; 2] {
     let tip = marker_tip(seat, index);
     let facing = seat_facing(seat);
     let half = MARKER_HALF_ANGLE_DEG.to_radians();
-    let (b, c) = (MARKER_ARM * half.cos(), MARKER_ARM * half.sin());
+    // 杆从尖端往**桌心**那一侧伸（座位本地 -z），两根各偏 ±30°
     [1.0f32, -1.0].map(|side| {
-        let local = Vec3::new(b * 0.5, 0.0, side * c * 0.5);
-        Transform::from_translation(tip + facing * local)
-            .with_rotation(facing * Quat::from_rotation_y(-side * half))
+        let dir = Vec3::new(side * half.sin(), 0.0, -half.cos());
+        Transform::from_translation(tip + facing * (dir * (MARKER_ARM * 0.5)))
+            // 小方块的长边在本地 +x：转到 `dir` 上就是绕 y 转 90°∓half
+            .with_rotation(facing * Quat::from_rotation_y(PI / 2.0 - side * half))
             .with_scale(Vec3::new(MARKER_ARM, MARKER_HEIGHT, MARKER_THICK))
     })
 }

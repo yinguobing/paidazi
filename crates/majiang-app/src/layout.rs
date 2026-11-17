@@ -1263,7 +1263,8 @@ mod tests {
         );
     }
 
-    /// 箭头：躺在最新那张弃牌的**右边**、尖朝回指着它，不许压到牌、不许出桌。
+    /// 箭头：躺在最新那张弃牌**朝桌心那一侧的边上**（屏幕上是牌的顶部）、
+    /// 尖朝回指着它，不许压到牌、不许出桌。
     #[test]
     fn 最新弃牌旁边有箭头() {
         for seat in 0..4 {
@@ -1279,17 +1280,21 @@ mod tests {
                     "座位{seat}#{index}：箭头离台呢 {:.4}",
                     tip.y - scene::TABLE_TOP_Y
                 );
-                // 2) 在牌的右边、留一条缝，且跟牌同一行
+                // 2) 在牌**朝桌心**那一侧的边上、留一条缝，且在同一列上
                 let (t, a) = (local(tile), local(tip));
-                let gap = a.x - (t.x + scene::TILE_W / 2.0);
+                let gap = t.z - scene::TILE_H / 2.0 - a.z;
                 assert!(
                     (gap - scene::MARKER_GAP).abs() < 1e-5,
                     "座位{seat}#{index}：箭头离牌边 {gap:.4}，该是 {:.4}",
                     scene::MARKER_GAP
                 );
                 assert!(
-                    (a.z - t.z).abs() < 1e-5,
-                    "座位{seat}#{index}：箭头跑到别的行上去了"
+                    a.z < t.z,
+                    "座位{seat}#{index}：箭头该在牌的靠桌心一侧（z 更小），却在外侧"
+                );
+                assert!(
+                    (a.x - t.x).abs() < 1e-5,
+                    "座位{seat}#{index}：箭头该在牌正前方那一列上"
                 );
 
                 // 3) 两根杆：都从尖往右张开，最远端比尖端离牌**更远**（= 尖指着牌）
@@ -1309,10 +1314,10 @@ mod tests {
                         "座位{seat}#{index}：箭头出了桌子 {p:?}"
                     );
                 }
-                // 4) 两根杆对台呢中线对称（看着才像一支箭头）
+                // 4) 两根杆对"牌中线"对称（看着才像一支箭头）
                 let (b0, b1) = (local(bars[0].translation), local(bars[1].translation));
-                assert!((b0.z + b1.z - 2.0 * a.z).abs() < 1e-5, "箭头不对称");
-                assert!((b0.x - b1.x).abs() < 1e-5, "箭头不对称");
+                assert!((b0.x + b1.x - 2.0 * a.x).abs() < 1e-5, "箭头不对称");
+                assert!((b0.z - b1.z).abs() < 1e-5, "箭头不对称");
             }
         }
     }
