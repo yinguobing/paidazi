@@ -33,6 +33,16 @@ const FLUSH_LIFT: f32 = 0.0008;
 const FLIP_LIFT: f32 = 0.004;
 /// 翻转时长（秒）
 pub const FLIP_SECS: f32 = 0.34;
+/// 翻出来之后**离台呢多高**（底面到台面的间隙）。0 = 底面贴着台呢。
+///
+/// 用户看过贴台呢那版后要求"再抬高一点" —— 抬起来才像一颗凸出桌面的按钮。
+pub fn raised_gap() -> f32 {
+    std::env::var("MJ3D_PLATE_RAISE")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0.010)
+}
+
 /// 悬停抬高 / 按压下沉（翻出来之后，它是一颗按钮，要能按）
 const HOVER_LIFT: f32 = 0.0022;
 const PRESS_SINK: f32 = 0.0012;
@@ -416,7 +426,7 @@ pub fn animate_plates(
         // 用户要的"转出来应该还是按钮：突出桌面"，所以终点不是一个齐平的窗口，
         // 而是一颗放在桌上的实体按钮（底面贴台呢，中心在 +PLATE_T/2）。
         let flush = plate_pos(plate.slot) - Vec3::Y * (PLATE_T * 0.5 - FLUSH_LIFT);
-        let raised = plate_pos(plate.slot) + Vec3::Y * (PLATE_T * 0.5);
+        let raised = plate_pos(plate.slot) + Vec3::Y * (PLATE_T * 0.5 + raised_gap());
         let mut pos = flush.lerp(raised, crate::chips::ease_out(plate.p));
         // 翻到一半时再抬一下，避免板角扎进台呢
         pos.y += (std::f32::consts::PI * plate.p).sin() * FLIP_LIFT;
