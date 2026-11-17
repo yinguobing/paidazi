@@ -126,6 +126,8 @@ cargo run -p majiang-ai --example stats -- 400 # 四 AI 自播 400 局的牌力�
 | `MJ3D_AMB_LAYERS` | 三层全开 | `=insects,stream` 只铺这几层（层名：insects / leaves / stream）。游戏里 `Alt` + `L` 可以当场开关风叶 |
 | `MJ3D_NO_AMBIENCE` | 关 | 不铺环境声（A/B 验收用） |
 | `MJ3D_NO_VOICE` | 关 | 不加载念牌音 |
+| `MJ3D_FLOOR_CARPET` | **开** | 桌下那块团花地毯。`=0` 关掉（A/B 截图用） |
+| `MJ3D_RUG_BRIGHT` | 0.62 | 地毯材质的 base_color 亮度：1.0 是原图亮度（比桌面还抢眼），默认压到 0.62 |
 | `MJ3D_LOAD_HOLD` | 0 | 加载界面多停几秒（截加载界面） |
 | `MJ3D_ASSETS` | 自动 | 素材根目录（release 版默认找可执行文件旁边的 `assets/`） |
 | `MJ3D_SHOT` / `MJ3D_SHOT_FRAMES` | — | 截图路径 / 第几帧截 |

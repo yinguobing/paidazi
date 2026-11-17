@@ -114,6 +114,9 @@ pub struct Tuning {
     pub no_ambience: bool,
     /// `MJ3D_AMB_LAYERS=insects,stream`：只铺这几层（不写就是三层全开）
     pub amb_layers: Option<String>,
+    /// 桌子底下那块团花地毯（`textures/carpet_diffuse.jpg`）。默认铺；
+    /// `MJ3D_FLOOR_CARPET=0` 关掉（A/B 截图用）。台面还是绒布 —— 这是地面毯。
+    pub floor_carpet: bool,
     /// 素材根目录（相对可执行文件或绝对路径）
     pub assets: Option<String>,
     /// 动画时长倍率（截图验收时放慢）
@@ -167,6 +170,7 @@ impl Default for Tuning {
             no_voice: false,
             no_ambience: false,
             amb_layers: None,
+            floor_carpet: true,
             assets: None,
             anim_scale: 1.0,
             slide_ms: None,
@@ -231,6 +235,9 @@ impl Tuning {
             no_voice: flag("MJ3D_NO_VOICE"),
             no_ambience: flag("MJ3D_NO_AMBIENCE"),
             amb_layers: std::env::var("MJ3D_AMB_LAYERS").ok(),
+            floor_carpet: std::env::var("MJ3D_FLOOR_CARPET")
+                .map(|v| v != "0")
+                .unwrap_or(true),
             assets: std::env::var("MJ3D_ASSETS").ok(),
             anim_scale: num("MJ3D_ANIM_SCALE").unwrap_or(1.0),
             slide_ms: num("MJ3D_SLIDE_MS"),

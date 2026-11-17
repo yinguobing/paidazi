@@ -74,6 +74,14 @@ const FACE_INSET: f32 = 1.06;
 
 /// 台呢贴图的铺分倍数：一张 1k 绒布铺满 0.9 m 太糊，铺 4×4 才看得见纤维
 pub const FELT_UV_SCALE: f32 = 4.0;
+
+/// 台呢这一帧实际铺几分。
+///
+/// 机关板（`mechanism::felt_uv`）和桌面材质都读这个 —— 以前一边读环境变量、
+/// 一边读常量，`MJ3D_FELT_UV` 一调，机关的正面就跟台呢对不上了。
+pub fn felt_uv_scale() -> f32 {
+    env_f32("MJ3D_FELT_UV", FELT_UV_SCALE)
+}
 /// 牌的物理放大系数。
 ///
 /// 真牌是 26 × 36 × 20 mm，但在"半个身子俯视整张桌子"的视角下，牌在屏幕上只有
@@ -115,6 +123,13 @@ pub const WALL_RING: f32 = 0.315;
 pub const WALL_HALF_SIDE: f32 = 17.0 * TILE_PITCH / 2.0;
 /// 地板高度（台面在 720 mm 高处）
 pub const FLOOR_Y: f32 = -0.72;
+
+/// 桌下那块地毯：3.6 × 2.7 m（跟素材的 4:3 同比例，图案不会被拉扁）、11 mm 厚。
+///
+/// 尺寸是按"露出地面的那块石砖不能被看见"定的：2.4 m 见方时桌边往外一圈就是
+/// 石头地砖，从默认视角的两个上角露出来。桌心在正中，四周露 1.35 m / 1.8 m。
+pub const RUG_SIZE: Vec2 = Vec2::new(3.6, 2.7);
+pub const RUG_THICK: f32 = 0.011;
 
 /// 从环境变量读一个 f32，读不到就用默认值。
 fn env_f32(key: &str, default: f32) -> f32 {
@@ -1207,21 +1222,22 @@ impl TableMaps {
             true,
             true,
         ));
-        let felt_normal = images.add(load_texture(
+        let felt_normal: Option<Handle<Image>> = Some(images.add(load_texture(
             &format!("{tex_root}/textures/felt_normal.jpg"),
             false,
             true,
-        ));
+        )));
         // 临时诊断开关
         let felt_test: u8 = std::env::var("MJ3D_FELT_TEST")
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(0);
+        let felt_diffuse = Some(felt_diffuse);
         let (felt_diffuse, felt_normal) = match felt_test {
             1 => (None, None),
-            2 => (Some(felt_diffuse), None),
-            3 => (None, Some(felt_normal)),
-            _ => (Some(felt_diffuse), Some(felt_normal)),
+            2 => (felt_diffuse, None),
+            3 => (None, felt_normal),
+            _ => (felt_diffuse, felt_normal),
         };
         // 木料贴图：`MJ3D_WOOD` 可以现场换（wood_rosewood / wood_dark / table_wood）。
         // UV 走的是世界尺度（见 wood_box_mesh），木纹不会被拉长。
@@ -1281,6 +1297,54 @@ fn spawn_room(
         NotShadowCaster,
         GroundPlane,
     ));
+
+    // 桌下的团花地毯（`MJ3D_FLOOR_CARPET=1`）：
+    // 2.4 m 见方一张铺开（不重复 —— 图案是团花，铺开会破），桌子 0.9 m 坐在正中。
+    // 厚 11 mm 的一块实心：只放一张平面的话，边缘贴着地砖像一张贴纸。
+    if crate::tuning::tuning().floor_carpet {
+        let carpet = asset_server.load("textures/carpet_diffuse.jpg");
+        let rug = Vec3::new(RUG_SIZE.x, RUG_THICK, RUG_SIZE.y);
+        // 毯身：正面那张照片是正面图案，侧面用从毯子上取的一个深红，
+        // 免得同一张团花在 11 mm 的边上被拉成条纹
+        let body = materials.add(StandardMaterial {
+            base_color: Color::srgb(0.14, 0.026, 0.022),
+            perceptual_roughness: 0.94,
+            reflectance: 0.05,
+            ..default()
+        });
+        commands.spawn((
+            Mesh3d(meshes.add(Cuboid::new(rug.x, rug.y, rug.z))),
+            MeshMaterial3d(body),
+            // 抬起 0.5 mm：底面跟地砖共面会打架（看不见，但没必要留着）
+            Transform::from_xyz(0.0, FLOOR_Y + 0.0005 + rug.y / 2.0, 0.0),
+            RenderLayers::layer(0),
+            NotShadowCaster,
+        ));
+        let top = materials.add(StandardMaterial {
+            base_color_texture: Some(carpet),
+            // 毯子只在灯池外面，压一档才不会跟桌面抢眼。实测（宽景截图取毯面均值）：
+            // 1.0 时毯面 sRGB 红通道 0.279，压到 0.62 是 0.207，台呢的绿是 0.503 ——
+            // 台面始终更亮，毯子只是一块偏红的底色。
+            base_color: Color::srgb(
+                crate::scene::env_f32("MJ3D_RUG_BRIGHT", 0.62),
+                crate::scene::env_f32("MJ3D_RUG_BRIGHT", 0.62) - 0.04,
+                crate::scene::env_f32("MJ3D_RUG_BRIGHT", 0.62) - 0.06,
+            ),
+            // 一张 4:3 的照片裁成了正方形，整幅铺一次（`tools/gen-carpet.py`）
+            uv_transform: Affine2::from_scale(Vec2::ONE),
+            perceptual_roughness: 0.93,
+            reflectance: 0.06,
+            ..default()
+        });
+        commands.spawn((
+            Mesh3d(meshes.add(Plane3d::default().mesh().size(rug.x, rug.z))),
+            MeshMaterial3d(top),
+            Transform::from_xyz(0.0, FLOOR_Y + 0.0005 + rug.y + 0.0002, 0.0),
+            RenderLayers::layer(0),
+            // 毯子接桌子的影子，但它自己不投影（影子落在它上面）
+            NotShadowCaster,
+        ));
+    }
 
     // 萤火虫：4 只，**都在桌子外侧**，各自在原地小范围打转。
     //
@@ -1460,7 +1524,7 @@ fn spawn_table(
         normal_map_texture: felt_normal.clone(),
         // 4×4 铺分：一张 1k 绒布铺满 0.9 m 太糊，铺开以后纤维才看得见
         uv_transform: Affine2::from_scale_angle_translation(
-            Vec2::splat(env_f32("MJ3D_FELT_UV", FELT_UV_SCALE)),
+            Vec2::splat(felt_uv_scale()),
             0.0,
             Vec2::ZERO,
         ),

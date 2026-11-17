@@ -143,12 +143,13 @@ pub fn plate_pos(slot: usize) -> Vec3 {
 /// 台呢是 0.9 m 见方、UV 铺 4×4：`u = 4 × (x / 0.9 + 0.5)`。
 /// 板自己也是 0..1 的 UV，所以缩放 = 4 × (板宽 / 桌宽)，平移 = 板左上角对应的 u。
 fn felt_uv(cx: f32, cz: f32) -> Affine2 {
-    let scale = crate::scene::FELT_UV_SCALE * (PLATE / TABLE_SIZE);
+    // 跟桌面那份铺分**同源**：换了整幅地毯（铺分变 1×1），正面照样对得上
+    let scale = crate::scene::felt_uv_scale() * (PLATE / TABLE_SIZE);
     // Plane3d 的 u 沿 +x、v 沿 +z（Bevy 的平面 UV 是从 -x/+z 那边起算的，
     // 这里用对称的写法：从板心推半块板的偏移）
     let half = PLATE / 2.0;
-    let u = crate::scene::FELT_UV_SCALE * ((cx - half) / TABLE_SIZE + 0.5);
-    let v = crate::scene::FELT_UV_SCALE * ((cz - half) / TABLE_SIZE + 0.5);
+    let u = crate::scene::felt_uv_scale() * ((cx - half) / TABLE_SIZE + 0.5);
+    let v = crate::scene::felt_uv_scale() * ((cz - half) / TABLE_SIZE + 0.5);
     Affine2::from_scale_angle_translation(Vec2::splat(scale), 0.0, Vec2::new(u, v))
 }
 
