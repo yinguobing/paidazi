@@ -43,6 +43,8 @@ pub struct Slide {
     from: Vec3,
     /// 中途抬多高（米）：插回牌序的那张要从别的牌**上面**跨过去，不能压着它们滑。
     arc: f32,
+    /// 先站住不动多久（秒，已缩放）：等上家那张弃牌落地、等摸牌入场
+    delay: f32,
     dur: f32,
     elapsed: f32,
 }
@@ -61,10 +63,11 @@ pub fn slide_pos(from: Vec3, to: Vec3, k: f32, arc: f32) -> Vec3 {
 /// 手牌挪位置：从 `from` 滑回静止位（目标就是 `TileView::base`）。
 ///
 /// 位置没变就不挂 —— 否则每次重建整排都会"动一下"。
-fn slide_to(from: Vec3, to: Vec3, arc: f32) -> Option<Slide> {
+fn slide_to(from: Vec3, to: Vec3, arc: f32, delay: f32) -> Option<Slide> {
     ((from - to).length() > 1e-4).then(|| Slide {
         from,
         arc,
+        delay,
         dur: tuning().slide_dur(),
         elapsed: 0.0,
     })
@@ -266,8 +269,8 @@ fn apply_anim(
                     elapsed: 0.0,
                 });
             }
-            layout::Anim::Slide { from, arc } => {
-                if let Some(slide) = slide_to(*from, p.pose.translation, *arc) {
+            layout::Anim::Slide { from, arc, delay } => {
+                if let Some(slide) = slide_to(*from, p.pose.translation, *arc, *delay * scale) {
                     if let Some(seat) = p.spec.seat {
                         stats.slides[seat] += 1;
                     }
@@ -818,7 +821,9 @@ pub fn animate_entry(time: Res<Time>, mut tiles: TileEntryQuery) {
         // 换位置：从上一处滑到静止位（跟 Appear 不会同时出现）
         if let Some(mut slide) = slide {
             slide.elapsed += dt;
-            let pos = slide_pos(slide.from, view.base, slide.elapsed / slide.dur, slide.arc);
+            // 还没轮到它：先钉在起点不动（让位得等摸牌入场，别抢在上家弃牌前面）
+            let t = (slide.elapsed - slide.delay).max(0.0);
+            let pos = slide_pos(slide.from, view.base, t / slide.dur, slide.arc);
             if pose.pos != Some(pos) {
                 pose.pos = Some(pos);
             }

@@ -84,7 +84,12 @@ pub enum Anim {
     /// `arc` 是中途要不要抬起来：**只有插队的那张要抬**（它跨过别的牌），
     /// 整排让位/补位一律贴着挪 —— 用户报的"插入位置右侧的手牌集体小跳跃"
     /// 就是这里判断错了（按位移大小给拱高，整排被多算了一点点）。
-    Slide { from: Vec3, arc: f32 },
+    ///
+    /// `delay` 是"先站住不动"的时间（秒，没缩放）。刚摸完牌的那一手，整排要让位
+    /// 给新摸的牌 —— 但那张牌还在上家弃牌的动画里飞着，让位必须跟它一起发生。
+    /// 以前让位是零延迟：上家的牌刚出手，下一家的整排手牌就自己先滑开了，
+    /// 看着像"手在动但牌还没来"（用户报的动画顺序瑕疵）。
+    Slide { from: Vec3, arc: f32, delay: f32 },
     /// 摊牌：绕底边倒下
     Fall { delay: f32 },
     /// 胡的那张：抬起来跳
@@ -177,6 +182,8 @@ pub struct Cfg {
     /// 摸牌入场前先等多久（**没缩放**的秒；`apply_anim` 会乘 `MJ3D_ANIM_SCALE`）。
     /// 上家刚打出去的牌得先落地、停一下，才轮到下家摸 ——
     /// 引擎里"打牌 + 轮到下家摸牌"是一步完成的，节奏只能在这一层补。
+    /// 下家整排手牌的**让位**也用这个数（见 `layout_hands` 里的 `slide_delay`）：
+    /// 摸牌和让位是同一个动作的两半，各有各的延迟就成了"手先动、牌后到"。
     pub draw_pause: f32,
 }
 
@@ -340,6 +347,17 @@ fn layout_hands(
             tiles.push(t);
         }
         let count = tiles.len();
+        // 这一手整排要不要"等一下再让位"。
+        //
+        // 引擎把"上家打牌"和"下家摸牌"塞进同一步：重建那一刻，上家那张牌刚开始飞，
+        // 而下一家的手牌已经要腾出摸牌的位置了。真实牌桌上顺序是反的 ——
+        // 上家的牌先落地、停一下，下家才摸，摸了才腾位置。所以让位得等
+        // `draw_pause`（跟摸牌入场用的是同一个数，见 `draw_pause`）。
+        let slide_delay = if drawn_here.is_some() && !deal_active && !cfg.fast_forward {
+            draw_pause(game, cfg)
+        } else {
+            0.0
+        };
         // 这一手先攒在一起：滑动要不要抬，得看"整排挪了多少"，要等全排算完才知道
         let mut seat_out: Vec<Seated> = Vec::with_capacity(count);
         // 同种牌里的第几张：同一个牌面可能有好几张，得逐个认
@@ -494,6 +512,7 @@ fn layout_hands(
                     placement.anims.push(Anim::Slide {
                         from: from_pos,
                         arc: hop,
+                        delay: slide_delay,
                     });
                 }
             }
@@ -1152,6 +1171,77 @@ mod tests {
             "摸牌应当等上家的牌落地"
         );
         assert_eq!(draw_delay(0.0), 0.0, "关掉停顿就是立刻摸");
+    }
+
+    /// 让位得等摸牌，不能抢在上家弃牌前面（用户报的动画顺序瑕疵）。
+    ///
+    /// 引擎把"上家打牌 + 下家摸牌"塞进同一步：重建那一刻，上家那张牌才开始飞，
+    /// 而下一家整排手牌已经开始腾位置了 —— 看着像"手先动，牌后到"。
+    /// 正确顺序：上家的牌落地（`DISCARD_FLY` = 0.26 s）→ 停一下（0.43 s）
+    /// → 下家摸的牌入场 **同时** 整排让位。
+    #[test]
+    fn 让位跟摸牌一起而不是跟上家弃牌一起() {
+        // 打出去不一定就轮到下家摸（别人能碰时要先问响应），所以先搜一个确凿的局面
+        let mut found = None;
+        'search: for seed in 1..200u32 {
+            for id in 0..34u8 {
+                let mut game = Game::new(Rules::shanxi(), seed, crate::play::seats(), 0);
+                game.start();
+                let mut mem = SceneMemory::default();
+                // 先摆一次：记住各家手牌这一帧摆在哪，下一手才有"从哪儿滑过来"
+                layout(&game, 0, None, &mut mem, Cfg::default());
+                if game.players[0].hand[id as usize] == 0 {
+                    continue;
+                }
+                if game.act(0, Action::discard(Tile::new(id))).is_err() || !just_drew(&game) {
+                    continue;
+                }
+                found = Some((game, mem));
+                break 'search;
+            }
+        }
+        let (game, mut mem) = found.expect("找不到'打牌后直接摸牌'的局面");
+
+        let pause = 0.43;
+        let cfg = Cfg {
+            draw_pause: pause,
+            ..Cfg::default()
+        };
+        let after = layout(&game, 0, None, &mut mem, cfg);
+
+        let slide_delays = |seat: usize| -> Vec<f32> {
+            after
+                .iter()
+                .filter(|p| p.role == Role::Hand && p.spec.seat == Some(seat))
+                .filter_map(|p| {
+                    p.anims.iter().find_map(|a| match a {
+                        Anim::Slide { delay, .. } => Some(*delay),
+                        _ => None,
+                    })
+                })
+                .collect()
+        };
+
+        let next = slide_delays(1);
+        assert!(!next.is_empty(), "下家摸牌要腾出位置，得滑");
+        assert!(
+            next.iter().all(|d| (*d - pause).abs() < 1e-6),
+            "下家让位必须跟摸牌同时出发，实际 {next:?}"
+        );
+
+        let mine = slide_delays(0);
+        assert!(!mine.is_empty(), "打牌那家剩下的手牌要重排");
+        assert!(
+            mine.iter().all(|d| d.abs() < 1e-6),
+            "自己打牌后的重排是立刻的（牌已经在手上飞出去了），实际 {mine:?}"
+        );
+
+        // 整条时间轴：弃牌 0.000 → 0.260 落地；让位和摸牌都在 0.430 起步。
+        // 也就是"上家的牌落地以后还停 0.17 s，下家才动手"，顺序不会反。
+        assert!(
+            DISCARD_FLY < pause,
+            "弃牌还没落地，下家就该开始动了（{DISCARD_FLY} vs {pause}）"
+        );
     }
 
     /// 换局要把"演过没有"的记忆清干净：那些记的是日志下标，新一局从头开始。
