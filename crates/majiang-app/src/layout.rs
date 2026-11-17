@@ -601,6 +601,18 @@ fn layout_melds(game: &Game, round_no: u32, seen: &mut MeldSnapshot, out: &mut V
     }
 }
 
+/// 弃牌的入场偏移：**只沿自己那一行横着滑**，不往牌墙那边、也不往上。
+///
+/// 三个约束，每个都踩过：
+/// - 竖直分量必须为 0：出牌是"放在桌上"。以前 offset.y = +5 cm，再叠 Drop 的 4.5 cm，
+///   牌在离桌 9.5 cm 的半空飘 0.2 s，看着就是"悬浮在空中"
+/// - 径向分量必须为 0：以前还有朝玩家方向的 8 cm，起点比落点更靠外，正好落在牌墙里 ——
+///   以前靠那 5 cm 抬高从墙顶飞过去，去掉高度以后就变成**贴着桌面穿墙**
+/// - 横向（沿行）留 18 cm：从右手侧滑进自己的位置，像真人把牌推过去
+fn discard_entry_offset(seat: usize) -> Vec3 {
+    scene::seat_right(seat) * 0.18
+}
+
 /// 弃牌：一桌两行，最后一张打出的牌抬 6 mm。
 fn layout_discards(game: &Game, mem: &mut SceneMemory, cfg: Cfg, out: &mut Vec<Placement>) {
     // 最后那次"打牌"在日志里的位置，就是这张弃牌的身份
@@ -672,14 +684,9 @@ fn layout_discards(game: &Game, mem: &mut SceneMemory, cfg: Cfg, out: &mut Vec<P
                             delay: cfg.draw_pause + deal::FLY,
                         });
                     }
-                    // 正常出牌：贴着桌面从打牌那家的**右手侧**滑过来，落一下。
-                    //
-                    // 以前 offset 里还有 +5 cm 的高度，和 Drop 的 4.5 cm 叠在一起，
-                    // 牌会在离桌 9.5 cm 的半空飘 0.2 s 才落下 —— 看着像"悬浮在空中"。
-                    // 出牌是"放在桌上"，不是"从天上掉下来"，高度只留 Drop 那一下。
+                    // 正常出牌：贴着桌面、沿着**自己那一行**横着滑进来，落一下。
                     None => placement.anims.push(Anim::DiscardDrop {
-                        offset: scene::seat_right(seat) * 0.18
-                            + scene::seat_facing(seat) * Vec3::new(0.0, 0.0, 0.08),
+                        offset: discard_entry_offset(seat),
                         height: 0.022,
                     }),
                 }
@@ -1108,6 +1115,33 @@ mod tests {
             game.act(seat, Action::Pass).expect("过");
             let ps = layout(&game, 0, None, &mut mem, Cfg::default());
             assert_eq!(drops(&ps), 0, "点「过」之后旧弃牌不该重新落下");
+        }
+    }
+
+    /// 弃牌的入场路径不许朝牌墙那边跑，也不许有竖直位移 ——
+    /// 起点落在牌墙里 = 牌贴着桌面穿墙（用户："牌穿墙而过"）。
+    #[test]
+    fn 弃牌入场不穿牌墙() {
+        for seat in 0..4 {
+            let slot = scene::discard_pose(seat, 2).translation;
+            let offset = discard_entry_offset(seat);
+            let radial = scene::seat_facing(seat) * Vec3::Z;
+            assert!(offset.y.abs() < 1e-6, "出牌不该有竖直位移：{offset:?}");
+            assert!(
+                offset.dot(radial).abs() < 1e-6,
+                "不许朝牌墙方向偏（起点会落到墙里）：{offset:?}"
+            );
+            // 起点到桌心的径向距离不能比落点大
+            let start = slot + offset;
+            let r = |p: Vec3| (p.x * radial.x + p.z * radial.z).abs();
+            assert!(
+                r(start) <= r(slot) + 1e-6,
+                "座位{seat}：起点比落点更靠外，会穿墙"
+            );
+            // 也不该滑到自己这一行之外（横向 18 cm 还在桌面内）
+            let tangential = scene::seat_right(seat);
+            let t = |p: Vec3| p.x * tangential.x + p.z * tangential.z;
+            assert!((t(start) - t(slot)).abs() <= 0.2, "座位{seat}：横向滑太远");
         }
     }
 

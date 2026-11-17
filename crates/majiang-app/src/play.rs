@@ -217,6 +217,26 @@ pub fn start_game(
     let rules = rules_from_env();
     let seed = shuffle_seed(0);
     info!("开局 · 洗牌种子 {seed}（MJ3D_SEED={seed} 可复现这一副牌）");
+    // 启动把这些"会让手感和平时不一样"的开关打出来 —— 排查"怎么这么慢"时第一眼看这里
+    let t = tuning();
+    info!(
+        "生效设置：规则 {} · 动画倍率 {}× · 帧率上限 {} · 摸牌停顿 {:.0}ms · AI 基准 {:.0}ms",
+        t.rule,
+        t.anim_scale,
+        if t.fps_cap == 0 {
+            "不限".to_string()
+        } else {
+            t.fps_cap.to_string()
+        },
+        t.draw_pause_base() * 1000.0,
+        t.ai_delay_secs() * 1000.0
+    );
+    if (t.anim_scale - 1.0).abs() > f32::EPSILON {
+        warn!(
+            "动画倍率 {}× 是验收用的（MJ3D_ANIM_SCALE）：正常玩会慢 {} 倍，去掉这个环境变量再跑",
+            t.anim_scale, t.anim_scale
+        );
+    }
     // 第一局的庄家。`MJ3D_DEALER=2` 可以直接坐对面开牌（验收牌墙从庄家那段起）
     let dealer = tuning().dealer;
     let mut game = Game::new(rules, seed, seats, dealer);
