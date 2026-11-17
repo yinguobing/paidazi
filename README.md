@@ -97,6 +97,7 @@ cargo run -p majiang-ai --example stats -- 400 # 四 AI 自播 400 局的牌力�
 | `MJ3D_PAUSED` | 关 | 开局就是暂停（截暂停界面用） |
 | `MJ3D_UI_DEMO` | 关 | 不管牌局状态，动作栏固定显示 碰/杠/胡/过（UI 打磨截图用） |
 | `MJ3D_HINT` | `tenpai` | 听牌提示档位：`off` 全关 / `tenpai` 报听之后说清在等哪几张、还剩几张 / `full` 悬停任意一张就给"打这张能听什么" |
+| `MJ3D_FIREFLY_FORCE` | 关 | 萤火虫常亮。默认九成时间是暗的，调"光点多大"必须开这个，否则截十张图未必抓到一只亮着的 |
 | `MJ3D_TRACE` | 关 | 打重建/滑动/副露/牌墙/庆祝/**每个音效**的 trace 行；顺带把规则名和相机姿态（俯角/高/距/全景）加在左上角 HUD 后面 |
 | `MJ3D_FPS` | 关 | 每秒打一次帧率 |
 | `MJ3D_VOICE_VOL` / `MJ3D_SFX_VOL` | 1.0 / 1.0 | 念牌音 / 音效总音量（素材已按响度对齐，1.0 就是设计电平） |
@@ -108,7 +109,7 @@ cargo run -p majiang-ai --example stats -- 400 # 四 AI 自播 400 局的牌力�
 **启动期一次性读取的视觉参数**（读一次就定死，留在 `scene.rs`，不参与运行时逻辑）：
 `MJ3D_SCENE`（table/faces/shadow）、`MJ3D_PITCH`、`MJ3D_CAM_HEIGHT`、`MJ3D_CAM_BACK`、
 `MJ3D_HFOV`、`MJ3D_PANO_YAW/PITCH/ROLL`、`MJ3D_KEY`、`MJ3D_KELVIN`、`MJ3D_AMBIENT`、
-`MJ3D_IBL`、`MJ3D_FACE_TINT`、`MJ3D_HAND_LIGHT`、`MJ3D_WOOD`、`MJ3D_FELT_TEST`、
+`MJ3D_IBL`、`MJ3D_LANTERN`、`MJ3D_LANTERN_RANGE`、`MJ3D_MOON`、`MJ3D_FACE_TINT`、`MJ3D_HAND_LIGHT`、`MJ3D_WOOD`、`MJ3D_FELT_TEST`、
 `MJ3D_FELT_UV`、`MJ3D_NO_PANO`、`MJ3D_SSAO_R`、`MJ3D_SSAO_T`、`MJ3D_SHADOW_BIAS`、
 `MJ3D_SHADOW_NORMAL`、`MJ3D_CONTACT_LEN`、`MJ3D_CONTACT_THICK`、`MJ3D_FILL`、
 `MJ3D_DIRTEST`、`MJ3D_SINGLE`、`MJ3D_OVERHEAD`、`MJ3D_DEMO_SELECT`。

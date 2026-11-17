@@ -93,6 +93,10 @@ pub struct Tuning {
     pub start_paused: bool,
     /// `MJ3D_UI_DEMO=1`：动作栏固定显示 碰/杠/胡/过（只给 UI 打磨截图用）
     pub ui_demo: bool,
+    /// `MJ3D_FIREFLY_FORCE=1`：萤火虫常亮（默认是随机闪灭）。
+    /// 调"光点多大多亮"时必须开这个 —— 默认状态下九成时间它们是不可见的，
+    /// 截十张图也未必抓到一只亮着的。
+    pub firefly_force: bool,
     /// `MJ3D_REPLAY=牌谱.json`：不走正常开局，直接把这局牌重放出来（验收/复现用）
     pub replay_path: Option<String>,
     /// `MJ3D_RECORD=牌谱.json`：一局打完自动存到这里（自播验收牌谱用；平时按 F2）
@@ -145,6 +149,7 @@ impl Default for Tuning {
             fps_cap: 60,
             start_paused: false,
             ui_demo: false,
+            firefly_force: false,
             replay_path: None,
             record_path: None,
             trace: false,
@@ -203,6 +208,7 @@ impl Tuning {
                 .and_then(|v| v.trim().parse().ok())
                 .unwrap_or(60),
             ui_demo: flag("MJ3D_UI_DEMO"),
+            firefly_force: flag("MJ3D_FIREFLY_FORCE"),
             start_paused: flag("MJ3D_PAUSED"),
             replay_path: std::env::var("MJ3D_REPLAY").ok(),
             record_path: std::env::var("MJ3D_RECORD").ok(),

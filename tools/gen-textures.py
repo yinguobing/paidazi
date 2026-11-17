@@ -92,7 +92,12 @@ def floor_planks(size: int = 2048, meters: float = 10.0) -> None:
 
 
 def night_paving(size: int = 2048, meters: float = 4.0) -> None:
-    """夜里的青砖地：砖面偏冷的深灰蓝，砖缝里有苔痕，整体压暗。
+    """青砖地：砖面偏冷的灰蓝，砖缝里有苔痕。
+
+    **这是 albedo，不是"夜景"。** 第一版把夜色烘进了贴图（基色 46,50,53），
+    材质上又乘了 0.52，结果地面在画面上几乎是纯黑 —— 50° 俯角下玩家只能看到
+    "一块暗背景"，看不出脚底下是砖。夜色该由灯和雾来造：贴图给的是砖本来的颜色
+    （青砖反照率大约 0.3），暗到什么程度交给月光和灯。
 
     `meters` 是"这一张贴图铺多少米"：4 m 大约 6 块砖横排，
     桌边到画面边缘约 3~5 m，铺 2~3 次就够，不会有明显的重复感。
@@ -102,10 +107,10 @@ def night_paving(size: int = 2048, meters: float = 4.0) -> None:
     brick_h = int(0.30 * px_per_m)  # 30 cm
     joint = max(2, int(0.012 * px_per_m))  # 砖缝 12 mm
 
-    base = np.array([46, 50, 53], dtype=np.float32)
+    base = np.array([108, 116, 120], dtype=np.float32)
     # 大尺度的明暗起伏：地面不是一块平色，有湿、有干、有被灯照亮的一侧
     low = _value_noise((size, size), 4, RNG)
-    low = (low - 0.5) * 26.0
+    low = (low - 0.5) * 34.0
     img = np.tile(base, (size, size, 1)) + low[:, :, None]
 
     rows = int(np.ceil(size / brick_h))
@@ -115,7 +120,7 @@ def night_paving(size: int = 2048, meters: float = 4.0) -> None:
         if y0 >= size:
             break
         # 每块砖略有色差，冷一点
-        tone = RNG.normal(0.0, 9.0)
+        tone = RNG.normal(0.0, 11.0)
         block = img[y0:y1]
         block[:, :, 0] += tone - 2.0
         block[:, :, 1] += tone
@@ -134,11 +139,11 @@ def night_paving(size: int = 2048, meters: float = 4.0) -> None:
 
     # 苔痕：砖缝附近的绿色噪点（只落在暗的地方，看着才像"长了苔"）
     moss = _value_noise((size, size), 3, RNG)
-    dark = (img.mean(axis=2) < 32.0).astype(np.float32)
+    dark = (img.mean(axis=2) < 62.0).astype(np.float32)
     moss_mask = np.clip((moss - 0.62) * 4.0, 0.0, 1.0) * dark
-    img[:, :, 0] -= moss_mask * 6.0
-    img[:, :, 1] += moss_mask * 22.0
-    img[:, :, 2] -= moss_mask * 4.0
+    img[:, :, 0] -= moss_mask * 14.0
+    img[:, :, 1] += moss_mask * 34.0
+    img[:, :, 2] -= moss_mask * 10.0
 
     # 湿斑：低频乘法，把地面分成"湿的暗、干的亮"几块
     wet = _value_noise((size, size), 32, RNG)
@@ -230,21 +235,32 @@ def tree_line(width: int = 2048, height: int = 512) -> None:
     print("tree_line.png", width, "x", height)
 
 
-def firefly_glow(size: int = 128) -> None:
-    """萤火虫的光晕：中心亮、很快衰减到透明的圆。贴在一块朝相机的面片上。"""
+def firefly_glow(size: int = 64) -> None:
+    """萤火虫的光点：一个几像素的亮点 + 一小圈很淡的光晕，边缘必须压到 0。
+
+    第一版是「宽光晕」，两个问题：贴到 7.5 cm 的面片上就是一个拳头大的光斑
+    （用户："像流星"）；而且边缘 alpha 还有 12/255，在暗背景上能看出一块**方形**
+    的淡光 —— 面片的四个角直接暴露出来。
+
+    现在：核心 sigma 只有 0.1（半径的 1/10），光晕 sigma 0.35，到 r=1（面片边缘）
+    时 exp(-(1/0.35)²) = 3e-4，乘上 0.18 后小于 1/255，四边自然是 0，不会有方框。
+    """
     ys = np.linspace(-1.0, 1.0, size)[:, None]
     xs = np.linspace(-1.0, 1.0, size)[None, :]
-    r2 = xs * xs + ys * ys
-    core = np.exp(-r2 * 9.0)
-    halo = np.exp(-r2 * 2.2) * 0.45
+    r = np.sqrt(xs * xs + ys * ys)
+    core = np.exp(-((r / 0.10) ** 2))
+    halo = np.exp(-((r / 0.35) ** 2)) * 0.18
     a = np.clip(core + halo, 0.0, 1.0)
+    # 保险：明确把最外圈清零，不依赖指数的尾巴够不够小
+    a[r >= 0.98] = 0.0
     img = np.zeros((size, size, 4), dtype=np.uint8)
-    img[:, :, 0] = 255
-    img[:, :, 1] = 245
-    img[:, :, 2] = 170
+    # 偏黄绿（萤火虫的冷光），核心接近白，读起来才像"一点"光而不是一块色块
+    img[:, :, 0] = 252
+    img[:, :, 1] = 255
+    img[:, :, 2] = 178
     img[:, :, 3] = (a * 255).astype(np.uint8)
     Image.fromarray(img, "RGBA").save(OUT / "firefly_glow.png", optimize=True)
-    print("firefly_glow.png", size, "x", size)
+    print("firefly_glow.png", size, "x", size, "边缘 alpha =", int(img[0, 0, 3]))
 
 
 def table_wood(size: int = 1024) -> None:

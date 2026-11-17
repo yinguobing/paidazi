@@ -69,6 +69,7 @@ fn answer(path: std::path::PathBuf) -> String {
 }
 
 use bevy::{
+    image::{ImagePlugin, ImageSamplerDescriptor},
     prelude::*,
     render::{
         RenderPlugin,
@@ -100,6 +101,20 @@ fn main() {
                 synchronous_pipeline_compilation: true,
                 ..default()
             })
+            // 各向异性过滤：地面是**掠射角**看过去的（俯角 30~50°、铺 4 m 一张贴图），
+            // 各向同性三线性会一路降到最粗的 mip，砖缝被平均成一整块纯色 ——
+            // 玩家看到的就是"一块灰背景"，完全看不出是青砖地。16× 是本机
+            // 设备能接受的上限内比较稳妥的值（wgpu 会按设备上限自动夹）。
+            .set(ImagePlugin {
+                // 注意：`ImageSamplerDescriptor::default()` 是**三个 filter 全 Nearest**
+                // （跟 `ImagePlugin::default()` 用的 `linear()` 不是一回事）。所以这里
+                // 必须从 `linear()` 起手 —— 只改 anisotropy 会得到一个 "Nearest + aniso 16"
+                // 的非法组合，wgpu 直接报 validation error，整个画面不渲染。
+                default_sampler: ImageSamplerDescriptor {
+                    anisotropy_clamp: 16,
+                    ..ImageSamplerDescriptor::linear()
+                },
+            })
             .set(WindowPlugin {
                 primary_window: Some(Window {
                     title: "麻将 3D".into(),
@@ -112,13 +127,14 @@ fn main() {
     // 锯齿交给 FXAA（相机上挂 Fxaa 组件即可，插件已在 DefaultPlugins 里）；
     // MSAA 在相机上关掉 —— SSAO 要求
     .insert_resource(ClearColor(Color::srgb(0.028, 0.032, 0.038)))
-    // 环境光压一点冷色、给足底子亮度：主光是聚光，没有环境光的话桌角和牌背会死黑
+    // 环境光：冷、很低。**140 是白天房间的量**，夜戏里它会把整张桌子均匀提亮到
+    // "影棚打光"，灯再好也看不出是夜里。15 差不多是"月光透过窗"那个底子。
     .insert_resource(GlobalAmbientLight {
-        color: Color::srgb(0.78, 0.80, 0.88),
+        color: Color::srgb(0.62, 0.70, 0.92),
         brightness: std::env::var("MJ3D_AMBIENT")
             .ok()
             .and_then(|v| v.parse().ok())
-            .unwrap_or(140.0),
+            .unwrap_or(15.0),
         ..default()
     })
     .insert_resource(SceneMode::from_env())

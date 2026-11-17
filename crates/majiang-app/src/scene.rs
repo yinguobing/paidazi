@@ -1230,9 +1230,10 @@ fn spawn_room(
         Mesh3d(meshes.add(Plane3d::default().mesh().size(24.0, 24.0))),
         MeshMaterial3d(materials.add(StandardMaterial {
             base_color_texture: Some(asset_server.load("textures/night_paving.jpg")),
-            // 贴图本身是"白天的青砖"，乘一层深色才是今晚的地面。
-            // 别压成纯黑：四角要能看出"这是地"，全靠桌上那盏灯漏下去的一圈光
-            base_color: Color::srgb(0.52, 0.55, 0.58),
+            // 贴图就是青砖的 albedo（均值 ≈ 0.32），**不要再乘一层暗色**：
+            // 原来乘了 0.52，加上贴图本身是压暗版，地面在画面上几乎是纯黑，
+            // 玩家只看到"一块暗背景"，看不出是砖。夜色交给灯和雾。
+            base_color: Color::srgb(0.96, 0.98, 1.0),
             // 一张贴图铺 4 m，24 m 就重复 6 次
             uv_transform: Affine2::from_scale(Vec2::splat(6.0)),
             perceptual_roughness: 0.93,
@@ -1246,64 +1247,67 @@ fn spawn_room(
         GroundPlane,
     ));
 
-    // 萤火虫：常驻 4 只绕着桌子慢慢飘，第 5 只偶尔横穿桌面。
+    // 萤火虫：4 只，**都在桌子外侧**，各自在原地小范围打转。
     //
-    // 用户："萤火虫偶尔飞过桌面就可以了，不需要一直有；如果要常驻，三五只即可。"
-    // 亮灭用窄脉冲（六次方），所以大部分时间是暗的 —— 看上去是"偶尔亮一下"。
+    // 用户三轮反馈定下来的形状：
+    //   1. "偶尔飞过桌面就可以了，不需要一直有；要常驻，三五只即可" —— 常驻 4 只
+    //   2. "不要进桌面，太吸引注意力" —— 删掉原来横穿牌面那一只
+    //   3. "像飞机，慢慢地飞，光斑巨大" —— 振幅收到 ±15 cm（原地浮动而不是巡航），
+    //      面片从 7.5 cm 缩到 3.2 cm，光点直径约 16 mm
+    // 亮灭是两条不同频率的正弦**相乘**再取三次方：脉冲不等间隔，所以不像呼吸灯。
     // 轨迹是时间的解析函数，不用随机数：每次启动一样，截图/录屏可复现。
     {
         let tex: Handle<Image> = asset_server.load("textures/firefly_glow.png");
         let material = materials.add(StandardMaterial {
             base_color_texture: Some(tex),
-            base_color: Color::srgba(1.0, 1.0, 1.0, 1.0),
+            base_color: Color::srgba(0.9, 1.0, 0.85, 1.0),
             alpha_mode: AlphaMode::Blend,
             unlit: true,
             cull_mode: None,
             ..default()
         });
-        let quad = meshes.add(Plane3d::default().mesh().size(0.075, 0.075));
+        // 面片只有 32 mm，光晕本身（贴图里 alpha ≥ 1/255 的范围）占一半，
+        // 实际亮起来的直径 ≈ 16 mm —— 2 m 外的 1080p 画面里约 10 px，就是"一点"。
+        let quad = meshes.add(Plane3d::default().mesh().size(0.032, 0.032));
         // 位置要贴着桌面/地面的远半侧：俯角 50° 时，**高于桌面 30 cm 的东西
         // 就直接飞出画面顶部了**（相机在 0.88 m 高、往下看 50°）。
-        // 所以萤火虫压得很低（离地 10~30 cm），并且大多在桌子远侧那一片。
+        // 所以萤火虫压得很低（离地 15~28 cm），并且都在桌子外侧（|x| 或 |z| > 0.6 m）。
+        // (中心, 振幅, 角速度, 相位, 闪频, 第二个闪频)
         let specs = [
             (
-                Vec3::new(1.05, 0.16, -0.55),
-                Vec3::new(0.35, 0.05, 0.30),
-                0.16,
+                Vec3::new(1.05, 0.19, -0.62),
+                Vec3::new(0.13, 0.03, 0.11),
+                0.13,
                 0.0,
                 0.11,
+                0.037,
             ),
             (
-                Vec3::new(-1.15, 0.22, -0.85),
-                Vec3::new(0.40, 0.06, 0.35),
-                0.21,
+                Vec3::new(-1.12, 0.24, -0.88),
+                Vec3::new(0.16, 0.03, 0.14),
+                0.17,
                 1.9,
                 0.09,
+                0.043,
             ),
             (
-                Vec3::new(-0.75, 0.13, -1.35),
-                Vec3::new(0.30, 0.04, 0.28),
-                0.13,
+                Vec3::new(-0.78, 0.16, -1.28),
+                Vec3::new(0.12, 0.02, 0.12),
+                0.11,
                 3.7,
                 0.13,
+                0.029,
             ),
             (
-                Vec3::new(0.85, 0.26, -1.20),
-                Vec3::new(0.32, 0.05, 0.26),
-                0.18,
+                Vec3::new(0.88, 0.27, -1.15),
+                Vec3::new(0.14, 0.03, 0.11),
+                0.15,
                 5.1,
                 0.10,
-            ),
-            // 会横穿桌面的那只：贴着牌面滑过去，慢慢来
-            (
-                Vec3::new(0.10, 0.15, -0.10),
-                Vec3::new(0.62, 0.04, 0.50),
-                0.07,
-                2.4,
-                0.06,
+                0.041,
             ),
         ];
-        for (base, amp, speed, phase, blink_hz) in specs {
+        for (base, amp, speed, phase, blink_hz, blink2_hz) in specs {
             let mut entity = commands.spawn((
                 Transform::from_translation(base),
                 Visibility::default(),
@@ -1313,6 +1317,7 @@ fn spawn_room(
                     speed,
                     phase,
                     blink_hz,
+                    blink2_hz,
                 },
                 RenderLayers::layer(0),
             ));
@@ -1533,7 +1538,7 @@ fn spawn_cameras(commands: &mut Commands, rig: &CameraRig, aspect: f32, env: Env
         EnvironmentMapLight {
             diffuse_map: env.diffuse,
             specular_map: env.specular,
-            intensity: env_f32("MJ3D_IBL", 3000.0),
+            intensity: env_f32("MJ3D_IBL", 220.0),
             ..default()
         },
         // SSAO 要求 MSAA 关掉，锯齿交给 FXAA（牌边是长直线，够用）
@@ -1543,8 +1548,10 @@ fn spawn_cameras(commands: &mut Commands, rig: &CameraRig, aspect: f32, env: Env
         DistanceFog {
             color: Color::srgb(0.035, 0.052, 0.066),
             falloff: FogFalloff::Linear {
-                start: 5.5,
-                end: 17.0,
+                // 起始点要**早于**桌子远侧那一圈地：原来 5.5 m，导致桌边往外
+                // 一直到 17 m 全糊成同一个雾色，地面整片消失。
+                start: 3.6,
+                end: 16.0,
             },
             ..default()
         },
@@ -1632,9 +1639,9 @@ fn spawn_lights(commands: &mut Commands) {
     // 不做点光阴影：影子还是交给上面那盏方向光，两盏投影光叠在一起会糊。
     commands.spawn((
         PointLight {
-            intensity: env_f32("MJ3D_LANTERN", 90_000.0),
+            intensity: env_f32("MJ3D_LANTERN", 34_000.0),
             color: Color::srgb(1.0, 0.86, 0.70),
-            range: env_f32("MJ3D_LANTERN_RANGE", 6.5),
+            range: env_f32("MJ3D_LANTERN_RANGE", 3.8),
             shadow_maps_enabled: false,
             ..default()
         },
@@ -1645,7 +1652,7 @@ fn spawn_lights(commands: &mut Commands) {
     // 不投影 —— 两盏投影光叠在一起，影子会糊成两团。
     commands.spawn((
         DirectionalLight {
-            illuminance: env_f32("MJ3D_MOON", 900.0),
+            illuminance: env_f32("MJ3D_MOON", 340.0),
             color: Color::srgb(0.62, 0.74, 1.0),
             shadow_maps_enabled: false,
             ..default()
@@ -1661,7 +1668,7 @@ fn spawn_lights(commands: &mut Commands) {
     // 光池交给 IBL + 环境色补，画面重心靠影子本身撑住。
     commands.spawn((
         DirectionalLight {
-            illuminance: env_f32("MJ3D_KEY", 2_600.0),
+            illuminance: env_f32("MJ3D_KEY", 700.0),
             color: key_color(),
             shadow_maps_enabled: true,
             shadow_depth_bias: env_f32("MJ3D_SHADOW_BIAS", 0.0003),
@@ -1686,7 +1693,7 @@ fn spawn_lights(commands: &mut Commands) {
     // 冷色侧光：把牌背和桌沿的立体感勾出来，不投影（免得跟主光打两套影子）
     commands.spawn((
         DirectionalLight {
-            illuminance: env_f32("MJ3D_FILL", 220.0),
+            illuminance: env_f32("MJ3D_FILL", 55.0),
             color: Color::srgb(0.78, 0.86, 1.0),
             shadow_maps_enabled: std::env::var("MJ3D_DIRTEST").is_ok(),
             ..default()
@@ -1698,7 +1705,7 @@ fn spawn_lights(commands: &mut Commands) {
     // 不投影 —— 它只负责把背板提亮，不该在桌上画出第二套影子。
     commands.spawn((
         DirectionalLight {
-            illuminance: 240.0,
+            illuminance: 55.0,
             shadow_maps_enabled: false,
             ..default()
         },
@@ -1709,7 +1716,7 @@ fn spawn_lights(commands: &mut Commands) {
     for x in [-3.0f32, 3.0] {
         commands.spawn((
             DirectionalLight {
-                illuminance: 260.0,
+                illuminance: 75.0,
                 shadow_maps_enabled: false,
                 ..default()
             },
@@ -2324,8 +2331,10 @@ pub struct Firefly {
     /// 飘动的角速度（弧度/秒），很小
     speed: f32,
     phase: f32,
-    /// 呼吸频率（Hz），也是很小 —— 大部分时间是暗的
+    /// 闪灭用的两个频率（Hz）。两个**互质似的**频率相乘 → 脉冲不等间隔，
+    /// 不会变成"呼吸灯"。只有一个频率时看着像装饰灯在匀速呼吸。
     blink_hz: f32,
+    blink2_hz: f32,
 }
 
 /// 萤火虫的漂移与明灭。
@@ -2345,11 +2354,17 @@ pub fn animate_fireflies(
                 fly.amp.y * (p * 0.7 + 1.3).sin(),
                 fly.amp.z * (p * 0.9 + 0.4).cos(),
             );
-        // 窄脉冲：三次方把亮的时间压到很短，看上去是"忽明忽暗"而不是常亮
-        let wave = (fly.blink_hz * std::f32::consts::TAU * t + fly.phase).sin() * 0.5 + 0.5;
-        let glow = wave.powf(6.0);
-        transform.scale = Vec3::splat(0.55 + 1.1 * glow);
-        let want = if glow < 0.06 {
+        // 两条正弦相乘再取三次方：亮的时刻很窄、间隔还不规则
+        let a = (fly.blink_hz * std::f32::consts::TAU * t + fly.phase).sin() * 0.5 + 0.5;
+        let b = (fly.blink2_hz * std::f32::consts::TAU * t + fly.phase * 1.7).sin() * 0.5 + 0.5;
+        // `MJ3D_FIREFLY_FORCE=1`：强制常亮，用来验收光点的大小和形状
+        let glow = if tuning().firefly_force {
+            1.0
+        } else {
+            (a * b).powf(3.0)
+        };
+        transform.scale = Vec3::splat(0.72 + 0.45 * glow);
+        let want = if glow < 0.05 {
             Visibility::Hidden
         } else {
             Visibility::Inherited
