@@ -1430,7 +1430,7 @@ fn spawn_table(
     commands.spawn((
         Mesh3d(meshes.add(Plane3d::default().mesh().size(TABLE_SIZE, TABLE_SIZE))),
         MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: Color::srgb(0.045, 0.26, 0.17),
+            base_color: Color::srgb(0.115, 0.60, 0.40),
             base_color_texture: felt_diffuse.clone(),
             normal_map_texture: felt_normal.clone(),
             // 4×4 铺分：一张 1k 绒布铺满 0.9 m 太糊，铺开以后纤维才看得见
@@ -1639,7 +1639,7 @@ fn spawn_lights(commands: &mut Commands) {
     // 不做点光阴影：影子还是交给上面那盏方向光，两盏投影光叠在一起会糊。
     commands.spawn((
         PointLight {
-            intensity: env_f32("MJ3D_LANTERN", 34_000.0),
+            intensity: env_f32("MJ3D_LANTERN", 60_000.0),
             color: Color::srgb(1.0, 0.86, 0.70),
             range: env_f32("MJ3D_LANTERN_RANGE", 3.8),
             shadow_maps_enabled: false,
