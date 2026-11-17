@@ -43,7 +43,6 @@ const TEXT_BRASS: Color = Color::srgb(0.812, 0.694, 0.451);
 pub const PLAQUE_INSET: f32 = 18.0;
 pub const PLAQUE_RADIUS: f32 = 5.0;
 /// 状态条的高度（只在有话说的时候出现）
-pub const STATUS_H: f32 = 40.0;
 
 pub const BUTTON_W: f32 = 112.0;
 pub const BUTTON_H: f32 = 40.0;
@@ -426,107 +425,33 @@ pub fn spawn_ui(commands: &mut Commands, font: Handle<Font>) {
             BorderColor::all(BRASS),
         ))
         .with_children(|parent| {
-            // 上一行：圈 / 局（黄铜小字，字距拉开）
+            // **牌座上只留"第几局"，外加一行报听提示。**
+            // 用户判过：圈风跟桌心的方位字重复、牌墙数字要看的时候自己会数、
+            // 右上那堆统计只有结算才有意义、顶上那颗胶囊是教程的替代品。
+            // 但"在等哪几张"是打牌时真正要看的信息，原来靠胶囊显示 ——
+            // 胶囊删掉以后挪到这里，**平时不占地方**，报听之后才多出这一行。
             parent.spawn((
-                HudText(HudKind::Round),
-                Text::new("东圈 · 第 1 局"),
+                HudText(HudKind::Hint),
+                Text::new(""),
                 TextFont {
                     font: font_for_overlay.clone().into(),
-                    font_size: FontSize::Px(16.0),
+                    font_size: FontSize::Px(15.0),
                     ..default()
                 },
                 TextColor(TEXT_BRASS),
                 TextLayout::new(Justify::Left, LineBreak::WordBoundary),
+                Visibility::Hidden,
             ));
-            // 下一行：牌墙张数（象牙大字，这是唯一会一直变的数）
             parent.spawn((
-                HudText(HudKind::Wall),
-                Text::new("牌墙 136"),
+                HudText(HudKind::Round),
+                Text::new("第 1 局"),
                 TextFont {
                     font: font_for_overlay.clone().into(),
-                    font_size: FontSize::Px(30.0),
+                    font_size: FontSize::Px(26.0),
                     ..default()
                 },
                 TextColor(TEXT_LIGHT),
                 TextLayout::new(Justify::Left, LineBreak::WordBoundary),
-            ));
-        });
-
-    // 右上：本局 + 累计两行。累计只在算账时有意义，但一直摆着不用来回跳。
-    commands
-        .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                top: px(PLAQUE_INSET),
-                right: px(PLAQUE_INSET),
-                padding: UiRect::axes(px(16), px(10)),
-                flex_direction: FlexDirection::Column,
-                align_items: AlignItems::End,
-                row_gap: px(2),
-                border: UiRect::all(px(1)),
-                border_radius: BorderRadius::all(px(PLAQUE_RADIUS)),
-                ..default()
-            },
-            BackgroundColor(INK_PANEL),
-            BorderColor::all(BRASS),
-        ))
-        .with_children(|parent| {
-            for (kind, size, color) in [
-                (HudKind::Scores, 20.0, TEXT_LIGHT),
-                (HudKind::ScoresTotal, 16.0, TEXT_BRASS),
-            ] {
-                parent.spawn((
-                    HudText(kind),
-                    Text::new(""),
-                    TextFont {
-                        font: font_for_overlay.clone().into(),
-                        font_size: FontSize::Px(size),
-                        ..default()
-                    },
-                    TextColor(color),
-                    TextLayout::new(Justify::Right, LineBreak::WordBoundary),
-                ));
-            }
-        });
-
-    // 顶部中央：状态一句话。**只在轮到你、或者要你决策时出现** ——
-    // 别家出牌不需要文字（名牌已经在呼吸了），平时这块就彻底空出来，不压远端牌墙。
-    commands
-        .spawn((
-            StatusPill,
-            Node {
-                position_type: PositionType::Absolute,
-                top: px(PLAQUE_INSET),
-                left: px(0),
-                width: percent(100),
-                justify_content: JustifyContent::Center,
-                ..default()
-            },
-            Visibility::Hidden,
-        ))
-        .with_children(|parent| {
-            parent.spawn((
-                Node {
-                    padding: UiRect::horizontal(px(18)),
-                    height: px(STATUS_H),
-                    justify_content: JustifyContent::Center,
-                    align_items: AlignItems::Center,
-                    border: UiRect::all(px(1)),
-                    border_radius: BorderRadius::all(px(STATUS_H / 2.0)),
-                    ..default()
-                },
-                BackgroundColor(INK_PANEL),
-                BorderColor::all(BRASS),
-                children![(
-                    HudText(HudKind::Status),
-                    Text::new(""),
-                    TextFont {
-                        font: font_for_overlay.clone().into(),
-                        font_size: FontSize::Px(21.0),
-                        ..default()
-                    },
-                    TextColor(TEXT_LIGHT),
-                )],
             ));
         });
 
@@ -586,38 +511,13 @@ pub fn spawn_ui(commands: &mut Commands, font: Handle<Font>) {
     ));
 }
 
-/// 顶部那句状态（整行容器，里面是一颗"药丸"）。
-#[derive(Component)]
-pub struct StatusPill;
-
-/// 状态那句话要不要露脸。
-///
-/// 只在"轮到你"或"要你决策"的时候露：别家想事情有世界里的名牌在呼吸，
-/// 不需要再写一行"老炮 出牌中…"占着远端牌墙的位置。
-pub fn status_visible(table: &Table) -> bool {
-    if table.dealing() {
-        return false;
-    }
-    match &table.game.pending {
-        Some(Pending::Turn { seat: 0, .. }) | Some(Pending::Claim { seat: 0, .. }) => true,
-        Some(_) => false,
-        None => table.game.phase == Phase::Ended,
-    }
-}
-
 /// HUD 上的文字分几块。
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 pub enum HudKind {
-    /// 圈 · 第几局（左上角牌第一行）
+    /// 第几局（左上角牌）
     Round,
-    /// 牌墙还剩多少张（左上角牌第二行）
-    Wall,
-    /// 本局分数（右上角牌第一行）
-    Scores,
-    /// 累计分数（右上角牌第二行）
-    ScoresTotal,
-    /// 顶部中央那一句状态
-    Status,
+    /// 听牌提示（报听/悬停时才出现）
+    Hint,
 }
 
 #[derive(Component)]
@@ -630,27 +530,12 @@ pub fn sync_hud(
     table: Res<Table>,
     rig: Res<crate::scene::CameraRig>,
     pano: Res<crate::scene::PanoRig>,
-    mut texts: Query<(&HudText, &mut Text)>,
-    mut pill: Query<&mut Visibility, With<StatusPill>>,
+    mut texts: Query<(&HudText, &mut Text, Option<&mut Visibility>)>,
 ) {
-    let wall = table.game.drawable();
-    if let Ok(mut visibility) = pill.single_mut() {
-        let want = if status_visible(&table) {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        };
-        if *visibility != want {
-            *visibility = want;
-        }
-    }
-    // 局中、结算都同时给"本局"和"累计"：结算时累计才是真正分胜负的数，
-    // 两行一直摆着，不用在两套格式之间来回跳
-    let now = play::score_line("本局", |i| table.game.players[i].score);
-    let total = play::score_line("累计", |i| {
-        table.series.carry[i] + table.game.players[i].score
-    });
-    let mut round = play::round_label(table.game.circle, table.series.round_no);
+    let hint = hint_suffix(&table, table.hint).unwrap_or_default();
+    // 牌座上只要"第几局"：圈风跟桌心那个方位字（东南西北）重复，
+    // 用户判过"冗余"。`round_label` 里带圈风的那版还给日志/结算用。
+    let mut round = format!("第 {} 局", table.series.round_no + 1);
     // 刚调完节奏：把新值亮出来一秒多，不然按了没反馈
     if let Some((text, _)) = &table.toast {
         round.push_str(" · ");
@@ -668,18 +553,24 @@ pub fn sync_hud(
             pano.roll_deg
         ));
     }
-    let status = status_line(&table);
-
-    for (kind, mut text) in &mut texts {
+    for (kind, mut text, vis) in &mut texts {
         let want = match kind.0 {
             HudKind::Round => round.clone(),
-            HudKind::Wall => format!("牌墙 {wall}"),
-            HudKind::Scores => now.clone(),
-            HudKind::ScoresTotal => total.clone(),
-            HudKind::Status => status.clone(),
+            HudKind::Hint => hint.clone(),
         };
         if text.0 != want {
-            text.0 = want;
+            text.0 = want.clone();
+        }
+        // 提示行空的时候整行隐藏，牌座就还是一行高
+        if let Some(mut visibility) = vis {
+            let want_vis = if want.is_empty() {
+                Visibility::Hidden
+            } else {
+                Visibility::Inherited
+            };
+            if *visibility != want_vis {
+                *visibility = want_vis;
+            }
         }
     }
 }
@@ -863,7 +754,6 @@ pub fn update_bar_layout(
 }
 
 // 座位名统一放在 play 里（座位表也只有一个入口）
-pub use crate::play::SEAT_NAMES as NAMES;
 
 /// 暂停遮罩（平时 `Visibility::Hidden`）。
 #[derive(Component)]
@@ -880,15 +770,6 @@ pub fn sync_pause(table: Res<Table>, mut overlay: Query<&mut Visibility, With<Pa
         if *vis != want {
             *vis = want;
         }
-    }
-}
-
-/// 顶部那行状态提示：轮到谁、能做什么、AI 在想什么。纯函数，能测。
-pub fn status_line(table: &Table) -> String {
-    let base = base_status(table);
-    match hint_suffix(table, table.hint) {
-        Some(hint) => format!("{base}｜{hint}"),
-        None => base,
     }
 }
 
@@ -925,64 +806,6 @@ fn hint_suffix(table: &Table, level: crate::hint::Hint) -> Option<String> {
         tile.name(),
         crate::hint::describe(&waits)
     ))
-}
-
-fn base_status(table: &Table) -> String {
-    if table.game.phase == Phase::Ended {
-        return "本局结束".into();
-    }
-    if table.dealing() {
-        return "发牌中…".into();
-    }
-    match &table.game.pending {
-        Some(Pending::Turn {
-            seat: 0, options, ..
-        }) => {
-            if options.forced.is_some() {
-                // 报听之后没有选择：自摸自动胡，其余就是刚摸的那张
-                if options.win {
-                    "已报听 · 自摸".into()
-                } else {
-                    "已报听 · 自动打出刚摸的那张".into()
-                }
-            } else if options.win {
-                "你可以自摸胡牌 —— 按「胡」".into()
-            } else if !options.kong.is_empty() {
-                "轮到你了 · 可以杠".into()
-            } else if table.declare_mode {
-                "报听：点一张牌打出去（抬起来的牌才能听牌）".into()
-            } else if options.declare {
-                "轮到你了 · 点一张牌打出；想报听就先按「报听」".into()
-            } else {
-                "轮到你了 · 点一张牌打出".into()
-            }
-        }
-        Some(Pending::Claim {
-            seat: 0, options, ..
-        }) => {
-            let mut s = String::from("你可以");
-            if options.win {
-                s.push('胡');
-            }
-            if options.pong {
-                s.push('碰');
-            }
-            if options.kong {
-                s.push('杠');
-            }
-            s.push_str(" —— 不想要就按「过」");
-            s
-        }
-        Some(Pending::Turn { seat, .. }) => {
-            if table.game.players[*seat].declared {
-                format!("{}（已报听）出牌中…", NAMES[*seat])
-            } else {
-                format!("{} 出牌中…", NAMES[*seat])
-            }
-        }
-        Some(Pending::Claim { seat, .. }) => format!("{} 在决定要不要碰…", NAMES[*seat]),
-        None => String::new(),
-    }
 }
 
 /// 光标是不是压在动作栏上。压在按钮上时 3D 拾取要让位。
@@ -1129,8 +952,6 @@ mod tests {
         assert!(line.contains("余 3 张"), "提示里要写还剩几张：{line}");
         // 关掉提示就什么都没有
         assert!(hint_suffix(&t, Hint::Off).is_none());
-        // 状态栏本体仍然说"自动打出刚摸的那张"
-        assert!(status_line(&t).contains("已报听"));
     }
 
     fn labels(buttons: &[BarButton]) -> Vec<&'static str> {
@@ -1229,8 +1050,9 @@ mod tests {
     }
 
     #[test]
-    fn 报听模式在状态栏说清楚() {
+    fn 报听模式下没悬停就不出提示() {
         let mut t = table();
+        t.hint = crate::hint::Hint::Tenpai;
         t.game.pending = Some(Pending::Turn {
             seat: 0,
             drawn: None,
@@ -1243,52 +1065,12 @@ mod tests {
                 ..Default::default()
             },
         });
-        // 没进模式：告诉玩家可以按报听
-        assert!(status_line(&t).contains("报听"));
-        // 进了模式：提示点哪张、抬起来的才能报
-        t.declare_mode = true;
-        let line = status_line(&t);
+        // 顶部胶囊删掉之后，听牌提示挪进牌座第二行（`hint_suffix`）。
+        // 这一档（没进报听模式、也没悬停）不该多出一行字，牌座仍然只有"第几局"。
         assert!(
-            line.contains("报听") && line.contains("点一张"),
-            "提示：{line}"
+            hint_suffix(&t, t.hint).is_none(),
+            "没悬停、没进报听模式时不该出提示"
         );
-    }
-
-    /// 顶上那句话只在"轮到你 / 要你决策"时出现 —— 别家出牌别占着牌墙的位置。
-    #[test]
-    fn 状态条只在要你决策时出现() {
-        let mut t = table();
-        // 轮到玩家：显示
-        t.game.pending = Some(Pending::Turn {
-            seat: 0,
-            drawn: None,
-            after_pong: false,
-            after_kong: false,
-            options: TurnOptions::default(),
-        });
-        assert!(status_visible(&t), "轮到自己时要出提示");
-        // 玩家能碰：显示
-        t.game.pending = Some(Pending::Claim {
-            seat: 0,
-            from: 1,
-            tile: Tile::new(0),
-            rob_kong: false,
-            options: ClaimOptions {
-                win: false,
-                pong: true,
-                kong: false,
-            },
-        });
-        assert!(status_visible(&t), "轮到自己决定碰不碰时要出提示");
-        // 别家回合：不出
-        t.game.pending = Some(Pending::Turn {
-            seat: 1,
-            drawn: None,
-            after_pong: false,
-            after_kong: false,
-            options: TurnOptions::default(),
-        });
-        assert!(!status_visible(&t), "别家想事情不该占地方");
     }
 
     /// 筹码分主次：碰/杠/胡/报听是象牙（胡是朱砂），过/下一局退到暗底。
