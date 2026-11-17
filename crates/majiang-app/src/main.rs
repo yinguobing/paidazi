@@ -34,15 +34,38 @@ mod tuning;
 mod ui;
 
 /// 资源目录。开发时指向仓库里的 `assets/`，打包后留给 M8 处理。
+/// 素材目录：返回**绝对路径**，省得 Bevy 自己拿 `CARGO_MANIFEST_DIR` 去猜。
+///
+/// 踩过的坑：release 版直接给相对路径 `assets`，Bevy 会把它拼到 `CARGO_MANIFEST_DIR`
+/// 后面 —— `cargo run --release` 下那个值是 `crates/majiang-app`，于是满屏
+/// "Path not found: crates/majiang-app/assets/... "，牌面和念牌音全静音。
 fn asset_root() -> String {
     if let Some(p) = &tuning::tuning().assets {
         return p.clone();
     }
-    if cfg!(debug_assertions) {
-        concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets").to_string()
-    } else {
-        "assets".to_string()
+    // 1) 可执行文件旁边（打包后的样子：dist/majiang-3d/{majiang-app, assets/}）
+    if let Some(beside) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|d| d.join("assets")))
+        .filter(|p| p.is_dir())
+    {
+        return answer(beside);
     }
+    // 2) 仓库里的 assets/（cargo run 和 cargo run --release 都走这条）
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    if repo.is_dir() {
+        return answer(repo);
+    }
+    // 3) 兜底：交给 Bevy 按它自己的规则找
+    "assets".to_string()
+}
+
+/// 尽量给绝对路径（Bevy 拼绝对路径时是直接替换，不会再加前缀）。
+fn answer(path: std::path::PathBuf) -> String {
+    path.canonicalize()
+        .unwrap_or(path)
+        .to_string_lossy()
+        .into_owned()
 }
 
 use bevy::{
