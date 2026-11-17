@@ -104,6 +104,11 @@ cargo run -p majiang-ai --example stats -- 400 # 四 AI 自播 400 局的牌力�
 | `MJ3D_MOON_X` / `_Y` / `_Z` | 1.91 / 1.72 / -1.55 | 月光的位置 |
 | `MJ3D_FILL_X` / `_Y` / `_Z` | 0.31 / 1.59 / 2.53 | 补光的位置 |
 | `MJ3D_LAMP_Y` | 1.23 | 吊灯离地高度（米）。吊灯锁在桌心正上方，x/z 不可调 |
+| `MJ3D_FACE_TINT` | 0.85 | **手牌面亮度**（不是灯，是直接乘贴图）。牌面是 unlit 的，只有它能改牌面明暗 |
+| `MJ3D_HAND_LIGHT` | 900 | **手牌那盏灯**的强度（layer 1 专属）。只管牌身边框/倒角，照不到牌面 |
+| `MJ3D_HAND_KELVIN` | 4000 | 手牌灯的色温和手牌相机环境光的色温 |
+| `MJ3D_HAND_AMBIENT` | 25 | **手牌相机自己的环境光**：挂在相机上的 `AmbientLight` 会覆盖全局值，手牌底色不跟场景环境光走 |
+| `MJ3D_HAND_X` / `_Y` / `_Z` | -0.90 / 2.30 / 1.60 | 手牌灯的位置（它看向手牌，不是桌心） |
 | `MJ3D_LAMP_SHADOW` | **开** | 吊灯（向下的聚光灯）是否投影。`=0` 关掉做对照 |
 | `MJ3D_LAMP_BIAS` / `_NORMAL` | 0.005 / 0.05 | 吊灯的阴影偏置。**别用 `PointLight` 的默认值**（0.08 / 0.6），对 2 cm 的牌来说会把影子整个推没 |
 | `MJ3D_LAMP_INNER` / `_OUTER` | 0.55 / 0.95 | 吊灯光锥的内角 / 外角（弧度）：内角决定池心多平，外角决定边缘多软 |
@@ -121,7 +126,7 @@ cargo run -p majiang-ai --example stats -- 400 # 四 AI 自播 400 局的牌力�
 **启动期一次性读取的视觉参数**（读一次就定死，留在 `scene.rs`，不参与运行时逻辑）：
 `MJ3D_SCENE`（table/faces/shadow）、`MJ3D_PITCH`、`MJ3D_CAM_HEIGHT`、`MJ3D_CAM_BACK`、
 `MJ3D_HFOV`、`MJ3D_PANO_YAW/PITCH/ROLL`、`MJ3D_KEY`、`MJ3D_KELVIN`、`MJ3D_AMBIENT`、
-`MJ3D_IBL`、`MJ3D_LANTERN`、`MJ3D_LANTERN_RANGE`、`MJ3D_MOON`、`MJ3D_FACE_TINT`、`MJ3D_HAND_LIGHT`、`MJ3D_WOOD`、`MJ3D_FELT_TEST`、
+`MJ3D_IBL`、`MJ3D_LANTERN`、`MJ3D_LANTERN_RANGE`、`MJ3D_MOON`、`MJ3D_WOOD`、`MJ3D_FELT_TEST`、
 `MJ3D_FELT_UV`、`MJ3D_NO_PANO`、`MJ3D_SSAO_R`、`MJ3D_SSAO_T`、`MJ3D_SHADOW_BIAS`、
 `MJ3D_SHADOW_NORMAL`、`MJ3D_CONTACT_LEN`、`MJ3D_CONTACT_THICK`、`MJ3D_FILL`、
 `MJ3D_DIRTEST`、`MJ3D_SINGLE`、`MJ3D_OVERHEAD`、`MJ3D_DEMO_SELECT`。
