@@ -81,13 +81,26 @@ pub fn deal_steps(wall_front: &[Tile], deal_count: usize, dealer: usize) -> Vec<
             });
         }
     }
-    // 庄家多一张：接在这一轮最后一家之后（k = 4 就是"最后一家再往后"）
+    // 庄家多一张：**跟着庄家自己最后一张一起来**，别单开一拍。
+    //
+    // 以前它排在"这一轮最后一家之后"（`round_delay(13, 4)` = 1.26 s）。而组与组之间
+    // 正好隔 0.33 s，这一张落在 1.26 就等于开了新的一组 —— 眼睛看到的是
+    // "13 张发完了，然后又单独飞进来一张"，像摸牌。
+    // 用户："发牌发了13张，然后摸一张形成13+1的布局。实际上，可以一步到位发14张。"
+    //
+    // 现在紧跟在庄家第 13 张后面一个 `TILE_STAGGER`（30 ms），变成同一把里的一对：
+    // 庄家的手牌 4-4-4-2 一口气填满，别的家还在一张一张补自己的第 13 张。
     if let Some(&tile) = wall_front.get(deal_count * 4) {
+        let last_dealer = steps
+            .iter()
+            .filter(|s| s.seat == dealer)
+            .map(|s| s.delay)
+            .fold(0.0, f32::max);
         steps.push(DealStep {
             seat: dealer,
             source_index: deal_count * 4,
             tile,
-            delay: round_delay(deal_count, GROUP_SIZE),
+            delay: last_dealer + TILE_STAGGER,
         });
     }
     steps
@@ -138,7 +151,7 @@ mod tests {
         }
     }
 
-    /// 每家每轮正好一张，四家轮流；庄家的第 14 张排在最后。
+    /// 每家每轮正好一张，四家轮流；庄家的第 14 张跟着他自己那一把来。
     #[test]
     fn 四家轮流一家一张() {
         let game = fresh_game(3);
@@ -155,9 +168,57 @@ mod tests {
         let extra = plan.steps[deal_count * 4];
         assert_eq!(extra.seat, dealer);
         assert_eq!(extra.source_index, deal_count * 4);
+
+        // 庄家的第 14 张紧跟他自己的第 13 张（30 ms），不是"全场最后一张"。
+        // 用户报的就是这个：单开一拍看着像"发完 13 张之后又摸了一张"。
+        let last_dealer = plan
+            .steps
+            .iter()
+            .filter(|s| s.seat == dealer)
+            .take(deal_count)
+            .map(|s| s.delay)
+            .fold(0.0, f32::max);
         assert!(
-            extra.delay > plan.steps[deal_count * 4 - 1].delay,
-            "庄家补的那张要发在最后"
+            (extra.delay - (last_dealer + TILE_STAGGER)).abs() < 1e-6,
+            "庄家第 14 张应当紧跟自己的第 13 张（{last_dealer:.3} + {TILE_STAGGER:.3}），实际 {:.3}",
+            extra.delay
+        );
+        // 而且它不再是全场最后一张 —— 别家的第 13 张还在它后面
+        assert!(
+            plan.steps[deal_count * 4 - 1].delay > extra.delay,
+            "第 4 家的第 13 张排在庄家第 14 张后面，说明两者在同一把里连着走"
+        );
+    }
+
+    /// 庄家自己的 14 张：4-4-4-2 四把连续填满，最后两张之间只有一个 `TILE_STAGGER`。
+    ///
+    /// 这条防线针对"发完 13 张之后又单飞一张"——那会在最后多出一个组间隔（0.33 s），
+    /// 看起来就是"发牌结束了，然后摸了一张"。
+    #[test]
+    fn 庄家四把拿满十四张() {
+        let game = fresh_game(5);
+        let plan = DealPlan::for_game(&game);
+        let dealer = game.dealer;
+        let mut mine: Vec<f32> = plan
+            .steps
+            .iter()
+            .filter(|s| s.seat == dealer)
+            .map(|s| s.delay)
+            .collect();
+        mine.sort_by(f32::total_cmp);
+        assert_eq!(mine.len(), game.rules.deal_count as usize + 1);
+
+        let gaps: Vec<f32> = mine.windows(2).map(|w| w[1] - w[0]).collect();
+        let biggest = gaps.iter().copied().fold(0.0, f32::max);
+        assert!(
+            (gaps[gaps.len() - 1] - TILE_STAGGER).abs() < 1e-6,
+            "庄家第 13 张到第 14 张只有一个发牌间隔，实际 {:.3}s",
+            gaps[gaps.len() - 1]
+        );
+        assert!(
+            gaps[gaps.len() - 1] < biggest * 0.5,
+            "第 14 张不能另起一把：最后两张隔 {:.3}s，而把与把之间是 {biggest:.3}s",
+            gaps[gaps.len() - 1]
         );
     }
 
