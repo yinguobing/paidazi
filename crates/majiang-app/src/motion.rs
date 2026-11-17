@@ -155,6 +155,11 @@ pub fn sync_scene(
             // 等着被摸走的那张：算在墙上（它确实还躺在墙上）
             layout::Role::WallKeep => counts[5] += 1,
         }
+        // 最新那张弃牌靠"点亮"标出来（不抬位置），TRACE 里报一下是哪一张，
+        // 好确认标记跟到了最新打出的一张
+        if p.spec.marked && tuning().trace {
+            info!("最新弃牌标记：{:?}", p.key);
+        }
         apply_anim(&mut commands, &assets, entity, p, &mut stats);
     }
 

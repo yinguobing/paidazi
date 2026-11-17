@@ -701,7 +701,7 @@ fn discard_arc(from: Vec3, to: Vec3) -> f32 {
     needed.max(MIN_DISCARD_ARC) * ARC_HEADROOM
 }
 
-/// 弃牌：一桌两行，最后一张打出的牌抬 6 mm。
+/// 弃牌：一桌两行。最新打出的那张**点亮**（不抬起来 —— 抬起来会被看成悬在半空）。
 fn layout_discards(game: &Game, mem: &mut SceneMemory, cfg: Cfg, out: &mut Vec<Placement>) {
     // 最后那次"打牌"在日志里的位置，就是这张弃牌的身份
     let last_discard_event = game.log.iter().rposition(|e| e.kind == EventKind::Discard);
@@ -736,17 +736,21 @@ fn layout_discards(game: &Game, mem: &mut SceneMemory, cfg: Cfg, out: &mut Vec<P
     };
     for (seat, p) in game.players.iter().enumerate() {
         for (i, tile) in p.discards.iter().enumerate() {
-            let mut pose = scene::discard_pose(seat, i);
+            let pose = scene::discard_pose(seat, i);
             let is_last = i + 1 == p.discards.len()
                 && game.last_discard.map(|(s, t)| s == seat && t == *tile) == Some(true);
-            if is_last {
-                pose.translation.y += 0.006;
-            }
+            // 最新那张靠**点亮**做标记。以前是抬 6 mm，用户看成"动画没演完、牌悬着"
+            // —— 恰好那正是动画的有效状态，位置一动就误会。
+            let spec = if is_last {
+                TileSpec::face_up(Some(seat)).marked()
+            } else {
+                TileSpec::face_up(Some(seat))
+            };
             let mut placement = Placement::new(
                 PlaceKey::Discard { seat, index: i },
                 *tile,
                 pose,
-                TileSpec::face_up(Some(seat)),
+                spec,
                 Role::Discard,
             );
             // 只在"这一张刚成为最后一张"时演一次。同一次重建之后
@@ -1209,6 +1213,58 @@ mod tests {
             let ps = layout(&game, 0, None, &mut mem, Cfg::default());
             assert_eq!(drops(&ps), 0, "点「过」之后旧弃牌不该重新落下");
         }
+    }
+
+    /// 最新的那张弃牌靠"点亮"做标记，**不许抬起来**。
+    ///
+    /// 用户把抬 6 mm 那个标记看成了"动画卡在中间状态、牌悬在半空" ——
+    /// 位置一动手就容易被当成动画没演完，所以标记改成自发光。
+    #[test]
+    fn 最新弃牌只点亮不抬高() {
+        let mut game = Game::new(Rules::shanxi(), 11, crate::play::seats(), 0);
+        game.start();
+        let first = game.players[0].last_drawn.expect("庄家起手多一张");
+        game.act(0, Action::discard(first)).expect("打出去");
+        let mut mem = SceneMemory::default();
+        let ps = layout(&game, 0, None, &mut mem, Cfg::default());
+
+        let discards: Vec<&Placement> = ps.iter().filter(|p| p.role == Role::Discard).collect();
+        assert_eq!(discards.len(), 1);
+        let last = discards[0];
+        assert!(last.spec.marked, "唯一那张弃牌该是点亮状态");
+        // 位置就是弃牌行本身，一点都不能偏
+        let slot = scene::discard_pose(0, 0);
+        assert!(
+            (last.pose.translation - slot.translation).length() < 1e-6,
+            "最新弃牌被抬离了弃牌行：{:?} vs {:?}",
+            last.pose.translation,
+            slot.translation
+        );
+        // 只有一张是亮的
+        assert_eq!(
+            ps.iter().filter(|p| p.spec.marked).count(),
+            1,
+            "只能有一张被点亮"
+        );
+
+        // 下家打一张：标记要跟着移动过去，旧的恢复原样
+        let Some(Pending::Turn { seat, options, .. }) = game.pending.clone() else {
+            panic!("轮到下家摸牌了");
+        };
+        let next = options
+            .forced
+            .or_else(|| from_counts(&game.players[seat].hand).first().copied())
+            .expect("手里有牌");
+        game.act(seat, Action::discard(next)).expect("下家打一张");
+
+        let ps = layout(&game, 0, None, &mut mem, Cfg::default());
+        let marked: Vec<&Placement> = ps.iter().filter(|p| p.spec.marked).collect();
+        assert_eq!(marked.len(), 1, "点亮的那张只能有一张");
+        assert_eq!(
+            marked[0].key,
+            PlaceKey::Discard { seat, index: 0 },
+            "标记该跟到最新那一张（而且是下家的第一张）"
+        );
     }
 
     /// 弃牌入场的几何：起点在打牌那家**手牌的右侧**，落点在弃牌行，

@@ -491,9 +491,14 @@ pub struct TileAssets {
     pub back_mesh: Handle<Mesh>,
     pub ivory: Handle<StandardMaterial>,
     pub green: Handle<StandardMaterial>,
+    /// "点亮"版牌身：最新打出的那张弃牌用（标记靠亮，不靠抬 —— 抬起来会被看成悬空）
+    pub ivory_marked: Handle<StandardMaterial>,
+    pub green_marked: Handle<StandardMaterial>,
     /// 手牌层用的发光版牌背
     pub green_overlay: Handle<StandardMaterial>,
     pub faces: Vec<Handle<StandardMaterial>>,
+    /// 「点亮」版牌面：同一张图，暖色乘上去（乘色不改墨色，自发光会把墨洗灰）
+    pub faces_marked: Vec<Handle<StandardMaterial>>,
     /// 手牌层用的自发光版本（正交层不跟场景灯打交道，省得靠灯猜亮度）
     pub ivory_overlay: Handle<StandardMaterial>,
     pub faces_overlay: Vec<Handle<StandardMaterial>>,
@@ -569,6 +574,23 @@ impl TileAssets {
             ..default()
         });
 
+        // "点亮"版牌身：暖金自发光。亮度别太高 —— 线性 0.2 以上牌身就会比象牙还白，
+        // 那看着像过曝，不像"被标出来"
+        let ivory_marked = materials.add(StandardMaterial {
+            base_color: Color::srgb(0.98, 0.93, 0.78),
+            emissive: LinearRgba::rgb(0.20, 0.13, 0.035),
+            perceptual_roughness: 0.30,
+            clearcoat: 0.30,
+            ..default()
+        });
+        let green_marked = materials.add(StandardMaterial {
+            base_color: green_color,
+            emissive: LinearRgba::from(green_color) * 0.55,
+            perceptual_roughness: 0.34,
+            clearcoat: 0.12,
+            ..default()
+        });
+
         let faces: Vec<_> = FACE_FILES
             .iter()
             .enumerate()
@@ -583,6 +605,26 @@ impl TileAssets {
                 })
             })
             .collect();
+        // 「点亮」版牌面：**用 base_color 乘上去，不用自发光**。
+        //
+        // 自发光是"加到每个像素上"：线性的 0.1 就是 sRGB 0.35，纯黑的墨迹会被抬成中灰，
+        // 图案立刻糊掉（这条在手牌层的注释里有实测）。乘法只压暗/暖化底色，墨还是墨。
+        let faces_marked = FACE_FILES
+            .iter()
+            .enumerate()
+            .map(|(id, file)| {
+                materials.add(StandardMaterial {
+                    base_color_texture: Some(asset_server.load(format!("faces/png/{file}"))),
+                    uv_transform: face_shift(id) * face_inset() * face_uv,
+                    // 暖金：蓝通道压到 0.5，红略起 —— 一眼就是"这张被标出来了"
+                    base_color: Color::srgb(1.0, 0.80, 0.40),
+                    emissive: LinearRgba::rgb(0.10, 0.07, 0.02),
+                    perceptual_roughness: 0.45,
+                    ..default()
+                })
+            })
+            .collect();
+
         let ivory_overlay = materials.add(StandardMaterial {
             base_color: Color::srgb(0.95, 0.92, 0.84),
             // 注意单位：`LinearRgba` 是**线性**值。0.18 线性 ≈ sRGB 0.47 ——
@@ -712,8 +754,11 @@ impl TileAssets {
             outline_scale: OUTLINE_SCALE,
             ivory,
             green,
+            ivory_marked,
+            green_marked,
             green_overlay,
             faces,
+            faces_marked,
             ivory_overlay,
             faces_overlay,
         }
@@ -817,6 +862,11 @@ pub struct TileSpec {
     /// 属于哪家（牌墙上是 None）
     pub seat: Option<usize>,
     pub layer: Layer,
+    /// 要不要"点亮"（最新打出的那张弃牌）。
+    ///
+    /// 以前是把它抬 6 mm 做标记 —— 用户一眼看成了"动画没演完、牌悬在半空"。
+    /// 标记要能一眼看出来，又不能动：所以改亮，不改位置。
+    pub marked: bool,
 }
 
 impl TileSpec {
@@ -826,6 +876,7 @@ impl TileSpec {
             face_up: false,
             seat: None,
             layer: Layer::World,
+            marked: false,
         }
     }
 
@@ -835,6 +886,7 @@ impl TileSpec {
             face_up: false,
             seat: Some(seat),
             layer: Layer::World,
+            marked: false,
         }
     }
 
@@ -844,6 +896,7 @@ impl TileSpec {
             face_up: true,
             seat: Some(seat),
             layer: Layer::HandOverlay,
+            marked: false,
         }
     }
 
@@ -853,6 +906,7 @@ impl TileSpec {
             face_up: false,
             seat: Some(seat),
             layer: Layer::World,
+            marked: false,
         }
     }
 
@@ -862,7 +916,16 @@ impl TileSpec {
             face_up: true,
             seat,
             layer: Layer::World,
+            marked: false,
         }
+    }
+}
+
+impl TileSpec {
+    /// 点亮这一张（最新打出的弃牌）。
+    pub fn marked(mut self) -> Self {
+        self.marked = true;
+        self
     }
 }
 
@@ -897,10 +960,10 @@ pub fn spawn_tile(
     // 本来就不该参与桌面阴影。阴影标记要打在真正带网格的子实体上。
     let casts_shadow = spec.layer.casts_shadow();
     entity.with_children(move |p| {
-        let body_material = if spec.layer == Layer::HandOverlay {
-            assets.ivory_overlay.clone()
-        } else {
-            assets.ivory.clone()
+        let body_material = match (spec.layer, spec.marked) {
+            (Layer::HandOverlay, _) => assets.ivory_overlay.clone(),
+            (Layer::World, true) => assets.ivory_marked.clone(),
+            (Layer::World, false) => assets.ivory.clone(),
         };
         // 卡通描边暂时不挂（现路线是写实）。要切卡通时把这段打开即可：
         // let mut ink = p.spawn((
@@ -922,10 +985,10 @@ pub fn spawn_tile(
         // 后半段（深绿）—— 侧看牌身能看到 2/3 象牙 + 1/3 绿的分界
         let mut back_shell = p.spawn((
             Mesh3d(assets.body_back_mesh.clone()),
-            MeshMaterial3d(if spec.layer == Layer::HandOverlay {
-                assets.green_overlay.clone()
-            } else {
-                assets.green.clone()
+            MeshMaterial3d(match (spec.layer, spec.marked) {
+                (Layer::HandOverlay, _) => assets.green_overlay.clone(),
+                (Layer::World, true) => assets.green_marked.clone(),
+                (Layer::World, false) => assets.green.clone(),
             }),
             layers.clone(),
         ));
@@ -935,10 +998,10 @@ pub fn spawn_tile(
         let mut face = if spec.face_up && !tuning().no_face {
             p.spawn((
                 Mesh3d(assets.face_mesh.clone()),
-                MeshMaterial3d(if spec.layer == Layer::HandOverlay {
-                    assets.faces_overlay[tile.id()].clone()
-                } else {
-                    assets.faces[tile.id()].clone()
+                MeshMaterial3d(match (spec.layer, spec.marked) {
+                    (Layer::HandOverlay, _) => assets.faces_overlay[tile.id()].clone(),
+                    (Layer::World, true) => assets.faces_marked[tile.id()].clone(),
+                    (Layer::World, false) => assets.faces[tile.id()].clone(),
                 }),
                 layers.clone(),
             ))
