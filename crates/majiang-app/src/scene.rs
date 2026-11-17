@@ -36,7 +36,12 @@ pub const TABLE_SIZE: f32 = 0.9;
 /// 场景主光、手牌层灯、以及手牌面的 unlit 提亮**共用这一个值**，三层色温才可能
 /// 真的一致 —— 之前手牌是 5000K、场景主光是 4400K，手牌一眼就看得出"没被这盏灯照到"。
 fn key_color() -> Color {
-    let t = env_f32("MJ3D_KELVIN", 6000.0) / 100.0;
+    kelvin_color(env_f32("MJ3D_KELVIN", 6000.0))
+}
+
+/// 任意色温 → sRGB。主光用自己的色温，桌上那盏吊灯用另一个（默认更暖）。
+fn kelvin_color(kelvin: f32) -> Color {
+    let t = kelvin / 100.0;
     let r = if t <= 66.0 {
         255.0
     } else {
@@ -551,8 +556,10 @@ impl TileAssets {
         });
 
         // 象牙：不光是白，要有一层清漆似的高光 —— 真实牌是抛光骨/塑料
+        // 象牙：**别给暖底色**。原来 (0.88,0.85,0.77) 本身就偏黄，再被一盏暖灯一照，
+        // 牌面就是"发黄的塑料"（用户原话）。真象牙是微暖的中性白，暖度让灯给就行。
         let ivory = materials.add(StandardMaterial {
-            base_color: Color::srgb(0.88, 0.85, 0.77),
+            base_color: Color::srgb(0.90, 0.90, 0.87),
             perceptual_roughness: 0.22,
             clearcoat: 0.45,
             clearcoat_perceptual_roughness: 0.18,
@@ -560,11 +567,12 @@ impl TileAssets {
         });
         // 牌背青绿。注意 sRGB 转线性后会暗一大截：写 (0.09,0.33,0.28) 渲染出来接近黑，
         // 所以这里按"线性空间看着像青绿"来取值，再补一点点自发光当桌面反光。
-        // 牌背：从"深绿"提到"浅青玉"。
-        // 原来是 srgb(0.09,0.40,0.26)，跟台呢 albedo (0.115,0.60,0.40) 是**同一个色相、
-        // 同一个明度**，牌墙在画面上就糊进台呢里（用户："看上去和台呢融在一起了"）。
-        // 真牌是抛光骨/塑料，本来就该比绒布亮一个档；亮起来牌墙才立得住。
-        let green_color = Color::srgb(0.40, 0.66, 0.52);
+        // 牌背：墨绿。真麻将的背面就是深色（墨绿/深蓝），中间那版浅青玉是走偏了 ——
+        // 用户："麻将牌的背面一般都是深一点的颜色，偏墨绿"。
+        //
+        // 但它跟台呢 albedo (0.115,0.60,0.40) 的关系要摆对：**靠明度差分开，不能同明度**。
+        // 牌背比台呢暗一档、冷一档，牌墙才立得起来（同明度就会糊在一起）。
+        let green_color = Color::srgb(0.090, 0.280, 0.200);
         let green = materials.add(StandardMaterial {
             base_color: green_color,
             emissive: LinearRgba::from(green_color) * 0.05,
@@ -1623,11 +1631,177 @@ fn spawn_cameras(commands: &mut Commands, rig: &CameraRig, aspect: f32, env: Env
     commands.insert_resource(HandCameraEntity(hand_camera));
 }
 
-/// 灯：手牌层的专用灯、台面主光、冷色侧光、两侧补光。
+/// 可调光源的名字，下标就是 HUD 里按 1..4 的顺序。
+pub const LAMP_NAMES: [&str; 4] = ["吊灯", "主光", "月光", "补光"];
+
+/// 挂在可调光源上。调光工具靠它找实体、记出厂强度。
+#[derive(Component)]
+pub struct Tunable {
+    pub idx: usize,
+    /// 出厂强度：点光用 `intensity`，方向光用 `illuminance`
+    pub base: f32,
+}
+
+/// `MJ3D_LIGHT_TUNE=1` 时的实时调光状态（用户手动调灯用，正常游戏不启用）。
+///
+/// 为什么要有：光源一旦多起来，"调亮一点"就分不清是谁的功劳 —— 六盏灯互相补，
+/// 提哪一盏都看不出变化。这里把每盏灯变成独立可开关、可倍率，从全关开始一盏盏加。
+#[derive(Resource)]
+pub struct LightTuner {
+    pub sel: usize,
+    pub scale: [f32; 4],
+    pub on: [bool; 4],
+    /// 每盏灯的色温（K）。象牙发黄就是**色温 + 强度**两件事一起造成的：
+    /// 一盏 2700K 的灯当唯一光源，白牌必然变黄（实测 R−B 偏到 +31）。
+    pub kelvin: [f32; 4],
+}
+
+impl LightTuner {
+    pub fn enabled() -> bool {
+        std::env::var("MJ3D_LIGHT_TUNE").is_ok()
+    }
+
+    /// 初始倍率可以先用环境变量给好（`MJ3D_L_lamp=0` 之类），省得每次开机再按一遍。
+    pub fn from_env() -> Self {
+        let m = |name: &str| {
+            std::env::var(format!("MJ3D_L_{name}"))
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(1.0)
+        };
+        let k = |name: &str, default: f32| {
+            std::env::var(format!("MJ3D_K_{name}"))
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(default)
+        };
+        Self {
+            sel: 0,
+            scale: [m("lamp"), m("key"), m("moon"), m("fill")],
+            on: [true; 4],
+            kelvin: [
+                k("lamp", 3600.0),
+                k("key", 6000.0),
+                k("moon", 12000.0),
+                k("fill", 9000.0),
+            ],
+        }
+    }
+}
+
+/// 调光按键：1..4 选灯、`,`/`.` 减/加强度、`/` 开关当前这盏、
+/// `0` 全关（从零开始）、`M` 全开、`P` 把当前倍率打到日志里（方便抄进代码）。
+pub fn light_hotkeys(keys: Res<ButtonInput<KeyCode>>, mut t: ResMut<LightTuner>) {
+    for (i, k) in [
+        KeyCode::Digit1,
+        KeyCode::Digit2,
+        KeyCode::Digit3,
+        KeyCode::Digit4,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if keys.just_pressed(k) {
+            t.sel = i;
+        }
+    }
+    if keys.just_pressed(KeyCode::Slash) {
+        let sel = t.sel;
+        t.on[sel] = !t.on[sel];
+    }
+    if keys.just_pressed(KeyCode::Digit0) {
+        t.on = [false; 4];
+    }
+    if keys.just_pressed(KeyCode::KeyM) {
+        t.on = [true; 4];
+    }
+    let mut step = 0.0;
+    if keys.just_pressed(KeyCode::Comma) || keys.just_pressed(KeyCode::NumpadSubtract) {
+        step -= 0.1;
+    }
+    if keys.just_pressed(KeyCode::Period) || keys.just_pressed(KeyCode::NumpadAdd) {
+        step += 0.1;
+    }
+    if step != 0.0 {
+        let sel = t.sel;
+        t.scale[sel] = (t.scale[sel] + step).clamp(0.0, 6.0);
+    }
+    // 色温：Z 降 X 升，步长 200K
+    let mut dk = 0.0;
+    if keys.just_pressed(KeyCode::KeyZ) {
+        dk -= 200.0;
+    }
+    if keys.just_pressed(KeyCode::KeyX) {
+        dk += 200.0;
+    }
+    if dk != 0.0 {
+        let sel = t.sel;
+        t.kelvin[sel] = (t.kelvin[sel] + dk).clamp(1500.0, 20000.0);
+    }
+    if keys.just_pressed(KeyCode::KeyP) {
+        info!(
+            "调光结果 —— 倍率 [{:.2}, {:.2}, {:.2}, {:.2}] · 色温 [{:.0}, {:.0}, {:.0}, {:.0}] · 开关 {:?}",
+            t.scale[0],
+            t.scale[1],
+            t.scale[2],
+            t.scale[3],
+            t.kelvin[0],
+            t.kelvin[1],
+            t.kelvin[2],
+            t.kelvin[3],
+            t.on
+        );
+    }
+}
+
+/// 把调光状态写回光源。每帧都很便宜（4 个实体），不用脏标记。
+pub fn apply_light_tune(
+    t: Res<LightTuner>,
+    mut lights: Query<(
+        &Tunable,
+        Option<&mut PointLight>,
+        Option<&mut DirectionalLight>,
+    )>,
+) {
+    for (tag, point, dir) in &mut lights {
+        let k = t.scale[tag.idx] * if t.on[tag.idx] { 1.0 } else { 0.0 };
+        let want = tag.base * k;
+        let color = kelvin_color(t.kelvin[tag.idx]);
+        if let Some(mut p) = point {
+            if p.intensity != want {
+                p.intensity = want;
+            }
+            if p.color != color {
+                p.color = color;
+            }
+        }
+        if let Some(mut d) = dir {
+            if d.illuminance != want {
+                d.illuminance = want;
+            }
+            if d.color != color {
+                d.color = color;
+            }
+        }
+    }
+}
+
+/// 灯：手牌层的专用灯 + 台面四盏（吊灯 / 主光 / 月光 / 补光）。
+///
+/// **从六盏砍到四盏。** 原来还有"冷色侧光""补光 2""左右两侧低角度光"三盏，
+/// 都是早期为了"牌背别发黑"加的补丁；补丁互相叠着，最后没有一盏说得清自己
+/// 在画面里负责什么。现在只剩：
+///
+/// | 灯 | 作用 | 能不能投影子 |
+/// |---|---|---|
+/// | 吊灯 | 唯一的主照明，1/r² 衰减才有"光池" | 不能（点光影子 6 面太贵） |
+/// | 主光 | 造型 + 牌在台呢上的接触影子 | 能，级联只覆盖桌子 |
+/// | 月光 | 冷边光，把桌沿/牌背从背景里勾出来 | 不能 |
+/// | 补光 | 提一点竖面（AI 牌背），免得死黑 | 不能 |
 fn spawn_lights(commands: &mut Commands) {
-    // 手牌层专用光：跟场景主光同一个方向（左前上方）、5000K。
+    // —— 手牌层专用光：只作用于 layer 1，跟场景灯互不影响 ——
     //
-    // 手牌层是独立的"拟真 UI 面板"：只吃这盏灯（+ 全局环境光），场景灯一律看不到
+    // 手牌层是独立的"拟真 UI 面板"：只吃这盏灯 + 全局环境光，场景灯一律看不到
     // layer 1，所以画面主光怎么调都不会影响手牌亮度；但方位要跟主光一致，
     // 否则手牌和桌面的明暗方向不一致，一眼就假。
     commands.spawn((
@@ -1642,48 +1816,36 @@ fn spawn_lights(commands: &mut Commands) {
             .looking_at(Vec3::new(0.0, HAND_OVERLAY_Y, 0.0), Vec3::Y),
     ));
 
-    // 桌上那盏灯：暖、罩着桌子，光会漏到地上一圈 —— "灯下的桌子"是靠这盏撑起来的。
-    // 不做点光阴影：影子还是交给上面那盏方向光，两盏投影光叠在一起会糊。
+    // —— 1. 吊灯：暖、罩着桌子，光会漏到地上一圈 ——
+    let lamp = env_f32("MJ3D_LANTERN", 95_000.0);
     commands.spawn((
         PointLight {
-            intensity: env_f32("MJ3D_LANTERN", 95_000.0),
-            color: Color::srgb(1.0, 0.86, 0.70),
+            intensity: lamp,
+            color: kelvin_color(env_f32("MJ3D_LANTERN_KELVIN", 2700.0)),
             range: env_f32("MJ3D_LANTERN_RANGE", 3.2),
             shadow_maps_enabled: false,
             ..default()
         },
+        Tunable { idx: 0, base: lamp },
         Transform::from_xyz(0.0, FLOOR_Y + 1.95, 0.15),
     ));
 
-    // 月光：冷、弱、从右后方来，只负责在桌沿和牌背勾一道冷边。
-    // 不投影 —— 两盏投影光叠在一起，影子会糊成两团。
-    commands.spawn((
-        DirectionalLight {
-            illuminance: env_f32("MJ3D_MOON", 340.0),
-            color: Color::srgb(0.62, 0.74, 1.0),
-            shadow_maps_enabled: false,
-            ..default()
-        },
-        Transform::from_xyz(3.0, 2.6, -2.4).looking_at(Vec3::ZERO, Vec3::Y),
-    ));
-
-    // 主光：台面上方一盏暖光灯（≈3000K），斜着照下来。
+    // —— 2. 主光：斜着照下来，牌在台呢上的影子全靠它 ——
     //
-    // 为什么是方向光而不是聚光灯：Bevy 0.20 里聚光灯完全不投影（同样的参数放在
-    // `examples/shadow_probe.rs` 里连一个 15 cm 方块都没有影子，方向光却正常），
-    // 而"牌在台呢上有没有影子"正是玩家最先看出来的事。方向光没有光池衰减，
-    // 光池交给 IBL + 环境色补，画面重心靠影子本身撑住。
+    // 为什么是方向光：Bevy 0.20 里聚光灯完全不投影（同样的参数放在
+    // `examples/shadow_probe.rs` 里连一个 15 cm 方块都没有影子，方向光却正常）。
+    let key = env_f32("MJ3D_KEY", 260.0);
     commands.spawn((
         DirectionalLight {
-            illuminance: env_f32("MJ3D_KEY", 260.0),
+            illuminance: key,
             color: key_color(),
             shadow_maps_enabled: true,
             shadow_depth_bias: env_f32("MJ3D_SHADOW_BIAS", 0.0003),
             shadow_normal_bias: env_f32("MJ3D_SHADOW_NORMAL", 0.02),
             ..default()
         },
+        Tunable { idx: 1, base: key },
         // 灯放在**左前上方**：影子朝右后方落，整桌都能看见。
-        // 以前灯在玩家正后方，影子全投向镜头，被牌自己挡住了 —— 看着就像没影子。
         Transform::from_xyz(-1.15, 2.15, 0.75).looking_at(Vec3::new(0.0, 0.0, -0.05), Vec3::Y),
         // 阴影只覆盖桌子这一小块：级联半径按 1 m 量级给，texel 才够细
         bevy::light::CascadeShadowConfigBuilder {
@@ -1697,39 +1859,32 @@ fn spawn_lights(commands: &mut Commands) {
         RenderLayers::layer(0),
     ));
 
-    // 冷色侧光：把牌背和桌沿的立体感勾出来，不投影（免得跟主光打两套影子）
+    // —— 3. 月光：冷、弱、从右后方来，只负责勾一道冷边 ——
+    let moon = env_f32("MJ3D_MOON", 340.0);
     commands.spawn((
         DirectionalLight {
-            illuminance: env_f32("MJ3D_FILL", 55.0),
-            color: Color::srgb(0.78, 0.86, 1.0),
-            shadow_maps_enabled: std::env::var("MJ3D_DIRTEST").is_ok(),
-            ..default()
-        },
-        Transform::from_xyz(2.4, 3.0, 2.2).looking_at(Vec3::ZERO, Vec3::Y),
-        RenderLayers::layer(0),
-    ));
-    // 补光：从玩家这一侧往回照，专治三家牌背和牌墙侧面发黑。
-    // 不投影 —— 它只负责把背板提亮，不该在桌上画出第二套影子。
-    commands.spawn((
-        DirectionalLight {
-            illuminance: 55.0,
+            illuminance: moon,
+            color: Color::srgb(0.62, 0.74, 1.0),
             shadow_maps_enabled: false,
             ..default()
         },
+        Tunable { idx: 2, base: moon },
+        Transform::from_xyz(3.0, 2.6, -2.4).looking_at(Vec3::ZERO, Vec3::Y),
+    ));
+
+    // —— 4. 补光：从玩家这一侧往回照，提住 AI 的牌背（竖面） ——
+    let fill = env_f32("MJ3D_FILL", 55.0);
+    commands.spawn((
+        DirectionalLight {
+            illuminance: fill,
+            color: Color::srgb(0.78, 0.86, 1.0),
+            shadow_maps_enabled: false,
+            ..default()
+        },
+        Tunable { idx: 3, base: fill },
         Transform::from_xyz(0.4, 2.2, 3.5).looking_at(Vec3::new(0.0, 0.0, -0.3), Vec3::Y),
         RenderLayers::layer(0),
     ));
-    // 左右两侧各补一盏低角度的光：专治侧家牌背（竖面）发黑。
-    for x in [-3.0f32, 3.0] {
-        commands.spawn((
-            DirectionalLight {
-                illuminance: 75.0,
-                shadow_maps_enabled: false,
-                ..default()
-            },
-            Transform::from_xyz(x, 1.4, 0.6).looking_at(Vec3::ZERO, Vec3::Y),
-        ));
-    }
 }
 
 /// 最小影子场景：一块地板 + 一个方块 + 一盏方向光。

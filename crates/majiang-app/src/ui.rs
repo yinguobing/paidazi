@@ -305,6 +305,40 @@ pub struct SettlementPanel;
 const TITLE_PX: f32 = 34.0;
 const DETAIL_PX: f32 = 26.0;
 
+/// 调光灯 HUD 的文本实体（只在 `MJ3D_LIGHT_TUNE=1` 时存在）。
+#[derive(Component)]
+pub struct LampHud;
+
+/// 调光工具的读数：选中的是哪盏、每盏的倍率和开关。
+///
+/// 放在左上角牌下方：那里本来就有牌座，眼睛不用来回找。
+pub fn sync_lamp_hud(
+    tuner: Option<Res<crate::scene::LightTuner>>,
+    mut texts: Query<&mut Text, With<LampHud>>,
+) {
+    let Some(t) = tuner else {
+        return;
+    };
+    let names = crate::scene::LAMP_NAMES;
+    let mut s =
+        String::from("调光  1..4 选灯  , 减  . 加  / 开关\n  Z 冷  X 暖  0 全关  M 全开  P 打印\n");
+    for (i, name) in names.iter().enumerate() {
+        let mark = if i == t.sel { ">" } else { " " };
+        let state = if t.on[i] { "" } else { "（关）" };
+        s.push_str(&format!(
+            "{mark} {i_one} {name:<4} ×{scale:.2} {kelvin:.0}K{state}\n",
+            i_one = i + 1,
+            scale = t.scale[i],
+            kelvin = t.kelvin[i],
+        ));
+    }
+    for mut text in &mut texts {
+        if text.0 != s {
+            text.0 = s.clone();
+        }
+    }
+}
+
 pub fn spawn_ui(commands: &mut Commands, font: Handle<Font>) {
     let font_for_overlay = font.clone();
     commands.insert_resource(UiAssets {
@@ -313,6 +347,30 @@ pub fn spawn_ui(commands: &mut Commands, font: Handle<Font>) {
         last_settlement: play::Settlement::default(),
     });
     commands.init_resource::<BarLayout>();
+
+    // 调光读数：只有调灯时才生成（`MJ3D_LIGHT_TUNE=1`）
+    if crate::scene::LightTuner::enabled() {
+        commands.spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(PLAQUE_INSET),
+                top: px(PLAQUE_INSET + 92.0),
+                padding: UiRect::axes(px(10), px(8)),
+                flex_direction: FlexDirection::Column,
+                ..default()
+            },
+            BackgroundColor(INK_PANEL),
+            Text::new(""),
+            TextFont {
+                font: font.clone().into(),
+                font_size: FontSize::Px(15.0),
+                ..default()
+            },
+            TextColor(TEXT_LIGHT),
+            TextLayout::new(Justify::Left, LineBreak::WordBoundary),
+            LampHud,
+        ));
+    }
 
     // 两块角牌：左上"圈·局 + 牌墙"，右上"本局 / 累计"。
     //

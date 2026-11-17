@@ -239,6 +239,20 @@ fn main() {
     if tuning::tuning().fps {
         app.add_systems(Update, fps_log);
     }
+    // 实时调光：用户手动调灯（`MJ3D_LIGHT_TUNE=1`）。正常游戏不注册，
+    // 连按键都不抢 —— 调灯时按 `,`/`.` 是"减/加这盏灯的强度"，别跟别的手感混在一起
+    if scene::LightTuner::enabled() {
+        app.insert_resource(scene::LightTuner::from_env())
+            .add_systems(
+                Update,
+                (
+                    scene::light_hotkeys,
+                    scene::apply_light_tune,
+                    ui::sync_lamp_hud,
+                )
+                    .chain(),
+            );
+    }
 
     app.run();
 }
