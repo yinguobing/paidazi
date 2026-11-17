@@ -144,11 +144,8 @@ pub fn sync_scene(
                 counts[0] += 1;
                 commands.entity(entity).insert(InHand);
             }
-            layout::Role::Meld => {
-                counts[1] += 1;
-                // 副露的牌不能点：点上去会把手里的同名牌打出去
-                commands.entity(entity).insert(MeldTile);
-            }
+            // 副露落地时什么标记都不挂：能不能点由 `InHand` 决定（副露没有 `InHand`）
+            layout::Role::Meld => counts[1] += 1,
             layout::Role::Discard => counts[2] += 1,
             layout::Role::Wall => counts[3] += 1,
             layout::Role::DealOverlay => counts[4] += 1,
@@ -522,10 +519,6 @@ pub fn update_sparks(
     }
 }
 
-/// 副露的牌：点它不该把手里的同名牌打出去。
-#[derive(Component)]
-pub struct MeldTile;
-
 /// 最新弃牌旁边的箭头（两根杆）。重建时跟牌一起收掉 —— 别留给下一帧。
 ///
 /// `tile` = 它指着的那张牌：牌还在飞的时候箭头不露脸（见 `sync_marker_visibility`）。
@@ -842,8 +835,27 @@ type TileLiftQuery<'w, 's> = Query<
         &'static TileView,
         &'static mut scene::Pose,
         Option<&'static mut Highlight>,
+        Has<InHand>,
     ),
 >;
+
+/// 悬停/报听提示该把这张牌抬起多少。
+///
+/// 前提只有一条：**它得在自己手里**（`InHand`）。以前只看"座位 0 + 牌面朝上"，
+/// 而自己的弃牌两条都占，于是鼠标压在自己弃牌上会抬 4 mm、报听模式下还会抬 6 mm
+/// —— 同牌面的弃牌跟着动，看着就像"牌自己浮起来了"。
+pub fn hover_lift(view: &TileView, in_hand: bool, hovered: bool, declare_tiles: &[Tile]) -> f32 {
+    if !in_hand || view.seat != Some(0) || !view.face_up {
+        return 0.0;
+    }
+    if hovered {
+        0.004
+    } else if declare_tiles.contains(&view.tile) {
+        0.006
+    } else {
+        0.0
+    }
+}
 
 /// 抬牌：悬停 4 mm；报听模式下把"点了就能报听"的牌抬 6 mm；顺带推落下和高亮。
 ///
@@ -856,16 +868,8 @@ pub fn animate_lift(table: Res<Table>, time: Res<Time>, mut tiles: TileLiftQuery
         _ => Vec::new(),
     };
     let dt = time.delta_secs();
-    for (entity, view, mut pose, highlight) in &mut tiles {
-        let declare_hint =
-            view.seat == Some(0) && view.face_up && declare_tiles.contains(&view.tile);
-        let mut lift = if table.hover == Some(entity) {
-            0.004
-        } else if declare_hint {
-            0.006
-        } else {
-            0.0
-        };
+    for (entity, view, mut pose, highlight, in_hand) in &mut tiles {
+        let mut lift = hover_lift(view, in_hand, table.hover == Some(entity), &declare_tiles);
         let mut scale = Vec3::ONE;
         if let Some(mut highlight) = highlight {
             // 胡的那张：抬起来、一跳一跳。抬 2 cm 是"离开牌列"的意思，
@@ -917,6 +921,33 @@ pub fn apply_pose(mut tiles: Query<(&TileView, &scene::Pose, &mut Transform)>) {
 #[cfg(test)]
 mod marker_tests {
     use super::*;
+
+    /// 悬停/报听提示只认**自己手里**的牌。
+    ///
+    /// 以前这里只看"座位 0 + 牌面朝上"，自己的弃牌两条都满足 ——
+    /// 鼠标压上去抬 4 mm，报听模式下同牌面的弃牌还会抬 6 mm。
+    #[test]
+    fn 弃牌不跟着悬停和报听提示抬() {
+        use majiang_core::tile::Tile;
+        let view = |seat: Option<usize>, face_up: bool| TileView {
+            tile: Tile::new(5),
+            face_up,
+            seat,
+            base: Vec3::ZERO,
+            base_rot: Quat::IDENTITY,
+        };
+        let hint = [Tile::new(5)];
+
+        // 自己手里：悬停 4 mm，报听候选 6 mm
+        assert!((hover_lift(&view(Some(0), true), true, true, &[]) - 0.004).abs() < 1e-6);
+        assert!((hover_lift(&view(Some(0), true), true, false, &hint) - 0.006).abs() < 1e-6);
+        // 自己的弃牌：悬停和报听提示都不抬（牌面值恰好也在候选里）
+        assert_eq!(hover_lift(&view(Some(0), true), false, true, &hint), 0.0);
+        assert_eq!(hover_lift(&view(Some(0), true), false, false, &hint), 0.0);
+        // 牌墙 / 别人手牌 / 副露：一律不抬
+        assert_eq!(hover_lift(&view(None, false), false, true, &[]), 0.0);
+        assert_eq!(hover_lift(&view(Some(1), true), true, true, &[]), 0.0);
+    }
 
     /// 牌还在飞 → 箭头藏着；牌落地 → 箭头露出来。
     #[test]

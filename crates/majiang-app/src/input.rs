@@ -8,7 +8,7 @@ use bevy::window::PrimaryWindow;
 use majiang_core::engine::{Action, Game, Pending};
 use majiang_core::tile::Tile;
 
-use crate::motion::MeldTile;
+use crate::motion::InHand;
 use crate::play::Table;
 use crate::scene::{TILE_H, TILE_T, TILE_W, TileView};
 use crate::tuning::tuning;
@@ -67,12 +67,24 @@ pub fn settled_transform(view: &TileView) -> GlobalTransform {
         .into()
 }
 
-/// 光标下的自己的手牌。只看 seat 0、牌面朝上的牌。
+/// 这张牌能不能点、能不能悬停：**只有自己手里那张**。
+///
+/// 以前只看"座位 0 + 牌面朝上"，而那两条自己也打出去的弃牌全占了
+/// （弃牌就是 `face_up(Some(seat))`）—— 结果鼠标压在自己弃牌上，牌会抬 4 mm；
+/// 点下去 `click_outcome` 拿到的是"牌面值"，`do_discard` 只查"手里有没有这张"，
+/// 于是从手里打出去一张。牌墙、副露、别人的手牌同理都不该能点。
+///
+/// `in_hand` 来自 `InHand` 组件：`sync_scene` 只给 `Role::Hand` 挂，弃牌/墙/副露都没有。
+pub fn pickable(view: &TileView, in_hand: bool) -> bool {
+    in_hand && view.seat == Some(0) && view.face_up
+}
+
+/// 光标下的自己的手牌。
 pub fn pick_own_hand(
     windows: &Query<&Window, With<PrimaryWindow>>,
     // 加载阶段的探针相机也在这张表里：它渲的是一张 16x16 的小图，射线打不中东西
     cameras: &Query<(&Camera, &GlobalTransform), Without<crate::boot::WarmProbeCamera>>,
-    tiles: &Query<(Entity, &TileView, Option<&MeldTile>)>,
+    tiles: &Query<(Entity, &TileView, Has<InHand>)>,
 ) -> Option<Entity> {
     let window = windows.single().ok()?;
     let cursor = window.cursor_position()?;
@@ -83,9 +95,8 @@ pub fn pick_own_hand(
         let Ok(ray) = camera.viewport_to_world(camera_tf, cursor) else {
             continue;
         };
-        for (entity, view, meld) in tiles {
-            // 副露的牌跟手里的牌长一样，但它不在手上，点它不该打牌
-            if view.seat != Some(0) || !view.face_up || meld.is_some() {
+        for (entity, view, in_hand) in tiles {
+            if !pickable(view, in_hand) {
                 continue;
             }
             if let Some(t) = ray_hits_tile(&ray, &settled_transform(view))
@@ -101,11 +112,14 @@ pub fn pick_own_hand(
 pub fn update_hover(
     windows: Query<&Window, With<PrimaryWindow>>,
     cameras: Query<(&Camera, &GlobalTransform), Without<crate::boot::WarmProbeCamera>>,
-    tiles: Query<(Entity, &TileView, Option<&MeldTile>)>,
+    tiles: Query<(Entity, &TileView, Has<InHand>)>,
     mut table: ResMut<Table>,
 ) {
-    // 发牌动画没演完，牌还在半空中：这时候不接受拾取
+    // 发牌动画没演完，牌还在半空中：这时候不接受拾取（也别留着上一帧的悬停，
+    // 不然那张牌会一直抬着 4 mm）
     if table.dealing() {
+        table.hover = None;
+        table.hover_tile = None;
         return;
     }
     table.hover = pick_own_hand(&windows, &cameras, &tiles);
@@ -113,7 +127,7 @@ pub fn update_hover(
     table.hover_tile = table
         .hover
         .and_then(|e| tiles.get(e).ok())
-        .map(|(.., v, _)| v.tile);
+        .map(|(_, v, _)| v.tile);
 }
 
 /// 点自己的手牌 = 直接打出（单击，不再两步）。
@@ -124,7 +138,7 @@ pub fn click_select(
     mouse: Res<ButtonInput<MouseButton>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     layout: Res<crate::ui::BarLayout>,
-    tiles: Query<&TileView>,
+    tiles: Query<(&TileView, Has<InHand>)>,
     mut table: ResMut<Table>,
 ) {
     // 报听模式只在"轮到自己、还没出牌"时有意义；回合过去就自动关掉，
@@ -146,11 +160,11 @@ pub fn click_select(
     let Some(entity) = table.hover else {
         return;
     };
-    let Ok(view) = tiles.get(entity) else {
+    let Ok((view, in_hand)) = tiles.get(entity) else {
         return;
     };
-    // 只认自己的手牌（牌墙、弃牌、别人手牌都不响应）
-    if view.seat != Some(0) || !view.face_up {
+    // 只认自己的手牌（牌墙、弃牌、副露、别人手牌都不响应）
+    if !pickable(view, in_hand) {
         return;
     }
     match click_outcome(&table, view.seat, view.face_up, view.tile) {
@@ -253,7 +267,7 @@ pub fn player_discard(game: &mut Game, tile: Tile) -> Result<(), String> {
 
 /// 验收用：`MJ3D_DEMO_SELECT=1` 时自动把光标"放"在一张手牌上，
 /// 好把悬停抬牌（以及报听模式的提示抬牌）截进图里。
-pub fn demo_select(mut table: ResMut<Table>, tiles: Query<(Entity, &TileView)>) {
+pub fn demo_select(mut table: ResMut<Table>, tiles: Query<(Entity, &TileView, Has<InHand>)>) {
     if !tuning().demo_select || table.hover.is_some() {
         return;
     }
@@ -262,8 +276,8 @@ pub fn demo_select(mut table: ResMut<Table>, tiles: Query<(Entity, &TileView)>) 
     }
     let mut own: Vec<Entity> = tiles
         .iter()
-        .filter(|(_, view)| view.seat == Some(0) && view.face_up)
-        .map(|(entity, _)| entity)
+        .filter(|(_, view, in_hand)| pickable(view, *in_hand))
+        .map(|(entity, _, _)| entity)
         .collect();
     own.sort();
     if let Some(entity) = own.get(4) {

@@ -66,6 +66,137 @@ fn 滑动曲线两头慢() {
     assert!((slide_pos(from, to, 0.5, 0.0) - Vec3::new(0.15, 0.0, 0.0)).length() < 1e-6);
 }
 
+/// 能不能点：只有**自己手里**的牌。弃牌、牌墙、副露、别人的手牌都不行。
+///
+/// 这条 bug 的来历：拾取只看"座位 0 + 牌面朝上"，而自己的弃牌两条都满足 ——
+/// 于是鼠标压在自己弃牌上会抬 4 mm，点下去还会按牌面从手里打一张出去。
+#[test]
+fn 只有自己手里的牌能点() {
+    let view = |seat: Option<usize>, face_up: bool| TileView {
+        tile: Tile::new(0),
+        face_up,
+        seat,
+        base: Vec3::ZERO,
+        base_rot: Quat::IDENTITY,
+    };
+    // 自己手里（手牌层，面朝上）
+    assert!(pickable(&view(Some(0), true), true), "自己的手牌该能点");
+    // 自己的弃牌：面朝上、座位 0 —— 就是这条骗过了旧判断
+    assert!(!pickable(&view(Some(0), true), false), "桌上的弃牌不该能点");
+    // 牌墙：没有座位
+    assert!(!pickable(&view(None, false), false), "牌墙不该能点");
+    // 别家的手牌：世界层、背朝上
+    assert!(!pickable(&view(Some(1), false), true), "别人手牌不该能点");
+    // 一局结束时别家摊开的牌：面朝上了，但不在自己手里
+    assert!(
+        !pickable(&view(Some(1), true), true),
+        "摊开的别人手牌也不该能点"
+    );
+    // 自己的副露：不在手里
+    assert!(!pickable(&view(Some(0), true), false), "副露不该能点");
+    // 报听扣倒的手牌：在手里但背朝上（正常局面里不会出现，兜一层）
+    assert!(!pickable(&view(Some(0), false), true), "扣倒的牌不该能点");
+}
+
+/// 点桌上的弃牌 = 什么都不发生（以前会按牌面从手里打出去一张）。
+///
+/// 这条走**真系统** `click_select`：把 hover 指到自己的一张弃牌上，按一次左键，
+/// 断言牌局日志没长 —— 只看纯函数 `pickable` 不够，问题是"谁能进 hover"。
+#[test]
+fn 点桌上的弃牌不会打出手里的牌() {
+    use bevy::ecs::system::RunSystemOnce;
+
+    // 造"轮到自己、手里有牌"的局面：庄家起手打完一张，轮回来
+    let mut game = Game::new(Rules::shanxi(), 13, seats(), 0);
+    game.start();
+    let first = game.players[0].last_drawn.expect("庄家起手多一张");
+    game.act(0, Action::discard(first)).expect("打出去");
+    // 让另外三家各走一步，轮回到座位 0
+    for _ in 0..12 {
+        let Some(Pending::Turn { seat, .. }) = game.pending.clone() else {
+            break;
+        };
+        let tile = from_counts(&game.players[seat].hand)
+            .first()
+            .copied()
+            .expect("手里有牌");
+        if matches!(game.pending, Some(Pending::Turn { seat: 0, .. })) {
+            break;
+        }
+        let _ = game.act(seat, Action::discard(tile));
+    }
+    // 必须先确认"确实轮到自己" —— 不然 `click_outcome` 本来就会 Ignore，
+    // 这条测试会假绿
+    assert!(
+        matches!(game.pending, Some(Pending::Turn { seat: 0, .. })),
+        "没轮到自己，这条测试就白测了"
+    );
+    let log_len = game.log.len();
+    let hand_len = game.players[0].hand_size();
+    // 拿一张**手里真有**的牌面：真实场景就是这样（桌上那张弃牌是 3 筒，
+    // 手里又摸进来一张 3 筒），点桌子上的那张，手里这张就没了
+    let victim = from_counts(&game.players[0].hand)[0];
+
+    let mut world = World::new();
+    world.insert_resource(Table::new(game, false, false)); // 玩家自己打：不 autoplay
+    world.insert_resource(ButtonInput::<MouseButton>::default());
+    world.insert_resource(crate::ui::BarLayout { rects: Vec::new() });
+
+    // 一张"自己的弃牌"：座位 0、面朝上、**没有** `InHand`
+    let discard = world
+        .spawn((
+            TileView {
+                tile: victim,
+                face_up: true,
+                seat: Some(0),
+                base: Vec3::ZERO,
+                base_rot: Quat::IDENTITY,
+            },
+            scene::Pose::default(),
+        ))
+        .id();
+    world.resource_mut::<Table>().hover = Some(discard);
+    world
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .press(MouseButton::Left);
+
+    world.run_system_once(click_select).unwrap();
+
+    let table = world.resource::<Table>();
+    assert_eq!(
+        table.game.log.len(),
+        log_len,
+        "点弃牌不该产生任何动作（日志不能变长）"
+    );
+    assert_eq!(
+        world.resource::<Table>().game.players[0].hand_size(),
+        hand_len,
+        "手牌一张都不该少 —— 以前这里会打出去一张同名牌"
+    );
+
+    // 反向兜底：**真手牌**（带 `InHand`）点下去照常打出 —— 别把正常玩法也堵了
+    let hand_tile = world
+        .spawn((
+            TileView {
+                tile: victim,
+                face_up: true,
+                seat: Some(0),
+                base: Vec3::ZERO,
+                base_rot: Quat::IDENTITY,
+            },
+            scene::Pose::default(),
+            InHand,
+        ))
+        .id();
+    world.resource_mut::<Table>().hover = Some(hand_tile);
+    world.run_system_once(click_select).unwrap();
+    assert_eq!(
+        world.resource::<Table>().game.players[0].hand_size(),
+        hand_len - 1,
+        "点自己的手牌应该打出这一张"
+    );
+}
+
 /// 静止的牌一帧都不该被写：136 个 Transform 每帧全标成"改过"，
 /// Bevy 的变更检测就白费了（B3 的初衷）。动了才写，而且只写那一次。
 #[test]
