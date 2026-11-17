@@ -90,6 +90,98 @@ def floor_planks(size: int = 2048, meters: float = 10.0) -> None:
     print("floor_planks.jpg", size, "x", size, "(10 m)")
 
 
+
+def night_paving(size: int = 2048, meters: float = 4.0) -> None:
+    """夜里的青砖地：砖面偏冷的深灰蓝，砖缝里有苔痕，整体压暗。
+
+    `meters` 是"这一张贴图铺多少米"：4 m 大约 6 块砖横排，
+    桌边到画面边缘约 3~5 m，铺 2~3 次就够，不会有明显的重复感。
+    """
+    px_per_m = size / meters
+    brick_w = int(0.62 * px_per_m)  # 一块砖 62 cm
+    brick_h = int(0.30 * px_per_m)  # 30 cm
+    joint = max(2, int(0.012 * px_per_m))  # 砖缝 12 mm
+
+    base = np.array([46, 50, 53], dtype=np.float32)
+    # 大尺度的明暗起伏：地面不是一块平色，有湿、有干、有被灯照亮的一侧
+    low = _value_noise((size, size), 4, RNG)
+    low = (low - 0.5) * 26.0
+    img = np.tile(base, (size, size, 1)) + low[:, :, None]
+
+    rows = int(np.ceil(size / brick_h))
+    for row in range(rows):
+        y0 = row * brick_h
+        y1 = min(size, y0 + brick_h)
+        if y0 >= size:
+            break
+        # 每块砖略有色差，冷一点
+        tone = RNG.normal(0.0, 9.0)
+        block = img[y0:y1]
+        block[:, :, 0] += tone - 2.0
+        block[:, :, 1] += tone
+        block[:, :, 2] += tone + 3.0
+        # 砖面细颗粒
+        grain = RNG.normal(0.0, 3.2, (y1 - y0, size)).astype(np.float32)
+        img[y0:y1] += grain[:, :, None]
+        # 横缝
+        img[y0 : min(y1, y0 + joint)] *= 0.32
+        # 错缝：每行砖头错开半块
+        offset = (row % 2) * brick_w // 2
+        x = offset
+        while x < size:
+            img[y0:y1, max(0, x - joint) : min(size, x)] *= 0.34
+            x += brick_w
+
+    # 苔痕：砖缝附近的绿色噪点（只落在暗的地方，看着才像"长了苔"）
+    moss = _value_noise((size, size), 3, RNG)
+    dark = (img.mean(axis=2) < 32.0).astype(np.float32)
+    moss_mask = np.clip((moss - 0.62) * 4.0, 0.0, 1.0) * dark
+    img[:, :, 0] -= moss_mask * 6.0
+    img[:, :, 1] += moss_mask * 22.0
+    img[:, :, 2] -= moss_mask * 4.0
+
+    # 湿斑：低频乘法，把地面分成"湿的暗、干的亮"几块
+    wet = _value_noise((size, size), 32, RNG)
+    wet = 0.62 + 0.55 * np.clip((wet - 0.35) * 1.6, 0.0, 1.0)
+    img *= wet[:, :, None]
+
+    img = np.clip(img, 0, 255).astype(np.uint8)
+    Image.fromarray(img).save(OUT / "night_paving.jpg", quality=86, optimize=True)
+    print("night_paving.jpg", size, "x", size, f"({meters} m)")
+
+
+def night_sky(size: int = 2048, height: int = 1024) -> None:
+    """等距柱状的夜景天空：上方深蓝近黑，地平线附近一点冷光，右上角一轮虚月。
+
+    星点只给很少、很暗的几颗 —— 多了就假，像贴纸。
+    """
+    ys = np.linspace(0.0, 1.0, height)[:, None]
+    # v=0 是上方（相机里看到的是球的内侧，材质会翻 v）
+    top = np.array([6, 10, 16], dtype=np.float32)
+    horizon = np.array([26, 34, 40], dtype=np.float32)
+    t = np.clip(ys * 1.6, 0.0, 1.0) ** 1.4
+    img = top[None, None, :] * (1 - t[:, :, None]) + horizon[None, None, :] * t[:, :, None]
+    img = np.tile(img, (1, size, 1)).astype(np.float32)
+
+    # 右上方的虚月：一大团柔和的光，不是硬圆
+    yy, xx = np.mgrid[0:height, 0:size].astype(np.float32)
+    cx, cy = size * 0.74, height * 0.20
+    r = np.sqrt(((xx - cx) / 1.0) ** 2 + ((yy - cy) / 0.62) ** 2)
+    glow = np.exp(-(r / (size * 0.055)) ** 1.6) * 60.0
+    img += glow[:, :, None] * np.array([0.85, 0.92, 1.0])[None, None, :]
+
+    # 很少的星
+    for _ in range(70):
+        sx = int(RNG.integers(0, size))
+        sy = int(RNG.integers(0, int(height * 0.55)))
+        b = RNG.uniform(6.0, 26.0)
+        img[max(0, sy - 1) : sy + 2, max(0, sx - 1) : sx + 2] += b
+
+    img = np.clip(img, 0, 255).astype(np.uint8)
+    Image.fromarray(img).save(OUT / "night_sky.jpg", quality=88, optimize=True)
+    print("night_sky.jpg", size, "x", height)
+
+
 def table_wood(size: int = 1024) -> None:
     """桌面木料：连续的胡桃木纹理（不是拼板）。
 
@@ -123,3 +215,5 @@ if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     floor_planks()
     table_wood()
+    night_paving()
+    night_sky()

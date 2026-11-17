@@ -1221,11 +1221,33 @@ fn spawn_room(
     // 背景：一间真实房间的全景照片（Poly Haven CC0 的 wooden_lounge，经
     // tools/gen-hdri-backdrop.py 从 HDRI 转成 LDR 等距柱状图），做成一个
     // 从内侧看的大球。桌子和近处地面仍是 3D，远处直接交给这张实拍全景。
+    // 地面：真实的一块地，而不是全景球下半截。
+    //
+    // 相机俯角 50° 时画面里只有"桌子 + 周围一圈地面"，所以**不需要户外全景**：
+    // 一块 24 m 见方的青砖地 + 雾把边缘吃掉，比一张糊掉的照片可信得多，
+    // 而且桌子终于能在地面上投下影子（以前桌子是浮在照片前面的）。
+    commands.spawn((
+        Mesh3d(meshes.add(Plane3d::default().mesh().size(24.0, 24.0))),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color_texture: Some(asset_server.load("textures/night_paving.jpg")),
+            // 一张贴图铺 4 m，24 m 就重复 6 次
+            uv_transform: Affine2::from_scale(Vec2::splat(6.0)),
+            perceptual_roughness: 0.93,
+            reflectance: 0.18,
+            ..default()
+        })),
+        Transform::from_xyz(0.0, FLOOR_Y, 0.0),
+        RenderLayers::layer(0),
+        // 地面本身不投影子（它是最底下那层），但**要接影子**
+        NotShadowCaster,
+        GroundPlane,
+    ));
+
     if std::env::var("MJ3D_NO_PANO").is_err() {
         commands.spawn((
             Mesh3d(meshes.add(Sphere::new(40.0).mesh().uv(48, 24))),
             MeshMaterial3d(materials.add(StandardMaterial {
-                base_color_texture: Some(asset_server.load("textures/room_pano.jpg")),
+                base_color_texture: Some(asset_server.load("textures/night_sky.jpg")),
                 // Bevy 的 UV 球 v 轴是从下往上，等距柱状图是从上往下（上天、下地），
                 // 不翻的话照片里的地面会跑到墙上
                 uv_transform: StandardMaterial::FLIP_VERTICAL,
@@ -1423,6 +1445,15 @@ fn spawn_cameras(commands: &mut Commands, rig: &CameraRig, aspect: f32, env: Env
         // SSAO 要求 MSAA 关掉，锯齿交给 FXAA（牌边是长直线，够用）
         Msaa::Off,
         initial_transform,
+        // 距离雾：把 24 m 的地面边缘化进夜色里，尽头不是一条生硬的边
+        DistanceFog {
+            color: Color::srgb(0.035, 0.052, 0.066),
+            falloff: FogFalloff::Linear {
+                start: 5.5,
+                end: 17.0,
+            },
+            ..default()
+        },
         MainCamera,
         // 空间音频的"耳朵"。**必须自己给间距**：Bevy 默认 4 m，
         // 而我们的桌子才 0.9 m —— 用默认值等于左右不分，整体音量还会掉 10 dB 以上。
@@ -2161,6 +2192,10 @@ fn load_env_cube(images: &mut Assets<Image>, path: &str, size: u32) -> Handle<Im
 /// 全景背景球的标记。
 #[derive(Component)]
 pub struct PanoSphere;
+
+/// 脚下那块地（24 m 见方）。雾把它边缘吃掉，远处只剩夜色。
+#[derive(Component)]
+pub struct GroundPlane;
 
 /// 全景背景的姿态（**角度**，方便现场调完直接报数）。
 ///
