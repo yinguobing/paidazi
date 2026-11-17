@@ -82,8 +82,8 @@ pub fn sync_scene(
     time: Res<Time>,
     clock: Res<AudioClock>,
     assets: Res<TileAssets>,
-    // 现在桌上还站着的牌（全部收掉重摆）
-    existing: Query<Entity, With<TileView>>,
+    // 现在桌上还站着的牌 + 上一轮那支箭头（全部收掉重摆）
+    existing: RebuildableQuery,
     // 场景记忆：上一手每张牌摆在哪、哪些动画已经演过。动画的连续性全靠它
     mut mem: Local<layout::SceneMemory>,
     // 只在 MJ3D_TRACE 时用：把动画是第几帧开始的打出来，好知道该截第几帧
@@ -155,10 +155,14 @@ pub fn sync_scene(
             // 等着被摸走的那张：算在墙上（它确实还躺在墙上）
             layout::Role::WallKeep => counts[5] += 1,
         }
-        // 最新那张弃牌靠"点亮"标出来（不抬位置），TRACE 里报一下是哪一张，
-        // 好确认标记跟到了最新打出的一张
-        if p.spec.marked && tuning().trace {
-            info!("最新弃牌标记：{:?}", p.key);
+        // 最新那张弃牌旁边放一支箭头（牌本身不动、不改色）
+        if p.spec.marked
+            && let layout::PlaceKey::Discard { seat, index } = p.key
+        {
+            scene::spawn_discard_marker(&mut commands, &assets, seat, index);
+            if tuning().trace {
+                info!("最新弃牌箭头：{:?}", p.key);
+            }
         }
         apply_anim(&mut commands, &assets, entity, p, &mut stats);
     }
@@ -521,6 +525,13 @@ pub fn update_sparks(
 /// 副露的牌：点它不该把手里的同名牌打出去。
 #[derive(Component)]
 pub struct MeldTile;
+
+/// 最新弃牌旁边的箭头（两根杆）。重建时跟牌一起收掉 —— 别留给下一帧。
+#[derive(Component)]
+pub struct DiscardMarker;
+
+/// 重建时要收掉的东西：桌上所有的牌 + 最新弃牌那支箭头。
+type RebuildableQuery<'w, 's> = Query<'w, 's, Entity, Or<(With<TileView>, With<DiscardMarker>)>>;
 
 /// 入场动画：从 `offset` 处滑到静止位置（按 `dur` 缓出）。
 ///

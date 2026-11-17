@@ -1215,12 +1215,12 @@ mod tests {
         }
     }
 
-    /// 最新的那张弃牌靠"点亮"做标记，**不许抬起来**。
+    /// 最新的那张弃牌**不许抬起来**，标记靠旁边那支箭头。
     ///
     /// 用户把抬 6 mm 那个标记看成了"动画卡在中间状态、牌悬在半空" ——
-    /// 位置一动手就容易被当成动画没演完，所以标记改成自发光。
+    /// 位置一动手就容易被当成动画没演完。
     #[test]
-    fn 最新弃牌只点亮不抬高() {
+    fn 最新弃牌不动位置() {
         let mut game = Game::new(Rules::shanxi(), 11, crate::play::seats(), 0);
         game.start();
         let first = game.players[0].last_drawn.expect("庄家起手多一张");
@@ -1231,7 +1231,7 @@ mod tests {
         let discards: Vec<&Placement> = ps.iter().filter(|p| p.role == Role::Discard).collect();
         assert_eq!(discards.len(), 1);
         let last = discards[0];
-        assert!(last.spec.marked, "唯一那张弃牌该是点亮状态");
+        assert!(last.spec.marked, "唯一那张弃牌该带箭头标记");
         // 位置就是弃牌行本身，一点都不能偏
         let slot = scene::discard_pose(0, 0);
         assert!(
@@ -1240,12 +1240,8 @@ mod tests {
             last.pose.translation,
             slot.translation
         );
-        // 只有一张是亮的
-        assert_eq!(
-            ps.iter().filter(|p| p.spec.marked).count(),
-            1,
-            "只能有一张被点亮"
-        );
+        // 只标一张
+        assert_eq!(ps.iter().filter(|p| p.spec.marked).count(), 1, "只能标一张");
 
         // 下家打一张：标记要跟着移动过去，旧的恢复原样
         let Some(Pending::Turn { seat, options, .. }) = game.pending.clone() else {
@@ -1259,12 +1255,66 @@ mod tests {
 
         let ps = layout(&game, 0, None, &mut mem, Cfg::default());
         let marked: Vec<&Placement> = ps.iter().filter(|p| p.spec.marked).collect();
-        assert_eq!(marked.len(), 1, "点亮的那张只能有一张");
+        assert_eq!(marked.len(), 1, "带标记的那张只能有一张");
         assert_eq!(
             marked[0].key,
             PlaceKey::Discard { seat, index: 0 },
             "标记该跟到最新那一张（而且是下家的第一张）"
         );
+    }
+
+    /// 箭头：躺在最新那张弃牌的**右边**、尖朝回指着它，不许压到牌、不许出桌。
+    #[test]
+    fn 最新弃牌旁边有箭头() {
+        for seat in 0..4 {
+            for index in [0usize, 3, 5, 6, 12, 17] {
+                let tile = scene::discard_pose(seat, index).translation;
+                let tip = scene::marker_tip(seat, index);
+                let facing = scene::seat_facing(seat);
+                let local = |p: Vec3| facing.inverse() * p;
+
+                // 1) 躺着：贴着台呢，不许立起来（立起来就成了"悬空"那类问题）
+                assert!(
+                    (0.0..=3.0 * scene::MARKER_HEIGHT).contains(&(tip.y - scene::TABLE_TOP_Y)),
+                    "座位{seat}#{index}：箭头离台呢 {:.4}",
+                    tip.y - scene::TABLE_TOP_Y
+                );
+                // 2) 在牌的右边、留一条缝，且跟牌同一行
+                let (t, a) = (local(tile), local(tip));
+                let gap = a.x - (t.x + scene::TILE_W / 2.0);
+                assert!(
+                    (gap - scene::MARKER_GAP).abs() < 1e-5,
+                    "座位{seat}#{index}：箭头离牌边 {gap:.4}，该是 {:.4}",
+                    scene::MARKER_GAP
+                );
+                assert!(
+                    (a.z - t.z).abs() < 1e-5,
+                    "座位{seat}#{index}：箭头跑到别的行上去了"
+                );
+
+                // 3) 两根杆：都从尖往右张开，最远端比尖端离牌**更远**（= 尖指着牌）
+                let bars = scene::discard_marker_bars(seat, index);
+                let d_tip = (tip - tile).length();
+                for (i, bar) in bars.iter().enumerate() {
+                    let far = bar.translation + bar.rotation * Vec3::X * scene::MARKER_ARM / 2.0;
+                    assert!(
+                        (far - tile).length() > d_tip,
+                        "座位{seat}#{index} 第{i}根：箭头反了"
+                    );
+                    // 杆都在桌面内
+                    let p = local(far);
+                    assert!(
+                        p.x.abs() <= scene::TABLE_SIZE / 2.0
+                            && p.z.abs() <= scene::TABLE_SIZE / 2.0,
+                        "座位{seat}#{index}：箭头出了桌子 {p:?}"
+                    );
+                }
+                // 4) 两根杆对台呢中线对称（看着才像一支箭头）
+                let (b0, b1) = (local(bars[0].translation), local(bars[1].translation));
+                assert!((b0.z + b1.z - 2.0 * a.z).abs() < 1e-5, "箭头不对称");
+                assert!((b0.x - b1.x).abs() < 1e-5, "箭头不对称");
+            }
+        }
     }
 
     /// 弃牌入场的几何：起点在打牌那家**手牌的右侧**，落点在弃牌行，
