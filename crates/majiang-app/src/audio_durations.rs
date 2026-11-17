@@ -5,6 +5,9 @@
 
 /// 按路径排好序，方便二分。
 pub const DURATIONS: &[(&str, f32)] = &[
+    ("sfx/ambience/insects.ogg", 8.807),
+    ("sfx/ambience/leaves.ogg", 7.557),
+    ("sfx/ambience/stream.ogg", 6.807),
     ("sfx/deadwall.ogg", 0.8),
     ("sfx/draw_01.ogg", 0.2),
     ("sfx/draw_02.ogg", 0.198),

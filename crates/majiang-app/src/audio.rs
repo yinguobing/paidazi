@@ -258,6 +258,9 @@ pub fn voice_clip(event: &Event) -> Option<VoiceClip> {
 pub struct Mix {
     pub sfx: f32,
     pub voice: f32,
+    /// 环境声（虫鸣/风叶/溪流三层共用一个总音量）。默认 0.62 是量出来的：
+    /// 三层叠加 -31.6 LUFS，比念牌音低 11 dB（见 `ambience.rs` 与 `docs/PLAN.md` §28）。
+    pub ambience: f32,
 }
 
 impl Default for Mix {
@@ -265,6 +268,7 @@ impl Default for Mix {
         Mix {
             sfx: tuning().sfx_volume(),
             voice: tuning().voice_volume(),
+            ambience: tuning().ambience_volume(),
         }
     }
 }
@@ -345,6 +349,7 @@ pub fn play_event_sounds(
     bank: Option<Res<SoundBank>>,
     voice: Option<Res<VoiceBank>>,
     mix: Res<Mix>,
+    mut ambience: Option<ResMut<crate::ambience::Ambience>>,
     mut clock: ResMut<AudioClock>,
     mut delayed: ResMut<DelayedSfx>,
     // (日志游标, take 序号)。放一个 Local 里，省得系统参数多到 clippy 抱怨
@@ -399,6 +404,10 @@ pub fn play_event_sounds(
             // 同一帧里前一条还在念：排队，别抢话（典型就是 报听 + 牌名）
             let at = (now + base_wait).max(voice_until);
             clock.add(at, clip.seconds);
+            // 环境声给念牌音让路（`ambience::DUCK_DEPTH`）：蛐蛐不该盖住"碰"
+            if let Some(amb) = ambience.as_deref_mut() {
+                amb.note_voice(at + clip.seconds);
+            }
             // 念完的尾巴留 40 ms，两句连得太紧像一个人喘不上气
             voice_until = at + clip.seconds + 0.04;
             if tuning().trace {

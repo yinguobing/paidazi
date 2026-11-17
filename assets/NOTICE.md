@@ -81,16 +81,43 @@ CC0 不要求署名，但来源记在这里，方便以后追溯和替换。
 合成放在"非叙事"的提示音上（胡牌、报听、荒庄）—— 这三件事牌桌上没有对应实物，
 要的是可控和可复现；牌和桌是实物，用实录。
 
-## 环境声（候选：ElevenLabs 音效库，尚未随包分发）
+## 环境声（ElevenLabs 音效库）
 
-夜里露天院子那层氛围声（虫鸣、风过草木、远处水声）打算用
-<https://elevenlabs.io/zh/sound-effects/nature> 的音效。
+夜里院子那层氛围声（虫鸣、风过草木、远处水声）用的是
+<https://elevenlabs.io/zh/sound-effects/nature> 的音效，11 条里选了 3 条：
 
-授权要点（页面原文）：**免费方案下需注明来源 `elevenlabs.io`**；付费方案无需署名。
+| 资产 | 页面原名 | 用在哪 |
+|---|---|---|
+| `assets/sfx/ambience/insects.ogg` | Insects buzzing in a lush garden | 虫鸣（主） |
+| `assets/sfx/ambience/leaves.ogg` | Rustling leaves in a soft breeze | 风叶（底） |
+| `assets/sfx/ambience/stream.ogg` | Mountain stream tumbling over rocks | 远处水声 |
+
+下载日期 2026-11-17，经 `tools/ambience-build.py` 交叉淡化接成无缝循环、按 EBU R128
+归一化到 -26 LUFS 之后转 ogg（原始 mp3 不进仓库，逐条评估记在 `sfx-audition/` 的 README）。
+
+**授权与署名**：页面原文 —— 免费方案下**需注明来源 `elevenlabs.io`**；付费方案无需署名。
 音效本身**免版税、可用于商业项目**，但不得转售或再授权其工具、不得用生成内容做竞品。
-→ 真用上以后，必须在 README 和本文件的「音效」一节署名 `elevenlabs.io`，
-并在发行说明里保留这一行；买了付费方案才可以删。
+本项目按免费方案处理，所以发行说明里要保留下面这一行；买了付费方案才可以删。
 
-现状：11 条全部下到 `sfx-audition/nature-elevenlabs/`（该目录不进仓库，也不进安装包），
-逐条评估和三条已知问题记在那里的 `README.md`。其中 `07_草地风声` 只有 0.5 s、是坏的，
-「风吹麦浪」目前没有可用素材。
+> Sound effects by [elevenlabs.io](https://elevenlabs.io/zh/sound-effects/nature).
+
+## 音效（记录在案，CC0）
+
+牌本身的声音（落桌、摸牌、碰、杠、洗牌）来自实录，全部 Freesound **CC0**
+（页面明确写 "Creative Commons 0"，无署名义务）。两批都出自同一位录音者，
+所以 8 个 take 是同一个房间、同一支麦的声音 —— 混着用不会"串味"。
+
+| Freesound | 作者 | 用在哪 | 下载日期 |
+|---|---|---|---|
+| https://freesound.org/s/505963/ | jedg | 落桌 take 1–5（`small single plastic impacts`） | 2026-11-16 |
+| https://freesound.org/s/505964/ | jedg | 落桌 take 6–8；摸牌（`small plastic object impacts`） | 2026-11-16 |
+| https://freesound.org/s/220839/ | RobertWulfman | 洗牌（`Shuffling Dominos`，取最密 2 s） | 2026-11-16 |
+
+处理链见 `tools/sfx-import.py`（切片 → 按响度对齐 → 补低频体 → 转 ogg），
+生成清单在 `assets/sfx/manifest.json`。原始 mp3 不进仓库，按上表链接可重新下载。
+
+## 音效（合成）
+
+`assets/sfx/{win,ting,deadwall}.ogg` 由 `tools/gen-sfx.mjs` 算出来，无外部素材。
+合成放在"非叙事"的提示音上（胡牌、报听、荒庄）—— 这三件事牌桌上没有对应实物，
+要的是可控和可复现；牌和桌是实物，用实录。

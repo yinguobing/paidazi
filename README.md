@@ -38,6 +38,7 @@ MJ3D_DEALER=2 cargo run -p majiang-app          # 第一局的庄家换人（验
 MJ3D_CIRCLE=1 cargo run -p majiang-app           # 直接从南圈开打（验收圈风刻/圈的字）
 MJ3D_CIRCLE_WIND=0 cargo run -p majiang-app      # 关掉圈风刻，对照旧引擎的算番
 MJ3D_VOICE_VOL=0.6 MJ3D_SFX_VOL=0.8 cargo run -p majiang-app   # 现场调整念牌音/音效音量
+MJ3D_AMB_VOL=0.4 cargo run -p majiang-app                       # 环境声（虫鸣/风叶/溪流）小声点
 MJ3D_LOAD_HOLD=4 MJ3D_SHOT=/tmp/x.png cargo run -p majiang-app  # 把加载界面按在屏幕上截图
 MJ3D_KONG_AT_START=1 cargo run -p majiang-app    # 开局先暗杠一次（验收杠后补张/墙尾）
 MJ3D_SLIDE_MS=400 cargo run -p majiang-app       # 手牌让位/重排滑动时长（默认 260 ms）
@@ -121,6 +122,8 @@ cargo run -p majiang-ai --example stats -- 400 # 四 AI 自播 400 局的牌力�
 | `MJ3D_TRACE` | 关 | 打重建/滑动/副露/牌墙/庆祝/**每个音效**的 trace 行；顺带把规则名和相机姿态（俯角/高/距/全景）加在左上角 HUD 后面 |
 | `MJ3D_FPS` | 关 | 每秒打一次帧率 |
 | `MJ3D_VOICE_VOL` / `MJ3D_SFX_VOL` | 1.0 / 1.0 | 念牌音 / 音效总音量（素材已按响度对齐，1.0 就是设计电平） |
+| `MJ3D_AMB_VOL` | 0.62 | 环境声总音量（三层叠起来约 -31.6 LUFS，比念牌音低 11 dB）。游戏里按 `Alt` + `-`/`=` 也能调 |
+| `MJ3D_NO_AMBIENCE` | 关 | 不铺环境声（A/B 验收用） |
 | `MJ3D_NO_VOICE` | 关 | 不加载念牌音 |
 | `MJ3D_LOAD_HOLD` | 0 | 加载界面多停几秒（截加载界面） |
 | `MJ3D_ASSETS` | 自动 | 素材根目录（release 版默认找可执行文件旁边的 `assets/`） |
@@ -188,6 +191,9 @@ corpus 那 563 个指纹照样全部对得上。拆掉的是节奏，不是规�
 - 桌心风向块；牌面图案要不要再留一圈象牙边
 - 音效：录制素材（CC0）已接好、电平按响度对齐；**混音还需要人耳过一遍**——
   现在只验证了哪个音在什么时候响、响多少 dB，没有验证"好不好听"
+- 环境声三层（虫鸣/风叶/溪流）已经接好，素材是 ElevenLabs（署名见 `assets/NOTICE.md`），
+  循环和电平都是量过的（`docs/PLAN.md` §28）；同样差人耳过一遍
+- **洗牌声削顶**：端到端录音里峰值到 1.345（11 个采样越过满刻度），素材真峰 0.84 × 增益 1.6
 - Windows / macOS 打包（Linux 的 `tools/package-linux.sh` 可用）
 - IBL 的镜面贴图只有一层糊图（物理正确的 mip 链要 KTX2 工具链）
 - 房间背景是全景照片，不是能走动的 3D 房间

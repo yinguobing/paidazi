@@ -167,11 +167,14 @@ impl Table {
 pub fn start_game(
     commands: &mut Commands,
     _assets: &TileAssets,
-    _asset_server: &AssetServer,
+    asset_server: &AssetServer,
     bank: SoundBank,
     voice: Option<VoiceBank>,
 ) -> DealPlan {
     commands.insert_resource(bank);
+    // 环境声（虫鸣/风叶/溪流）不卡加载界面：一共 400 KB，撤屏之后才铺，
+    // 那时已经解码完了。句柄先在启动时就挂上，`AssetServer` 按路径去重。
+    commands.insert_resource(crate::ambience::Ambience::load(asset_server));
     if let Some(voice) = voice {
         commands.insert_resource(voice);
     }
@@ -271,6 +274,9 @@ pub fn start_game(
     }
     if let Some(v) = prefs.voice_volume {
         mix.voice = v.clamp(0.0, 1.5);
+    }
+    if let Some(v) = prefs.ambience_volume {
+        mix.ambience = v.clamp(0.0, 1.5);
     }
     commands.insert_resource(mix);
     commands.insert_resource(crate::driver::Prefs(prefs));

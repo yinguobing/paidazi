@@ -106,7 +106,7 @@ pub fn save_prefs(prefs: &Prefs, config: Option<&SettingsFile>) {
     }
 }
 
-/// `-` `=`：牌声大小；按住 Shift 再按：念牌音大小。`H`：听牌提示档位。
+/// `-` `=`：牌声大小；按住 Shift：念牌音大小；按住 Alt：环境声大小。`H`：听牌提示档位。
 ///
 /// 音量、档位都存进 settings.conf —— 家里人不会去开终端敲环境变量。
 pub fn adjust_mix(
@@ -119,6 +119,7 @@ pub fn adjust_mix(
     mut repeat: Local<f32>,
 ) {
     let voice = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+    let ambient = keys.pressed(KeyCode::AltLeft) || keys.pressed(KeyCode::AltRight);
     let down = keys.pressed(KeyCode::Minus);
     let up = keys.pressed(KeyCode::Equal);
     let pressed_now = keys.just_pressed(KeyCode::Minus) || keys.just_pressed(KeyCode::Equal);
@@ -131,14 +132,29 @@ pub fn adjust_mix(
             *repeat = 0.0;
         }
         let step = if down { -0.05 } else { 0.05 };
-        let target = if voice { &mut mix.voice } else { &mut mix.sfx };
+        // 三档：平 = 牌声、Shift = 念牌、Alt = 环境声（`Shift` 已经给念牌了）
+        let target = if voice {
+            &mut mix.voice
+        } else if ambient {
+            &mut mix.ambience
+        } else {
+            &mut mix.sfx
+        };
         *target = (*target + step).clamp(0.0, 1.5);
         if voice {
             prefs.0.voice_volume = Some(mix.voice);
+        } else if ambient {
+            prefs.0.ambience_volume = Some(mix.ambience);
         } else {
             prefs.0.sfx_volume = Some(mix.sfx);
         }
-        table.toast = Some((format!("牌声 {:.2} · 念牌 {:.2}", mix.sfx, mix.voice), 1.6));
+        table.toast = Some((
+            format!(
+                "牌声 {:.2} · 念牌 {:.2} · 环境 {:.2}",
+                mix.sfx, mix.voice, mix.ambience
+            ),
+            1.6,
+        ));
         save_prefs(&prefs, config.as_deref());
         return;
     }

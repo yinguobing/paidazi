@@ -154,6 +154,19 @@ node tools/bake-faces.mjs        # 输出 assets/faces/png/<name>.png
 混音：念牌音 `1.0`（音频本身已经归一化，再乘系数就听不清了），
 牌碰撞音 `0.8` —— 报牌要压过碰撞声。现场可调：`MJ3D_VOICE_VOL` / `MJ3D_SFX_VOL`。
 
+## 环境声
+
+`assets/sfx/ambience/{insects,leaves,stream}.ogg` —— 虫鸣 / 风叶 / 溪流三层，
+素材来自 ElevenLabs 自然页（署名要求见 `assets/NOTICE.md`）。
+
+原始素材每条只有 10.06 s，且电平差 30 dB，所以不能直接循环：
+`tools/ambience-build.py` 削掉 40 Hz 以下、把尾巴交叉淡化叠回开头接成无缝循环
+（淡化长度每层单独搜，让淡化区的电平和主体一致），再按 EBU R128 统一到 -26 LUFS。
+产物是 6.8~8.8 s 的循环，量解码后的文件而不是编码前那份（vorbis 有 2.9 ms 编码延迟）。
+
+混音和运行时分层（两份微变调 + 三条互不通约的慢包络 + 淡入 + 念牌让路）在
+`crates/majiang-app/src/ambience.rs`，细节和量出来的数字见 `docs/PLAN.md` §28。
+
 ## 桌面标签（桌心光点 + 座位名牌）
 
 `assets/textures/labels/{dot,seat1,seat2,seat3}.png`，由 `tools/gen-table-labels.py`

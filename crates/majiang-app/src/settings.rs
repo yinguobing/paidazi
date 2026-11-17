@@ -16,6 +16,7 @@ pub struct Settings {
     /// 牌声/念牌音的总音量（0..1.5）
     pub sfx_volume: Option<f32>,
     pub voice_volume: Option<f32>,
+    pub ambience_volume: Option<f32>,
     /// 听牌提示档位（`off` / `tenpai` / `full`）
     pub hint: Option<crate::hint::Hint>,
 }
@@ -37,6 +38,7 @@ impl Settings {
                 "ai_delay_ms" => s.ai_delay_ms = value.parse::<f32>().ok(),
                 "sfx_volume" => s.sfx_volume = value.parse::<f32>().ok(),
                 "voice_volume" => s.voice_volume = value.parse::<f32>().ok(),
+                "ambience_volume" => s.ambience_volume = value.parse::<f32>().ok(),
                 "hint" => s.hint = Some(crate::hint::Hint::parse(Some(value))),
                 _ => {}
             }
@@ -55,6 +57,9 @@ impl Settings {
         }
         if let Some(v) = self.voice_volume {
             out.push_str(&format!("voice_volume={v:.2}\n"));
+        }
+        if let Some(v) = self.ambience_volume {
+            out.push_str(&format!("ambience_volume={v:.2}\n"));
         }
         if let Some(hint) = self.hint {
             let name = match hint {
@@ -111,6 +116,7 @@ mod tests {
             ai_delay_ms: Some(780.0),
             sfx_volume: Some(0.8),
             voice_volume: Some(0.6),
+            ambience_volume: Some(0.55),
             hint: Some(crate::hint::Hint::Full),
         };
         assert_eq!(Settings::parse(&s.to_text()), s);
@@ -120,10 +126,11 @@ mod tests {
     /// 音量/提示档位也要能存能读（手改坏了就按默认）。
     #[test]
     fn 音量和提示档位() {
-        let text = "sfx_volume=0.5\nvoice_volume=1.25\nhint=off\nhint=乱写\n";
+        let text = "sfx_volume=0.5\nvoice_volume=1.25\nambience_volume=0.45\nhint=off\nhint=乱写\n";
         let s = Settings::parse(text);
         assert_eq!(s.sfx_volume, Some(0.5));
         assert_eq!(s.voice_volume, Some(1.25));
+        assert_eq!(s.ambience_volume, Some(0.45));
         assert_eq!(s.hint, Some(crate::hint::Hint::Tenpai), "认不出的取默认档");
     }
 

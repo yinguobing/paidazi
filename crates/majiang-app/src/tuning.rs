@@ -110,6 +110,8 @@ pub struct Tuning {
     pub fps: bool,
     /// 不加载念牌音
     pub no_voice: bool,
+    /// `MJ3D_NO_AMBIENCE=1`：不铺环境声（A/B 验收、量混音用）
+    pub no_ambience: bool,
     /// 素材根目录（相对可执行文件或绝对路径）
     pub assets: Option<String>,
     /// 动画时长倍率（截图验收时放慢）
@@ -120,6 +122,8 @@ pub struct Tuning {
     pub voice_vol: Option<f32>,
     /// 音效音量
     pub sfx_vol: Option<f32>,
+    /// 环境声总音量
+    pub amb_vol: Option<f32>,
     /// 加载界面多停几秒（截加载界面用）
     pub load_hold: f32,
     /// 摸牌前先停多久（毫秒）：上家的牌落地 → 停一下 → 下家才摸。`None` = 430。
@@ -159,11 +163,13 @@ impl Default for Tuning {
             trace: false,
             fps: false,
             no_voice: false,
+            no_ambience: false,
             assets: None,
             anim_scale: 1.0,
             slide_ms: None,
             voice_vol: None,
             sfx_vol: None,
+            amb_vol: None,
             load_hold: 0.0,
             ai_delay_ms: None,
             draw_pause_ms: None,
@@ -220,11 +226,13 @@ impl Tuning {
             trace: flag("MJ3D_TRACE"),
             fps: flag("MJ3D_FPS"),
             no_voice: flag("MJ3D_NO_VOICE"),
+            no_ambience: flag("MJ3D_NO_AMBIENCE"),
             assets: std::env::var("MJ3D_ASSETS").ok(),
             anim_scale: num("MJ3D_ANIM_SCALE").unwrap_or(1.0),
             slide_ms: num("MJ3D_SLIDE_MS"),
             voice_vol: num("MJ3D_VOICE_VOL").filter(|v| *v >= 0.0),
             sfx_vol: num("MJ3D_SFX_VOL").filter(|v| *v >= 0.0),
+            amb_vol: num("MJ3D_AMB_VOL").filter(|v| *v >= 0.0),
             load_hold: num("MJ3D_LOAD_HOLD").unwrap_or(0.0),
             ai_delay_ms: num("MJ3D_AI_DELAY_MS"),
             draw_pause_ms: num("MJ3D_DRAW_PAUSE_MS"),
@@ -262,6 +270,12 @@ impl Tuning {
     /// "起音后 60 ms 的 RMS"对齐过（落桌比念牌低 8 dB），不需要再压一档。
     pub fn sfx_volume(&self) -> f32 {
         self.sfx_vol.unwrap_or(1.0)
+    }
+
+    /// 环境声的总音量。0.62 是量出来的：三层叠起来 -31.6 LUFS，
+    /// 比念牌音低 11 dB —— 听得出夜里有虫，但不会把"碰"糊住。
+    pub fn ambience_volume(&self) -> f32 {
+        self.amb_vol.unwrap_or(0.62)
     }
 }
 
