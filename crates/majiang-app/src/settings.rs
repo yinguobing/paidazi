@@ -8,10 +8,16 @@
 
 use std::path::PathBuf;
 
-/// 现在只存一项：AI 思考的基准时长（毫秒）。
+/// 玩家自己调过的几项。都是 `Option`：`None` = 没调过、用环境变量/默认值。
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Settings {
+    /// AI 思考的基准时长（毫秒）
     pub ai_delay_ms: Option<f32>,
+    /// 牌声/念牌音的总音量（0..1.5）
+    pub sfx_volume: Option<f32>,
+    pub voice_volume: Option<f32>,
+    /// 听牌提示档位（`off` / `tenpai` / `full`）
+    pub hint: Option<crate::hint::Hint>,
 }
 
 impl Settings {
@@ -27,8 +33,12 @@ impl Settings {
                 continue;
             };
             let value = value.trim();
-            if key.trim() == "ai_delay_ms" {
-                s.ai_delay_ms = value.parse::<f32>().ok();
+            match key.trim() {
+                "ai_delay_ms" => s.ai_delay_ms = value.parse::<f32>().ok(),
+                "sfx_volume" => s.sfx_volume = value.parse::<f32>().ok(),
+                "voice_volume" => s.voice_volume = value.parse::<f32>().ok(),
+                "hint" => s.hint = Some(crate::hint::Hint::parse(Some(value))),
+                _ => {}
             }
         }
         s
@@ -39,6 +49,20 @@ impl Settings {
         let mut out = String::from("# 麻将 3D 的设置。删了就是默认值。\n");
         if let Some(ms) = self.ai_delay_ms {
             out.push_str(&format!("ai_delay_ms={ms:.0}\n"));
+        }
+        if let Some(v) = self.sfx_volume {
+            out.push_str(&format!("sfx_volume={v:.2}\n"));
+        }
+        if let Some(v) = self.voice_volume {
+            out.push_str(&format!("voice_volume={v:.2}\n"));
+        }
+        if let Some(hint) = self.hint {
+            let name = match hint {
+                crate::hint::Hint::Off => "off",
+                crate::hint::Hint::Tenpai => "tenpai",
+                crate::hint::Hint::Full => "full",
+            };
+            out.push_str(&format!("hint={name}\n"));
         }
         out
     }
@@ -85,9 +109,22 @@ mod tests {
     fn 认得自己写出来的文件() {
         let s = Settings {
             ai_delay_ms: Some(780.0),
+            sfx_volume: Some(0.8),
+            voice_volume: Some(0.6),
+            hint: Some(crate::hint::Hint::Full),
         };
         assert_eq!(Settings::parse(&s.to_text()), s);
         assert!(!Settings::default().to_text().contains("ai_delay"));
+    }
+
+    /// 音量/提示档位也要能存能读（手改坏了就按默认）。
+    #[test]
+    fn 音量和提示档位() {
+        let text = "sfx_volume=0.5\nvoice_volume=1.25\nhint=off\nhint=乱写\n";
+        let s = Settings::parse(text);
+        assert_eq!(s.sfx_volume, Some(0.5));
+        assert_eq!(s.voice_volume, Some(1.25));
+        assert_eq!(s.hint, Some(crate::hint::Hint::Tenpai), "认不出的取默认档");
     }
 
     #[test]

@@ -27,6 +27,7 @@
 
 ```bash
 cargo run -p majiang-app                       # 开局局面（坐下视角）
+# 游戏里：Esc 暂停 · [ ] AI 快慢 · - = 音量（Shift 调念牌音）· H 听牌提示 · F2 存牌谱
 MJ3D_SCENE=faces cargo run -p majiang-app      # 34 张牌面验收墙
 MJ3D_SHOT=/tmp/x.png cargo run -p majiang-app  # 渲染 600 帧后截屏退出（验收用）
 MJ3D_PITCH=18 MJ3D_FPS=1 cargo run -p majiang-app   # 抬头看三家 + 每秒打帧率
@@ -90,6 +91,7 @@ cargo run -p majiang-ai --example stats -- 400 # 四 AI 自播 400 局的牌力�
 | `F2`（游戏里） | — | 存一份牌谱到 `~/.local/share/majiang-3d/牌谱-<时间>.json`。种子 + 动作序列，重放能还原同一局 |
 | `MJ3D_REPLAY` | — | 指定牌谱文件，直接重放那一局（验收/复现；指纹对不上会打警告） |
 | `MJ3D_RECORD` | — | 一局打完自动存牌谱到这个路径（自播验收用） |
+| `MJ3D_PAUSED` | 关 | 开局就是暂停（截暂停界面用） |
 | `MJ3D_HINT` | `tenpai` | 听牌提示档位：`off` 全关 / `tenpai` 报听之后说清在等哪几张、还剩几张 / `full` 悬停任意一张就给"打这张能听什么" |
 | `MJ3D_TRACE` | 关 | 打重建/滑动/副露/牌墙/庆祝/**每个音效**的 trace 行；顺带把规则名和相机姿态（俯角/高/距/全景）加在左上角 HUD 后面 |
 | `MJ3D_FPS` | 关 | 每秒打一次帧率 |

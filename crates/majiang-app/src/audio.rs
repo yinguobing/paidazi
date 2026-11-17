@@ -250,14 +250,23 @@ pub fn voice_clip(event: &Event) -> Option<VoiceClip> {
     }
 }
 
-/// 念牌音的音量（默认 1.0，音频已经归一化）。
-pub(crate) fn voice_volume() -> f32 {
-    tuning().voice_volume()
+/// 音量：牌声和念牌音分开调（素材已经按响度对齐，1.0 就是设计电平）。
+///
+/// 以前这两个数是从 `Tuning` 里读死的，只有改环境变量能变；要"游戏里调音量"就得
+/// 有一个能在运行时改的地方。默认值来自环境变量，玩家调过的优先（存档）。
+#[derive(Resource, Clone, Copy, Debug)]
+pub struct Mix {
+    pub sfx: f32,
+    pub voice: f32,
 }
 
-/// 牌碰撞音效的音量（比念牌低一档）。
-pub(crate) fn sfx_volume() -> f32 {
-    tuning().sfx_volume()
+impl Default for Mix {
+    fn default() -> Self {
+        Mix {
+            sfx: tuning().sfx_volume(),
+            voice: tuning().voice_volume(),
+        }
+    }
 }
 
 /// 一个引擎事件该响什么。纯函数，能直接测。
@@ -335,6 +344,7 @@ pub fn play_event_sounds(
     table: Res<Table>,
     bank: Option<Res<SoundBank>>,
     voice: Option<Res<VoiceBank>>,
+    mix: Res<Mix>,
     mut clock: ResMut<AudioClock>,
     mut delayed: ResMut<DelayedSfx>,
     // (日志游标, take 序号)。放一个 Local 里，省得系统参数多到 clippy 抱怨
@@ -380,14 +390,13 @@ pub fn play_event_sounds(
                     seat: event.seat,
                     take: 0,
                     speed: 1.0,
-                    volume: voice_volume(),
+                    volume: mix.voice,
                     voice: Some(clip.handle.clone()),
                 });
             } else {
                 commands.spawn((
                     AudioPlayer::new(clip.handle.clone()),
-                    PlaybackSettings::DESPAWN
-                        .with_volume(bevy::audio::Volume::Linear(voice_volume())),
+                    PlaybackSettings::DESPAWN.with_volume(bevy::audio::Volume::Linear(mix.voice)),
                 ));
             }
         }
@@ -408,7 +417,7 @@ pub fn play_event_sounds(
         // 空间音频的代价：rodio 的声像在"正前"会把两只耳朵各乘 0.75（-2.5 dB）。
         // 不补的话，自己的牌声会凭空比别人轻一档，整套电平表就白算了。
         let spatial_comp = if event.seat.is_some() { 1.33 } else { 1.0 };
-        let volume = sfx_volume() * sfx_gain(sfx) * seat_gain(event.seat) * spatial_comp;
+        let volume = mix.sfx * sfx_gain(sfx) * seat_gain(event.seat) * spatial_comp;
 
         // 摸牌要等上家那张牌落地：引擎里"打牌 + 下家摸牌"是一步，声音得自己往后挪，
         // 不然会先听见摸牌、牌却还在半空
@@ -555,6 +564,7 @@ pub fn play_delayed_sfx(
     mut commands: Commands,
     time: Res<Time>,
     bank: Option<Res<SoundBank>>,
+    mix: Res<Mix>,
     mut clock: ResMut<AudioClock>,
     mut delayed: ResMut<DelayedSfx>,
 ) {
@@ -566,7 +576,7 @@ pub fn play_delayed_sfx(
         if let Some(handle) = d.voice {
             commands.spawn((
                 AudioPlayer::new(handle),
-                PlaybackSettings::DESPAWN.with_volume(bevy::audio::Volume::Linear(voice_volume())),
+                PlaybackSettings::DESPAWN.with_volume(bevy::audio::Volume::Linear(mix.voice)),
             ));
         }
         if let Some(sfx) = d.sfx {
@@ -599,6 +609,7 @@ pub fn play_shuffle(
     time: Res<Time>,
     mut table: ResMut<Table>,
     bank: Option<Res<SoundBank>>,
+    mix: Res<Mix>,
     mut clock: ResMut<AudioClock>,
 ) {
     if !table.shuffle_pending || table.hold {
@@ -620,7 +631,7 @@ pub fn play_shuffle(
             sfx: Sfx::Shuffle,
             take: 0,
             speed: 1.0,
-            volume: sfx_volume() * sfx_gain(Sfx::Shuffle),
+            volume: mix.sfx * sfx_gain(Sfx::Shuffle),
             seat: None,
         },
     );

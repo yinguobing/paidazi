@@ -110,6 +110,10 @@ pub struct Table {
     pub deal_busy: Option<Timer>,
     /// 这一局的牌谱（种子 + 动作序列）。F2 存一份，出问题能原样复现。
     pub record: crate::replay::Record,
+    /// 听牌提示档位（`H` 循环切换；存进 settings.conf）
+    pub hint: crate::hint::Hint,
+    /// 暂停（`Esc`）：AI 不动、点击不响应，屏幕上压一层说明
+    pub paused: bool,
     /// 加载界面还扣着：谁都不许动。3D 那一两秒黑屏期间，牌局已经建好了，
     /// 这时候让 AI 出牌会把发牌动画的牌局搅乱（等发牌时牌已经打出去了）
     pub hold: bool,
@@ -125,6 +129,8 @@ impl Table {
             hover: None,
             hover_tile: None,
             record: crate::replay::Record::default(),
+            hint: crate::hint::Hint::default(),
+            paused: false,
             declare_mode: false,
             series: Series::default(),
             dirty: true,
@@ -191,7 +197,11 @@ pub fn start_game(
                     );
                     let mut table = Table::new(game, tuning().autoplay, false);
                     table.record = record;
+                    let prefs = crate::settings::load();
+                    table.hint = prefs.hint.unwrap_or(tuning().hint);
                     commands.insert_resource(table);
+                    commands.insert_resource(crate::driver::Prefs(prefs));
+                    commands.init_resource::<crate::audio::Mix>();
                     commands.init_resource::<DelayedSfx>();
                     commands.init_resource::<AudioClock>();
                     commands.insert_resource(SettingsFile(crate::settings::path()));
@@ -228,10 +238,23 @@ pub fn start_game(
     // 由加载界面（boot）等到画面真的出来之后再 begin_deal
     let mut table = Table::new(game, tuning().autoplay, true);
     table.record = crate::replay::Record::new(seed, dealer, tuning().circle, tuning().rule.clone());
-    // 玩家在游戏里调过的节奏优先于环境变量（环境变量只是默认值）
-    if let Some(ms) = crate::settings::load().ai_delay_ms {
+    // 玩家在游戏里调过的设置优先于环境变量（环境变量只是默认值）
+    let prefs = crate::settings::load();
+    if let Some(ms) = prefs.ai_delay_ms {
         table.ai_base_ms = ms.clamp(0.0, 3000.0);
     }
+    // 环境变量是最低一档默认值，玩家存过的优先
+    table.hint = prefs.hint.unwrap_or(tuning().hint);
+    let mut mix = crate::audio::Mix::default();
+    if let Some(v) = prefs.sfx_volume {
+        mix.sfx = v.clamp(0.0, 1.5);
+    }
+    if let Some(v) = prefs.voice_volume {
+        mix.voice = v.clamp(0.0, 1.5);
+    }
+    commands.insert_resource(mix);
+    commands.insert_resource(crate::driver::Prefs(prefs));
+    table.paused = tuning().start_paused;
     table.shuffle_pending = true;
     commands.insert_resource(table);
     commands.init_resource::<DelayedSfx>();

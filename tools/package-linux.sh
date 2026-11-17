@@ -22,10 +22,11 @@ rm -rf "$OUT/assets/faces/svg"
 cp "$ROOT/target/release/majiang-app" "$OUT/"
 
 echo "==> 验证资源能被找到（离仓库跑一次截屏）"
-rm -f "$OUT/verify.png"
-(cd "$OUT" && MJ3D_SHOT="$OUT/verify.png" MJ3D_SHOT_FRAMES=240 ./majiang-app >/dev/null 2>&1 || true)
-if [ -f "$OUT/verify.png" ]; then
-  echo "    OK: $OUT/verify.png"
+# 截图只是自检，别留在包里（3 MB 的 PNG 不该跟着发布）
+VERIFY="$(mktemp -d)/verify.png"
+(cd "$OUT" && MJ3D_SHOT="$VERIFY" MJ3D_SHOT_FRAMES=240 ./majiang-app >/dev/null 2>&1 || true)
+if [ -f "$VERIFY" ]; then
+  echo "    OK: 截图在 $VERIFY"
 else
   echo "    FAIL: 没截出图，资源路径有问题" >&2
   exit 1

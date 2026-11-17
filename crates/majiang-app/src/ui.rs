@@ -226,6 +226,7 @@ const TITLE_PX: f32 = 34.0;
 const DETAIL_PX: f32 = 26.0;
 
 pub fn spawn_ui(commands: &mut Commands, font: Handle<Font>) {
+    let font_for_overlay = font.clone();
     commands.insert_resource(UiAssets {
         font: font.clone(),
         last_buttons: Vec::new(),
@@ -291,6 +292,44 @@ pub fn spawn_ui(commands: &mut Commands, font: Handle<Font>) {
                 TextColor(Color::srgb(0.92, 0.9, 0.82)),
             ),
         ],
+    ));
+
+    // 暂停遮罩：整屏压暗 + 一张说明卡。平时隐藏，Esc 时由 `sync_pause` 打开。
+    commands.spawn((
+        PauseOverlay,
+        Node {
+            position_type: PositionType::Absolute,
+            left: px(0),
+            top: px(0),
+            width: percent(100),
+            height: percent(100),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            ..default()
+        },
+        BackgroundColor(Color::srgba(0.02, 0.03, 0.04, 0.72)),
+        Visibility::Hidden,
+        children![(
+            Node {
+                padding: UiRect::all(px(28)),
+                flex_direction: FlexDirection::Column,
+                row_gap: px(12),
+                border_radius: BorderRadius::all(px(12)),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.08, 0.09, 0.10, 0.94)),
+            children![(
+                Text::new(
+                    "暂停\n\nEsc 继续　[ ] AI 快慢　- / = 音量（按住 Shift 调念牌音）\nH 听牌提示档位　F2 存牌谱"
+                ),
+                TextFont {
+                    font: font_for_overlay.clone().into(),
+                    font_size: FontSize::Px(24.0),
+                    ..default()
+                },
+                TextColor(Color::srgb(0.94, 0.92, 0.86)),
+            )],
+        )],
     ));
 
     commands.spawn((
@@ -395,10 +434,28 @@ pub fn update_bar_layout(
 // 座位名统一放在 play 里（座位表也只有一个入口）
 pub use crate::play::SEAT_NAMES as NAMES;
 
+/// 暂停遮罩（平时 `Visibility::Hidden`）。
+#[derive(Component)]
+pub struct PauseOverlay;
+
+/// 暂停时把遮罩打开，继续时收起来。
+pub fn sync_pause(table: Res<Table>, mut overlay: Query<&mut Visibility, With<PauseOverlay>>) {
+    for mut vis in &mut overlay {
+        let want = if table.paused {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+        if *vis != want {
+            *vis = want;
+        }
+    }
+}
+
 /// 顶部那行状态提示：轮到谁、能做什么、AI 在想什么。纯函数，能测。
 pub fn status_line(table: &Table) -> String {
     let base = base_status(table);
-    match hint_suffix(table, crate::tuning::tuning().hint) {
+    match hint_suffix(table, table.hint) {
         Some(hint) => format!("{base}｜{hint}"),
         None => base,
     }

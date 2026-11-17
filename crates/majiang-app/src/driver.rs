@@ -7,7 +7,7 @@ use majiang_core::engine::{Game, Pending};
 use majiang_core::hand::evaluate_discard;
 use majiang_core::tile::Tile;
 
-use crate::audio::{AUDIO_TAIL, AudioClock};
+use crate::audio::{AUDIO_TAIL, AudioClock, Mix};
 use crate::deal;
 use crate::layout;
 use crate::motion::anim_scale;
@@ -48,6 +48,7 @@ pub fn adjust_pace(
     time: Res<Time>,
     mut table: ResMut<Table>,
     config: Option<Res<SettingsFile>>,
+    mut prefs: ResMut<Prefs>,
     mut repeat: Local<f32>,
 ) {
     // toast 倒计时（调完那一行字自己消失）
@@ -58,13 +59,11 @@ pub fn adjust_pace(
         }
     }
 
-    // `[` `]` 和 `-` `=` 都行：后者在键盘上挨着，家里人更好找
-    let slower = keys.pressed(KeyCode::BracketLeft) || keys.pressed(KeyCode::Minus);
-    let faster = keys.pressed(KeyCode::BracketRight) || keys.pressed(KeyCode::Equal);
-    let pressed_now = keys.just_pressed(KeyCode::BracketLeft)
-        || keys.just_pressed(KeyCode::BracketRight)
-        || keys.just_pressed(KeyCode::Minus)
-        || keys.just_pressed(KeyCode::Equal);
+    // `[` `]`：AI 的快慢（`-` `=` 让给音量了，见 `adjust_mix`）
+    let slower = keys.pressed(KeyCode::BracketLeft);
+    let faster = keys.pressed(KeyCode::BracketRight);
+    let pressed_now =
+        keys.just_pressed(KeyCode::BracketLeft) || keys.just_pressed(KeyCode::BracketRight);
     if !pressed_now {
         *repeat += time.delta_secs();
         if *repeat < 0.12 || (!slower && !faster) {
@@ -79,13 +78,85 @@ pub fn adjust_pace(
             .map(|(t, _)| t.clone())
             .unwrap_or_default();
         info!("{text}");
-        let settings = crate::settings::Settings {
-            ai_delay_ms: Some(table.ai_base_ms),
-        };
-        match config.as_ref().and_then(|c| c.0.clone()) {
-            Some(p) => crate::settings::save_to(&p, &settings),
-            None => crate::settings::save(&settings),
+        prefs.0.ai_delay_ms = Some(table.ai_base_ms);
+        save_prefs(&prefs, config.as_deref());
+    }
+}
+
+/// `Esc`：暂停/继续。暂停时 AI 不动、点击不响应，屏幕上压一层说明。
+pub fn toggle_pause(keys: Res<ButtonInput<KeyCode>>, mut table: ResMut<Table>) {
+    if keys.just_pressed(KeyCode::Escape) && !table.dealing() {
+        table.paused = !table.paused;
+        info!("{}", if table.paused { "暂停" } else { "继续" });
+    }
+}
+
+/// 玩家自己调出来的设置（启动时从磁盘读，改了就写回去）。
+///
+/// 为什么要有这个资源：调音量和调节奏都会写同一个文件，
+/// 各自写自己那一项会把别的项抹掉（以前就只写 `ai_delay_ms`）。
+#[derive(Resource, Clone, Copy, Debug, Default)]
+pub struct Prefs(pub crate::settings::Settings);
+
+/// 写回磁盘。没有设置文件路径时按默认 XDG 位置存。
+pub fn save_prefs(prefs: &Prefs, config: Option<&SettingsFile>) {
+    match config.and_then(|c| c.0.clone()) {
+        Some(p) => crate::settings::save_to(&p, &prefs.0),
+        None => crate::settings::save(&prefs.0),
+    }
+}
+
+/// `-` `=`：牌声大小；按住 Shift 再按：念牌音大小。`H`：听牌提示档位。
+///
+/// 音量、档位都存进 settings.conf —— 家里人不会去开终端敲环境变量。
+pub fn adjust_mix(
+    keys: Res<ButtonInput<KeyCode>>,
+    time: Res<Time>,
+    mut table: ResMut<Table>,
+    mut mix: ResMut<Mix>,
+    mut prefs: ResMut<Prefs>,
+    config: Option<Res<SettingsFile>>,
+    mut repeat: Local<f32>,
+) {
+    let voice = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+    let down = keys.pressed(KeyCode::Minus);
+    let up = keys.pressed(KeyCode::Equal);
+    let pressed_now = keys.just_pressed(KeyCode::Minus) || keys.just_pressed(KeyCode::Equal);
+    if down || up {
+        if !pressed_now {
+            *repeat += time.delta_secs();
+            if *repeat < 0.12 {
+                return;
+            }
+            *repeat = 0.0;
         }
+        let step = if down { -0.05 } else { 0.05 };
+        let target = if voice { &mut mix.voice } else { &mut mix.sfx };
+        *target = (*target + step).clamp(0.0, 1.5);
+        if voice {
+            prefs.0.voice_volume = Some(mix.voice);
+        } else {
+            prefs.0.sfx_volume = Some(mix.sfx);
+        }
+        table.toast = Some((format!("牌声 {:.2} · 念牌 {:.2}", mix.sfx, mix.voice), 1.6));
+        save_prefs(&prefs, config.as_deref());
+        return;
+    }
+    // `H`：切听牌提示档位（off → tenpai → full → off）
+    if keys.just_pressed(KeyCode::KeyH) {
+        table.hint = match table.hint {
+            crate::hint::Hint::Off => crate::hint::Hint::Tenpai,
+            crate::hint::Hint::Tenpai => crate::hint::Hint::Full,
+            crate::hint::Hint::Full => crate::hint::Hint::Off,
+        };
+        let name = match table.hint {
+            crate::hint::Hint::Off => "关",
+            crate::hint::Hint::Tenpai => "报听后提示",
+            crate::hint::Hint::Full => "悬停即提示",
+        };
+        table.toast = Some((format!("听牌提示：{name}"), 1.6));
+        prefs.0.hint = Some(table.hint);
+        save_prefs(&prefs, config.as_deref());
     }
 }
 
@@ -107,7 +178,7 @@ pub fn ai_driver(time: Res<Time>, clock: Res<AudioClock>, mut table: ResMut<Tabl
     };
     let seat = pending.seat();
     // 发牌动画还在演：等牌都落定了再动，不然一开局就看见有人把飞着的牌打出去
-    if table.dealing() {
+    if table.dealing() || table.paused {
         return;
     }
     // 玩家自己的回合/响应：等底部按钮，不替他做决定（autoplay 除外）。

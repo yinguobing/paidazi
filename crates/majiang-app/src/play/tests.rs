@@ -603,8 +603,9 @@ fn 玩家路径能打完一整局() {
 fn 音量默认值和开关() {
     // 语音默认满音量；音效也是 1.0 —— 素材在生成阶段已经按响度对齐过
     // （落桌比人声低 8 dB），不需要在播放时再压一档
-    assert!((voice_volume() - 1.0).abs() < 1e-6);
-    assert!((sfx_volume() - 1.0).abs() < 1e-6);
+    let mix = crate::audio::Mix::default();
+    assert!((mix.voice - 1.0).abs() < 1e-6);
+    assert!((mix.sfx - 1.0).abs() < 1e-6);
     // 负数当成没填，退回默认（`MJ3D_VOICE_VOL=-1` 时还是 1.0）
     let t = crate::tuning::Tuning {
         voice_vol: None,
@@ -738,6 +739,7 @@ fn 按键调节奏会写进存档() {
     world.insert_resource(keys);
     let tmp = std::env::temp_dir().join("majiang-3d-test-settings.conf");
     world.insert_resource(SettingsFile(Some(tmp.clone())));
+    world.insert_resource(crate::driver::Prefs(crate::settings::Settings::default()));
     let seats = seats();
     let game = Game::new(Rules::shanxi(), 7, seats, 0);
     let mut table = Table::new(game, false, false);
@@ -753,6 +755,61 @@ fn 按键调节奏会写进存档() {
         "调完要有一行提示"
     );
     let _ = std::fs::remove_file(&tmp);
+}
+
+/// `-` `=` 调牌声，按住 Shift 调念牌音；`H` 切听牌提示档位 —— 都要写进存档。
+#[test]
+fn 按键调音量和提示档位() {
+    use crate::hint::Hint;
+    use bevy::ecs::system::RunSystemOnce;
+
+    let mut world = World::new();
+    world.insert_resource(Time::<()>::default());
+    let mut keys = ButtonInput::<KeyCode>::default();
+    keys.press(KeyCode::Equal);
+    world.insert_resource(keys);
+    let tmp = std::env::temp_dir().join("majiang-3d-test-mix.conf");
+    world.insert_resource(SettingsFile(Some(tmp.clone())));
+    world.insert_resource(crate::driver::Prefs(crate::settings::Settings::default()));
+    world.insert_resource(crate::audio::Mix::default());
+    let game = Game::new(Rules::shanxi(), 7, seats(), 0);
+    world.insert_resource(Table::new(game, false, false));
+
+    world.run_system_once(adjust_mix).unwrap();
+    assert!((world.resource::<crate::audio::Mix>().sfx - 1.05).abs() < 1e-6);
+    let text = std::fs::read_to_string(&tmp).expect("存档该写出来");
+    assert!(text.contains("sfx_volume=1.05"), "存档内容：{text}");
+    let _ = std::fs::remove_file(&tmp);
+
+    // `H`：off → tenpai → full
+    let mut keys = ButtonInput::<KeyCode>::default();
+    keys.press(KeyCode::KeyH);
+    world.insert_resource(keys);
+    world.run_system_once(adjust_mix).unwrap();
+    assert_eq!(world.resource::<Table>().hint, Hint::Full);
+    assert_eq!(
+        world.resource::<crate::driver::Prefs>().0.hint,
+        Some(Hint::Full)
+    );
+}
+
+/// 暂停时 AI 不动。
+#[test]
+fn 暂停以后_ai_不动() {
+    use bevy::ecs::system::RunSystemOnce;
+    let mut world = World::new();
+    world.insert_resource(Time::<()>::default());
+    let game = Game::new(Rules::shanxi(), 7, seats(), 0);
+    let mut table = Table::new(game, false, false);
+    table.paused = true;
+    table.pace_key = None;
+    world.insert_resource(table);
+    world.insert_resource(crate::audio::AudioClock::default());
+    world.run_system_once(ai_driver).unwrap();
+    assert!(
+        world.resource::<Table>().pace_key.is_none(),
+        "暂停时不该开始想"
+    );
 }
 
 /// 玩家想很久，不该吃掉 AI 的思考时间。

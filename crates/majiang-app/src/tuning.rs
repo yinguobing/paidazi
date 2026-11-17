@@ -83,6 +83,8 @@ pub struct Tuning {
     pub hand_layer: bool,
     /// 听牌提示档位（`MJ3D_HINT=off|tenpai|full`，默认只说"报听了在等什么"）
     pub hint: crate::hint::Hint,
+    /// `MJ3D_PAUSED=1`：开局就是暂停状态（截暂停界面用）
+    pub start_paused: bool,
     /// `MJ3D_REPLAY=牌谱.json`：不走正常开局，直接把这局牌重放出来（验收/复现用）
     pub replay_path: Option<String>,
     /// `MJ3D_RECORD=牌谱.json`：一局打完自动存到这里（自播验收牌谱用；平时按 F2）
@@ -132,6 +134,7 @@ impl Default for Tuning {
             demo_select: false,
             hand_layer: true,
             hint: crate::hint::Hint::default(),
+            start_paused: false,
             replay_path: None,
             record_path: None,
             trace: false,
@@ -185,6 +188,7 @@ impl Tuning {
                 .map(|v| v != "0")
                 .unwrap_or(true),
             hint: crate::hint::Hint::parse(std::env::var("MJ3D_HINT").ok().as_deref()),
+            start_paused: flag("MJ3D_PAUSED"),
             replay_path: std::env::var("MJ3D_REPLAY").ok(),
             record_path: std::env::var("MJ3D_RECORD").ok(),
             trace: flag("MJ3D_TRACE"),
