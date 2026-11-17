@@ -161,6 +161,7 @@ pub fn click_select(
         }
         ClickOutcome::Declare(tile) => match player_declare(&mut table.game, tile) {
             Ok(()) => {
+                table.record.push(0, Action::declare(tile));
                 table.dirty = true;
                 table.declare_mode = false;
                 table.hover = None;
@@ -172,6 +173,7 @@ pub fn click_select(
         },
         ClickOutcome::Discard(tile) => match player_discard(&mut table.game, tile) {
             Ok(()) => {
+                table.record.push(0, Action::discard(tile));
                 table.dirty = true;
                 table.hover = None;
             }

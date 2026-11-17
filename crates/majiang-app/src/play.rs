@@ -108,6 +108,8 @@ pub struct Table {
     /// 发牌动画还没演完（这段时间不接受点击，AI 也不出牌 ——
     /// 牌还在半空中就轮到人出牌，看着就像在打飞牌）
     pub deal_busy: Option<Timer>,
+    /// 这一局的牌谱（种子 + 动作序列）。F2 存一份，出问题能原样复现。
+    pub record: crate::replay::Record,
     /// 加载界面还扣着：谁都不许动。3D 那一两秒黑屏期间，牌局已经建好了，
     /// 这时候让 AI 出牌会把发牌动画的牌局搅乱（等发牌时牌已经打出去了）
     pub hold: bool,
@@ -122,6 +124,7 @@ impl Table {
             game,
             hover: None,
             hover_tile: None,
+            record: crate::replay::Record::default(),
             declare_mode: false,
             series: Series::default(),
             dirty: true,
@@ -167,6 +170,39 @@ pub fn start_game(
         commands.insert_resource(voice);
     }
 
+    // `MJ3D_REPLAY=牌谱.json`：直接把这局牌重放出来（验收牌谱 / 复现问题用）
+    if let Some(path) = &tuning().replay_path {
+        match crate::replay::Record::load(std::path::Path::new(path)) {
+            Ok(record) => match record.replay() {
+                Ok(game) => {
+                    // 指纹对不上说明引擎行为变了（或者牌谱被改过）：不拦，但要喊出来
+                    if !record.hash.is_empty() && game.state_hash() != record.hash {
+                        warn!(
+                            "重放之后指纹不一致：记录 {} / 现在 {}",
+                            record.hash,
+                            game.state_hash()
+                        );
+                    }
+                    info!(
+                        "重放牌谱：{}（{} 手，种子 {}）",
+                        path,
+                        record.steps.len(),
+                        record.seed
+                    );
+                    let mut table = Table::new(game, tuning().autoplay, false);
+                    table.record = record;
+                    commands.insert_resource(table);
+                    commands.init_resource::<DelayedSfx>();
+                    commands.init_resource::<AudioClock>();
+                    commands.insert_resource(SettingsFile(crate::settings::path()));
+                    return DealPlan { steps: Vec::new() };
+                }
+                Err(err) => warn!("重放失败，退回正常开局：{err}"),
+            },
+            Err(err) => warn!("读牌谱失败，退回正常开局：{err}"),
+        }
+    }
+
     let seats = seats();
     let rules = rules_from_env();
     let seed = shuffle_seed(0);
@@ -191,6 +227,7 @@ pub fn start_game(
     // 发牌动画不在这儿挂：开局那一秒 3D 还可能画不出来（黑屏），
     // 由加载界面（boot）等到画面真的出来之后再 begin_deal
     let mut table = Table::new(game, tuning().autoplay, true);
+    table.record = crate::replay::Record::new(seed, dealer, tuning().circle, tuning().rule.clone());
     // 玩家在游戏里调过的节奏优先于环境变量（环境变量只是默认值）
     if let Some(ms) = crate::settings::load().ai_delay_ms {
         table.ai_base_ms = ms.clamp(0.0, 3000.0);
@@ -264,11 +301,61 @@ pub fn tick_deal(time: Res<Time>, mut table: ResMut<Table>) {
 }
 
 /// 牌局结束后打一行结果，方便命令行验收。
+/// 执行一个动作，同时记进牌谱。
+///
+/// 报听那家"只能打刚摸的那张"是引擎把回合交回来之后的白给一步，
+/// 重放时会自己补上 —— 这里不记，记了会打两遍。
+pub fn apply_action(table: &mut Table, seat: usize, action: Action) -> Result<(), String> {
+    let forced = table
+        .game
+        .pending
+        .as_ref()
+        .and_then(|p| p.forced())
+        .is_some();
+    table.game.act(seat, action).map_err(|e| e.0)?;
+    if !forced {
+        table.record.push(seat, action);
+    }
+    Ok(())
+}
+
+/// `F2`：把这一局的牌谱存到 `~/.local/share/majiang-3d/`。
+///
+/// 顺手把当前局面指纹写进去：重放对不上，就说明牌局已经跟记录不是一回事了。
+pub fn dump_replay(keys: Res<ButtonInput<KeyCode>>, mut table: ResMut<Table>) {
+    if !keys.just_pressed(KeyCode::F2) {
+        return;
+    }
+    table.record.hash = table.game.state_hash();
+    match crate::replay::save(&table.record) {
+        Ok(path) => {
+            info!(
+                "牌谱已存：{}（{} 手）",
+                path.display(),
+                table.record.steps.len()
+            );
+            table.toast = Some((format!("牌谱已存：{}", path.display()), 4.0));
+        }
+        Err(err) => {
+            warn!("牌谱保存失败：{err}");
+            table.toast = Some((format!("牌谱保存失败：{err}"), 4.0));
+        }
+    }
+}
+
 pub fn log_result(mut table: ResMut<Table>) {
     if table.result_logged || table.game.phase != Phase::Ended {
         return;
     }
     table.result_logged = true;
+    // `MJ3D_RECORD=path`：一局打完自动存一份（自播验收用；平时按 F2）
+    if let Some(path) = &tuning().record_path {
+        table.record.hash = table.game.state_hash();
+        match crate::replay::save_to(&table.record, std::path::Path::new(path)) {
+            Ok(()) => info!("牌谱已存：{path}（{} 手）", table.record.steps.len()),
+            Err(err) => warn!("牌谱保存失败：{err}"),
+        }
+    }
     if let Some(RoundResult::Win(w)) = &table.game.result {
         info!(
             "{}（庄家 {}）胡牌：座位 {} {}（底分 {}，{} 番种）",
@@ -332,6 +419,7 @@ fn start_round(table: &mut Table, dealer: usize, circle: usize) {
         p.score = table.series.carry[i];
     }
 
+    table.record = crate::replay::Record::new(seed, dealer, circle, tuning().rule.clone());
     table.game = game;
     table.declare_mode = false;
     table.hover = None;

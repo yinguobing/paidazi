@@ -10,3 +10,4 @@ license.workspace = true
 majiang-core = { workspace = true }
 majiang-ai = { path = "../majiang-ai" }
 bevy = { workspace = true }
+serde_json = { workspace = true }

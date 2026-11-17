@@ -3694,6 +3694,7 @@ dependencies = [
  "bevy",
  "majiang-ai",
  "majiang-core",
+ "serde_json",
 ]
 
 [[package]]

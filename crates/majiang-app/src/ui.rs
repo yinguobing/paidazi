@@ -144,7 +144,6 @@ pub fn buttons_for(table: &Table) -> Vec<BarButton> {
 
 /// 把按钮动作交给牌局。界面点击和测试都走这里。
 pub fn resolve(table: &mut Table, action: ButtonAction) -> Result<(), String> {
-    let game = &mut table.game;
     match action {
         ButtonAction::Declare => {
             // 不是引擎动作，只是开/关"下一张点牌用来报听"的模式
@@ -152,13 +151,13 @@ pub fn resolve(table: &mut Table, action: ButtonAction) -> Result<(), String> {
             return Ok(());
         }
         ButtonAction::Hu => {
-            game.act(0, Action::Win).map_err(|e| e.0)?;
+            play::apply_action(table, 0, Action::Win)?;
         }
         ButtonAction::Pong => {
-            game.act(0, Action::Pong).map_err(|e| e.0)?;
+            play::apply_action(table, 0, Action::Pong)?;
         }
         ButtonAction::Kong => {
-            let pending = game.pending.clone();
+            let pending = table.game.pending.clone();
             let action = match pending {
                 Some(Pending::Turn { options, .. }) => {
                     let k = options.kong.first().ok_or("现在没有杠可打")?;
@@ -172,10 +171,10 @@ pub fn resolve(table: &mut Table, action: ButtonAction) -> Result<(), String> {
                     kind: None,
                 },
             };
-            game.act(0, action).map_err(|e| e.0)?;
+            play::apply_action(table, 0, action)?;
         }
         ButtonAction::Pass => {
-            game.act(0, Action::Pass).map_err(|e| e.0)?;
+            play::apply_action(table, 0, Action::Pass)?;
         }
         ButtonAction::NextRound => {
             play::next_round(table);

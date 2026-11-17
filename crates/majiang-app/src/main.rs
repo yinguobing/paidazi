@@ -24,6 +24,7 @@ mod motion;
 mod pacing;
 mod plate;
 mod play;
+mod replay;
 mod rounds;
 mod scene;
 mod settings;
@@ -147,6 +148,7 @@ fn main() {
                 // 所以 MJ3D_DEMO_SELECT 的截图里其实从来没抬起来过）
                 input::demo_select,
                 input::click_select,
+                play::dump_replay,
                 driver::adjust_pace,
                 motion::animate_entry,
                 motion::animate_lift,

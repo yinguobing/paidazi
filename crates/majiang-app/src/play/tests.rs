@@ -963,6 +963,34 @@ fn 报听之后点牌不响应() {
     assert!(crate::ui::buttons_for(&t).is_empty());
 }
 
+/// 牌谱只记"决定"，不记报听之后白给的那一步（重放会自己补）。
+#[test]
+fn 牌谱不记报听自动出牌那一手() {
+    let mut game = Game::new(Rules::shanxi(), 7, crate::play::seats(), 0);
+    game.start();
+    game.players[0].declared = true;
+    let drawn = game.players[0].last_drawn.expect("庄家起手多一张");
+    game.pending = Some(Pending::Turn {
+        seat: 0,
+        drawn: Some(drawn),
+        after_pong: false,
+        after_kong: false,
+        options: game.turn_options(0),
+    });
+    let mut t = Table::new(game, false, false);
+    apply_action(&mut t, 0, Action::discard(drawn)).expect("打出去");
+    assert!(t.record.steps.is_empty(), "白给的那一步不该进牌谱");
+
+    // 正常的一手要记
+    let mut game = Game::new(Rules::shanxi(), 7, crate::play::seats(), 0);
+    game.start();
+    let drawn = game.players[0].last_drawn.expect("庄家起手多一张");
+    let mut t = Table::new(game, false, false);
+    apply_action(&mut t, 0, Action::discard(drawn)).expect("打出去");
+    assert_eq!(t.record.steps.len(), 1);
+    assert_eq!(t.record.steps[0].seat, 0);
+}
+
 #[test]
 fn 没轮到自己就打不出牌() {
     let seats = vec![SeatSpec::new(SEAT_NAMES[0])];

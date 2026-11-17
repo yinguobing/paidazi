@@ -179,8 +179,8 @@ pub fn ai_driver(time: Res<Time>, clock: Res<AudioClock>, mut table: ResMut<Tabl
             table.ai_timer.elapsed_secs(),
         );
     }
-    match table.game.act(seat, action) {
-        Ok(_) => table.dirty = true,
+    match crate::play::apply_action(&mut table, seat, action) {
+        Ok(()) => table.dirty = true,
         Err(err) => warn!("座位 {seat} 动作失败：{err}"),
     }
 }
