@@ -1721,7 +1721,12 @@ impl LightTuner {
 
 /// 调光按键：1..4 选灯、`,`/`.` 减/加强度、`/` 开关当前这盏、
 /// `0` 全关（从零开始）、`M` 全开、`P` 把当前倍率打到日志里（方便抄进代码）。
-pub fn light_hotkeys(keys: Res<ButtonInput<KeyCode>>, mut t: ResMut<LightTuner>) {
+pub fn light_hotkeys(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut t: ResMut<LightTuner>,
+    rig: Option<Res<CameraRig>>,
+    pano: Option<Res<PanoRig>>,
+) {
     for (i, k) in [
         KeyCode::Digit1,
         KeyCode::Digit2,
@@ -1792,8 +1797,11 @@ pub fn light_hotkeys(keys: Res<ButtonInput<KeyCode>>, mut t: ResMut<LightTuner>)
         t.elevation[sel] = (t.elevation[sel] + del).clamp(5.0, 88.0);
     }
     if keys.just_pressed(KeyCode::KeyP) {
+        // 一次打全：灯 + 相机 + 全景。三者是耦合的 —— 俯角一变，
+        // 画面里地面/牌墙/手牌的比例全变，分开调等于盲调。
         info!(
-            "调光结果 —— 倍率 [{:.2}, {:.2}, {:.2}, {:.2}] · 色温 [{:.0}, {:.0}, {:.0}, {:.0}] · 开关 {:?}",
+            "灯 —— 倍率 [{:.2}, {:.2}, {:.2}, {:.2}] · 色温 [{:.0}, {:.0}, {:.0}, {:.0}] \
+             · 方位 [-, {:.0}, {:.0}, {:.0}] · 仰角 [-, {:.0}, {:.0}, {:.0}] · 开关 {:?}",
             t.scale[0],
             t.scale[1],
             t.scale[2],
@@ -1802,8 +1810,29 @@ pub fn light_hotkeys(keys: Res<ButtonInput<KeyCode>>, mut t: ResMut<LightTuner>)
             t.kelvin[1],
             t.kelvin[2],
             t.kelvin[3],
+            t.azimuth[1],
+            t.azimuth[2],
+            t.azimuth[3],
+            t.elevation[1],
+            t.elevation[2],
+            t.elevation[3],
             t.on
         );
+        if let Some(r) = rig.as_deref() {
+            info!(
+                "相机 —— 俯角 {:.0}° · 眼高 {:.2} m · 离近边 {:.2} m · 斜俯视 {}",
+                r.pitch_deg,
+                r.height,
+                r.back,
+                if r.overhead { "开" } else { "关" }
+            );
+        }
+        if let Some(p) = pano.as_deref() {
+            info!(
+                "全景 —— 偏航 {:.0}° · 俯仰 {:.0}° · 侧倾 {:.0}°",
+                p.yaw_deg, p.pitch_deg, p.roll_deg
+            );
+        }
     }
 }
 

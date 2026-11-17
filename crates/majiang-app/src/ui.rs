@@ -314,6 +314,8 @@ pub struct LampHud;
 /// 放在左上角牌下方：那里本来就有牌座，眼睛不用来回找。
 pub fn sync_lamp_hud(
     tuner: Option<Res<crate::scene::LightTuner>>,
+    rig: Option<Res<crate::scene::CameraRig>>,
+    pano: Option<Res<crate::scene::PanoRig>>,
     mut texts: Query<&mut Text, With<LampHud>>,
 ) {
     let Some(t) = tuner else {
@@ -336,6 +338,23 @@ pub fn sync_lamp_hud(
             i_one = i + 1,
             scale = t.scale[i],
             kelvin = t.kelvin[i],
+        ));
+    }
+    // 相机和全景一起显示：俯角一变，画面里地面/牌墙的比例全变，
+    // 灯和相机是耦合的 —— 分开调等于盲调
+    if let Some(r) = rig.as_deref() {
+        s.push_str(&format!(
+            "\n相机 俯角 {:.0}° 高 {:.2} 距 {:.2}{}\n",
+            r.pitch_deg,
+            r.height,
+            r.back,
+            if r.overhead { " 斜俯视" } else { "" }
+        ));
+    }
+    if let Some(p) = pano.as_deref() {
+        s.push_str(&format!(
+            "全景 {:.0}°/{:.0}°/{:.0}°\n",
+            p.yaw_deg, p.pitch_deg, p.roll_deg
         ));
     }
     for mut text in &mut texts {
