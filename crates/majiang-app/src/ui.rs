@@ -327,11 +327,12 @@ pub fn sync_lamp_hud(
     for (i, name) in names.iter().enumerate() {
         let mark = if i == t.sel { ">" } else { " " };
         let state = if t.on[i] { "" } else { "（关）" };
-        // 吊灯是点光，挂在桌心上方，没有"方位"这回事，所以只印方向光的角度
+        // 位置对吊灯和方向光的含义不同：吊灯是"光从哪照"，方向光是"从哪看过来"。
+        // 两者都直接给坐标，才好在现场按需求挪。
         let angle = if i == 0 {
-            String::new()
+            format!(" h={:.2}", t.pos[i].y)
         } else {
-            format!(" {:.0}°/{:.0}°", t.azimuth[i], t.elevation[i])
+            format!(" ({:.2},{:.2},{:.2})", t.pos[i].x, t.pos[i].y, t.pos[i].z)
         };
         s.push_str(&format!(
             "{mark} {i_one} {name:<4} ×{scale:.2} {kelvin:.0}K{angle}{state}\n",

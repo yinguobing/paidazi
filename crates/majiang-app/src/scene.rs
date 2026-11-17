@@ -1655,24 +1655,18 @@ pub struct LightTuner {
     /// 每盏灯的色温（K）。象牙发黄就是**色温 + 强度**两件事一起造成的：
     /// 一盏 2700K 的灯当唯一光源，白牌必然变黄（实测 R−B 偏到 +31）。
     pub kelvin: [f32; 4],
-    /// 方向光的方位角（度）与仰角（度）。**约定按画面/玩家来**（玩家坐在 +z、朝 −z 看）：
+    /// 每盏灯的**物理位置**（米，世界坐标）。灯摆在哪决定了三件事：
+    /// 光池落在哪、影子往哪铺、色温怎么爬。所以这是第一个要能调的。
     ///
-    /// ```text
-    ///                 az 270°（桌子对面）
-    ///                      ↑
-    ///   az 180° ← 画面左 ──┼── 画面右 → az 0°
-    ///                      ↓
-    ///                 az  90°（玩家身后）
-    /// ```
-    ///
-    /// 所以"玩家这一侧的左上方"= az 135~180°，"越过桌子看过去的左前角"= az 215~250°。
-    /// 仰角是高度角（90° = 正上方）。
-    pub azimuth: [f32; 4],
-    pub elevation: [f32; 4],
+    /// - 吊灯（idx 0）：位置锁在**桌面正中央**，只调高度 `y`（用户："吊灯位于桌面
+    ///   中央的正上方，位置上我只调整高度"）。点光的位置直接决定光池和影子方向。
+    /// - 方向光（idx 1..3）：三轴都能动。方向光没有距离衰减，所以位置只决定**朝向**，
+    ///   但改成直接给坐标比给方位/仰角直观 —— 用户要的是"调到左前方"，不是"145°"。
+    pub pos: [Vec3; 4],
 }
 
-/// 方向灯摆多远：只影响朝向，不影响强度（方向光没有距离衰减）。
-const DIR_LIGHT_RADIUS: f32 = 3.0;
+/// 吊灯的默认高度（世界坐标 y）。地板在 -0.72、桌面在 0，所以这大约是桌上 1.23 m。
+const LAMP_HEIGHT: f32 = -0.72 + 1.95;
 
 impl LightTuner {
     pub fn enabled() -> bool {
@@ -1709,12 +1703,15 @@ impl LightTuner {
                 k("moon", 12000.0),
                 k("fill", 9000.0),
             ],
-            azimuth: [0.0, a("key", 145.0), a("moon", -39.0), a("fill", 83.0)],
-            elevation: [
-                90.0,
-                a("elev_key", 57.0),
-                a("elev_moon", 35.0),
-                a("elev_fill", 32.0),
+            // 方向光的默认位置就是"半径 3 m、原方位/仰角"换算出来的坐标：
+            //   主光 az 145° el 57° → (-1.34, 2.52, 0.94)  玩家这一侧的左上方
+            //   月光 az -39° el 35° → ( 1.91, 1.72,-1.55)  右后方，勾冷边
+            //   补光 az  83° el 32° → ( 0.31, 1.59, 2.53)  玩家这一侧往回照
+            pos: [
+                Vec3::new(0.0, a("lamp_y", LAMP_HEIGHT), 0.0),
+                Vec3::new(a("key_x", -1.34), a("key_y", 2.52), a("key_z", 0.94)),
+                Vec3::new(a("moon_x", 1.91), a("moon_y", 1.72), a("moon_z", -1.55)),
+                Vec3::new(a("fill_x", 0.31), a("fill_y", 1.59), a("fill_z", 2.53)),
             ],
         }
     }
@@ -1774,35 +1771,49 @@ pub fn light_hotkeys(
         let sel = t.sel;
         t.kelvin[sel] = (t.kelvin[sel] + dk).clamp(1500.0, 20000.0);
     }
-    // 方位/仰角：Q/E 转，R/T 抬降（只对方向光有意义；吊灯固定挂在桌心上方）
-    let mut daz = 0.0;
-    if keys.just_pressed(KeyCode::KeyQ) {
-        daz -= 5.0;
+    // 位置：数字小键盘推"当前选中那盏"。
+    //   4/6 左右（x）、8/2 前后（z）、9/3 升/降（y），每步 5 cm。
+    //   吊灯锁在桌心正上方，只认 9/3（用户："位置上我只调整高度"）。
+    const STEP: f32 = 0.05;
+    let mut d = Vec3::ZERO;
+    if keys.just_pressed(KeyCode::Numpad4) {
+        d.x -= STEP;
     }
-    if keys.just_pressed(KeyCode::KeyE) {
-        daz += 5.0;
+    if keys.just_pressed(KeyCode::Numpad6) {
+        d.x += STEP;
     }
-    if daz != 0.0 {
+    if keys.just_pressed(KeyCode::Numpad8) {
+        d.z -= STEP;
+    }
+    if keys.just_pressed(KeyCode::Numpad2) {
+        d.z += STEP;
+    }
+    if keys.just_pressed(KeyCode::Numpad9) {
+        d.y += STEP;
+    }
+    if keys.just_pressed(KeyCode::Numpad3) {
+        d.y -= STEP;
+    }
+    if d != Vec3::ZERO {
         let sel = t.sel;
-        t.azimuth[sel] = (t.azimuth[sel] + daz).rem_euclid(360.0);
-    }
-    let mut del = 0.0;
-    if keys.just_pressed(KeyCode::KeyR) {
-        del -= 5.0;
-    }
-    if keys.just_pressed(KeyCode::KeyT) {
-        del += 5.0;
-    }
-    if del != 0.0 {
-        let sel = t.sel;
-        t.elevation[sel] = (t.elevation[sel] + del).clamp(5.0, 88.0);
+        let mut p = t.pos[sel] + d;
+        if sel == 0 {
+            // 吊灯：桌心正上方，x/z 一律锁 0，只留高度
+            p.x = 0.0;
+            p.z = 0.0;
+            p.y = p.y.clamp(0.35, 3.0);
+        } else {
+            p.x = p.x.clamp(-4.0, 4.0);
+            p.y = p.y.clamp(0.15, 5.0);
+            p.z = p.z.clamp(-4.0, 4.0);
+        }
+        t.pos[sel] = p;
     }
     if keys.just_pressed(KeyCode::KeyP) {
         // 一次打全：灯 + 相机 + 全景。三者是耦合的 —— 俯角一变，
         // 画面里地面/牌墙/手牌的比例全变，分开调等于盲调。
         info!(
-            "灯 —— 倍率 [{:.2}, {:.2}, {:.2}, {:.2}] · 色温 [{:.0}, {:.0}, {:.0}, {:.0}] \
-             · 方位 [-, {:.0}, {:.0}, {:.0}] · 仰角 [-, {:.0}, {:.0}, {:.0}] · 开关 {:?}",
+            "灯 —— 倍率 [{:.2}, {:.2}, {:.2}, {:.2}] · 色温 [{:.0}, {:.0}, {:.0}, {:.0}] · 开关 {:?}",
             t.scale[0],
             t.scale[1],
             t.scale[2],
@@ -1811,14 +1822,14 @@ pub fn light_hotkeys(
             t.kelvin[1],
             t.kelvin[2],
             t.kelvin[3],
-            t.azimuth[1],
-            t.azimuth[2],
-            t.azimuth[3],
-            t.elevation[1],
-            t.elevation[2],
-            t.elevation[3],
             t.on
         );
+        for (i, name) in LAMP_NAMES.iter().enumerate() {
+            info!(
+                "  {name} 位置 ({:.2}, {:.2}, {:.2})",
+                t.pos[i].x, t.pos[i].y, t.pos[i].z
+            );
+        }
         if let Some(r) = rig.as_deref() {
             info!(
                 "相机 —— 俯角 {:.0}° · 眼高 {:.2} m · 离近边 {:.2} m · 斜俯视 {}",
@@ -1858,6 +1869,10 @@ pub fn apply_light_tune(
             if p.color != color {
                 p.color = color;
             }
+            // 点光：位置就是位置
+            if transform.translation != t.pos[tag.idx] {
+                transform.translation = t.pos[tag.idx];
+            }
         }
         if let Some(mut d) = dir {
             if d.illuminance != want {
@@ -1866,12 +1881,14 @@ pub fn apply_light_tune(
             if d.color != color {
                 d.color = color;
             }
-            // 方向光：把方位/仰角换算回"从哪边照过来"。只动朝向，不动强度。
-            let az = t.azimuth[tag.idx].to_radians();
-            let el = t.elevation[tag.idx].to_radians();
-            let dir_vec = Vec3::new(az.cos() * el.cos(), el.sin(), az.sin() * el.cos());
-            let want_tf = Transform::from_translation(dir_vec * DIR_LIGHT_RADIUS)
-                .looking_at(Vec3::ZERO, Vec3::Y);
+            // 方向光：位置只决定朝向（没有距离衰减），所以把灯摆在 pos、看向桌心。
+            // pos 退化到桌心正上方时 looking_at 会退化，给一个兜底位置。
+            let from = if t.pos[tag.idx].length() < 0.05 {
+                Vec3::new(0.0, 1.0, 0.05)
+            } else {
+                t.pos[tag.idx]
+            };
+            let want_tf = Transform::from_translation(from).looking_at(Vec3::ZERO, Vec3::Y);
             if transform.translation != want_tf.translation
                 || transform.rotation != want_tf.rotation
             {
@@ -1927,7 +1944,8 @@ fn spawn_lights(commands: &mut Commands) {
             ..default()
         },
         Tunable { idx: 0, base: lamp },
-        Transform::from_xyz(0.0, FLOOR_Y + 1.95, 0.15),
+        // 桌心正上方（用户："吊灯位于桌面中央的正上方，位置上我只调整高度"）
+        Transform::from_xyz(0.0, LAMP_HEIGHT, 0.0),
     ));
 
     // —— 2. 主光：斜着照下来，牌在台呢上的影子全靠它 ——
