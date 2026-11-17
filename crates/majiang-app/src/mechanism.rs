@@ -36,7 +36,7 @@ const FLUSH_LIFT: f32 = 0.0008;
 /// 翻转过程中抬多高（越过台呢，不然板会从台面里穿出来）
 const FLIP_LIFT: f32 = 0.002;
 /// 翻转时长（秒）
-pub const FLIP_SECS: f32 = 0.34;
+pub const FLIP_SECS: f32 = 0.40;
 
 /// 翻转时长（可调）：`MJ3D_PLATE_FLIP=3` 能把过程放慢，用来截中间帧检查。
 fn flip_secs() -> f32 {
@@ -493,14 +493,29 @@ pub fn sync_holes(plates: Query<&Plate>, mut holes: Query<(&PlateHole, &mut Visi
 /// 现在旋转角走这条曲线：起步慢（要克服惯性）→ 中段快 → 末段减速 → 轻微过冲后落定，
 /// 跟真实的弹簧锁扣一样。
 fn flip_ease(t: f32) -> f32 {
-    // easeOutBack：标准的"过冲再落定"曲线。
-    //   f(t) = 1 + c3·(t−1)³ + c1·(t−1)²
-    // 峰值约 1.05（转过去 9° 再回来），落回正好 1.0 —— 像弹簧锁扣"咔"地扣上。
-    const S: f32 = 1.0;
-    let t = t.clamp(0.0, 1.0) - 1.0;
-    let c1 = S;
-    let c3 = S + 1.0;
-    1.0 + c3 * t * t * t + c1 * t * t
+    // **先慢、中间快、末尾减速并轻微过冲**。
+    //
+    // 第一版用的是 easeOutBack（起步最快、一路减速）：所有位移都挤在前 1/3，
+    // 后面 2/3 几乎不动 —— 用户看了说"和之前一样，你确定生效了吗"，
+    // 因为肉眼看到的就是"啪一下到位，然后停着"。
+    // 现在换成 easeInOutCubic 打底（两端导数为 0，中段最快），
+    // 到 85% 时略微过冲 3%，剩下 15% 落定。
+    let t = t.clamp(0.0, 1.0);
+    const OVER: f32 = 0.03;
+    const CROSS: f32 = 0.85;
+    let ease_in_out = |x: f32| {
+        if x < 0.5 {
+            4.0 * x * x * x
+        } else {
+            1.0 - (-2.0 * x + 2.0).powi(3) / 2.0
+        }
+    };
+    if t <= CROSS {
+        (1.0 + OVER) * ease_in_out(t / CROSS)
+    } else {
+        let k = (t - CROSS) / (1.0 - CROSS);
+        (1.0 + OVER) - OVER * k
+    }
 }
 
 pub fn animate_plates(
@@ -677,10 +692,12 @@ mod ease_tests {
         assert!(peak > 1.0, "应该有一点点过冲");
         assert!(peak < 1.08, "过冲不能太大：{peak}");
         // 速度曲线：起步最快、一路减速、末尾几乎停住 —— 弹簧锁扣的手感
+        // 速度曲线：起步慢 → 中段最快 → 末尾减速（第一版把它做成了一路减速，
+        // 看着就是"啪一下到位然后停着"）
         let start = flip_ease(0.10) - flip_ease(0.0);
         let mid = flip_ease(0.55) - flip_ease(0.45);
         let end = flip_ease(0.95) - flip_ease(0.85);
-        assert!(start > mid * 2.0, "起步应该最快：{start} vs {mid}");
-        assert!(mid > end, "应该一路减速：{mid} vs {end}");
+        assert!(mid > start * 3.0, "中段应该比起步快得多：{mid} vs {start}");
+        assert!(mid > end * 3.0, "中段应该比收尾快得多：{mid} vs {end}");
     }
 }
