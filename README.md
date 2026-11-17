@@ -41,7 +41,7 @@ MJ3D_VOICE_VOL=0.6 MJ3D_SFX_VOL=0.8 cargo run -p majiang-app   # 现场调整念
 MJ3D_LOAD_HOLD=4 MJ3D_SHOT=/tmp/x.png cargo run -p majiang-app  # 把加载界面按在屏幕上截图
 MJ3D_KONG_AT_START=1 cargo run -p majiang-app    # 开局先暗杠一次（验收杠后补张/墙尾）
 MJ3D_SLIDE_MS=400 cargo run -p majiang-app       # 手牌让位/重排滑动时长（默认 260 ms）
-cargo test --workspace                         # 全部 168 个测试
+cargo test --workspace                         # 全部 181 个测试
 tools/package-linux.sh                          # release 打包到 dist/majiang-3d（自带截屏自检）
 cargo run -p majiang-ai --example stats -- 400 # 四 AI 自播 400 局的牌力体检
 ```
@@ -59,6 +59,8 @@ cargo run -p majiang-ai --example stats -- 400 # 四 AI 自播 400 局的牌力�
 | **corpus 12 局逐手重放** | `--test replay` | **563 手指纹逐字节一致**（移植期留下的对照） |
 | AI 决策基线 | `cargo test -p majiang-ai --test corpus_decisions` | **563 个局面，逐个钉住**（改 AI 就重跑 `examples/record_decisions.rs`） |
 | 自播 100 局计数基线 | `--test selfplay_baseline` | 荒庄/自摸/番种/事件数逐项相同 |
+| 打满一整将 / 牌谱重放 | `cargo test -p majiang-app` | 16 局起，每局四家分数**零和**；录一局再重放，指纹一致 |
+| 音频时长表 | `cargo test -p majiang-app` | assets 里每个 ogg 都有时长，表里每条都有文件 |
 | **一步一动作**（动画不会挤成一团） | `--test step_size` | 40 局 / 1956 步，单步最多 3 条事件 |
 | 3D 场景 | `MJ3D_SHOT=... cargo run -p majiang-app` | 开局局面 + 34 种牌面各一张截图 |
 | 拾取与玩家路径 | `cargo test -p majiang-app` | 命中盒 5 例 + 玩家路径打完一整局 |
