@@ -157,11 +157,29 @@ def night_sky(size: int = 2048, height: int = 1024) -> None:
     """
     ys = np.linspace(0.0, 1.0, height)[:, None]
     # v=0 是上方（相机里看到的是球的内侧，材质会翻 v）
-    top = np.array([6, 10, 16], dtype=np.float32)
-    horizon = np.array([26, 34, 40], dtype=np.float32)
+    top = np.array([7, 11, 18], dtype=np.float32)
+    # 地平线附近留一层薄雾般的冷光：远处的树影要有东西可衬，否则一片死黑
+    horizon = np.array([44, 54, 62], dtype=np.float32)
     t = np.clip(ys * 1.6, 0.0, 1.0) ** 1.4
     img = top[None, None, :] * (1 - t[:, :, None]) + horizon[None, None, :] * t[:, :, None]
     img = np.tile(img, (1, size, 1)).astype(np.float32)
+
+    # 树影：烘进天空球。做成 3D 面片在低俯角下会变成大黑三角（试过），
+    # 静态背景上的剪影反而稳定 —— 反正是"远山/远树"，它本来就不该有视差。
+    crown = (
+        0.52
+        + 0.030 * np.sin(np.linspace(0, 1, size) * 9.0 + 0.6)
+        + 0.018 * np.sin(np.linspace(0, 1, size) * 23.0 + 2.2)
+        + 0.008 * np.sin(np.linspace(0, 1, size) * 61.0 + 1.1)
+    )
+    yy = np.linspace(0.0, 1.0, height)[:, None]
+    below = (yy > crown[None, :]).astype(np.float32)
+    # 越靠近地平线越黑（远树是背光的）
+    depth = np.clip((yy - crown[None, :]) * 30.0, 0.0, 1.0)
+    tree = below * (0.25 + 0.75 * depth)
+    img = img * (1.0 - tree[:, :, None] * 0.92) + np.array([9, 13, 15])[None, None, :] * (
+        tree[:, :, None] * 0.92
+    )
 
     # 右上方的虚月：一大团柔和的光，不是硬圆
     yy, xx = np.mgrid[0:height, 0:size].astype(np.float32)
@@ -180,6 +198,53 @@ def night_sky(size: int = 2048, height: int = 1024) -> None:
     img = np.clip(img, 0, 255).astype(np.uint8)
     Image.fromarray(img).save(OUT / "night_sky.jpg", quality=88, optimize=True)
     print("night_sky.jpg", size, "x", height)
+
+
+
+def tree_line(width: int = 2048, height: int = 512) -> None:
+    """远处的树影剪影：一条不平整的树冠线，中间有高有低，边缘带细枝。
+
+    透明 PNG。夜景里当"远山/树影"用，颜色由材质给（近黑），所以这里只画 alpha。
+    """
+    x = np.linspace(0.0, 1.0, width)
+    # 三层不同频率的起伏叠起来，才有远树的层次感
+    waves = (
+        0.10 * np.sin(x * 6.0 + 0.7)
+        + 0.06 * np.sin(x * 17.0 + 2.1)
+        + 0.03 * np.sin(x * 41.0 + 0.3)
+        + 0.02 * np.sin(x * 97.0 + 1.7)
+    )
+    crown = 0.30 + waves  # 树冠线（0=底部，1=顶部）
+    ys = np.linspace(1.0, 0.0, height)[:, None]
+    alpha = (ys < crown[None, :]).astype(np.float32)
+    # 顶部做一点羽化，剪影边缘不会像刀切
+    edge = np.clip((crown[None, :] - ys) * height / 6.0, 0.0, 1.0)
+    alpha = np.minimum(alpha, edge)
+
+    img = np.zeros((height, width, 4), dtype=np.uint8)
+    img[:, :, 0] = 10
+    img[:, :, 1] = 14
+    img[:, :, 2] = 14
+    img[:, :, 3] = (alpha * 255).astype(np.uint8)
+    Image.fromarray(img, "RGBA").save(OUT / "tree_line.png", optimize=True)
+    print("tree_line.png", width, "x", height)
+
+
+def firefly_glow(size: int = 128) -> None:
+    """萤火虫的光晕：中心亮、很快衰减到透明的圆。贴在一块朝相机的面片上。"""
+    ys = np.linspace(-1.0, 1.0, size)[:, None]
+    xs = np.linspace(-1.0, 1.0, size)[None, :]
+    r2 = xs * xs + ys * ys
+    core = np.exp(-r2 * 9.0)
+    halo = np.exp(-r2 * 2.2) * 0.45
+    a = np.clip(core + halo, 0.0, 1.0)
+    img = np.zeros((size, size, 4), dtype=np.uint8)
+    img[:, :, 0] = 255
+    img[:, :, 1] = 245
+    img[:, :, 2] = 170
+    img[:, :, 3] = (a * 255).astype(np.uint8)
+    Image.fromarray(img, "RGBA").save(OUT / "firefly_glow.png", optimize=True)
+    print("firefly_glow.png", size, "x", size)
 
 
 def table_wood(size: int = 1024) -> None:
@@ -217,3 +282,5 @@ if __name__ == "__main__":
     table_wood()
     night_paving()
     night_sky()
+    tree_line()
+    firefly_glow()

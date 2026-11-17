@@ -193,6 +193,7 @@ fn main() {
                 ui::sync_settlement,
                 ui::sync_hud,
                 play::log_result,
+                scene::animate_fireflies,
                 scene::camera_control,
                 scene::pano_control,
                 scene::sync_hand_camera,
