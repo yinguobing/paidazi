@@ -34,13 +34,21 @@ pub const CHIP_TILT_DEG: f32 = 0.0;
 pub const CHIP_T: f32 = 0.014;
 /// 筹码之间的缝：比牌的缝（1.2 mm）宽得多，不然一排小方牌会连成一条。
 pub const CHIP_GAP: f32 = 0.013;
-/// 筹码**露出来**时中心到桌心的距离。实测：z=0.30 时整颗都在手牌上沿（y=1205）之上，
-/// z=0.34 就会被自己那排手牌吃掉。
-pub const CHIP_R_DEFAULT: f32 = 0.300;
+/// 筹码**露出来**时中心到桌心的距离：桌心前方一点（z=0.18）。
+///
+/// 为什么不放在"手牌和牌墙之间"：装上牌墙之后那道缝只有 8 cm（牌墙 0.315、
+/// 手牌 0.42，两边各 2.4 cm 厚），50 mm 的筹码塞进去会被牌墙挡掉大半（用户实测）。
+/// 桌心那一圈才是长期空着的：方位字之外没有牌，牌河从 0.24 才开始往外码。
+pub const CHIP_R_DEFAULT: f32 = 0.180;
 
-/// 筹码**收起来**时的位置：藏在自己手牌的后面（z 更大 = 离相机更近 =
-/// 屏幕上更低 = 被手牌那一排挡住）。这颗棋子是真的存在，只是被牌挡住看不见。
-pub const CHIP_HIDDEN_R: f32 = 0.400;
+/// 筹码**收起来**时的高度：整颗埋进台呢下面。
+///
+/// 台呢是一块不透明的平面，相机在上面看下来，桌面以下的东西全被挡住 ——
+/// 所以"埋下去"是真的看不见，不是靠透明度或距离做的假隐藏。
+/// 留 10 mm 余量，免得阴影/自发光从缝里漏出来。
+pub fn chip_hidden_y() -> f32 {
+    -CHIP_T * 0.5 - 0.010
+}
 
 /// 推出来/收回去的时长（秒）。`MJ3D_CHIP_SLIDE` 可调（截动效中间帧时放慢用）
 pub fn chip_slide_secs() -> f32 {
@@ -49,8 +57,9 @@ pub fn chip_slide_secs() -> f32 {
         .and_then(|v| v.parse().ok())
         .unwrap_or(0.18)
 }
-/// 推出来时抬多高（像被手指推上台面，不是滑轨平移）
-const CHIP_HOP: f32 = 0.0030;
+/// 升起来时越过台面多少（顶出一点点再落回）：0.8 mm 的"咔哒"感。
+/// 不做大弧线 —— 用户看过横穿桌面的那版后说"动作不宜过大"。
+const CHIP_POP: f32 = 0.0008;
 pub fn chip_r() -> f32 {
     std::env::var("MJ3D_CHIP_R")
         .ok()
@@ -204,7 +213,10 @@ pub fn chip_layout(n: usize) -> Vec<(Vec3, Vec3)> {
     (0..n)
         .map(|i| {
             let x = -total * 0.5 + i as f32 * pitch;
-            (Vec3::new(x, y, chip_r()), Vec3::new(x, y, CHIP_HIDDEN_R))
+            (
+                Vec3::new(x, y, chip_r()),
+                Vec3::new(x, chip_hidden_y(), chip_r()),
+            )
         })
         .collect()
 }
@@ -298,8 +310,8 @@ pub fn animate_chips(
         }
         let e = ease_out(chip.p);
         let mut pos = chip.hidden.lerp(chip.shown, e);
-        // 推出来时有一个小跳：sin(πp) 在中间最高，两头为 0
-        pos.y += (std::f32::consts::PI * chip.p).sin() * CHIP_HOP;
+        // 顶出来的一点点"咔哒"：sin(πp) 中间最高、两头为 0
+        pos.y += (std::f32::consts::PI * chip.p).sin() * CHIP_POP;
 
         // 悬停/按压：只有完全露出来之后才响应，免得滑到一半被"点"到
         if chip.p > 0.95 && focus.hovered == Some(chip.action) {
@@ -387,21 +399,23 @@ pub fn chip_interaction(
 mod tests {
     use super::*;
 
-    /// 筹码必须藏得比"露出来"更靠近玩家 —— 那一侧屏幕上被自己手牌挡着。
+    /// 收起状态必须**整颗**在台面以下（台呢是不透明平面，会把它们挡住）。
     #[test]
-    fn 收起时藏到手牌后面() {
+    fn 收起时整颗埋进桌面以下() {
         let layout = chip_layout(4);
         assert_eq!(layout.len(), 4);
         for (shown, hidden) in &layout {
-            assert!(hidden.z > shown.z, "收起位要比露出位更靠玩家");
+            assert!((hidden.x - shown.x).abs() < 1e-6, "只做竖直运动，x 不变");
+            assert!((hidden.z - shown.z).abs() < 1e-6, "只做竖直运动，z 不变");
+            assert!(hidden.y < -CHIP_T, "收起来要整颗沉到台面以下");
+            // 顶面也得在桌面以下，否则会露出一条边
             assert!(
-                hidden.z > 0.36,
-                "得藏进手牌那一排后面（实测 0.40 完全看不见）"
+                hidden.y + CHIP_T * 0.5 < 0.0,
+                "顶面必须在台面（y=0）以下，否则会露边"
             );
-            assert!((shown.x - hidden.x).abs() < 1e-6, "来回只沿 z 轴，x 不变");
         }
-        // 左右对称
-        assert!((layout[0].0.x + layout[3].0.x).abs() < 1e-6);
+        // 露出时贴在台呢上（不能悬空）
+        assert!((layout[0].0.y - CHIP_T * 0.5).abs() < 1e-3);
     }
 
     #[test]
@@ -418,21 +432,21 @@ mod tests {
         assert!(ease_out(0.5) > 0.5);
     }
 
+    /// 升起来的过程只沿 y 走，中途顶出一点点，两头贴住（不悬空、不留缝）。
     #[test]
-    fn 推出来时中间会抬一下() {
+    fn 升起时只走竖直方向() {
         let (shown, hidden) = chip_layout(1)[0];
-        let y_at = |p: f32| {
+        let at = |p: f32| {
             let mut pos = hidden.lerp(shown, ease_out(p));
-            pos.y += (std::f32::consts::PI * p).sin() * CHIP_HOP;
-            pos.y
+            pos.y += (std::f32::consts::PI * p).sin() * CHIP_POP;
+            pos
         };
-        let straight = hidden.y.lerp(shown.y, ease_out(0.5));
-        assert!(
-            y_at(0.5) > straight,
-            "中途要比直线插值高一点，才像被推上台面"
-        );
-        // 两头不能悬空
-        assert!((y_at(0.0) - hidden.y).abs() < 1e-6);
-        assert!((y_at(1.0) - shown.y).abs() < 1e-5);
+        assert!((at(0.0).x - hidden.x).abs() < 1e-6);
+        assert!((at(1.0).x - shown.x).abs() < 1e-6);
+        assert!((at(0.5).z - shown.z).abs() < 1e-6, "全程 z 不变");
+        // 中途比直线插值高一点（那 0.8 mm 的"咔哒"）
+        assert!(at(0.5).y > hidden.y.lerp(shown.y, ease_out(0.5)));
+        assert!((at(0.0).y - hidden.y).abs() < 1e-6);
+        assert!((at(1.0).y - shown.y).abs() < 1e-5);
     }
 }
