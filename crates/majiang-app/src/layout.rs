@@ -79,6 +79,10 @@ pub enum Anim {
         src: Transform,
         delay: f32,
         dur: f32,
+        /// 已经演了多少秒（重建打断时用来接着演；第一次挂上是 0）
+        elapsed: f32,
+        /// 被打断过、这是接着演的一段
+        resumed: bool,
     },
     /// 玩家自己的手牌：世界里飞一段（幽灵），手牌层从画面下方升上来
     Rise {
@@ -87,6 +91,10 @@ pub enum Anim {
         delay: f32,
         /// 幽灵在世界上飞多久；升上来要等它飞完
         dur: f32,
+        /// 已经演了多少秒（重建打断时用来接着演；第一次挂上是 0）
+        elapsed: f32,
+        /// 被打断过、这是接着演的一段
+        resumed: bool,
     },
     /// 在牌列里挪位置（摸牌让位、出牌后重排）。
     ///
@@ -170,8 +178,13 @@ pub struct SceneMemory {
     round_no: Option<u32>,
     /// 上一手每张手牌摆在哪、摆在第几格（挪位置的起点；格子号用来判断有没有插队）
     hand_pos: HashMap<PlaceKey, (Vec3, usize)>,
-    /// 世界里的飞行体只演一次：`(日志长度, 牌)`
-    ghost_seen: Option<(usize, Tile)>,
+    /// 还在飞（或刚落地）的入场牌：重建会把它们一起收掉，重摆时按已过的秒数接着演。
+    flying: Vec<FlyingIn>,
+    /// 最近一次"已经演过入场动画"的摸牌：`(日志长度, 牌)`。
+    ///
+    /// 只用来防"同一张牌飞两遍"：动画演完之后还会有重建（同一步被触发两次），
+    /// 那时 `flying` 里那条已经清掉了，得靠它知道"这张不用再飞"。
+    animated: Option<(usize, Tile)>,
     /// 上一帧看到的副露
     meld: MeldSnapshot,
     /// 上一次重建时日志有多长。用来判断"两条事件是不是同一次动作里出来的" ——
@@ -188,6 +201,9 @@ pub struct Cfg {
     /// 快进：这一手一口气跑完了一串动作（四个人都报听时会这样），
     /// 那就不再演逐张动画 —— 桌子直接落到终态，让念牌音把过程说完。
     pub fast_forward: bool,
+    /// 这一帧的时钟（秒）。只用来把被打断的入场动画"接着演"：
+    /// 记下动画开始的那一刻，重建时按 `now - 开始` 补进度。
+    pub now: f32,
     /// 摸牌入场前先等多久（**没缩放**的秒；`apply_anim` 会乘 `MJ3D_ANIM_SCALE`）。
     /// 上家刚打出去的牌得先落地、停一下，才轮到下家摸 ——
     /// 引擎里"打牌 + 轮到下家摸牌"是一步完成的，节奏只能在这一层补。
@@ -201,6 +217,7 @@ impl Default for Cfg {
         Cfg {
             hand_layer: true,
             fast_forward: false,
+            now: 0.0,
             draw_pause: 0.0,
         }
     }
@@ -269,7 +286,8 @@ pub fn layout(
         mem.drop_shown = None;
         mem.declare_shown = None;
         mem.wall_keep_seen = None;
-        mem.ghost_seen = None;
+        mem.flying.clear();
+        mem.animated = None;
         mem.seen_log = 0;
     }
     let deal_active = deal.is_some();
@@ -324,6 +342,11 @@ fn layout_hands(
         }
     }
 
+    // 演完的入场记录先清掉（多留 0.5 s 兜住"压线重建"）。
+    // 必须在认领之前清：留在里面的过期记录会被当成"还在飞"再演一次。
+    mem.flying
+        .retain(|f| cfg.now <= f.launch + f.dur + 0.5);
+
     // 一局结束时胡的那张牌要抬起来跳（只抬一张）
     let mut winning_left = match &game.result {
         Some(RoundResult::Win(w)) => Some((w.seat, w.tile)),
@@ -366,6 +389,8 @@ fn layout_hands(
             tiles.push(t);
         }
         let count = tiles.len();
+        // 这一手已经"认领"了哪几条 `flying` 记录（见下面的 `resume_at`）
+        let mut consumed: Vec<usize> = Vec::new();
         // 这一手整排要不要"等一下再让位"。
         //
         // 引擎把"上家打牌"和"下家摸牌"塞进同一步：重建那一刻，上家那张牌刚开始飞，
@@ -453,24 +478,69 @@ fn layout_hands(
             let deal_step = deal_queue[seat]
                 .get_mut(&tile.id())
                 .and_then(|q| q.pop_front());
-            if is_drawn && !deal_active && !cfg.fast_forward {
-                // 同一张牌只演一次 —— 场景重建时别再飞一遍
-                let ghost = (game.log.len(), tile);
-                if mem.ghost_seen != Some(ghost) {
-                    mem.ghost_seen = Some(ghost);
-                    if let Some(src) =
+            // 这张牌上一次重建时还在飞：接着演，别摆到位、也别重新起飞。
+            //
+            // 重建会把桌上所有牌收掉重摆，还在飞的那张就断了。打断随时会发生
+            // （AI 落子、玩家点弃牌、点"过"），所以不能靠"不打断"来保证，
+            // 只能靠"断了接着演"。
+            //
+            // 一手最多一张在飞，但同牌面的可能有第二张 —— 用 `consumed` 保证
+            // 一条记录只认一张牌，不然两张会一起从墙上飞过来。
+            let resume_at = mem
+                .flying
+                .iter()
+                .enumerate()
+                .position(|(k, f)| f.seat == seat && f.tile == tile && !consumed.contains(&k));
+            let resuming = resume_at.map(|k| {
+                consumed.push(k);
+                let f = &mem.flying[k];
+                // 还要等多久才起飞 / 已经飞了多久。幽灵只在"还没起飞"时补放：
+                // 它是独立实体，重建不收它，再放一张桌上就有两张牌在半空。
+                let lead = (f.launch - cfg.now).max(0.0);
+                let since = (cfg.now - f.launch).max(0.0);
+                (f.src, lead, since)
+            });
+            if let Some((src, lead, since)) = resuming {
+                placement.anims.push(enter_anim(
+                    hand_layer,
+                    i,
+                    count,
+                    src,
+                    placement.pose.translation,
+                    lead,
+                    since,
+                    true,
+                ));
+            } else if is_drawn && !deal_active && !cfg.fast_forward {
+                // 演完了才重建到这里：飞都飞完了，别再飞一遍（同一张牌飞两遍）
+                let seen = Some((game.log.len(), tile));
+                if mem.animated != seen
+                    && let Some(src) =
                         draw_source_slot(game).and_then(|slot| scene::wall_slot(slot, game.dealer))
-                    {
-                        // 刚摸到的这张：先等上家那张牌落定，再飞/升上来
-                        placement.anims.push(enter_anim(
-                            hand_layer,
-                            i,
-                            count,
-                            src,
-                            placement.pose.translation,
-                            draw_pause(game, cfg),
-                        ));
-                    }
+                {
+                    mem.animated = seen;
+                    let delay = draw_pause(game, cfg);
+                    // 记下来：万一这次动画演到一半就被下一次重建收掉，好接着演
+                    let (_, dur) =
+                        entry_flight(hand_layer, i, count, src, placement.pose.translation);
+                    mem.flying.push(FlyingIn {
+                        seat,
+                        tile,
+                        launch: cfg.now + delay,
+                        dur,
+                        src,
+                    });
+                    // 刚摸到的这张：先等上家那张牌落定，再飞/升上来
+                    placement.anims.push(enter_anim(
+                        hand_layer,
+                        i,
+                        count,
+                        src,
+                        placement.pose.translation,
+                        delay,
+                        0.0,
+                        true,
+                    ));
                 }
             } else if let Some((delay, index)) = deal_step
                 && let Some(src) = scene::wall_slot(index, game.dealer)
@@ -482,6 +552,8 @@ fn layout_hands(
                     src,
                     placement.pose.translation,
                     delay,
+                    0.0,
+                    false,
                 ));
             }
 
@@ -498,8 +570,14 @@ fn layout_hands(
                 winning_left = None;
                 placement.anims.push(Anim::Highlight);
             }
-            // 挪位置的候选：这一手上一帧就在、只是位置变了
-            let from = if !deal_active && !new_round && game.phase != Phase::Ended {
+            // 挪位置的候选：这一手上一帧就在、只是位置变了。
+            // 正在接着演入场动画的那张不算 —— 两条动画会互相抢位置
+            // （`animate_entry` 里 Slide 写在 Appear 后面，会把它拽回起点）。
+            let from = if resuming.is_none()
+                && !deal_active
+                && !new_round
+                && game.phase != Phase::Ended
+            {
                 mem.hand_pos.get(&key).copied()
             } else {
                 None
@@ -544,7 +622,29 @@ fn layout_hands(
             }
             out.push(placement);
         }
+
     }
+}
+
+/// 一张"入场动画还没演完"的牌。
+///
+/// 重建会把桌上所有牌收掉重摆，还在飞的那张就断了。以前的做法是"这张已经演过，跳过"，
+/// 于是断过一次的牌直接被摆到手上 —— 用户报的"偶发极短时间的，牌瞬移过去了"。
+/// 现在把"从哪一刻开始飞、从哪儿起飞"记下来，重建时把已过的秒数补进进度，接着演。
+#[derive(Clone, Debug)]
+struct FlyingIn {
+    seat: usize,
+    tile: Tile,
+    /// **起飞时刻**（绝对秒，`Cfg::now` 的钟）。
+    ///
+    /// 记绝对时刻而不是记"延迟多少秒"：入场延迟里包含"等念牌音念完"，
+    /// 那个数每隔一会儿就变一次（`audio::draw_wait` 取 `clock.remaining`），
+    /// 事后重算必然对不上 —— 实测差过 0.24 s。
+    launch: f32,
+    /// 飞完这一段要多久（没缩放）
+    dur: f32,
+    /// 出发位姿：牌墙上的那一格（记下来，别指望事后还能算出来 —— 牌墙一直在往前走）
+    src: Transform,
 }
 
 /// 手牌循环里攒下来的一张：摆放结果、上一手的位置和格子号、这一手的格子号。
@@ -577,6 +677,18 @@ pub fn crossed(old: usize, new: usize, moves: &[(usize, usize)]) -> usize {
 }
 
 /// 这张牌怎么"入场"：手牌层是"幽灵飞一段 + 自己升上来"，桌面上的手牌直接飞。
+/// 这张牌要飞多远、飞多久（没缩放秒）。`enter_anim` 和"记下还在飞的牌"共用。
+fn entry_flight(hand_layer: bool, index: usize, count: usize, src: Transform, target: Vec3) -> (Vec3, f32) {
+    if hand_layer {
+        // 落点必须是**自己手牌区**的最后一格（桌面右下角），不是弃牌区
+        let ghost_to = scene::hand_pose(0, index, count).translation + Vec3::Y * 0.02;
+        (ghost_to, deal::fly_secs((src.translation - ghost_to).length()))
+    } else {
+        (target, deal::fly_secs((src.translation - target).length()))
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn enter_anim(
     hand_layer: bool,
     index: usize,
@@ -584,21 +696,26 @@ fn enter_anim(
     src: Transform,
     target: Vec3,
     delay: f32,
+    elapsed: f32,
+    resumed: bool,
 ) -> Anim {
+    let (to, dur) = entry_flight(hand_layer, index, count, src, target);
     if hand_layer {
-        // 落点必须是**自己手牌区**的最后一格（桌面右下角），不是弃牌区
-        let ghost_to = scene::hand_pose(0, index, count).translation + Vec3::Y * 0.02;
         Anim::Rise {
             ghost_from: src,
-            ghost_to,
+            ghost_to: to,
             delay,
-            dur: deal::fly_secs((src.translation - ghost_to).length()),
+            dur,
+            elapsed,
+            resumed,
         }
     } else {
         Anim::Fly {
             src,
             delay,
-            dur: deal::fly_secs((src.translation - target).length()),
+            dur,
+            elapsed,
+            resumed,
         }
     }
 }
@@ -837,6 +954,8 @@ fn layout_discards(game: &Game, mem: &mut SceneMemory, cfg: Cfg, out: &mut Vec<P
                             dur: deal::fly_secs(
                                 (hand.translation - pose.translation).length(),
                             ),
+                            elapsed: 0.0,
+                            resumed: false,
                         });
                     }
                     // 正常出牌：从自己手牌右侧飞进弃牌区，抛物线越过牌墙。
@@ -1044,6 +1163,79 @@ mod tests {
         );
     }
 
+    /// 重建打断入场动画时**接着演**，不是把牌直接摆到位。
+    ///
+    /// 用户："偶发极短时间的，牌瞬移过去了"。
+    ///
+    /// 根因：重建会把还在飞的牌一起收掉重摆，而旧代码用"这张已经演过就跳过"处理 ——
+    /// 断过一次的那张直接落到手上。打断几乎必然发生（AI 落子、玩家点弃牌、点"过"
+    /// 都是重建，掏的是**新的**日志长度），所以"按日志长度记演过没有"根本挡不住。
+    #[test]
+    fn 打断以后接着演不瞬移() {
+        let cfg = |now: f32| Cfg {
+            draw_pause: 0.43,
+            now,
+            ..Cfg::default()
+        };
+        // 这一手唯一在入场的那张：`(还要等多久才起飞, 已经飞了多久)`
+        let flight = |ps: &[Placement]| -> Option<(f32, f32)> {
+            ps.iter().find_map(|p| {
+                p.anims.iter().find_map(|a| match a {
+                    Anim::Rise { delay, elapsed, .. } | Anim::Fly { delay, elapsed, .. } => {
+                        Some((*delay, *elapsed))
+                    }
+                    _ => None,
+                })
+            })
+        };
+
+        let mut game = 玩家刚摸牌的局面();
+        let mut mem = SceneMemory::default();
+        let first = layout(&game, 0, None, &mut mem, cfg(100.0));
+        assert_eq!(flight(&first), Some((0.43, 0.0)), "第一次：等 0.43 s 再飞");
+        // 起飞时刻 = 100.0 + 0.43
+        let launch = 100.43;
+
+        // 出牌的人摸完 0.17 s 就出了一张（手快 / AI 到点）。
+        // 这一次重建换了日志长度，刚摸的那张已经不是 pending 里那张了，
+        // 但它的入场动画还在半空。
+        let Some(Pending::Turn { drawn, .. }) = game.pending.clone() else {
+            panic!("该轮到玩家");
+        };
+        let drawn = drawn.expect("刚摸过牌");
+        let other = from_counts(&game.players[0].hand)
+            .into_iter()
+            .find(|t| *t != drawn)
+            .expect("手里还有别的牌");
+        game.act(0, Action::discard(other)).expect("打出去");
+
+        let now = launch + 0.17;
+        let again = layout(&game, 0, None, &mut mem, cfg(now));
+        let (lead, since) = flight(&again).expect("被打断的那张必须接着演，不能跳过");
+        assert_eq!(lead, 0.0, "已经起飞了，不该再等");
+        assert!(
+            (since - 0.17).abs() < 1e-4,
+            "应当从 0.17 s 处接着演，实际 {since:.3}"
+        );
+        // 接着演的那张不许再叠一条滑动（Slide 会把位置拽回起点）
+        assert!(
+            again
+                .iter()
+                .filter(|p| p.role == Role::Hand && p.spec.seat == Some(0))
+                .filter(|p| {
+                    p.anims
+                        .iter()
+                        .any(|a| matches!(a, Anim::Rise { elapsed, .. } if *elapsed > 0.0))
+                })
+                .all(|p| !p.anims.iter().any(|a| matches!(a, Anim::Slide { .. }))),
+            "接着演的牌不能再叠一条滑动"
+        );
+
+        // 演完以后就不再记着了：按普通手牌摆
+        let _ = layout(&game, 0, None, &mut mem, cfg(now + 3.0));
+        assert!(mem.flying.is_empty(), "演完了就该清掉");
+    }
+
     /// 摸牌那一段的时长**确实**接到了动画上：等于 `fly_secs(出发点到落点的距离)`。
     ///
     /// 用户交代过："参数改了没反应，先怀疑线没接上。"这条测的就是那根线。
@@ -1071,10 +1263,11 @@ mod tests {
                         ghost_to,
                         delay,
                         dur,
+                        ..
                     } => Some((*ghost_from, *delay, *dur, *ghost_to)),
-                    Anim::Fly { src, delay, dur } => {
-                        Some((*src, *delay, *dur, p.pose.translation))
-                    }
+                    Anim::Fly {
+                        src, delay, dur, ..
+                    } => Some((*src, *delay, *dur, p.pose.translation)),
                     _ => None,
                 })
             })

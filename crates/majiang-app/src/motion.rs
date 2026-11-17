@@ -93,6 +93,8 @@ pub fn sync_scene(
     frames: Option<Res<crate::FpsMeter>>,
     // 上一次重建时日志有多长：一次涨太多 = 这一手跑了一串动作（都报听时会这样）
     mut shown_log: Local<usize>,
+    // 只用来诊断："这次重建收掉了哪些还在飞的牌"（见下面的 `打断`）
+    flying: Query<(&'static Appear, Option<&'static TileView>)>,
 ) {
     if !table.dirty {
         return;
@@ -117,6 +119,8 @@ pub fn sync_scene(
     }
     let cfg = layout::Cfg {
         fast_forward,
+        // 动画"接着演"要用同一个时钟（`Appear.elapsed` 也是按 delta 累加的）
+        now: time.elapsed_secs(),
         // 手牌层：正交相机单独一层，不跟桌面同一套透视（默认开，`MJ3D_HAND_LAYER=0` 可退回）
         hand_layer: tuning().hand_layer,
         // 上家打牌落地以后，下家才摸牌（引擎是一步做完的，这里补节奏）。
@@ -131,6 +135,31 @@ pub fn sync_scene(
         &mut mem,
         cfg,
     );
+
+    // 重建会把还在飞的牌一起收掉：新牌要么从头飞（`Appear` 重新挂），
+    // 要么因为"这张已经演过"直接摆到位 —— 后者就是"牌瞬移过去"。
+    // 这里只负责把这件事喊出来，好知道它到底多久发生一次。
+    let interrupted: Vec<String> = existing
+        .iter()
+        .filter_map(|e| flying.get(e).ok())
+        .filter(|(a, _)| still_flying(a))
+        .map(|(a, view)| {
+            format!(
+                "{:?}/{} {:.2}s 剩 {:.2}s",
+                view.and_then(|v| v.seat),
+                view.map(|v| v.tile.id()).unwrap_or(0),
+                a.delay + a.dur,
+                a.delay + a.dur - a.elapsed
+            )
+        })
+        .collect();
+    if tuning().trace && !interrupted.is_empty() {
+        info!(
+            "重建打断了 {} 张还在飞的牌：{}",
+            interrupted.len(),
+            interrupted.join("、")
+        );
+    }
 
     // 旧牌全收掉：136 张重建一次只要几毫秒，这样屏幕和引擎永远不会不一致
     for entity in &existing {
@@ -238,14 +267,21 @@ fn apply_anim(
     let scale = anim_scale();
     for anim in &p.anims {
         match anim {
-            layout::Anim::Fly { src, delay, dur } => {
+            layout::Anim::Fly {
+                src,
+                delay,
+                dur,
+                elapsed,
+                resumed,
+            } => {
                 stats.entry += 1;
                 let offset = src.translation - p.pose.translation;
                 if tuning().trace {
                     info!(
-                        "飞行 {:.2} m → {:.3}s（{:?}）",
+                        "飞行 {:.2} m → {:.3}s{}（{:?}）",
                         offset.length(),
                         dur,
+                        resume_note(*resumed, *elapsed, *delay, *dur),
                         p.key
                     );
                 }
@@ -256,7 +292,8 @@ fn apply_anim(
                     delay: delay * scale,
                     // 飞多快看距离（`deal::fly_secs`）：手边那一格比对面那一格短四成
                     dur: dur * scale,
-                    elapsed: 0.0,
+                    // 被打断过就接着演：`elapsed` 是已经演掉的实时秒数
+                    elapsed: *elapsed,
                 });
             }
             layout::Anim::Rise {
@@ -264,17 +301,22 @@ fn apply_anim(
                 ghost_to,
                 delay,
                 dur,
+                elapsed,
+                resumed,
             } => {
                 stats.entry += 1;
                 if tuning().trace {
                     info!(
-                        "幽灵 {:.2} m → {:.3}s（{:?}）",
+                        "幽灵 {:.2} m → {:.3}s{}（{:?}）",
                         (ghost_from.translation - ghost_to).length(),
                         dur,
+                        resume_note(*resumed, *elapsed, *delay, *dur),
                         p.key
                     );
                 }
-                if !tuning().no_ghost {
+                // 幽灵是独立实体、重建不收它：接着演的时候不能再放一个
+                // （不然桌上同时有两张牌在半空）
+                if !tuning().no_ghost && !resumed {
                     spawn_ghost(
                         commands,
                         assets,
@@ -291,7 +333,7 @@ fn apply_anim(
                     arc: 0.0,
                     delay: (delay + dur) * scale,
                     dur: 0.22 * scale,
-                    elapsed: 0.0,
+                    elapsed: *elapsed,
                 });
             }
             layout::Anim::Slide { from, arc, delay } => {
@@ -588,6 +630,15 @@ pub fn sync_marker_visibility(
 
 /// 重建时要收掉的东西：桌上所有的牌 + 最新弃牌那支箭头。
 type RebuildableQuery<'w, 's> = Query<'w, 's, Entity, Or<(With<TileView>, With<DiscardMarker>)>>;
+
+/// 诊断用：断过再接上的动画在日志里标出来（`MJ3D_TRACE` 时）
+fn resume_note(resumed: bool, elapsed: f32, delay: f32, dur: f32) -> String {
+    if resumed {
+        format!("（接着演：等{delay:.2} 已飞{elapsed:.2} 全程{dur:.2}）")
+    } else {
+        String::new()
+    }
+}
 
 /// 入场动画：从 `offset` 处滑到静止位置（按 `dur` 缓出）。
 ///

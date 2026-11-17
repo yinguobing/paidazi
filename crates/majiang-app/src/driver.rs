@@ -212,9 +212,16 @@ pub fn ai_driver(time: Res<Time>, clock: Res<AudioClock>, mut table: ResMut<Tabl
         // 声音还没落定就别动手：念牌念 0.5 s，手快也不能 0.2 s 就出牌
         secs = secs.max(clock.remaining(time.elapsed_secs()) + AUDIO_TAIL);
         if wait_draw > 0.0 {
-            // 摸牌那一手：牌从墙上飞过来要 `deal::FLY`，别在它还没落定时就打出去
-            // （不然会看到"动画没了"——牌刚起飞就被下一次重建收掉）
-            secs = secs.max(wait_draw + deal::FLY * anim_scale() + 0.05);
+            // 摸牌那一手：牌从墙上飞过来要一会儿，别在它还没落定时就打出去
+            // （不然会看到"动画没了"——牌刚起飞就被下一次重建收掉）。
+            //
+            // 两处都要算对：
+            // - 停顿不只是 `draw_pause`，还要等念牌音念完（`draw_wait` 取两者的大）；
+            // - 飞行时长看距离，最远那张 `FLY_MAX`。
+            // 以前写成 `draw_pause + FLY`，两个都偏小，实测能差出 0.23 s。
+            let fly = deal::FLY_MAX * anim_scale();
+            let wait = crate::audio::draw_wait(&clock, time.elapsed_secs()) * anim_scale();
+            secs = secs.max(wait + fly + 0.05);
         }
         table.pace_seq = table.pace_seq.wrapping_add(1);
         if tuning().trace {
