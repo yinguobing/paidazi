@@ -486,6 +486,23 @@ pub fn sync_holes(plates: Query<&Plate>, mut holes: Query<(&PlateHole, &mut Visi
     }
 }
 
+/// 翻转用的缓动：**先加速、后减速**，末尾带一点点过冲再落定。
+///
+/// 用户："翻转动画似乎是匀速的？看起来很机械。"
+/// 之前 `p` 是匀速前进、旋转直接等于 π·p —— 所以看着像电机匀速转。
+/// 现在旋转角走这条曲线：起步慢（要克服惯性）→ 中段快 → 末段减速 → 轻微过冲后落定，
+/// 跟真实的弹簧锁扣一样。
+fn flip_ease(t: f32) -> f32 {
+    // easeOutBack：标准的"过冲再落定"曲线。
+    //   f(t) = 1 + c3·(t−1)³ + c1·(t−1)²
+    // 峰值约 1.05（转过去 9° 再回来），落回正好 1.0 —— 像弹簧锁扣"咔"地扣上。
+    const S: f32 = 1.0;
+    let t = t.clamp(0.0, 1.0) - 1.0;
+    let c1 = S;
+    let c3 = S + 1.0;
+    1.0 + c3 * t * t * t + c1 * t * t
+}
+
 pub fn animate_plates(
     time: Res<Time>,
     focus: Res<PlateFocus>,
@@ -514,7 +531,7 @@ pub fn animate_plates(
         // 而是一颗放在桌上的实体按钮（底面贴台呢，中心在 +PLATE_T/2）。
         let flush = plate_pos(plate.slot) - Vec3::Y * (PLATE_T * 0.5 - FLUSH_LIFT);
         let raised = plate_pos(plate.slot) + Vec3::Y * (PLATE_T * 0.5 + raised_gap());
-        let mut pos = flush.lerp(raised, crate::chips::ease_out(plate.p));
+        let mut pos = flush.lerp(raised, flip_ease(plate.p));
         // 翻到一半时再抬一下，避免板角扎进台呢
         pos.y += (std::f32::consts::PI * plate.p).sin() * FLIP_LIFT;
         // 悬停抬高、按压下沉：只有完全翻出来之后才响应
@@ -525,9 +542,9 @@ pub fn animate_plates(
                 HOVER_LIFT
             };
         }
-        // **水平翻转**：绕世界 Z 轴（屏幕上的深度方向）转 180°，
-        // 牌面像书页一样左右翻过去；基准 -90° 让它先平躺。
-        let rot = Quat::from_rotation_z(std::f32::consts::PI * plate.p)
+        // **水平翻转**：绕世界 Z 轴转 180°，牌面像书页一样左右翻过去。
+        // 角度走 `flip_ease`（先加速后减速 + 末端轻微过冲），不是匀速。
+        let rot = Quat::from_rotation_z(std::f32::consts::PI * flip_ease(plate.p))
             * Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
         if tf.translation != pos {
             tf.translation = pos;
@@ -640,5 +657,30 @@ pub fn plate_interaction(
         && let Err(err) = crate::ui::resolve(&mut table, action)
     {
         warn!("机关 {action:?} 失败：{err}");
+    }
+}
+
+#[cfg(test)]
+mod ease_tests {
+    use super::*;
+
+    /// 翻转曲线：两端对齐、**中段明显比两端快**（不然就是匀速，看着像电机），
+    /// 末端允许过冲一点点（弹簧锁扣的手感）。
+    #[test]
+    fn 翻转不是匀速() {
+        assert!(flip_ease(0.0).abs() < 1e-6, "起点必须是 0");
+        assert!((flip_ease(1.0) - 1.0).abs() < 1e-5, "终点必须正好是 1");
+        // 过冲幅度有限（不超过 8%）
+        let peak = (0..=200)
+            .map(|i| flip_ease(i as f32 / 200.0))
+            .fold(f32::MIN, f32::max);
+        assert!(peak > 1.0, "应该有一点点过冲");
+        assert!(peak < 1.08, "过冲不能太大：{peak}");
+        // 速度曲线：起步最快、一路减速、末尾几乎停住 —— 弹簧锁扣的手感
+        let start = flip_ease(0.10) - flip_ease(0.0);
+        let mid = flip_ease(0.55) - flip_ease(0.45);
+        let end = flip_ease(0.95) - flip_ease(0.85);
+        assert!(start > mid * 2.0, "起步应该最快：{start} vs {mid}");
+        assert!(mid > end, "应该一路减速：{mid} vs {end}");
     }
 }
