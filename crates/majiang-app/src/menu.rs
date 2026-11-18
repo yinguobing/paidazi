@@ -352,16 +352,17 @@ pub fn enter(
     //
     // 灯本身是视觉主角，得看得见：一个直筒灯罩（罩口朝下）+ 里面一颗发光的灯芯
     // + 一根吊到画面外的灯绳。聚光灯（`LAMP_HEIGHT` = 1.23 m）就在罩口那一圈里。
-    // 灯罩：**纸/布**的质感（复用台呢那张织纹贴图）—— 近看时金属太"CG"，
-    // 纸罩被灯芯透过来的那种不均匀才是真的。
+    // 灯罩是**纸糊的罩子，自己不发光**（用户 2026-11-18 晚上纠正）：
+    // 它是被**上面那盏灯**照亮的 —— 所以上半截亮、往下渐暗，罩口里面是暗的。
+    // 之前那版让它内壁自发光，看着像"一盏发光的灯"，方向就错了。
     let shade_outer = materials.add(StandardMaterial {
-        base_color_texture: Some(server.load("textures/felt_diffuse.jpg")),
-        base_color: Color::srgb(0.92, 0.80, 0.62),
-        emissive: LinearRgba::new(0.72, 0.48, 0.24, 1.0),
-        perceptual_roughness: 0.78,
-        // 双面：从下往上看看到的是内壁
+        base_color_texture: Some(server.load("textures/paper.jpg")),
+        base_color: Color::srgb(0.94, 0.88, 0.78),
+        perceptual_roughness: 0.92,
+        // 纸有点透：给一点点自发光当"透进来的光"，但绝不能让罩子看起来是光源
+        emissive: LinearRgba::new(0.05, 0.035, 0.018, 1.0),
+        // 双面：从下往上看看到的是内壁（内壁应当更暗，但没有单独的材质就先这样）
         cull_mode: None,
-        uv_transform: bevy::math::Affine2::from_scale(Vec2::splat(2.0)),
         ..default()
     });
     let brass = materials.add(StandardMaterial {
@@ -406,51 +407,23 @@ pub fn enter(
         );
     }
 
-    // 灯芯：罩口里面那颗圆
+    // 灯罩上面那盏灯：真正照它的光。**位置在罩子上方**（用户："被它上边的灯照亮"），
+    // 往下打在纸罩的顶面和外侧面上 —— 这就是"上半截亮、罩口暗"的来源。
     backdrop.props.push(
         commands
             .spawn((
                 MenuProp,
-                Mesh3d(meshes.add(Sphere::new(0.030).mesh())),
-                MeshMaterial3d(bulb_mat),
-                Transform::from_xyz(0.0, LAMP_LIGHT_Y + 0.035, 0.0),
-                bevy::light::NotShadowCaster,
-            ))
-            .id(),
-    );
-    // 光晕：辉光（Bloom）在这套相机上会把渲染卡住（见 PLAN），改用一张光斑贴图
-    // 交叉两片 —— 跟萤火虫同一个做法，不新增材质类型。
-    let glow_mat = materials.add(StandardMaterial {
-        base_color_texture: Some(server.load("textures/firefly_glow.png")),
-        base_color: Color::srgba(1.0, 0.86, 0.62, 0.55),
-        alpha_mode: AlphaMode::Blend,
-        unlit: true,
-        cull_mode: None,
-        ..default()
-    });
-    let glow = meshes.add(Rectangle::new(0.34, 0.34).mesh());
-    for rot in [Quat::IDENTITY, Quat::from_rotation_y(std::f32::consts::FRAC_PI_2)] {
-        backdrop.props.push(
-            commands
-                .spawn((
-                    MenuProp,
-                    Mesh3d(glow.clone()),
-                    MeshMaterial3d(glow_mat.clone()),
-                    Transform::from_xyz(0.0, LAMP_LIGHT_Y - 0.02, 0.0).with_rotation(rot),
-                    bevy::light::NotShadowCaster,
-                ))
-                .id(),
-        );
-    }
-
-    // 灯绳：从灯罩顶吊出去
-    backdrop.props.push(
-        commands
-            .spawn((
-                MenuProp,
-                Mesh3d(meshes.add(Cylinder::new(0.004, 1.2).mesh())),
-                MeshMaterial3d(frame_mat),
-                Transform::from_xyz(0.0, LAMP_LIGHT_Y + shade_h + 0.6, 0.0),
+                SpotLight {
+                    color: Color::srgb(1.0, 0.86, 0.62),
+                    intensity: 90_000.0,
+                    range: 3.0,
+                    inner_angle: 0.25,
+                    outer_angle: 0.75,
+                    shadow_maps_enabled: false,
+                    ..default()
+                },
+                Transform::from_xyz(0.12, LAMP_LIGHT_Y + 0.75, 0.18)
+                    .looking_at(Vec3::new(0.0, LAMP_LIGHT_Y + 0.05, 0.0), Vec3::Y),
             ))
             .id(),
     );
