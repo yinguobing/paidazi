@@ -21,8 +21,17 @@ from PIL import Image, ImageEnhance
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "assets" / "textures" / "mural_shanxi.jpg"
-TITLE = "File:元 马君祥等 朝元图（永乐宫三清殿壁画）分段2.tif"
+TITLE = "File:元 马君祥等 朝元图（永乐宫三清殿壁画）.jpg"
 UA = {"User-Agent": "majiang-3d/0.2 (mural asset)"}
+
+
+def original_url() -> str:
+    q = {"action": "query", "titles": TITLE, "prop": "imageinfo",
+         "iiprop": "url", "format": "json"}
+    url = "https://commons.wikimedia.org/w/api.php?" + urllib.parse.urlencode(q)
+    data = json.load(urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=60))
+    page = next(iter(data["query"]["pages"].values()))
+    return page["imageinfo"][0]["url"]
 
 
 def thumb_url(width: int) -> str:
@@ -45,10 +54,11 @@ def main() -> None:
     im = Image.open(tmp).convert("RGB")
     w, h = im.size
 
-    # 裁一条横幅：上下各去掉一点（原图上下有边缘/接缝），取中间 4:3
-    top = int(h * 0.07)
-    crop_h = int(w * 0.68)
-    box = (0, top, w, min(h, top + crop_h))
+    # 整个画幅都用上：之前只裁中间一条（两尊大像），铺满整面墙时人物太大、
+    # 像特写。用全宽、去掉上下那几%的边，画面里人物就多了，尺度才像"一堂壁画"。
+    top = int(h * 0.03)
+    bottom = h - int(h * 0.03)
+    box = (0, top, w, bottom)
     im = im.crop(box)
     im = im.resize((2048, int(2048 * im.size[1] / im.size[0])), Image.LANCZOS)
 

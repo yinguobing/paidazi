@@ -289,6 +289,13 @@ pub fn enter(
         // 一点点自发光：夜里靠窗光不够，整面墙会黑成一块
         emissive: LinearRgba::new(0.055, 0.048, 0.040, 1.0),
         perceptual_roughness: 0.94,
+        // 贴图整体往下挪 0.22：可见区间（墙面上 0.6~2.2 m）正对壁画的**中段**，
+        // 看到的是完整的人形；不挪的话镜头只切到头顶和光环，人显得特别大
+        uv_transform: bevy::math::Affine2::from_scale_angle_translation(
+            Vec2::ONE,
+            0.0,
+            Vec2::new(0.0, 0.10),
+        ),
         ..default()
     });
     // 左墙（带窗）还是木饰面：一面墙是画、一面是木头，才像屋子。
@@ -322,6 +329,24 @@ pub fn enter(
                 MeshMaterial3d(wall_mat),
                 Transform::from_xyz(WALL_LEFT_X, WALL_H / 2.0 - 1.4, -0.4)
                     .with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2) * upright),
+            ))
+            .id(),
+    );
+
+    // 墙角压条：木饰面（左墙）和壁画（后墙）直接对撞时，那条线像"画被切断"。
+    // 一根 5 cm 的木条压在角上，屋里就有了"这是两个面"的解释。
+    let corner_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.20, 0.13, 0.09),
+        perceptual_roughness: 0.55,
+        ..default()
+    });
+    backdrop.props.push(
+        commands
+            .spawn((
+                MenuProp,
+                Mesh3d(meshes.add(Cuboid::new(0.05, WALL_H, 0.05))),
+                MeshMaterial3d(corner_mat),
+                Transform::from_xyz(WALL_LEFT_X, WALL_H / 2.0 - 1.4, WALL_BACK_Z),
             ))
             .id(),
     );
@@ -436,6 +461,14 @@ pub fn enter(
         cull_mode: Some(bevy::render::render_resource::Face::Back),
         ..default()
     });
+    // 收口用的纸：比罩身稍暗一档（顶面朝上，不直接对着灯泡）
+    let paper_cap = materials.add(StandardMaterial {
+        base_color_texture: Some(server.load("textures/paper.jpg")),
+        base_color: Color::srgb(0.86, 0.80, 0.70),
+        perceptual_roughness: 0.94,
+        emissive: LinearRgba::new(0.62, 0.44, 0.25, 1.0),
+        ..default()
+    });
     // 灯芯：罩子里那颗发光的灯泡
     let bulb_mat = materials.add(StandardMaterial {
         base_color: Color::srgb(1.0, 0.93, 0.78),
@@ -461,6 +494,20 @@ pub fn enter(
             ))
             .id(),
     );
+    // 上口收口：纸罩顶上一块圆片（比上口径略大一点，像折边）
+    backdrop.props.push(
+        commands
+            .spawn((
+                MenuProp,
+                Mesh3d(meshes.add(Circle::new(0.074).mesh())),
+                MeshMaterial3d(paper_cap),
+                Transform::from_xyz(0.0, LAMP_LIGHT_Y - 0.02 + shade_h, 0.0)
+                    .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
+                bevy::light::NotShadowCaster,
+            ))
+            .id(),
+    );
+
     // 灯泡：罩口里露出来的那一小颗
     backdrop.props.push(
         commands
