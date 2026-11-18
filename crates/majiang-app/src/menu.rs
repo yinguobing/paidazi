@@ -371,11 +371,6 @@ pub fn enter(
         perceptual_roughness: 0.35,
         ..default()
     });
-    let bulb_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(1.0, 0.88, 0.66),
-        emissive: LinearRgba::new(4.0, 2.8, 1.5, 1.0),
-        ..default()
-    });
     let shade_h = 0.13;
     backdrop.props.push(
         commands
