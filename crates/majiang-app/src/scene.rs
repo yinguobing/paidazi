@@ -818,6 +818,8 @@ pub struct Pose {
     pub rot: Option<Quat>,
     /// 抬升（米），叠在位置上
     pub lift: f32,
+    /// 整排位移（米），叠在位置上 —— 顶视过渡时手牌往外滑（见 `peek_hand_exit`）
+    pub shift: Vec3,
     /// 缩放（胡的那张牌脉动）；`ONE` = 原大
     pub scale: Vec3,
 }
@@ -828,16 +830,17 @@ impl Default for Pose {
             pos: None,
             rot: None,
             lift: 0.0,
+            shift: Vec3::ZERO,
             scale: Vec3::ONE,
         }
     }
 }
 
 impl Pose {
-    /// 合成最终位姿：位置 = (动画位置或静止位) + 抬升；朝向/缩放同理。
+    /// 合成最终位姿：位置 = (动画位置或静止位) + 抬升 + 位移；朝向/缩放同理。
     pub fn settled(&self, base: Vec3, base_rot: Quat) -> (Vec3, Quat, Vec3) {
         (
-            self.pos.unwrap_or(base) + Vec3::Y * self.lift,
+            self.pos.unwrap_or(base) + Vec3::Y * self.lift + self.shift,
             self.rot.unwrap_or(base_rot),
             self.scale,
         )
@@ -1023,6 +1026,13 @@ pub fn spawn_discard_marker(
     }
 }
 
+/// 画在"屏幕下方那一层"（手牌层）上的牌。
+///
+/// 只有玩家自己那手牌会挂它。顶视过渡要把整排滑出画面（见 `peek_hand_exit`），
+/// 得能一眼把这一层挑出来 —— 按 `base.y > 1.0` 那种魔法判据迟早会错。
+#[derive(Component)]
+pub struct HandOverlayTile;
+
 /// 生成一张牌。`transform` 决定位置与朝向，牌面始终朝实体本地 +z。
 pub fn spawn_tile(
     commands: &mut Commands,
@@ -1049,6 +1059,9 @@ pub fn spawn_tile(
         // 每张牌都带一份：悬停抬牌、胡牌高亮都要往上面叠偏移
         Pose::default(),
     ));
+    if spec.layer == Layer::HandOverlay {
+        entity.insert(HandOverlayTile);
+    }
     // 手牌层浮在桌面上方 1.6 m，正好在灯和桌子之间 —— 不排除的话，主光会把整排
     // 手牌的影子投到台呢正中（画面里一块莫名其妙的暗矩形）。这一层只给正交相机看，
     // 本来就不该参与桌面阴影。阴影标记要打在真正带网格的子实体上。
@@ -3041,7 +3054,14 @@ impl Default for CameraRig {
             height: env_f32("MJ3D_CAM_HEIGHT", 1.03),
             back: env_f32("MJ3D_CAM_BACK", 0.32),
             overhead: std::env::var("MJ3D_OVERHEAD").is_ok(),
-            peek_t: if std::env::var("MJ3D_PEEK").is_ok() { 1.0 } else { 0.0 },
+            peek_t: match std::env::var("MJ3D_PEEK_AT")
+                .ok()
+                .and_then(|v| v.trim().parse::<f32>().ok())
+            {
+                Some(k) => k.clamp(0.0, 1.0),
+                None if std::env::var("MJ3D_PEEK").is_ok() => 1.0,
+                None => 0.0,
+            },
         }
     }
 }
@@ -3074,7 +3094,64 @@ pub fn peek_transform() -> Transform {
 }
 
 /// 顶视过渡的时长（秒）：按一下要"荡"过去，不能啪一下跳。
-const PEEK_SECS: f32 = 0.20;
+const PEEK_SECS: f32 = 0.26;
+
+/// 手牌换投影的那一点：`peek_t` 过了这里就从"屏幕下方那一层"换成"桌上那一排"。
+///
+/// 为什么要挑一个点而不是随时换：两个投影之间没有连续性可言（见 `peek_exit`）。
+/// 而在这一点上**两边都不在画面里** —— 手牌层那排已经滑出画面下沿，
+/// 桌面上那排还被近端桌沿挡在画面外（实测 p=0.51 时画面底部 160 px 全是台呢）。
+pub const PEEK_FLIP: f32 = 0.5;
+
+/// 手牌层整排往下滑的距离（米）。
+///
+/// 得比**整排牌的高度**还多一点：实测手牌在画面上高 179 px（1440p）、
+/// 下沿离画面下沿只剩 56 px，加起来 235 px ≈ 57 mm 才彻底滑出画面。
+/// 只按"下沿那 13 mm"算会差一大截 —— 牌只会沉下去半个，还留一排牌顶在画面上。
+pub const HAND_EXIT_DROP: f32 = 0.070;
+
+/// 编译期就卡住：滑出去的距离必须比"整排牌 + 它离画面下沿那点缝"还大。
+/// 实测 179 px + 56 px = 235 px，换算到那一层是 57 mm（1440p、4126 px/m）。
+/// 调小了这里直接编不过 —— 那种错在截图上只是"底部还留着一条牌边"，很容易漏掉。
+const _: () = assert!(HAND_EXIT_DROP >= 0.057);
+
+/// 缓入缓出（0→1）。
+pub fn smooth01(x: f32) -> f32 {
+    let t = x.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// 顶视过渡第一段：手牌退出画面。
+///
+/// 0 = 原样站在画面下方，1 = 整排已经完全滑出画面下沿。
+///
+/// **为什么需要这个**：手牌是另一台相机上的拟真 UI 层，一排牌在屏幕上高约 220 px；
+/// 而桌上那一排在同一角度下只有 24 px（实测 2560 宽截图）。这两个投影没法插值 ——
+/// 除非让换的那一刻"什么都看不见"。所以先把整排滑出去，到 `PEEK_FLIP` 再换图层；
+/// 换完之后桌面上那排还在近端桌沿外面，等镜头抬起来它自己会从画面下方露出来
+/// （这一段不用另外写动画：它本来就是镜头抬起来才看得到的）。
+pub fn peek_exit(p: f32) -> f32 {
+    smooth01(p / PEEK_FLIP)
+}
+
+/// 顶视进度对应的整排位移（米）。`peek_exit` 乘上"要滑多远"。
+pub fn peek_hand_shift(peek_t: f32) -> Vec3 {
+    -Vec3::Y * (HAND_EXIT_DROP * peek_exit(peek_t))
+}
+
+/// 顶视过渡里，手牌层整排往外滑。
+///
+/// 只动 `Pose.shift` 这一个字段：入场/点击/悬停那些动画各写各的字段，互不覆盖。
+/// 桌上那一排（`hand_layer` 关掉的时候）不受影响 —— 它本来就靠镜头移动进出画面。
+pub fn peek_hand_exit(rig: Res<CameraRig>, mut tiles: Query<&mut Pose, With<HandOverlayTile>>) {
+    let shift = peek_hand_shift(rig.peek_t);
+    for mut pose in &mut tiles {
+        // 值没变就别写：静止的牌不该每帧标记"改过"
+        if pose.shift != shift {
+            pose.shift = shift;
+        }
+    }
+}
 
 /// 键控抬头/低头 + F 切斜俯视。M6 的临时操作方式。
 pub fn camera_control(
@@ -3143,10 +3220,13 @@ pub fn camera_control(
     let dt = time.delta_secs();
     let step = dt / PEEK_SECS;
     let before = rig.peek_t;
-    rig.peek_t = if want_peek {
-        (rig.peek_t + step).min(1.0)
+    if let Some(k) = tuning.peek_at {
+        // 验收用：钉死在中间某一帧，好一张张截图
+        rig.peek_t = k;
+    } else if want_peek {
+        rig.peek_t = (rig.peek_t + step).min(1.0);
     } else {
-        (rig.peek_t - step).max(0.0)
+        rig.peek_t = (rig.peek_t - step).max(0.0);
     };
     // 只要还在过渡里（或者刚起步）就每帧写一次 —— 只在"变了"的那一帧写会漏掉
     // `MJ3D_PEEK=1` 这种一上来就停在顶视的情况（`peek_t` 一开始就是 1，没有"变"）。
@@ -3154,7 +3234,7 @@ pub fn camera_control(
         && let Ok(mut tf) = camera.single_mut()
     {
         // 两端用缓入缓出：镜头"荡"过去，不是电机平移
-        let t = rig.peek_t * rig.peek_t * (3.0 - 2.0 * rig.peek_t);
+        let t = smooth01(rig.peek_t);
         let base = camera_transform(rig.pitch_deg, rig.height, rig.back, rig.overhead);
         let peek = peek_transform();
         tf.translation = base.translation.lerp(peek.translation, t);
@@ -3445,6 +3525,41 @@ mod mesh_tests {
             ..Pose::default()
         };
         assert_eq!(pose.settled(base, base_rot).0, base + Vec3::Y * 0.004);
+
+        // 整排位移（顶视过渡）也是叠上去的，而且跟抬升各算各的
+        let pose = Pose {
+            lift: 0.004,
+            shift: Vec3::new(0.0, -0.05, 0.0),
+            ..Pose::default()
+        };
+        assert_eq!(
+            pose.settled(base, base_rot).0,
+            base + Vec3::Y * (0.004 - 0.05),
+            "位移和抬升必须都算进去"
+        );
+    }
+
+    /// 顶视换手牌投影的那一点，**两边都得在画面外**。
+    ///
+    /// 手牌层那一排（屏幕上高 179 px）是靠 `peek_exit` 滑出画面下沿的 ——
+    /// 滑到 `PEEK_FLIP` 必须已经彻底看不见，换投影才没有跳变。
+    /// 桌面那一排不用管：它此刻还在近端桌沿外面（实测 peek_t=0.51 时
+    /// 画面底部 160 px 全是台呢，一张牌都没有）。
+    #[test]
+    fn 换手牌投影时手牌层已经完全滑出画面() {
+        assert_eq!(peek_exit(0.0), 0.0, "不顶视就不该动");
+        assert_eq!(peek_exit(PEEK_FLIP), 1.0, "换投影那一刻必须已经滑到底");
+        assert_eq!(peek_exit(1.0), 1.0, "换完就一直待在画面外");
+        // 单调：中途松开 Shift 掉头，滑出去的距离只能往回走，不能跳
+        let mut last = -1.0;
+        for i in 0..=100 {
+            let v = peek_exit(i as f32 / 100.0);
+            assert!(v >= last, "peek_exit 不单调：{i}% 处 {v} < {last}");
+            last = v;
+        }
+        // 滑得够不够远由常量旁边那条 `const _: () = assert!(..)` 在编译期管
+        assert_eq!(peek_hand_shift(PEEK_FLIP).y, -HAND_EXIT_DROP);
+        assert_eq!(peek_hand_shift(0.0), Vec3::ZERO);
     }
 
     /// 报听后扣倒的手牌：躺平、背朝上 —— 朝向必须跟牌墙一致（那是"背朝上"的定义）。

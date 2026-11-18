@@ -224,6 +224,8 @@ fn main() {
                 ui::sync_pause,
                 motion::animate_entry,
                 motion::animate_lift,
+                // 顶视过渡里手牌往外滑：得赶在 `apply_pose` 之前把 `Pose.shift` 写进去
+                scene::peek_hand_exit,
                 motion::apply_pose,
                 ui::sync_hud,
                 play::log_result,

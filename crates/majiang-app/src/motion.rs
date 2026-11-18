@@ -103,7 +103,12 @@ pub fn sync_scene(
     // **顶视时手牌切回桌面上那一排**：手牌层是单独的正交相机、压在最前面，
     // 顶视时它会把近端桌沿和玩家自己的名牌整个盖住（用户 2026-11-18 要看全桌）。
     // 切回世界里的手牌之后，整张桌子（含四块名牌）都在画面里。
-    let peeking = rig.as_ref().is_some_and(|r| r.peek_t > 0.5);
+    //
+    // 换的时机是 `PEEK_FLIP`：那一刻手牌层那排已经滑出画面下沿、桌面上那排还在
+    // 近端桌沿外面 —— 两边都不在画面里，换投影就看不见（见 `scene::peek_exit`）。
+    let peeking = rig
+        .as_ref()
+        .is_some_and(|r| r.peek_t >= crate::scene::PEEK_FLIP);
     // 一局结束也切回桌面：四家摊牌，自己那手要能躺在桌上看（见 `layout.rs` 的 `reveal`）
     let ended = table.game.phase == majiang_core::engine::Phase::Ended;
     let want_layer = tuning().hand_layer && !peeking && !ended;
@@ -111,6 +116,17 @@ pub fn sync_scene(
         *layer_now = Some(want_layer);
         // 布局只在 dirty 时重建，所以状态一变就得手动催一次
         table.dirty = true;
+        if tuning().trace {
+            info!(
+                "手牌层 → {}（peek_t={:.2}，滑动量 {:.1} mm）",
+                if want_layer { "屏幕下方" } else { "桌面" },
+                rig.as_ref().map(|r| r.peek_t).unwrap_or(0.0),
+                (-crate::scene::peek_hand_shift(rig.as_ref().map(|r| r.peek_t).unwrap_or(0.0)))
+                    .y
+                    .abs()
+                    * 1000.0
+            );
+        }
     }
     if !table.dirty {
         return;
@@ -144,6 +160,12 @@ pub fn sync_scene(
         // 另外要等**声音落定**：念牌还没念完，下一家不该摸牌（用户："我牌还没念完他就动了"）
         draw_pause: draw_wait(&clock, time.elapsed_secs()),
     };
+    // 顶视过渡里手牌层整排正在往外滑：这一帧重建出来的牌得**出生就在滑到的位置**，
+    // 不然它会闪一帧原位（`scene::peek_hand_exit` 下一帧才补上）。
+    let peek_shift = rig
+        .as_ref()
+        .map(|r| crate::scene::peek_hand_shift(r.peek_t))
+        .unwrap_or(Vec3::ZERO);
     let placements = layout::layout(
         &table.game,
         table.series.round_no,
@@ -187,6 +209,12 @@ pub fn sync_scene(
     let mut stats = AnimStats::default();
     for p in &placements {
         let entity = spawn_tile(&mut commands, &assets, p.tile, p.pose, p.spec);
+        if p.spec.layer == crate::scene::Layer::HandOverlay && peek_shift != Vec3::ZERO {
+            commands.entity(entity).insert(crate::scene::Pose {
+                shift: peek_shift,
+                ..Default::default()
+            });
+        }
         match p.role {
             layout::Role::Hand => {
                 counts[0] += 1;
