@@ -681,6 +681,7 @@ pub fn sync_sideboard(
 /// | `I` `K` `J` `L` | 看向哪里（前后 / 左右） |
 /// | `R` | 回到默认 | 
 /// | `P` | 把当前值打印到日志 |
+#[allow(clippy::too_many_arguments)]
 pub fn tune_keys(
     keys: Res<ButtonInput<KeyCode>>,
     mut tune: ResMut<MenuTune>,
