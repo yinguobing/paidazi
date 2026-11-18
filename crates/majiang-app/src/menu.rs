@@ -176,15 +176,17 @@ impl Default for MenuTune {
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(default)
         };
-        // 对焦默认按几何算到"灯罩最右侧那一点"
+        // 对焦：用户 2026-11-20 手调定的 0.622（按几何算出来是 0.662，
+        // 他往近处收了 4 cm —— 以他调出来的为准）
         let forward = (look - eye).normalize();
         let right_edge = Vec3::new(SHADE_R, LAMP_LIGHT_Y + 0.04, 0.0);
-        let default_focal = (right_edge - eye).dot(forward).max(0.05);
+        let geometric = (right_edge - eye).dot(forward).max(0.05);
+        let default_focal = geometric * 0.94;
         MenuTune {
             eye,
             look,
             focal: param("MJ3D_MENU_FOCAL", default_focal),
-            fstop: param("MJ3D_MENU_FSTOP", 5.6),
+            fstop: param("MJ3D_MENU_FSTOP", 3.11),
             coc: param("MJ3D_MENU_COC", 20.0),
             bloom: param("MJ3D_MENU_BLOOM", 0.14),
         }
@@ -312,6 +314,33 @@ pub fn enter(
             .id(),
     );
 
+    // ---- 背景墙：永乐宫《朝元图》壁画（山西芮城，1325 年，Public domain）----
+    //
+    // 用户要"山西特色"。山西最出名的壁画就是永乐宫三清殿这一堂，正对得上"山西麻将"。
+    // 单独做一块板挂在木墙上（不是把木墙换成壁画）：夜里的墙是木饰面，壁画是
+    // 挂在墙上的**一幅** —— 有边框、有厚度，才像一间屋子而不是一张贴图。
+    let mural = materials.add(StandardMaterial {
+        base_color_texture: Some(server.load("textures/mural_shanxi.jpg")),
+        // 壁画不发光：夜里全靠窗光那一点。压暗一档，别抢灯
+        base_color: Color::srgb(0.62, 0.60, 0.57),
+        perceptual_roughness: 0.95,
+        // 一点点自发光：焦外的那块墙也得"看得见是壁画"，不然整块是黑的
+        emissive: LinearRgba::new(0.028, 0.024, 0.020, 1.0),
+        ..default()
+    });
+    let (mural_w, mural_h) = (3.1, 2.1);
+    backdrop.props.push(
+        commands
+            .spawn((
+                MenuProp,
+                Mesh3d(meshes.add(Plane3d::default().mesh().size(mural_w, mural_h))),
+                MeshMaterial3d(mural),
+                // 贴在木墙上、往屋里挪 8 mm（有一层"画"的厚度）
+                Transform::from_xyz(0.0, 0.72, WALL_BACK_Z + 0.008).with_rotation(upright),
+            ))
+            .id(),
+    );
+
     // ---- 窗：左墙上的一扇"打开"的窗 ----
     //
     // 不挖洞：墙**内侧**放一块暖光面（就是"外面"），前面压一层窗棂。
@@ -409,6 +438,9 @@ pub fn enter(
         base_color_texture: Some(server.load("textures/paper.jpg")),
         base_color: Color::srgb(0.96, 0.90, 0.80),
         perceptual_roughness: 0.92,
+        // **法线图**：灯罩离镜头 0.6 m，纸的纤维和搭接的那道缝只有法线才看得见；
+        // 只给 albedo 的话，近看就是一块从亮到暗的渐变（"灯质感差"的一半原因）
+        normal_map_texture: Some(server.load("textures/paper_normal.jpg")),
         // 纸透光：整块纸暖着亮起来（自发光只负责"看起来在发光"，
         // 真正的照明靠罩子里那盏点光）。薄纸在灯下就是这个亮度，太暗就成纸板
         // 纸纹只在 uv 铺一次的时候被拉成一片糊 —— 绕一圈铺 5 次，纤维才看得见
@@ -494,12 +526,35 @@ pub fn enter(
     }
 
     // ---- 文字菜单 ----
-    spawn_text(&mut commands, &assets, &mut backdrop);
+    spawn_text(&mut commands, &assets, &server, &mut backdrop);
 }
 
 /// 文字层：标题 + 四个条目 + 规矩（横排，用户定的：先横排，后面再打磨）
-fn spawn_text(commands: &mut Commands, assets: &MenuAssets, backdrop: &mut MenuBackdrop) {
+fn spawn_text(
+    commands: &mut Commands,
+    assets: &MenuAssets,
+    server: &AssetServer,
+    backdrop: &mut MenuBackdrop,
+) {
     let font: FontSource = assets.font.clone().into();
+    // 压暗层：壁画再好看，也不能跟字抢。整屏铺一条"左透明、右压黑"的渐变
+    let scrim = server.load("labels/scrim.png");
+    backdrop.ui.push(
+        commands
+            .spawn((
+                MenuUi,
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(0),
+                    top: px(0),
+                    width: percent(100.0),
+                    height: percent(100.0),
+                    ..default()
+                },
+                ImageNode::new(scrim).with_mode(bevy::ui::widget::NodeImageMode::Stretch),
+            ))
+            .id(),
+    );
     // 一块从左下角数起的竖排区域：标题在上，条目在下 —— 传统菜单的排法，
     // 但整体压在画面左下，给灯和桌面让出中间
     let root = commands

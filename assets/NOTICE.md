@@ -139,3 +139,12 @@ CC0 不要求署名，但来源记在这里，方便以后追溯和替换。
 - 许可：SIL Open Font License 1.1（`http://scripts.sil.org/OFL`）
 - 用途：主菜单那一层文字（"传统菜单"的字面）。牌局里的字仍用 Noto Sans SC。
 - 体积 8.6 MB；菜单是封闭词汇，以后子集化能压到几 KB（还没做，见 PLAN §44）
+
+## 背景墙：永乐宫《朝元图》壁画（公有领域）
+
+`textures/mural_shanxi.jpg` —— 元 马君祥等《朝元图》（山西芮城永乐宫三清殿壁画，1325 年）
+
+- 来源：Wikimedia Commons，`File:元 马君祥等 朝元图（永乐宫三清殿壁画）分段2.tif`
+- 授权：**Public domain**（14 世纪作品；扫描件按 PD-Art 处理）
+- 处理：`tools/fetch-mural.py` 取 3840 宽缩略图，裁一条横幅、压一档亮度与饱和、
+  略加暖，存成 2048 宽的贴图

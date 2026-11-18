@@ -11,6 +11,12 @@
 
 用法：python3 tools/gen-paper-texture.py
 产出：assets/textures/paper.jpg
+另外烘一张**法线图**（`paper_normal.jpg`）：灯罩离镜头只有 0.6 m，纸的纤维和
+轻微的褶皱只有在法线上才看得出来 —— 只靠 albedo，近看就是一块渐变。
+（这也是"灯看起来模糊"的真正另一半原因，见 PLAN §44.2。）
+
+用法：python3 tools/gen-paper-texture.py
+产出：assets/textures/paper.jpg、assets/textures/paper_normal.jpg
 """
 from pathlib import Path
 
@@ -19,6 +25,7 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "assets" / "textures" / "paper.jpg"
+NORMAL_OUT = ROOT / "assets" / "textures" / "paper_normal.jpg"
 SIZE = 512
 
 
@@ -48,10 +55,28 @@ def main() -> None:
         d = ((xs - cx) / rx) ** 2 + ((ys - cy) / ry) ** 2
         stain += depth * np.exp(-d * 1.6)
 
-    base = 0.94 + thick * 0.035 + fiber * 0.012 - stain
+    # 糊纸的接缝：一道竖线，微微凸起（纸是搭接上去的）
+    seam_x = int(SIZE * 0.62)
+    seam = np.exp(-((xs - seam_x) ** 2) / (2 * 1.6**2))
+    height = thick * 0.6 + fiber * 0.25 + seam * 1.4
+
+    base = 0.94 + thick * 0.035 + fiber * 0.012 - stain - seam * 0.05
     img = np.clip(base * 255, 0, 255).astype("uint8")
     Image.fromarray(img, "L").convert("RGB").save(OUT, quality=92)
     print(OUT, f"{w}×{h}")
+
+    # 法线：从高度场求梯度（环绕，保证可平铺）
+    strength = 1.6
+    dhdx = (np.roll(height, -1, axis=1) - np.roll(height, 1, axis=1)) * 0.5 * strength
+    dhdy = (np.roll(height, -1, axis=0) - np.roll(height, 1, axis=0)) * 0.5 * strength
+    nx = -dhdx
+    ny = -dhdy
+    nz = np.ones_like(height)
+    norm = np.sqrt(nx**2 + ny**2 + nz**2)
+    rgb = np.stack([nx / norm, ny / norm, nz / norm], axis=-1)
+    out = np.clip((rgb * 0.5 + 0.5) * 255, 0, 255).astype("uint8")
+    Image.fromarray(out, "RGB").save(NORMAL_OUT, quality=92)
+    print(NORMAL_OUT, f"{w}×{h}")
 
 
 if __name__ == "__main__":
