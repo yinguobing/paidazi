@@ -153,7 +153,7 @@ def draw_plaque() -> Image.Image:
 
 DIGIT_PPM = 24
 #: 数字格：只画字形，颜色留白，运行时由材质 `base_color` 染
-DIGIT_MM = (12.0, 20.0)
+DIGIT_MM = (20.0, 20.0)
 
 
 def digit(text: str) -> Image.Image:
@@ -230,6 +230,8 @@ def main() -> None:
         print(f"{p.relative_to(ROOT)}  {name}")
     for ch, name in [(str(i), f"digit_{i}") for i in range(10)] + [
         ("+", "sign_plus"), ("\u2212", "sign_minus"), ("\u00d7", "sign_times"),
+        ("\u4f59", "sign_yu"), ("\u6b20", "sign_qian"),
+        ("\u6dfb", "sign_tian"), ("\u6263", "sign_kou"),
     ]:
         p = OUT / f"{name}.png"
         digit(ch).save(p)

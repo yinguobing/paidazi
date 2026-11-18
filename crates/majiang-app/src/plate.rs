@@ -85,8 +85,7 @@ pub fn sync_table_labels(
     }
 
     // 边栏名牌：暗金底色常亮，庄家那家亮一档
-    for (i, handle) in assets.seat_plate_materials.iter().enumerate() {
-        let seat = i + 1;
+    for (seat, handle) in assets.seat_plate_materials.iter().enumerate() {
         if let Some(mut mat) = materials.get_mut(handle) {
             let declared = table.game.players[seat].declared;
             // 庄家标在桌心的框上（`MJ3D_WIND_FRAME_OFF=1` 时退回旧样：名牌也用金色）

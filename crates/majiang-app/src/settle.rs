@@ -17,7 +17,7 @@ use bevy::prelude::*;
 use majiang_core::engine::Phase;
 
 use crate::play::{settle_plaques, Plaques, Table};
-use crate::scene::TABLE_TOP_Y;
+use crate::scene::{SeatPlate, TABLE_TOP_Y};
 
 /// 一块番牌的尺寸（米）：40 × 62 mm，厚 10 mm。
 pub const PLAQUE_W: f32 = 0.040;
@@ -44,7 +44,7 @@ const DROP_FROM: f32 = 0.045;
 /// 数字的高度（米）；中心就在牌面正中
 pub const SCORE_H: f32 = 0.034;
 /// 一个字模格（烘出来是 12 × 20 mm，白色字形，颜色由材质给）
-pub const DIGIT_W: f32 = 0.012;
+pub const DIGIT_W: f32 = 0.020;
 pub const DIGIT_H: f32 = 0.020;
 
 /// 字模下标：0..9 是数字，10 = `+`，11 = `-`，12 = `×`。
@@ -56,16 +56,32 @@ pub fn glyph_of(ch: char) -> Option<usize> {
         '+' => Some(10),
         '-' => Some(11),
         '×' => Some(12),
+        '余' => Some(13),
+        '欠' => Some(14),
+        '添' => Some(15),
+        '扣' => Some(16),
         _ => None,
     }
 }
 
-/// 一局分怎么写成字：0 就写 `0`，正数带 `+`（账上要一眼看出是进还是出）。
+/// 一局分怎么写成字：**「添 / 扣」，不用正负号**（用户 2026-11-18 定）。
+///
+/// 「余 / 欠」是**累计**的说法（账上还剩多少），「添 / 扣」是**这一手**的动作
+/// （进了多少、出了多少）—— 两种账不能混着说。
 pub fn score_text(v: i32) -> String {
-    if v == 0 {
-        "0".to_string()
-    } else {
-        format!("{v:+}")
+    match v {
+        0 => "0".to_string(),
+        v if v > 0 => format!("添{v}"),
+        v => format!("扣{}", -v),
+    }
+}
+
+/// 累计分怎么写成字：**用「余 / 欠」，不用正负号**（用户 2026-11-18 定）。
+pub fn total_text(v: i32) -> String {
+    match v {
+        0 => "0".to_string(),
+        v if v > 0 => format!("余{v}"),
+        v => format!("欠{}", -v),
     }
 }
 
@@ -153,6 +169,130 @@ pub fn spawn(commands: &mut Commands, server: &AssetServer, materials: &mut Asse
         draw_mat,
     });
     commands.init_resource::<SettleShown>();
+}
+
+// --- 名牌右边的累计分 -----------------------------------------------------
+//
+// 累计分挂在**名牌上**（用户："如果玩家想看累计分数，我觉得干脆和玩家名字放在一起"）。
+// 名字是烘好的贴图，右边留了一格暗槽（`tools/gen-table-labels.py::plate`），
+// 数字用和铜牌同一套字模拼 —— 只是这里贴在平躺的名牌上，不需要那 180° 的 UV。
+/// 累计分那个数：**跟名字一样大**（用户："积分字体大小与名字相同"）。
+///
+/// 牌上的名字是 60 px 烘的（2.8 px/mm → 字号 21.4 mm）；字模那张图里字形是
+/// 0.86 em 画的，所以缩放 = 21.4 / (0.86 × 20) ≈ 1.24。
+pub const TOTAL_EM: f32 = 0.0214;
+/// 名牌上"余/欠 + 数字"这一串**右端**的位置（名牌局部坐标，米）。
+/// 名牌 160 × 44 mm，名字靠左（17% 处），右边这块留给账。
+pub const TOTAL_RIGHT: f32 = 0.076;
+/// 留给数字的宽度（米）—— 超过就整体缩一点，别压到名字上
+pub const TOTAL_ROOM: f32 = 0.074;
+pub const TOTAL_Z: f32 = 0.0;
+
+/// 一个字模的步进（按格宽的倍数）：数字窄（≈0.62 em），汉字满格（1.0 em）。
+///
+/// 格是正方形的，数字墨迹只有 8~9 mm，按整格推进会排成"1 2"两下里。
+pub fn advance(ch: char) -> f32 {
+    if ch.is_ascii_digit() { 0.62 } else { 1.0 }
+}
+
+#[derive(Resource)]
+pub struct TotalsAssets {
+    mesh: Handle<Mesh>,
+    mats: Vec<Handle<StandardMaterial>>,
+}
+
+#[derive(Component)]
+pub struct TotalDigit;
+
+pub fn spawn_totals(
+    commands: &mut Commands,
+    server: &AssetServer,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+) {
+    // 和 `digit_*` 同一批图，但这里**不转 UV**：名牌是平躺的 Plane3d，字朝玩家读
+    let mesh = meshes.add(
+        Plane3d::default()
+            .mesh()
+            .size(DIGIT_W * DIGIT_H / DIGIT_H, DIGIT_H),
+    );
+    let mut mats = Vec::new();
+    for name in ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]
+        .into_iter()
+        .chain(["plus", "minus", "times", "yu", "qian", "tian", "kou"])
+    {
+        let file = if name.len() == 1 {
+            format!("textures/labels/digit_{name}.png")
+        } else {
+            format!("textures/labels/sign_{name}.png")
+        };
+        let tex: Handle<Image> = server.load(file);
+        mats.push(materials.add(StandardMaterial {
+            base_color_texture: Some(tex),
+            base_color: Color::srgb(0.784, 0.643, 0.376),
+            alpha_mode: AlphaMode::Blend,
+            unlit: true,
+            cull_mode: None,
+            ..default()
+        }));
+    }
+    commands.insert_resource(TotalsAssets { mesh, mats });
+}
+
+/// 累计分变了就重摆那四个数（一局一次，别的帧直接返回）。
+pub fn sync_totals(
+    mut commands: Commands,
+    table: Res<Table>,
+    assets: Option<Res<TotalsAssets>>,
+    plates: Query<(Entity, &SeatPlate)>,
+    children: Query<&Children>,
+    digits: Query<(), With<TotalDigit>>,
+    mut last: Local<Option<[i32; 4]>>,
+) {
+    let Some(assets) = assets else {
+        return;
+    };
+    let (_, total) = crate::play::scores(&table);
+    if last.as_ref() == Some(&total) {
+        return;
+    }
+    *last = Some(total);
+    for (entity, plate) in &plates {
+        if let Ok(kids) = children.get(entity) {
+            for kid in kids.iter() {
+                if digits.contains(kid) {
+                    commands.entity(kid).despawn();
+                }
+            }
+        }
+        let seat = plate.0;
+        let text = total_text(total[seat]);
+        // 字模是 0.86 em 画的，先换算成"和名字同一个字号"
+        let mut k = TOTAL_EM / (0.86 * DIGIT_H);
+        let span: f32 = text.chars().map(advance).sum::<f32>() * DIGIT_W * k;
+        if span > TOTAL_ROOM {
+            k *= TOTAL_ROOM / span;
+        }
+        let cell = DIGIT_W * k;
+        let width: f32 = text.chars().map(|c| advance(c) * cell).sum();
+        let mut x = TOTAL_RIGHT - width;
+        for ch in text.chars() {
+            let Some(g) = glyph_of(ch) else {
+                continue;
+            };
+            let w = advance(ch) * cell;
+            commands.entity(entity).with_children(|parent| {
+                parent.spawn((
+                    TotalDigit,
+                    Mesh3d(assets.mesh.clone()),
+                    MeshMaterial3d(assets.mats[g].clone()),
+                    Transform::from_xyz(x + w / 2.0, 0.0004, TOTAL_Z)
+                        .with_scale(Vec3::new(k, k, 1.0)),
+                ));
+            });
+            x += w;
+        }
+    }
 }
 
 /// 这一局要摆的那一套（描述，不含实体）。

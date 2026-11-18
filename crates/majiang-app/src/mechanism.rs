@@ -406,7 +406,7 @@ pub fn setup(
     let mut digits = Vec::new();
     for name in ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]
         .into_iter()
-        .chain(["plus", "minus", "times"])
+        .chain(["plus", "minus", "times", "yu", "qian", "tian", "kou"])
     {
         let file = if name.len() == 1 {
             format!("textures/labels/digit_{name}.png")
@@ -720,28 +720,29 @@ pub fn sync_score_digits(
         // 铜牌上只有一个数：本局得分。位置就是身份，不写风也不写座位名。
         let text = settle::score_text(now[seat]);
         let k = settle::SCORE_H / settle::DIGIT_H;
-        let step = settle::DIGIT_W * k;
-        let width = step * text.chars().count() as f32;
-        for (i, ch) in text.chars().enumerate() {
+        let cell = settle::DIGIT_W * k;
+        let width: f32 = text.chars().map(|c| settle::advance(c) * cell).sum();
+        let mut x = width / 2.0;
+        for ch in text.chars() {
             let Some(g) = settle::glyph_of(ch) else {
                 continue;
             };
-            // 背面那套坐标是"绕 X 翻 180°"的：它的 +X 指向屏幕**左**。
-            // 所以要反着排，否则 "−5" 会摆成 "5−"（实测踩过）。
-            let x = width / 2.0 - step * (i as f32 + 0.5);
+            let w = settle::advance(ch) * cell;
+            // 背面那套坐标是"绕 X 翻 180°"的：它的 +X 指向屏幕**左**，所以反着排
+            let px = x - w / 2.0;
             commands.entity(entity).with_children(|parent| {
                 parent.spawn((
                     ScoreDigit,
                     Mesh3d(assets.digit_quad.clone()),
                     MeshMaterial3d(assets.digits[g].clone()),
-                    Transform::from_xyz(x, 0.0, 0.0006).with_scale(Vec3::new(k, k, 1.0)),
+                    Transform::from_xyz(px, 0.0, 0.0006).with_scale(Vec3::new(k, k, 1.0)),
                 ));
             });
+            x -= w;
         }
     }
 }
 
-/// 翻转动画。`p` 从 0 到 1 绕**自身中线**转 180°，过程中抬 4 mm 越过台呢。
 /// 洞的显隐：只在"板正在翻"和"板已经翻走"的时候露出来，
 /// 板落回来压住它时干脆隐藏 —— 靠深度顺序去赌太脆（板是 10 mm 厚的实体，
 /// 洞面片会插在它的体积里）。
@@ -796,6 +797,7 @@ fn flip_ease(t: f32) -> f32 {
     }
 }
 
+/// 翻转动画。`p` 从 0 到 1 绕**自身中线**转 180°，过程中抬 4 mm 越过台呢。
 pub fn animate_plates(
     time: Res<Time>,
     focus: Res<PlateFocus>,

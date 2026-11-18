@@ -27,9 +27,11 @@ FONT = ROOT / "assets/fonts/NotoSansSC-Medium.ttf"
 OUT = ROOT / "assets/textures/labels"
 
 INK = (255, 252, 244, 255)
-PLATE = (384, 120)
+# 名牌 160 × 32 mm，2.8 px/mm（牌越浅，近沿越不会被立着的牌挡住）
+PLATE = (448, 90)
 # 座位 1/2/3 的名字（座位 0 是玩家自己，那一侧不印）
-NAMES = {1: "老炮", 2: "苏苏", 3: "老陈"}
+# 四家都印：用户 2026-11-18 定"四家都挂名牌下"，自己那侧也补一块
+NAMES = {0: "你", 1: "老炮", 2: "苏苏", 3: "老陈"}
 
 
 def halo(layer: Image.Image, blur: int, alpha: int) -> Image.Image:
@@ -52,10 +54,11 @@ def dot() -> Image.Image:
 
 
 def plate(name: str) -> Image.Image:
-    """座位牌：深色底板 + 象牙字。
+    """座位牌：深色底板 + 象牙字；名字靠左，右边半块留给**累计分**。
 
-    底板是必须的：台呢深绿、带绒布纹理，字直接压上去对比度不够（试过，远看是一片浅色糊影）。
-    做成一块很淡的暗色圆角牌，像嵌在桌上的一小块牌子。
+    底板是必须的：台呢深绿、带绒布纹理，字直接压上去对比度不够（远看是一片浅色糊影）。
+    累计分（"余 12 / 欠 4"）运行时用铜色字模拼在同一块底板上 —— 用户 2026-11-18：
+    "积分不再额外添加背景，使用名字牌背景即可"，所以这里不挖槽。
     """
     img = Image.new("RGBA", PLATE, (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
@@ -66,11 +69,13 @@ def plate(name: str) -> Image.Image:
         outline=(200, 196, 180, 60),
         width=2,
     )
+    # 记分槽：右侧 40%，比底板再深一档，像挖出来的一格
     text = Image.new("RGBA", PLATE, (0, 0, 0, 0))
     td = ImageDraw.Draw(text)
-    font = ImageFont.truetype(str(FONT), 70)
+    font = ImageFont.truetype(str(FONT), 60)
     l, t, r, b = td.textbbox((0, 0), name, font=font)
-    td.text(((PLATE[0] - (r - l)) / 2 - l, (PLATE[1] - (b - t)) / 2 - t),
+    # 名字居中在**左边那 60%**
+    td.text((int(PLATE[0] * 0.17) - (r - l) / 2 - l, (PLATE[1] - (b - t)) / 2 - t),
             name, font=font, fill=INK)
     glow = halo(text, 7, 120)
     return Image.alpha_composite(Image.alpha_composite(img, glow), text)

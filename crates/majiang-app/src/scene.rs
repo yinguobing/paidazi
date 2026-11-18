@@ -730,8 +730,9 @@ impl TileAssets {
                 .size(WIND_QUAD_SIZE, WIND_QUAD_SIZE),
         );
 
-        // 座位 1/2/3 各一块名牌（座位 0 是自己，不印）
-        let seat_plate_materials = (1..4)
+        // 四家各一块名牌：用户 2026-11-18 定"四家都挂名牌下" —— 自己那侧也补一块，
+        // 近端桌沿要挪进画面（摄像头的事，玩家自己调）。
+        let seat_plate_materials = (0..4)
             .map(|seat| {
                 let tex: Handle<Image> =
                     asset_server.load(format!("textures/labels/seat{seat}.png"));
@@ -775,6 +776,12 @@ impl TileAssets {
         }
     }
 }
+
+/// 边栏上的一块座位名牌（0..4 = 你/老炮/苏苏/老陈）。
+///
+/// 名字是烘好的贴图，右边一格留给**累计分**（`settle::sync_totals` 往里摆铜字）。
+#[derive(Component)]
+pub struct SeatPlate(pub usize);
 
 /// 牌实体上的标记。M6 的拾取、M7 的动画都靠它找回牌 —— 现在只写不读，
 /// 等拾取接上就有主了。
@@ -1183,6 +1190,7 @@ pub fn setup_table_scene(
     let felt = spawn_table(&mut commands, &mut meshes, &mut materials, &maps, &asset_server);
     // 结算牌（番牌 / 荒庄牌）：牌面在这里挂上句柄，摆不摆由 `settle::sync_settle` 决定
     crate::settle::spawn(&mut commands, &asset_server, &mut materials);
+    crate::settle::spawn_totals(&mut commands, &asset_server, &mut meshes, &mut materials);
     // 桌心机关：方位字就长在它们正面，翻转即变筹码
     let plates = crate::mechanism::setup(
         &mut commands,
@@ -1505,14 +1513,15 @@ fn spawn_room(
     // 桌心四个方位字已经搬到机关的正面（`mechanism.rs`）：它们不再是一张浮在台呢上的
     // 贴图，而是"藏成台呢的机关板"上的字 —— 翻转时整块板跟着翻。
     // 老的 `WindQuad` 只剩标记类型留给兼容，不再生成实体。
-    // 三家 AI 的座位名牌（自己那侧不印）
-    for seat in 1..4 {
+    // 四家的座位名牌（含自己那侧）；右边那一格是累计分，数字由 `settle::sync_totals` 摆
+    for seat in 0..4 {
         commands.spawn((
             Mesh3d(assets.seat_plate_mesh.clone()),
-            MeshMaterial3d(assets.seat_plate_materials[seat - 1].clone()),
+            MeshMaterial3d(assets.seat_plate_materials[seat].clone()),
             seat_plate_pose(seat),
             RenderLayers::layer(0),
             NotShadowCaster,
+            SeatPlate(seat),
         ));
     }
 }
@@ -2521,9 +2530,14 @@ pub struct WindQuad;
 ///
 /// 直接印在木质桌沿的顶面上（像嵌进去的一块小牌子）。桌沿顶面高 18 mm，
 /// 名牌抬 1 mm 贴在上面。
-pub const SEAT_PLATE_RADIUS: f32 = TABLE_SIZE / 2.0 + RIM_W / 2.0;
+/// 名牌离桌心的距离：往**外沿**推，整块落在桌沿的外半边（0.463~0.495 m），
+/// 这样它和手牌之间隔开、不会被挡住，同时不探出桌沿。
+pub const SEAT_PLATE_RADIUS: f32 = TABLE_SIZE / 2.0 + RIM_W * 0.645;
 /// 名牌面片多大（米）。4:1 左右，跟烘出来的字图一致。
-pub const SEAT_PLATE_SIZE: (f32, f32) = (0.14, 0.044);
+/// 名牌尺寸：160 × **32** mm。浅一点是为了让它的**近沿**躲开立着的手牌 ——
+/// 55° 俯角下 42 mm 高的牌会挡住身后约 30 mm，44 mm 深的名牌下半截总被吃掉，
+/// 累计分摆上去就被切掉一块（实测）。
+pub const SEAT_PLATE_SIZE: (f32, f32) = (0.16, 0.032);
 /// 光点贴在台呢上抬 1 mm，免得跟绒毛 z-fight
 pub const LABEL_LIFT: f32 = 0.001;
 

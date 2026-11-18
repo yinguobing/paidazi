@@ -252,6 +252,7 @@ fn main() {
             mechanism::sync_holes,
             mechanism::debug_plate_faces,
             mechanism::sync_score_digits,
+            settle::sync_totals,
         )
             // 记分面要读牌局（一局结束才翻上来），开局之前这张桌子还没有 Table
             .run_if(resource_exists::<play::Table>),
