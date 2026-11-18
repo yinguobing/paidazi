@@ -266,6 +266,56 @@ mod tests {
         );
     }
 
+    /// 两位数、三位数的局数（「十三」「二十一」）也得换到对的那张图上：
+    /// 侧板每格只放得下一个数字，这是设计上唯一没在屏幕上看过的东西。
+    #[test]
+    fn 两位数局数也换对了() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        let mut world = World::new();
+        let mut materials = Assets::<StandardMaterial>::default();
+        let mut images = Assets::<Image>::default();
+        let numerals: Vec<Handle<Image>> = (1..=NUMERALS).map(|_| images.add(Image::default())).collect();
+        let nums = [
+            materials.add(StandardMaterial::default()),
+            materials.add(StandardMaterial::default()),
+        ];
+        world.insert_resource(materials);
+        world.insert_resource(Plaque {
+            numerals: numerals.clone(),
+            nums,
+            shown: None,
+        });
+
+        let mut game = game();
+        game.circle = 2; // 第三圈
+        let mut table = Table::new(game, false, false);
+        table.series.round_no = 12; // 第十三局
+        world.insert_resource(table);
+
+        world.run_system_once(sync_plaque).unwrap();
+        let materials = world.resource::<Assets<StandardMaterial>>();
+        let plaque = world.resource::<Plaque>();
+        assert_eq!(plaque.shown, Some((3, 13)));
+        assert_eq!(
+            materials.get(&plaque.nums[1]).unwrap().base_color_texture,
+            Some(numerals[12].clone()),
+            "第 13 局用 numeral_13（十三）"
+        );
+
+        // 连庄能把局数顶过二十：二十一 三个字，图也得有
+        world.resource_mut::<Table>().series.round_no = 20;
+        world.run_system_once(sync_plaque).unwrap();
+        let materials = world.resource::<Assets<StandardMaterial>>();
+        let plaque = world.resource::<Plaque>();
+        assert_eq!(plaque.shown, Some((3, 21)));
+        assert_eq!(
+            materials.get(&plaque.nums[1]).unwrap().base_color_texture,
+            Some(numerals[20].clone()),
+            "第 21 局用 numeral_21（二十一）"
+        );
+    }
+
     /// 烘出来的贴图都得在：牌面一张、数字 32 张。
     #[test]
     fn 贴图都在() {

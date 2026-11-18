@@ -260,6 +260,8 @@ pub fn start_game(
     // 发牌动画不在这儿挂：开局那一秒 3D 还可能画不出来（黑屏），
     // 由加载界面（boot）等到画面真的出来之后再 begin_deal
     let mut table = Table::new(game, tuning().autoplay, true);
+    // `MJ3D_ROUND=12` 直接从第 13 局开打（验收侧板上的两位数/三位数字）
+    table.series.round_no = tuning().round;
     table.record = crate::replay::Record::new(seed, dealer, tuning().circle, tuning().rule.clone());
     // 玩家在游戏里调过的设置优先于环境变量（环境变量只是默认值）
     let prefs = crate::settings::load();

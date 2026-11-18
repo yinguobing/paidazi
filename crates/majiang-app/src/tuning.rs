@@ -64,6 +64,8 @@ pub struct Tuning {
     pub dealer: usize,
     /// 从哪一圈开打（验收用）
     pub circle: usize,
+    /// 从第几局开打，0 起（`MJ3D_ROUND=12` 就是「第 13 局」，验收两位数的侧板）
+    pub round: u32,
     /// 自播（四个座位都交给 AI）
     pub autoplay: bool,
     /// 跳过发牌动画
@@ -149,6 +151,7 @@ impl Default for Tuning {
             seed: None,
             dealer: 0,
             circle: 0,
+            round: 0,
             autoplay: false,
             no_deal: false,
             no_ghost: false,
@@ -209,6 +212,10 @@ impl Tuning {
                 .and_then(|v| v.trim().parse::<usize>().ok())
                 .unwrap_or(0)
                 .min(3),
+            round: std::env::var("MJ3D_ROUND")
+                .ok()
+                .and_then(|v| v.trim().parse::<u32>().ok())
+                .unwrap_or(0),
             autoplay: flag("MJ3D_AUTOPLAY"),
             no_deal: flag("MJ3D_NO_DEAL"),
             no_ghost: flag("MJ3D_NO_GHOST"),

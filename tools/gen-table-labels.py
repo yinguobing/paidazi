@@ -93,7 +93,11 @@ CHINESE = ["一", "二", "三", "四", "五", "六", "七", "八", "九", "十",
 #: 一块板上的三格：上「第」、中数字、下「圈 / 局」（板中心为 0）
 SLOT_Z = (-17.0, 0.0, 17.0)
 GLYPH_MM = 12.0
-NUM_MM = (24.0, 15.0)  # 两个字的数字（十一…三十二）横着排在格子里
+NUM_MM = (24.0, 15.0)  # 数字那一格（= sideboard.rs 的 NUM_SIZE）
+#: 数字的墨迹最多占多大。格子是 24 × 15 mm，留边不是为了好看 ——
+#: 墨迹**超出格子就真的被面片切掉**（十三 以前按固定字号排，二十一以后三个字直接把
+#: 两边切平）。所以这里按墨迹实测尺寸收敛字号，而不是按字数分两档。
+NUM_INK_MM = (21.0, 12.0)
 
 
 def px(mm: float) -> int:
@@ -126,17 +130,33 @@ def board(bottom: str) -> Image.Image:
 
 
 def numeral(n: int) -> Image.Image:
-    """板上的那一格数字：透明底、漆红，单独一张（运行时换贴图）。"""
+    """板上的那一格数字：透明底、漆红，单独一张（运行时换贴图）。
+
+    字号不是按字数拍的，是**量出来的**：从 `GLYPH_MM` 往下收，直到墨迹装进
+    `NUM_INK_MM`。一、九这种单个字保持 12 mm；十一…二十 收到 9 mm 左右还宽宽松松；
+    二十一…三十二 三个字只能收到 7 mm 一档，但不切边。
+    """
     ppm = 24
     w, h = int(NUM_MM[0] * ppm), int(NUM_MM[1] * ppm)
     img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
     text = CHINESE[n - 1]
-    size = GLYPH_MM * (1.0 if len(text) == 1 else 0.78)
-    font = ImageFont.truetype(str(FONT), int(size * ppm))
-    l, t, r, b = d.textbbox((0, 0), text, font=font)
+
+    size = GLYPH_MM
+    while True:
+        font = ImageFont.truetype(str(FONT), int(round(size * ppm)))
+        l, t, r, b = d.textbbox((0, 0), text, font=font)
+        if (r - l) <= NUM_INK_MM[0] * ppm and (b - t) <= NUM_INK_MM[1] * ppm:
+            break
+        size -= 0.5
+        assert size > 4.0, f"{n}「{text}」缩到 {size} mm 还装不进 {NUM_INK_MM}"
     d.text(((w - (r - l)) / 2 - l, (h - (b - t)) / 2 - t), text, font=font, fill=INK_RED)
-    return img
+    return img, size
+
+
+def numeral_ink(img: Image.Image) -> tuple[int, int]:
+    bb = img.split()[3].getbbox()
+    return bb[2] - bb[0], bb[3] - bb[1]
 
 
 def main() -> None:
@@ -154,7 +174,14 @@ def main() -> None:
         print(f"{p.relative_to(ROOT)}  {bottom}")
     for n in range(1, len(CHINESE) + 1):
         p = OUT / f"numeral_{n:02}.png"
-        numeral(n).save(p)
+        img, size = numeral(n)
+        ink = numeral_ink(img)
+        img.save(p)
+        # 墨迹必须留在画布内：出了边就不是"留白不够"，是面片直接切字
+        assert ink[0] < NUM_MM[0] * 24 and ink[1] < NUM_MM[1] * 24, f"{n} 墨迹 {ink} 出界"
+        if n in (1, 10, 11, 13, 20, 21, 29, 32):
+            print(f"  {p.name}  {CHINESE[n - 1]:<4} 字号 {size:>4.1f} mm  墨迹 "
+                  f"{ink[0] / 24:.1f} × {ink[1] / 24:.1f} mm")
     print(f"{OUT.relative_to(ROOT)}/numeral_01..{len(CHINESE):02}.png  （{len(CHINESE)} 张）")
 
 
