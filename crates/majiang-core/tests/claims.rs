@@ -667,12 +667,86 @@ fn 询问窗没有回合() {
 /// 荒庄时牌墙**必须还留着 16 张**（8 墩）没摸。
 ///
 /// 用户 2026-11-18："可摸的牌数量在山西麻将里有要求，每一局结束时，必须保留
-/// 牌墙尾部的 16 张牌"。这条从"牌墙尾部的 16 张不许摸"一路验到桌上：
-/// 把一局打空（一家都不报听，没人能胡 → 必然荒庄），数剩下的墙牌。
+/// 牌墙尾部的 16 张牌。"这条从"规则数字"一路验到"桌面上真的剩 16 张"：
+/// 跑十二副牌，一家都不报听（谁也不能胡）→ 必然荒庄 → 数剩下的墙牌。
 #[test]
 fn 荒庄时牌墙还留着十六张() {
-    let mut g = Game::new(Rules::shanxi(), 7, seats(), 0);
-    g.start();
+    for seed in 1..=12u32 {
+        let mut g = Game::new(Rules::shanxi(), seed, seats(), 0);
+        g.start();
+        let mut guard = 0;
+        while g.phase != Phase::Ended && guard < 4000 {
+            guard += 1;
+            let Some(pending) = g.pending.clone() else {
+                break;
+            };
+            let seat = pending.acting_seat();
+            let action = match &pending {
+                Pending::Turn { .. } => {
+                    Action::discard(majiang_core::tile::from_counts(&g.players[seat].hand)[0])
+                }
+                Pending::Claim { .. } => Action::Pass,
+            };
+            let _ = g.act(seat, action);
+        }
+        assert!(
+            matches!(g.result, Some(RoundResult::Draw)),
+            "种子 {seed}：没报听谁都不能胡，该打到荒庄，实际 {:?}",
+            g.result
+        );
+        assert_eq!(g.wall_remain(), 16, "种子 {seed}：荒庄时牌墙该剩 16 张");
+        assert_eq!(g.drawable(), 0, "种子 {seed}：一张也不能再摸了");
+    }
+}
+
+/// **有杠的局也一样**：荒庄还是只剩 16 张。
+///
+/// 用户 2026-11-18 后来又定："无论有没有杠都只留 16 张。"
+/// 旧实现有一条"每开一个杠多留 1 墩"，杠从牌尾补牌、又多留 2 张，
+/// 有杠的局面荒庄时桌上会剩 16 + 2×杠数 张。那条已经去掉（`Rules::reserve_dun`
+/// 就只是 8 墩），这条测试守着它别再回来。
+#[test]
+fn 有杠的局荒庄也只剩十六张() {
+    // 手搭一副带暗杠的局面：座位 0 手里四张东
+    let mut g = blank_game(Rules::shanxi(), 3);
+    let seat = 0;
+    g.players[seat].hand = counts(&[
+        honor(1),
+        honor(1),
+        honor(1),
+        honor(1),
+        man(1),
+        man(2),
+        man(3),
+        man(4),
+        man(5),
+        man(6),
+        pin(1),
+        pin(2),
+        pin(3),
+        pin(4),
+    ]);
+    g.phase = Phase::Turn;
+    g.turn = seat;
+    let options = g.turn_options(seat);
+    g.pending = Some(Pending::Turn {
+        seat,
+        drawn: None,
+        after_pong: false,
+        after_kong: false,
+        options,
+    });
+    g.act(
+        seat,
+        Action::Kong {
+            tile: Some(Tile::new(honor(1))),
+            kind: Some(majiang_core::engine::KongKind::Concealed),
+        },
+    )
+    .expect("暗杠");
+    assert_eq!(g.kong_count_total(), 1, "得真的杠了一个，不然这条测试白跑");
+
+    // 剩下的一路打空：不碰不胡，必然荒庄
     let mut guard = 0;
     while g.phase != Phase::Ended && guard < 4000 {
         guard += 1;
@@ -682,19 +756,22 @@ fn 荒庄时牌墙还留着十六张() {
         let seat = pending.acting_seat();
         let action = match &pending {
             Pending::Turn { .. } => {
-                let tile = majiang_core::tile::from_counts(&g.players[seat].hand)[0];
+                let hand = majiang_core::tile::from_counts(&g.players[seat].hand);
+                let Some(tile) = hand.first().copied() else {
+                    break;
+                };
                 Action::discard(tile)
             }
-            // 不碰不杠：这一局一个杠都没有，保留数就是干净的 8 墩
             Pending::Claim { .. } => Action::Pass,
         };
         let _ = g.act(seat, action);
     }
     assert!(
         matches!(g.result, Some(RoundResult::Draw)),
-        "没报听谁都不能胡，这副牌该打到荒庄，实际 {:?}",
+        "该打到荒庄，实际 {:?}",
         g.result
     );
-    assert_eq!(g.wall_remain(), 16, "荒庄时牌墙该剩 16 张");
-    assert_eq!(g.drawable(), 0, "一张也不能再摸了");
+    assert_eq!(g.kong_count_total(), 1);
+    assert_eq!(g.wall_remain(), 16, "有杠的局荒庄也只剩 16 张");
+    assert_eq!(g.drawable(), 0);
 }

@@ -77,10 +77,8 @@ pub struct Rules {
     pub win_ends_round: bool,
     /// 开杠从牌墙尾部补牌
     pub kong_back_draw: bool,
-    /// 牌墙留最后几墩
+    /// 牌墙尾部留最后几墩不摸（`8` = 16 张）
     pub reserve_dun: u8,
-    /// 每杠多留 1 墩
-    pub kong_adds_reserve: bool,
     /// 每家起手张数（庄家多摸一张）
     pub deal_count: u8,
     /// 立四玩法：起手必须锁定的张数（太原为 4）
@@ -109,7 +107,6 @@ impl Rules {
             win_ends_round: true,
             kong_back_draw: true,
             reserve_dun: 8,
-            kong_adds_reserve: true,
             deal_count: 13,
             locked_tiles: 0,
             thinking: false,
@@ -177,14 +174,14 @@ impl Rules {
 }
 
 /// 牌墙保留张数。杠越多留得越多（立四规则：1 杠 7 墩、2 杠 8 墩……）。
-pub fn reserve_tiles(rules: &Rules, kong_count: usize) -> usize {
-    let dun = rules.reserve_dun as usize
-        + if rules.kong_adds_reserve {
-            kong_count
-        } else {
-            0
-        };
-    dun * 2
+/// 牌尾要留几张不许摸。
+///
+/// **跟开了几个杠无关。** 旧实现还带一条"每开一个杠多留 1 墩"，杠从牌尾补牌、
+/// 多留 2 张，于是有杠的局面荒庄时桌上会剩 16 + 2×杠数 张 —— 用户 2026-11-18
+/// 定的规矩是"无论有没有杠都只留 16 张"，所以那一档去掉了：杠照样从牌尾补，
+/// 补掉的就补掉了，牌墙剩 16 张时该荒庄就荒庄。
+pub fn reserve_tiles(rules: &Rules) -> usize {
+    rules.reserve_dun as usize * 2
 }
 
 /// 手牌（含副露）实际用了哪几门数牌，返回位掩码（bit0=万 bit1=筒 bit2=条）。
@@ -247,19 +244,19 @@ mod tests {
         assert_eq!(Rules::shanxi().with_circle_wind(0).house.circle_wind, 0);
     }
 
-    /// 牌墙尾部那几墩不摸：留 8 墩（16 张），每开一个杠再多留 1 墩。
+    /// 牌尾永远留 16 张 —— **有没有杠都一样**。
     ///
     /// 16 张是用户 2026-11-18 说的山西规矩："每一局结束时，必须保留牌墙尾部的
-    /// 16 张牌"。以前这里抄的是旧版的 7 墩（14 张），少留了 2 张 ——
-    /// 结果就是荒庄点比规矩晚了 2 张，桌面最后只剩 14 张牌墙。
+    /// 16 张牌"。以前抄的是旧版的 7 墩（14 张），少 2 张；再加上"每杠多留 1 墩"
+    /// 那一档，有杠的局面又变成 16 + 2×杠数。现在两条都定了：8 墩、不随杠变。
     #[test]
-    fn 牌尾留十六张每杠再多留一墩() {
+    fn 牌尾永远留十六张() {
         let r = Rules::shanxi();
-        assert_eq!(reserve_tiles(&r, 0), 16, "8 墩 = 16 张");
-        assert_eq!(reserve_tiles(&r, 2), 20, "两个杠再多留 2 墩");
+        assert_eq!(reserve_tiles(&r), 16, "8 墩 = 16 张");
         // 四个预设都走这条（其余三个是 `..Self::shanxi()`）
         for preset in [Rules::shanxi(), Rules::taiyuan(), Rules::yuci(), Rules::changzhi()] {
             assert_eq!(preset.reserve_dun, 8, "{} 的牌尾保留", preset.name);
+            assert_eq!(reserve_tiles(&preset), 16, "{} 的牌尾张数", preset.name);
         }
     }
 }

@@ -419,7 +419,7 @@ impl Game {
     }
 
     pub fn reserve(&self) -> usize {
-        reserve_tiles(&self.rules, self.kong_count_total())
+        reserve_tiles(&self.rules)
     }
 
     pub fn wall_remain(&self) -> usize {
