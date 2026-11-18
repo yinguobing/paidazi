@@ -18,6 +18,7 @@
 //! 桌面被它照出一块亮区；其余压暗。
 
 use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
 
 use bevy::post_process::bloom::Bloom;
 use bevy::post_process::dof::DepthOfField;
@@ -110,6 +111,39 @@ pub struct MenuProp;
 #[derive(Component)]
 pub struct MenuUi;
 
+/// 菜单里可以点的一行。`page` 决定它属于哪一页（换页时只管显隐）。
+#[derive(Component, Clone, Copy, Debug)]
+pub struct MenuItem {
+    pub act: MenuAct,
+    pub page: u8,
+    /// 原始字面（焦点变化时要重写成 `› xxx`）
+    pub label: &'static str,
+}
+
+/// 菜单动作
+#[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MenuAct {
+    Start,
+    Settings,
+    About,
+    Quit,
+    Back,
+    RuleCycle,
+    Volume(i8),
+    Pace(i8),
+    HintCycle,
+    ResetAll,
+}
+
+/// 当前页 / 焦点 / 这一页的条目（按显示顺序）
+#[derive(Resource, Default)]
+pub struct MenuNav {
+    pub page: u8,
+    pub focus: usize,
+    /// 鼠标悬停的条目
+    pub hovered: Option<Entity>,
+}
+
 /// 手调时的读数（按 `T` 显隐；按 `P` 把当前值打进日志）
 #[derive(Component)]
 pub struct MenuHud;
@@ -123,6 +157,8 @@ pub struct TuneHud {
 /// 屏幕上的标题/条目字号（逻辑像素）
 const TITLE_PX: f32 = 92.0;
 const ITEM_PX: f32 = 34.0;
+/// 二级页（设置/关于）条目小一档
+const ITEM_PX_SM: f32 = 26.0;
 
 /// 菜单的选择（规矩、页码）。**跨菜单会话保留**，所以是全局资源。
 #[derive(Resource, Default)]
@@ -213,6 +249,11 @@ pub fn setup_assets(mut commands: Commands, server: Res<AssetServer>) {
     }
     commands.insert_resource(choice);
     commands.init_resource::<MenuTune>();
+    commands.init_resource::<MenuNav>();
+    commands.insert_resource(MenuSettings {
+        inner: crate::settings::load(),
+        note: String::new(),
+    });
     commands.init_resource::<TuneHud>();
     commands.init_resource::<MenuBackdrop>();
 }
@@ -698,14 +739,12 @@ fn spawn_text(
             ))
             .id(),
     );
-    // 一块从左下角数起的竖排区域：标题在上，条目在下 —— 传统菜单的排法，
-    // 但整体压在画面左下，给灯和桌面让出中间
+    // 居中的文字块：整宽一列，内容居中，落在画面下方
     let root = commands
         .spawn((
             MenuUi,
             Node {
                 position_type: PositionType::Absolute,
-                // **纯粹的居中**：整宽一行，内容居中，落在画面下方
                 left: percent(0.0),
                 width: percent(100.0),
                 bottom: percent(30.0),
@@ -715,80 +754,173 @@ fn spawn_text(
                 ..default()
             },
         ))
-        .with_children(|root| {
-            root.spawn((
-                Text::new("麻将"),
-                TextFont {
-                    font: font.clone(),
-                    font_size: FontSize::Px(TITLE_PX),
-                    ..default()
-                },
-                TextColor(TEXT),
-                TextLayout::new(Justify::Left, LineBreak::WordBoundary),
-            ));
-            // 标题下面一道极细的铜线：菜单的"版口"
-            root.spawn((
+        .id();
+    backdrop.ui.push(root);
+
+    // 标题 + 铜线（三页共用，不参与换页）
+    commands.entity(root).with_children(|root| {
+        root.spawn((
+            Text::new("麻将"),
+            TextFont {
+                font: font.clone(),
+                font_size: FontSize::Px(TITLE_PX),
+                ..default()
+            },
+            TextColor(TEXT),
+            TextLayout::new(Justify::Left, LineBreak::WordBoundary),
+        ));
+        root.spawn((
+            Node {
+                width: px(150),
+                height: px(1),
+                margin: UiRect::vertical(px(10)),
+                ..default()
+            },
+            BackgroundColor(BRASS),
+        ));
+    });
+
+    // 每一页一个子容器；条目都带 `MenuItem{page}`，换页只切显隐
+    for page in 0..3u8 {
+        let list = commands
+            .spawn((
+                MenuPageRoot(page),
+                // 换页用 `Display::None`：`Visibility::Hidden` 仍然占布局，
+                // 三个页的条目会互相顶，整块字就跑到画面顶上去了
                 Node {
-                    width: px(150),
-                    height: px(1),
-                    margin: UiRect::vertical(px(10)),
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
+                    row_gap: px(4),
+                    display: if page == 0 { Display::Flex } else { Display::None },
                     ..default()
                 },
-                BackgroundColor(BRASS),
-            ));
-            for (label, dim) in [
-                ("开始一将", false),
-                ("设置", true),
-                ("关于", true),
-                ("退出", true),
-            ] {
-                root.spawn((
+            ))
+            .id();
+        commands.entity(root).add_child(list);
+        backdrop.ui.push(list);
+        // 这一页的条目：一行一个字节点，带 `MenuItem`（换页只切显隐）
+        commands.entity(list).with_children(|list_cmd| {
+            for (label, act) in page_items(page) {
+                list_cmd.spawn((
+                    MenuItem { act, page, label },
                     Text::new(label),
                     TextFont {
                         font: font.clone(),
-                        font_size: FontSize::Px(ITEM_PX),
+                        font_size: FontSize::Px(if page == 0 { ITEM_PX } else { ITEM_PX_SM }),
                         ..default()
                     },
-                    TextColor(if dim { DIM } else { TEXT }),
-                    TextLayout::new(Justify::Left, LineBreak::WordBoundary),
+                    TextColor(DIM),
+                    TextLayout::new(Justify::Center, LineBreak::WordBoundary),
+                    // 上下留 3 px，行与行之间不挤
+                    Node {
+                        margin: UiRect::vertical(px(3)),
+                        ..default()
+                    },
                 ));
             }
-            // 手调读数（左上角，小字）
-            root.spawn((
-                MenuHud,
-                Visibility::Hidden,
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(0),
-                    top: px(-210),
-                    width: px(420),
-                    ..default()
-                },
-                Text::new(""),
-                TextFont {
-                    font: font.clone(),
-                    font_size: FontSize::Px(15.0),
-                    ..default()
-                },
-                TextColor(Color::srgba(0.93, 0.90, 0.83, 0.55)),
-            ));
-            // 规矩：一行小字，选中的那颗是亮的
-            root.spawn((
-                Node {
-                    margin: UiRect::top(px(18)),
-                    ..default()
-                },
-                Text::new("山西　太原　榆次　长治"),
-                TextFont {
-                    font: font.clone(),
-                    font_size: FontSize::Px(20.0),
-                    ..default()
-                },
-                TextColor(DIM),
-            ));
-        })
+        });
+    }
+
+    // 规矩那行：只在第 0 页
+    let rules = commands
+        .spawn((
+            MenuPageRoot(0),
+            Node {
+                margin: UiRect::top(px(14)),
+                display: Display::Flex,
+                ..default()
+            },
+            Text::new(rule_line(0)),
+            TextFont {
+                font: font.clone(),
+                font_size: FontSize::Px(20.0),
+                ..default()
+            },
+            TextColor(DIM),
+            TextLayout::new(Justify::Center, LineBreak::WordBoundary),
+            RuleLine,
+        ))
         .id();
-    backdrop.ui.push(root);
+    commands.entity(root).add_child(rules);
+    backdrop.ui.push(rules);
+
+    // 手调读数（默认隐藏）
+    let hud = commands
+        .spawn((
+            MenuUi,
+            MenuHud,
+            Visibility::Hidden,
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(16),
+                top: px(12),
+                width: px(460),
+                ..default()
+            },
+            Text::new(""),
+            TextFont {
+                font,
+                font_size: FontSize::Px(15.0),
+                ..default()
+            },
+            TextColor(Color::srgba(0.93, 0.90, 0.83, 0.55)),
+        ))
+        .id();
+    backdrop.ui.push(hud);
+}
+
+/// 一页的容器（换页时切 `Display`）
+#[derive(Component)]
+pub struct MenuPageRoot(pub u8);
+
+/// 规矩那一行（换规矩时要重写）
+#[derive(Component)]
+pub struct RuleLine;
+
+/// 三行规矩里的选中项用「」括起来
+fn rule_line(rule: usize) -> String {
+    RULES
+        .iter()
+        .enumerate()
+        .map(|(i, (_, name))| {
+            if i == rule {
+                format!("「{name}」")
+            } else {
+                name.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("　")
+}
+
+/// 各页的条目表：`(字面, 动作)`。顺序就是上下键的顺序。
+pub fn page_items(page: u8) -> Vec<(&'static str, MenuAct)> {
+    match page {
+        0 => vec![
+            ("开始一将", MenuAct::Start),
+            ("设置", MenuAct::Settings),
+            ("关于", MenuAct::About),
+            ("规矩", MenuAct::RuleCycle),
+            ("退出", MenuAct::Quit),
+        ],
+        1 => vec![
+            ("牌声 -", MenuAct::Volume(-1)),
+            ("牌声 +", MenuAct::Volume(1)),
+            ("念牌 -", MenuAct::Volume(-2)),
+            ("念牌 +", MenuAct::Volume(2)),
+            ("节奏 -", MenuAct::Pace(-1)),
+            ("节奏 +", MenuAct::Pace(1)),
+            ("听牌提示", MenuAct::HintCycle),
+            ("还原出厂", MenuAct::ResetAll),
+            ("返回", MenuAct::Back),
+        ],
+        _ => vec![
+            ("版本 0.2.0", MenuAct::Back),
+            ("字体 朱雀仿宋（OFL 1.1）", MenuAct::Back),
+            ("壁画 永乐宫《朝元图》（公有领域）", MenuAct::Back),
+            ("返回", MenuAct::Back),
+        ],
+    }
 }
 
 /// 象牙：字的主色（跟牌局同一套墨）
@@ -866,6 +998,239 @@ pub fn sync_sideboard(
         if *vis != want {
             *vis = want;
         }
+    }
+}
+
+/// 鼠标/键盘驱动菜单：悬停、点击、上下键、回车、Esc 返回。
+///
+/// 命中判定不用 picking 插件：拿 UI 的 `ComputedNode`（尺寸）和 `UiGlobalTransform`
+/// （中心）自己算矩形，跟 3D 那套光线打平面的手感一致。
+#[allow(clippy::too_many_arguments)]
+pub fn menu_input(
+    keys: Res<ButtonInput<KeyCode>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut nav: ResMut<MenuNav>,
+    items: Query<(Entity, &ComputedNode, &UiGlobalTransform, &MenuItem, &Visibility)>,
+    mut next: ResMut<NextState<crate::AppState>>,
+    mut choice: ResMut<MenuChoice>,
+    mut exit: MessageWriter<AppExit>,
+    mut settings: ResMut<MenuSettings>,
+) {
+    // ---- 当前页的条目，按节点在屏幕上的位置从上到下排 ----
+    let mut rows: Vec<(f32, f32, Entity, MenuAct, Vec2, Vec2)> = Vec::new();
+    for (entity, node, tf, item, vis) in &items {
+        if item.page != nav.page || *vis == Visibility::Hidden {
+            continue;
+        }
+        let scale = node.inverse_scale_factor;
+        let center = tf.translation * scale;
+        let size = node.size() * scale;
+        rows.push((center.y, center.x, entity, item.act, center, size));
+    }
+    rows.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+
+    // ---- 鼠标 ----
+    let mut clicked: Option<MenuAct> = None;
+    if let Ok(window) = windows.single()
+        && let Some(cursor) = window.cursor_position()
+    {
+        nav.hovered = None;
+        for (_, _, entity, act, center, size) in &rows {
+            if (cursor - *center).abs().cmple(*size / 2.0).all() {
+                nav.hovered = Some(*entity);
+                if mouse.just_pressed(MouseButton::Left) {
+                    clicked = Some(*act);
+                }
+                break;
+            }
+        }
+    }
+
+    // ---- 键盘 ----
+    let n = rows.len();
+    if n > 0 {
+        if keys.just_pressed(KeyCode::ArrowDown) {
+            nav.focus = (nav.focus + 1) % n;
+        }
+        if keys.just_pressed(KeyCode::ArrowUp) {
+            nav.focus = (nav.focus + n - 1) % n;
+        }
+        if keys.just_pressed(KeyCode::Enter) && clicked.is_none() {
+            clicked = Some(rows[nav.focus.min(n - 1)].3);
+        }
+    }
+    if keys.just_pressed(KeyCode::Escape) && nav.page != 0 {
+        clicked = Some(MenuAct::Back);
+    }
+
+    // ---- 执行 ----
+    if let Some(act) = clicked {
+        apply(act, &mut next, &mut exit, &mut nav, &mut choice, &mut settings);
+    }
+}
+
+/// 执行一个菜单动作（鼠标、键盘、验收脚本共用同一条路径）
+pub fn apply(
+    act: MenuAct,
+    next: &mut NextState<crate::AppState>,
+    exit: &mut MessageWriter<AppExit>,
+    nav: &mut MenuNav,
+    choice: &mut MenuChoice,
+    settings: &mut MenuSettings,
+) {
+    match act {
+        MenuAct::Start => next.set(crate::AppState::Play),
+        MenuAct::Quit => {
+            exit.write(AppExit::Success);
+        }
+        MenuAct::Settings => {
+            nav.page = 1;
+            nav.focus = 0;
+        }
+        MenuAct::About => {
+            nav.page = 2;
+            nav.focus = 0;
+        }
+        MenuAct::Back => {
+            nav.page = 0;
+            nav.focus = 0;
+        }
+        MenuAct::RuleCycle => {
+            choice.rule = (choice.rule + 1) % RULES.len();
+        }
+        MenuAct::Volume(k) => settings.bump_volume(k),
+        MenuAct::Pace(k) => settings.bump_pace(k),
+        MenuAct::HintCycle => settings.cycle_hint(),
+        MenuAct::ResetAll => settings.reset(),
+    }
+    nav.hovered = None;
+}
+
+/// 菜单里改的这几项设置（写盘、给牌局用）
+#[derive(Resource, Default)]
+pub struct MenuSettings {
+    pub inner: crate::settings::Settings,
+    /// 给读数用：最近改了什么
+    pub note: String,
+}
+
+impl MenuSettings {
+    fn saved(&mut self) {
+        crate::settings::save(&self.inner);
+    }
+    fn bump_volume(&mut self, which: i8) {
+        let now = match which.abs() {
+            1 => self.inner.sfx_volume.unwrap_or(1.0),
+            _ => self.inner.voice_volume.unwrap_or(1.0),
+        };
+        let want = (now + 0.05 * which.signum() as f32).clamp(0.0, 1.5);
+        let name = if which.abs() == 1 { "牌声" } else { "念牌" };
+        match which.abs() {
+            1 => self.inner.sfx_volume = Some(want),
+            _ => self.inner.voice_volume = Some(want),
+        }
+        self.note = format!("{name} {:.0}%", want * 100.0);
+        self.saved();
+    }
+    fn bump_pace(&mut self, dir: i8) {
+        let now = self.inner.ai_delay_ms.unwrap_or(700.0);
+        let want = (now + 150.0 * dir.signum() as f32).clamp(0.0, 3000.0);
+        self.inner.ai_delay_ms = Some(want);
+        self.note = format!("节奏 {:.0} ms", want);
+        self.saved();
+    }
+    fn cycle_hint(&mut self) {
+        let next = match self.inner.hint {
+            None | Some(crate::hint::Hint::Off) => crate::hint::Hint::Tenpai,
+            Some(crate::hint::Hint::Tenpai) => crate::hint::Hint::Full,
+            Some(crate::hint::Hint::Full) => crate::hint::Hint::Off,
+        };
+        self.inner.hint = Some(next);
+        self.note = format!("提示 {}", hint_name(next));
+        self.saved();
+    }
+    fn reset(&mut self) {
+        self.inner = crate::settings::Settings::default();
+        self.note = "已还原出厂".to_string();
+        self.saved();
+    }
+}
+
+fn hint_name(h: crate::hint::Hint) -> &'static str {
+    match h {
+        crate::hint::Hint::Off => "关",
+        crate::hint::Hint::Tenpai => "听牌",
+        crate::hint::Hint::Full => "全部",
+    }
+}
+
+/// 规矩那一行的查询（Clippy：拆个别名出来，省得类型太长）
+type RuleLineQuery<'w, 's> =
+    Query<'w, 's, (&'static mut Text, &'static mut TextColor), (With<RuleLine>, Without<MenuItem>)>;
+
+/// 把焦点/悬停画出来：目标行加「› 」并提亮，其余压暗；同时按页切显隐、刷新规矩行。
+pub fn sync_menu(
+    nav: Res<MenuNav>,
+    choice: Res<MenuChoice>,
+    mut items: Query<(
+        Entity,
+        &MenuItem,
+        &ComputedNode,
+        &UiGlobalTransform,
+        &mut Text,
+        &mut TextColor,
+    )>,
+    mut pages: Query<(&MenuPageRoot, &mut Node), Without<MenuItem>>,
+    mut rules: RuleLineQuery,
+) {
+    for (page, mut node) in &mut pages {
+        let want = if page.0 == nav.page {
+            Display::Flex
+        } else {
+            Display::None
+        };
+        if node.display != want {
+            node.display = want;
+        }
+    }
+
+    // 当前页的条目按屏幕 y 排一遍：`nav.focus` 就是这条序列的下标
+    let mut rows: Vec<(f32, Entity)> = Vec::new();
+    for (entity, item, _, tf, _, _) in &items {
+        if item.page == nav.page {
+            rows.push((tf.translation.y, entity));
+        }
+    }
+    rows.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    let focused_entity = match nav.hovered {
+        Some(e) => Some(e),
+        None => rows.get(nav.focus.min(rows.len().saturating_sub(1))).map(|r| r.1),
+    };
+
+    for (entity, item, _, _, mut text, mut color) in &mut items {
+        let on_page = item.page == nav.page;
+        let focused = on_page && Some(entity) == focused_entity;
+        let want = if focused {
+            format!("› {} ‹", item.label)
+        } else {
+            item.label.to_string()
+        };
+        if text.0 != want {
+            text.0 = want;
+        }
+        let want_color = TextColor(if focused { TEXT } else { DIM });
+        if color.0 != want_color.0 {
+            *color = want_color;
+        }
+    }
+
+    for (mut line, mut color) in &mut rules {
+        let want = rule_line(choice.rule);
+        if line.0 != want {
+            line.0 = want;
+        }
+        let _ = &mut color;
     }
 }
 
@@ -1009,39 +1374,47 @@ pub fn auto_back(
 /// `MJ3D_MENU_CLICK=start`：进菜单第 5 帧替玩家点「开始一将」。
 ///
 /// 文字菜单的鼠标交互还没接（下一步），但验收要一条"从菜单真的进得去"的路。
+#[allow(clippy::too_many_arguments)]
 pub fn scripted_click(
     mut frames: Local<u32>,
     mut next: ResMut<NextState<crate::AppState>>,
+    mut nav: ResMut<MenuNav>,
+    mut choice: ResMut<MenuChoice>,
+    mut settings: ResMut<MenuSettings>,
+    mut exit: MessageWriter<AppExit>,
 ) {
     *frames += 1;
     if *frames != 5 {
         return;
     }
-    if tuning().menu_click.as_deref() == Some("start") {
-        info!("菜单：脚本点击「开始一将」");
-        next.set(crate::AppState::Play);
+    let Some(name) = tuning().menu_click.clone() else {
+        return;
+    };
+    // 逗号分隔的一串动作，按顺序执行：`settings,volume+,about,start`
+    for step in name.split(',').map(str::trim) {
+        let act = match step {
+            "start" => MenuAct::Start,
+            "settings" => MenuAct::Settings,
+            "about" => MenuAct::About,
+            "quit" => MenuAct::Quit,
+            "back" => MenuAct::Back,
+            "rule" => MenuAct::RuleCycle,
+            "volume+" => MenuAct::Volume(1),
+            "volume-" => MenuAct::Volume(-1),
+            "voice+" => MenuAct::Volume(2),
+            "voice-" => MenuAct::Volume(-2),
+            "pace+" => MenuAct::Pace(1),
+            "pace-" => MenuAct::Pace(-1),
+            "hint" => MenuAct::HintCycle,
+            "reset" => MenuAct::ResetAll,
+            other => {
+                info!("菜单脚本：不认识的动作 {other}");
+                continue;
+            }
+        };
+        info!("菜单脚本：{step}");
+        apply(act, &mut next, &mut exit, &mut nav, &mut choice, &mut settings);
     }
-}
-
-/// `MJ3D_MENU_CLICK` → 动作（交互接上以后用；现在只有测试在用）
-#[allow(dead_code)]
-pub fn scripted_action(name: &str) -> Option<MenuAction> {
-    match name {
-        "start" => Some(MenuAction::Start),
-        "settings" => Some(MenuAction::Settings),
-        "quit" => Some(MenuAction::Quit),
-        other => other.strip_prefix("rule").and_then(|n| n.parse::<usize>().ok()).map(MenuAction::Rule),
-    }
-}
-
-/// 菜单里能点的一个动作（交互还没接，先给脚本点击和测试用）
-#[allow(dead_code)]
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum MenuAction {
-    Start,
-    Settings,
-    Quit,
-    Rule(usize),
 }
 
 #[cfg(test)]
@@ -1068,10 +1441,44 @@ mod tests {
         assert_eq!(c.page, 0);
     }
 
+    /// 换规矩：四套循环，规矩行跟着变（「」括住当前那套）
     #[test]
-    fn 脚本点击认得这些名字() {
-        assert_eq!(scripted_action("start"), Some(MenuAction::Start));
-        assert_eq!(scripted_action("rule3"), Some(MenuAction::Rule(3)));
-        assert_eq!(scripted_action("nope"), None);
+    fn 换规矩会绕回第一套() {
+        let mut choice = MenuChoice::default();
+        for want in [1, 2, 3, 0] {
+            choice.rule = (choice.rule + 1) % RULES.len();
+            assert_eq!(choice.rule, want);
+        }
+        assert_eq!(rule_line(0), "「山西」　太原　榆次　长治");
+        assert_eq!(rule_line(2), "山西　太原　「榆次」　长治");
+    }
+
+    /// 每页的条目都能排成一条竖列，且动作不重复（防止手滑写成两个 Start）
+    #[test]
+    fn 三页都有自己的条目() {
+        for page in 0..3u8 {
+            let items = page_items(page);
+            assert!(!items.is_empty(), "第 {page} 页没有条目");
+            let labels: std::collections::HashSet<_> = items.iter().map(|(l, _)| *l).collect();
+            assert_eq!(labels.len(), items.len(), "第 {page} 页有重名字面");
+        }
+        // 第 0 页必须能开局、能退出、能进设置和关于
+        let acts: Vec<MenuAct> = page_items(0).into_iter().map(|(_, a)| a).collect();
+        for want in [
+            MenuAct::Start,
+            MenuAct::Settings,
+            MenuAct::About,
+            MenuAct::Quit,
+            MenuAct::RuleCycle,
+        ] {
+            assert!(acts.contains(&want), "第 0 页缺 {want:?}");
+        }
+        // 二级页都有"返回"
+        for page in 1..3u8 {
+            assert!(
+                page_items(page).iter().any(|(_, a)| *a == MenuAct::Back),
+                "第 {page} 页没有返回"
+            );
+        }
     }
 }

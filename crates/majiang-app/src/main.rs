@@ -169,7 +169,11 @@ fn main() {
             menu::idle_sway,
             menu::scripted_click,
             menu::tune_keys,
+            // 鼠标/键盘 → 菜单；然后把焦点和页码画出来
+            menu::menu_input,
+            menu::sync_menu,
         )
+            .chain()
             .run_if(in_state(AppState::Menu)),
     )
     // 下沉动画要跨状态跑（点「开始」的那一瞬间菜单就开始沉，牌也开始发）
