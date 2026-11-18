@@ -916,11 +916,11 @@ fn layout_discards(game: &Game, mem: &mut SceneMemory, cfg: Cfg, out: &mut Vec<P
     // 一局结束：把**这张桌子要结算的那一侧**的弃牌收拢到两边，中间腾给结算牌。
     // 赢家是谁就清谁那一侧（用户的四步：先清赢家前方的弃牌，腾出区域）；
     // 荒庄没有赢家，清玩家自己这一侧 —— 结算牌就摆在玩家面前。
-    let gathered: Option<(usize, usize)> = match &game.result {
-        Some(RoundResult::Win(w)) => Some((w.seat, game.players[w.seat].discards.len())),
-        Some(RoundResult::Draw) => Some((0, game.players[0].discards.len())),
-        None => None,
-    };
+    // 让多宽由**这一局要摆的结算牌**决定（`settle::band_half`）：番数越多那排牌越长，
+    // 弃牌就得让得越开。写死一个数会在番数多的时候撞上（用户 2026-11-18 报的）。
+    let gathered: Option<(usize, usize, f32)> =
+        crate::settle::band_half(game.result.as_ref())
+            .map(|(seat, half)| (seat, game.players[seat].discards.len(), half));
     // 最后那次"打牌"在日志里的位置，就是这张弃牌的身份
     let last_discard_event = game.log.iter().rposition(|e| e.kind == EventKind::Discard);
     // 报听那家是"摸完立刻打"（引擎在同一个动作里做完）：这张弃牌不该从右手边滑出来，
@@ -955,7 +955,9 @@ fn layout_discards(game: &Game, mem: &mut SceneMemory, cfg: Cfg, out: &mut Vec<P
     for (seat, p) in game.players.iter().enumerate() {
         for (i, tile) in p.discards.iter().enumerate() {
             let pose = match gathered {
-                Some((s, total)) if s == seat => scene::discard_pose_gathered(seat, i, total),
+                Some((s, total, half)) if s == seat => {
+                    scene::discard_pose_gathered(seat, i, total, half)
+                }
                 _ => scene::discard_pose(seat, i),
             };
             let is_last = i + 1 == p.discards.len()

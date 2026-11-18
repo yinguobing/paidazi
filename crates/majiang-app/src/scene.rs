@@ -2383,7 +2383,12 @@ pub fn discard_pose(seat: usize, index: usize) -> Transform {
 /// 刚好放一排 40 mm 的结算牌（5 块 + 缝）。
 pub const DISCARD_GATHER_SHIFT: f32 = 0.175;
 
-pub fn discard_pose_gathered(seat: usize, index: usize, total: usize) -> Transform {
+/// 收拢弃牌要给它让出多宽的中间带子（半宽，米）。
+///
+/// 一块弃牌 31 mm、结算牌最宽 40 mm —— 45 mm 差不多是一张半牌，两组分开看得清。
+pub const DISCARD_CLEARANCE: f32 = 0.045;
+
+pub fn discard_pose_gathered(seat: usize, index: usize, total: usize, band_half: f32) -> Transform {
     let half = total.div_ceil(2);
     let (side, k) = if index < half {
         (-1.0, index)
@@ -2394,7 +2399,20 @@ pub fn discard_pose_gathered(seat: usize, index: usize, total: usize) -> Transfo
     let cols = if half > 12 { 4 } else { 3 };
     let col = (k % cols) as f32;
     let row = (k / cols) as f32;
-    let offset = side * DISCARD_GATHER_SHIFT + (col - (cols as f32 - 1.0) / 2.0) * DISCARD_PITCH;
+    // 让多宽**按结算牌那一排的实际宽度算**：写死 175 mm 的时候，4 番以上那排牌
+    // 就直接戳进弃牌里了（用户 2026-11-18："侧边玩家胡牌后，弃牌区让开的空间不够"）。
+    // 让完的"最近边" = 结算牌半宽 + `DISCARD_CLEARANCE`。
+    //
+    // 上限：两组弃牌得还留在台呢上。番数多到那排牌自己比整条带子还长的时候，
+    // 只能退化成"挤一点"（一张牌上 10 番本来也摆不下，得换两排 —— 还没做）。
+    let room = TABLE_SIZE / 2.0
+        - (cols as f32 - 1.0) / 2.0 * DISCARD_PITCH
+        - TILE_W / 2.0
+        - 0.005;
+    let shift = (band_half + DISCARD_CLEARANCE + DISCARD_PITCH + TILE_W / 2.0)
+        .max(DISCARD_GATHER_SHIFT)
+        .min(room);
+    let offset = side * shift + (col - (cols as f32 - 1.0) / 2.0) * DISCARD_PITCH;
     let local = Vec3::new(
         offset,
         TILE_T / 2.0,

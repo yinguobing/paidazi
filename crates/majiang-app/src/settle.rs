@@ -14,7 +14,7 @@
 //! 运行时只换材质 —— 跟圈/局侧板、座位名牌一个路子。
 
 use bevy::prelude::*;
-use majiang_core::engine::Phase;
+use majiang_core::engine::{Phase, RoundResult};
 
 use crate::play::{settle_plaques, Plaques, Table};
 use crate::scene::{SeatPlate, TABLE_TOP_Y};
@@ -29,6 +29,40 @@ pub const PLAQUE_GAP: f32 = 0.008;
 pub const PLAQUE_R: f32 = 0.200;
 /// 荒庄牌：比番牌宽一点的一块（78 mm；120 mm 那版用户说"太宽了不好看"）。
 pub const DRAW_W: f32 = 0.078;
+
+/// 这一排牌走哪条轴、步距多大、每块沿那条轴多长。
+///
+/// 正对着的两家沿 x 排（40 mm 宽就够）；左右两家沿 z 排 —— 牌本身的进深就是
+/// 62 mm，还按 48 mm 排会互相压住。摆牌和"要给中间让多宽"都从这里推，只算一处。
+fn row_axis(seat: usize, w: f32, h: f32) -> (f32, f32) {
+    if matches!(seat, 1 | 3) {
+        (PLAQUE_H + PLAQUE_GAP, h)
+    } else {
+        (PLAQUE_W + PLAQUE_GAP, w)
+    }
+}
+
+/// 一排结算牌沿"座位横轴"占多宽（米，半宽）。
+///
+/// 收拢弃牌得照着它让位 —— 写死一个数的话，番数一多那排牌就戳进弃牌里
+/// （用户 2026-11-18："侧边玩家胡牌后，弃牌区让开的空间不够"）。
+pub fn row_half(seat: usize, count: usize, w: f32, h: f32) -> f32 {
+    let (pitch, along) = row_axis(seat, w, h);
+    count.saturating_sub(1) as f32 * pitch * 0.5 + along * 0.5
+}
+
+/// 这一局结算牌要占的那条带子：`(哪一家, 沿横轴的半宽)`。没有结算牌 = `None`。
+///
+/// 赢家是谁就清谁那一侧；荒庄没有赢家，清玩家自己这一侧（结算牌摆在玩家面前）。
+pub fn band_half(result: Option<&RoundResult>) -> Option<(usize, f32)> {
+    match result? {
+        RoundResult::Win(w) => Some((
+            w.seat,
+            row_half(w.seat, w.fan.len(), PLAQUE_W, PLAQUE_H),
+        )),
+        RoundResult::Draw => Some((0, row_half(0, 1, DRAW_W, PLAQUE_H))),
+    }
+}
 
 /// 落牌的节奏：一块一块往下按，不是一排放上去。
 const DROP_STAGGER: f32 = 0.11;
@@ -378,12 +412,8 @@ fn spawn_plaque(
     body: Handle<StandardMaterial>,
     count: usize,
 ) {
-    // 步距按**这一排沿哪条轴**算：正对着的两家沿 x 排（40 mm 宽就够），
-    // 左右两家沿 z 排 —— 牌本身的进深就是 62 mm，还按 48 mm 排会互相压住。
-    let pitch = match seat {
-        1 | 3 => PLAQUE_H + PLAQUE_GAP,
-        _ => PLAQUE_W + PLAQUE_GAP,
-    };
+    // 步距按**这一排沿哪条轴**算（见 `row_axis`）
+    let (pitch, _) = row_axis(seat, w, h);
     let t = index - (count as f32 - 1.0) / 2.0;
     // 一排牌往哪边排：位置按座位换边（在赢家那一侧），但**顺序永远是玩家眼里的
     // 从左到右**（引擎报的番名第一项在最左）。跟着 `seat_facing` 转会 180° 翻转，
@@ -446,6 +476,79 @@ mod tests {
         let seats = crate::play::seats();
         let game = majiang_core::engine::Game::new(majiang_core::rules::Rules::shanxi(), 7, seats, 0);
         Table::new(game, false, false)
+    }
+
+    /// 结算牌那一排和收拢后的弃牌之间还剩多宽（米，负数 = 压上了）。
+    ///
+    /// 转成"座位本地坐标"再比：两张都是轴对齐的矩形，本地 x 是横轴、本地 z 是径向。
+    fn gap(seat: usize, count: usize, total: usize) -> f32 {
+        let facing = crate::scene::seat_facing(seat);
+        let (row, radial) = (facing * Vec3::X, facing * Vec3::Z);
+        let half = row_half(seat, count, PLAQUE_W, PLAQUE_H);
+        // 那排牌自己：横轴半宽 `half`，径向半宽 = 牌的那一边
+        let plaque_radial = if matches!(seat, 1 | 3) {
+            PLAQUE_W / 2.0
+        } else {
+            PLAQUE_H / 2.0
+        };
+        let mut worst = f32::INFINITY;
+        for i in 0..total {
+            let p = crate::scene::discard_pose_gathered(seat, i, total, half).translation;
+            // 横轴方向：两组弃牌分在 ±，取绝对值
+            let dr = p.dot(row).abs()
+                - (half + crate::scene::TILE_W / 2.0);
+            // 径向方向：弃牌是 31 × 43 躺平，径向占 43
+            let dz = (p.dot(radial) - PLAQUE_R).abs()
+                - (plaque_radial + crate::scene::TILE_H / 2.0);
+            // 两个方向都错开才算分开：取两者中大的那个（负 = 两个方向都压着）
+            worst = worst.min(dr.max(dz));
+        }
+        worst
+    }
+
+    /// 收拢弃牌得给结算牌让够地方 —— 番数越多那排牌越长，让位就得越宽。
+    ///
+    /// 用户 2026-11-18："侧边玩家胡牌后，弃牌区让开的空间不够"。
+    /// 原来让位宽度写死 175 mm，3 番时只剩 25 mm、4 番时那排牌直接戳进弃牌里。
+    #[test]
+    fn 收拢弃牌给结算牌让够地方() {
+        for seat in 0..4 {
+            for count in 1..=8 {
+                for total in 1..=24usize {
+                    let g = gap(seat, count, total);
+                    assert!(
+                        g >= crate::scene::DISCARD_CLEARANCE - 1e-4,
+                        "座位{seat} {count}番 {total}张弃牌：只剩 {:.1} mm（要 {:.1} mm）",
+                        g * 1000.0,
+                        crate::scene::DISCARD_CLEARANCE * 1000.0
+                    );
+                }
+            }
+        }
+    }
+
+    /// 番数多到那排牌比整条带子还长的时候，宁可挤一点也不能把弃牌推出台呢。
+    #[test]
+    fn 弃牌不会被推出台呢() {
+        for seat in 0..4 {
+            for count in 1..=13 {
+                for total in 1..=24usize {
+                    let half = row_half(seat, count, PLAQUE_W, PLAQUE_H);
+                    for i in 0..total {
+                        let p = crate::scene::discard_pose_gathered(seat, i, total, half)
+                            .translation;
+                        let facing = crate::scene::seat_facing(seat);
+                        let along = p.dot(facing * Vec3::X).abs()
+                            + crate::scene::TILE_W / 2.0;
+                        assert!(
+                            along <= crate::scene::TABLE_SIZE / 2.0,
+                            "座位{seat} {count}番 {total}张弃牌：第{i}张到了 {:.1} mm，出桌了",
+                            along * 1000.0
+                        );
+                    }
+                }
+            }
+        }
     }
 
     /// 牌局进行中：一块牌都不摆。
