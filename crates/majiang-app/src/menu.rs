@@ -820,10 +820,11 @@ fn spawn_text(
                     // **整行都是按钮**：固定宽高，文字在行里居中。
                     // 只有文字本身当命中区的话，从"开始一将"移到"退出"时，
                     // 光标会经过空白处、悬停状态中途丢掉（用户实测）。
+                    // **行与行之间不留缝**：留了缝，光标走到缝里就"落空"，
+                    // 选中标记会跳回上一次的位置（用户实测的"跳来跳去"）。
                     Node {
                         width: px(420),
-                        height: px(if page == 0 { 44 } else { 36 }),
-                        margin: UiRect::vertical(px(2)),
+                        height: px(if page == 0 { 46 } else { 38 }),
                         justify_content: JustifyContent::Center,
                         align_items: AlignItems::Center,
                         ..default()
@@ -903,6 +904,34 @@ fn rule_line(rule: usize) -> String {
         })
         .collect::<Vec<_>>()
         .join("　")
+}
+
+/// 设置页的条目字面：带上当前值，一眼能看出调到多少
+pub fn item_label(act: MenuAct, settings: &MenuSettings) -> String {
+    let pct = |v: Option<f32>| format!("{:.0}%", v.unwrap_or(1.0) * 100.0);
+    match act {
+        MenuAct::Volume(-1) => format!("- 牌声 {}", pct(settings.inner.sfx_volume)),
+        MenuAct::Volume(1) => format!("+ 牌声 {}", pct(settings.inner.sfx_volume)),
+        MenuAct::Volume(-2) => format!("- 念牌 {}", pct(settings.inner.voice_volume)),
+        MenuAct::Volume(2) => format!("+ 念牌 {}", pct(settings.inner.voice_volume)),
+        MenuAct::Pace(-1) => format!(
+            "- 节奏 {:.0} ms",
+            settings.inner.ai_delay_ms.unwrap_or(700.0)
+        ),
+        MenuAct::Pace(1) => format!(
+            "+ 节奏 {:.0} ms",
+            settings.inner.ai_delay_ms.unwrap_or(700.0)
+        ),
+        MenuAct::HintCycle => format!(
+            "听牌提示 {}",
+            hint_name(settings.inner.hint.unwrap_or(crate::hint::Hint::Off))
+        ),
+        other => page_items(1)
+            .into_iter()
+            .find(|(_, a)| *a == other)
+            .map(|(l, _)| l.to_string())
+            .unwrap_or_default(),
+    }
 }
 
 /// 各页的条目表：`(字面, 动作)`。顺序就是上下键的顺序。
@@ -1051,10 +1080,15 @@ pub fn menu_input(
     if let Ok(window) = windows.single()
         && let Some(cursor) = window.cursor_position()
     {
-        nav.hovered = None;
-        for (_, _, entity, act, center, size) in &rows {
+        // 只在**打中**的时候改悬停，打不中（比如光标在菜单外面）就保持上一次 ——
+        // 否则标记会跳回键盘焦点那一项，看着像在乱跳。
+        for (i, (_, _, entity, act, center, size)) in rows.iter().enumerate() {
             if (cursor - *center).abs().cmple(*size / 2.0).all() {
-                nav.hovered = Some(*entity);
+                if nav.hovered != Some(*entity) {
+                    nav.hovered = Some(*entity);
+                    // 键盘焦点跟着鼠标走：接着按 ↓ 是从这一项往下
+                    nav.focus = i;
+                }
                 if mouse.just_pressed(MouseButton::Left) {
                     clicked = Some(*act);
                 }
@@ -1189,6 +1223,7 @@ type RuleLineQuery<'w, 's> =
 pub fn sync_menu(
     nav: Res<MenuNav>,
     choice: Res<MenuChoice>,
+    settings: Res<MenuSettings>,
     mut items: Query<(
         Entity,
         &MenuItem,
@@ -1227,10 +1262,16 @@ pub fn sync_menu(
     for (entity, item, _, _, mut text, mut color) in &mut items {
         let on_page = item.page == nav.page;
         let focused = on_page && Some(entity) == focused_entity;
-        let want = if focused {
-            format!("› {} ‹", item.label)
+        // 设置页的字面带当前值（"牌声 85%"），其它页就是固定字面
+        let base = if item.page == 1 {
+            item_label(item.act, &settings)
         } else {
             item.label.to_string()
+        };
+        let want = if focused {
+            format!("› {base} ‹")
+        } else {
+            base
         };
         if text.0 != want {
             text.0 = want;
