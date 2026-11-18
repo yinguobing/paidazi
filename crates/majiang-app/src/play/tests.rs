@@ -912,25 +912,6 @@ fn 按键调音量和提示档位() {
     );
 }
 
-/// 暂停时 AI 不动。
-#[test]
-fn 暂停以后_ai_不动() {
-    use bevy::ecs::system::RunSystemOnce;
-    let mut world = World::new();
-    world.insert_resource(Time::<()>::default());
-    let game = Game::new(Rules::shanxi(), 7, seats(), 0);
-    let mut table = Table::new(game, false, false);
-    table.paused = true;
-    table.pace_key = None;
-    world.insert_resource(table);
-    world.insert_resource(crate::audio::AudioClock::default());
-    world.run_system_once(ai_driver).unwrap();
-    assert!(
-        world.resource::<Table>().pace_key.is_none(),
-        "暂停时不该开始想"
-    );
-}
-
 /// 玩家想很久，不该吃掉 AI 的思考时间。
 ///
 /// 用户的报障："我摸牌后等的时间久一点，接下来的 AI 会快速出牌，动画都没了，

@@ -464,46 +464,6 @@ pub fn spawn_ui(commands: &mut Commands, font: Handle<Font>) {
             ));
         });
 
-    // 暂停遮罩：整屏压暗 + 一张说明卡。平时隐藏，Esc 时由 `sync_pause` 打开。
-    commands.spawn((
-        UiRoot,
-        PauseOverlay,
-        Node {
-            position_type: PositionType::Absolute,
-            left: px(0),
-            top: px(0),
-            width: percent(100),
-            height: percent(100),
-            justify_content: JustifyContent::Center,
-            align_items: AlignItems::Center,
-            ..default()
-        },
-        BackgroundColor(Color::srgba(0.02, 0.03, 0.04, 0.72)),
-        Visibility::Hidden,
-        children![(
-            Node {
-                padding: UiRect::all(px(28)),
-                flex_direction: FlexDirection::Column,
-                row_gap: px(12),
-                border: UiRect::all(px(1)),
-                border_radius: BorderRadius::all(px(PLAQUE_RADIUS)),
-                ..default()
-            },
-            BackgroundColor(INK_PANEL),
-            BorderColor::all(BRASS),
-            children![(
-                Text::new(
-                    "暂停\n\n空格 继续　Esc 回主菜单（这一局留着）\n[ ] AI 快慢　- / = 音量（按住 Shift 调念牌音）\nH 听牌提示档位　F2 存牌谱"
-                ),
-                TextFont {
-                    font: font_for_overlay.clone().into(),
-                    font_size: FontSize::Px(24.0),
-                    ..default()
-                },
-                TextColor(TEXT_LIGHT),
-            )],
-        )],
-    ));
 
     // 底部动作栏：**默认不生成**。动作已经改成桌上的 3D 筹码（`chips.rs`），
     // 这块只剩 `MJ3D_UI_2D=1` 时的对照/兜底。留着代码是因为按钮的
@@ -799,23 +759,6 @@ pub fn update_bar_layout(
 #[derive(Component)]
 pub struct UiRoot;
 
-/// 暂停遮罩（平时 `Visibility::Hidden`）。
-#[derive(Component)]
-pub struct PauseOverlay;
-
-/// 暂停时把遮罩打开，继续时收起来。
-pub fn sync_pause(table: Res<Table>, mut overlay: Query<&mut Visibility, With<PauseOverlay>>) {
-    for mut vis in &mut overlay {
-        let want = if table.paused {
-            Visibility::Visible
-        } else {
-            Visibility::Hidden
-        };
-        if *vis != want {
-            *vis = want;
-        }
-    }
-}
 
 /// 听牌提示（`MJ3D_HINT`）：报听之后在等什么；`full` 档连"打这张能听什么"也给。
 fn hint_suffix(table: &Table, level: crate::hint::Hint) -> Option<String> {

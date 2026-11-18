@@ -112,8 +112,6 @@ pub struct Table {
     pub record: crate::replay::Record,
     /// 听牌提示档位（`H` 循环切换；存进 settings.conf）
     pub hint: crate::hint::Hint,
-    /// 暂停（`Esc`）：AI 不动、点击不响应，屏幕上压一层说明
-    pub paused: bool,
     /// 加载界面还扣着：谁都不许动。3D 那一两秒黑屏期间，牌局已经建好了，
     /// 这时候让 AI 出牌会把发牌动画的牌局搅乱（等发牌时牌已经打出去了）
     pub hold: bool,
@@ -130,7 +128,6 @@ impl Table {
             hover_tile: None,
             record: crate::replay::Record::default(),
             hint: crate::hint::Hint::default(),
-            paused: false,
             declare_mode: false,
             series: Series::default(),
             dirty: true,
@@ -288,7 +285,6 @@ pub fn start_game(
     }
     commands.insert_resource(mix);
     commands.insert_resource(crate::driver::Prefs(prefs));
-    table.paused = tuning().start_paused;
     table.shuffle_pending = true;
     commands.insert_resource(table);
     commands.init_resource::<DelayedSfx>();

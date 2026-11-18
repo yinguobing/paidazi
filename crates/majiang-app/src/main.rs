@@ -30,6 +30,7 @@ mod pacing;
 mod plate;
 mod play;
 mod replay;
+mod resume;
 mod rounds;
 mod scene;
 mod settle;
@@ -83,6 +84,13 @@ use bevy::{
         view::screenshot::{Capturing, Screenshot, ScreenshotCaptured, save_to_disk},
     },
 };
+
+fn read_resume_at_startup(mut pending: ResMut<boot::PendingResume>) {
+    pending.0 = resume::load();
+    if pending.0.is_some() {
+        info!("读到上次的中途存档，主菜单会显示「继续对局」");
+    }
+}
 
 fn main() {
     // debug 构建是 opt-level 1 + 调试断言：跑起来 CPU 高三成、帧率还低一截。
@@ -150,10 +158,11 @@ fn main() {
     .init_state::<AppState>()
     .add_systems(
         Startup,
-        (chips::load_chip_assets, menu::setup_assets),
+        (chips::load_chip_assets, menu::setup_assets, read_resume_at_startup),
     )
     .init_resource::<boot::PendingDeal>()
     .init_resource::<boot::FreshGame>()
+    .init_resource::<boot::PendingResume>()
     // 主菜单：电影式标题画面（平视 + 景深 + 灯 + 文字菜单）
     .add_systems(OnEnter(AppState::Menu), menu::enter)
     .add_systems(OnExit(AppState::Menu), menu::exit)
@@ -256,7 +265,6 @@ fn main() {
                 driver::adjust_pace,
                 driver::adjust_mix,
                 driver::toggle_pause,
-                ui::sync_pause,
                 motion::animate_entry,
                 motion::animate_lift,
                 // 顶视过渡里手牌往外滑：得赶在 `apply_pose` 之前把 `Pose.shift` 写进去

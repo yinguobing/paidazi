@@ -1308,6 +1308,7 @@ pub fn apply(
             }
         }
         MenuAct::NewGame => {
+            crate::resume::clear();
             fresh.0 = true;
             if !leave.active {
                 leave.active = true;
@@ -1434,6 +1435,7 @@ pub fn sync_menu(
     mut title: Query<(&mut Text, &mut TextFont), With<MenuTitle>>,
     mut title_color: Query<&mut TextColor, (With<MenuTitle>, Without<MenuItem>)>,
     session: Option<Res<crate::play::Table>>,
+    saved: Option<Res<crate::boot::PendingResume>>,
 ) {
     for (page, mut node) in &mut pages {
         let want = if page.0 == nav.page {
@@ -1446,7 +1448,8 @@ pub fn sync_menu(
         }
     }
 
-    let has_session = session.is_some();
+    // 有会话 = 内存里这一局还在，或者磁盘上有上次的中途存档
+    let has_session = session.is_some() || saved.is_some();
     // 当前页的条目按屏幕 y 排一遍：`nav.focus` 就是这条序列的下标
     let mut rows: Vec<(f32, Entity)> = Vec::new();
     for (entity, item, _, tf, _, _, node) in &items {

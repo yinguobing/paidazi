@@ -86,7 +86,7 @@ pub fn adjust_pace(
 /// `Esc`：暂停/继续。暂停时 AI 不动、点击不响应，屏幕上压一层说明。
 pub fn toggle_pause(
     keys: Res<ButtonInput<KeyCode>>,
-    mut table: ResMut<Table>,
+    table: Res<Table>,
     mut next_state: ResMut<NextState<crate::AppState>>,
 ) {
     // **Esc = 回主菜单**（用户 2026-11-19 定的）。离开不会再拆局，
@@ -95,13 +95,10 @@ pub fn toggle_pause(
     if keys.just_pressed(KeyCode::Escape) && !table.dealing() {
         info!("Esc：回主菜单（这一局留着）");
         next_state.set(crate::AppState::Menu);
-        return;
     }
-    // 暂停放空格：Esc 已经让给"回主菜单"了
-    if keys.just_pressed(KeyCode::Space) && !table.dealing() {
-        table.paused = !table.paused;
-        info!("{}", if table.paused { "暂停" } else { "继续" });
-    }
+    // 暂停功能去掉了：**Esc 回主菜单本身就是暂停** ——
+    // 菜单状态里牌局系统整套不跑，回来还能接着打（会话保留）。
+
 }
 
 /// 玩家自己调出来的设置（启动时从磁盘读，改了就写回去）。
@@ -229,7 +226,7 @@ pub fn ai_driver(
     };
     let seat = pending.acting_seat();
     // 发牌动画还在演：等牌都落定了再动，不然一开局就看见有人把飞着的牌打出去
-    if table.dealing() || table.paused {
+    if table.dealing() {
         return;
     }
     // 玩家自己的回合/响应：等底部按钮，不替他做决定（autoplay 除外）。

@@ -150,7 +150,7 @@ pub fn click_select(
         return;
     }
     // 发牌动画还没演完：牌还在飞，这时候点下去等于瞎打一张
-    if table.dealing() || table.paused {
+    if table.dealing() {
         return;
     }
     // 点在按钮上就交给按钮处理，别同时又去点牌

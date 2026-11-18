@@ -129,8 +129,6 @@ pub struct Tuning {
     /// 吃 150% CPU。60 以上对一张回合制的牌桌没有意义（实测 60 → 79%、30 → 62%）。
     /// 想看顺滑的视角移动可以 `MJ3D_FPS_CAP=120`。
     pub fps_cap: u32,
-    /// `MJ3D_PAUSED=1`：开局就是暂停状态（截暂停界面用）
-    pub start_paused: bool,
     /// `MJ3D_UI_DEMO=1`：动作栏固定显示 碰/杠/胡/过（只给 UI 打磨截图用）
     pub ui_demo: bool,
     /// `MJ3D_WIND_FRAME=0`：关掉"庄家用圆角框标出来"，退回旧的"庄家用金色"。
@@ -210,7 +208,6 @@ impl Default for Tuning {
             hand_layer: true,
             hint: crate::hint::Hint::default(),
             fps_cap: 60,
-            start_paused: false,
             ui_demo: false,
             wind_frame: true,
             firefly_force: false,
@@ -297,7 +294,6 @@ impl Tuning {
             ui_demo: flag("MJ3D_UI_DEMO"),
             wind_frame: !flag("MJ3D_WIND_FRAME_OFF"),
             firefly_force: flag("MJ3D_FIREFLY_FORCE"),
-            start_paused: flag("MJ3D_PAUSED"),
             replay_path: std::env::var("MJ3D_REPLAY").ok(),
             record_path: std::env::var("MJ3D_RECORD").ok(),
             trace: flag("MJ3D_TRACE"),

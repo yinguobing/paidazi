@@ -464,6 +464,10 @@ pub fn boot_gate(
 #[derive(Resource, Default)]
 pub struct FreshGame(pub bool);
 
+/// 启动时读到的存档（有就说明上次是中途退出的，主菜单该显示"继续对局"）
+#[derive(Resource, Default)]
+pub struct PendingResume(pub Option<crate::resume::Saved>);
+
 /// 进牌局：有旧局就继续，没有（或点了新开）就建新的。
 ///
 /// `teardown` 只在"要重开"的时候跑 —— 回主菜单再点继续，桌面、牌、账都还在。
@@ -482,11 +486,41 @@ pub fn enter_play(
     digits: Query<Entity, With<crate::settle::TotalDigit>>,
     mut totals: Option<ResMut<crate::settle::TotalsShown>>,
     mut plates: Query<&mut crate::mechanism::Plate>,
+    mut resume: ResMut<PendingResume>,
 ) {
     // 继续：旧局还在，什么都不用建（镜头由 `enter_play_camera` 摆）
     if table.is_some() && !fresh.0 {
         fresh.0 = false;
         return;
+    }
+    // 从磁盘继续：上次是中途退出的，重放那一局并把系列赛的账接回来
+    if !fresh.0 && let Some(saved) = resume.0.take() {
+        match saved.record.replay() {
+            Ok(game) => {
+                info!(
+                    "从存档继续：{} 手，第 {} 局，种子 {}",
+                    saved.record.steps.len(),
+                    saved.round_no + 1,
+                    saved.record.seed
+                );
+                let mut t = play::Table::new(game, crate::tuning::tuning().autoplay, false);
+                t.record = saved.record;
+                t.series.round_no = saved.round_no;
+                t.series.zhuang_done = saved.zhuang_done;
+                t.series.match_over = saved.match_over;
+                t.series.carry = saved.carry;
+                let prefs = crate::settings::load();
+                t.hint = prefs.hint.unwrap_or(crate::tuning::tuning().hint);
+                commands.insert_resource(t);
+                commands.insert_resource(crate::driver::Prefs(prefs));
+                commands.init_resource::<crate::audio::Mix>();
+                commands.init_resource::<crate::audio::DelayedSfx>();
+                commands.init_resource::<crate::audio::AudioClock>();
+                commands.insert_resource(crate::driver::SettingsFile(crate::settings::path()));
+                return;
+            }
+            Err(err) => warn!("存档重放失败，改成新开一局：{err}"),
+        }
     }
     fresh.0 = false;
     // 新开：先把上一局的东西收干净

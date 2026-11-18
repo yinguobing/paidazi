@@ -1793,7 +1793,32 @@ pub fn leave_play_camera(
     mut commands: Commands,
     cam: Res<HandCameraEntity>,
     mut came: ResMut<crate::menu::CameFromPlay>,
+    table: Option<Res<crate::play::Table>>,
 ) {
+    // 退出写盘：这一局的牌谱 + 系列赛的账。关掉程序再开，主菜单会显示「继续对局」。
+    bevy::log::info!(
+        "离场：有 Table = {}，日志 {} 条，阶段 {:?}",
+        table.is_some(),
+        table.as_deref().map(|t| t.game.log.len()).unwrap_or(0),
+        table.as_deref().map(|t| t.game.phase),
+    );
+    if let Some(table) = table.as_deref()
+        && crate::resume::should_save(&table.game)
+    {
+        let mut record = table.record.clone();
+        record.hash = table.game.state_hash();
+        let saved = crate::resume::Saved {
+            record,
+            round_no: table.series.round_no,
+            zhuang_done: table.series.zhuang_done,
+            carry: table.series.carry,
+            match_over: table.series.match_over,
+        };
+        match crate::resume::save(&saved) {
+            Some(path) => info!("退出写盘：{}（{} 手）", path.display(), saved.record.steps.len()),
+            None => warn!("退出写盘失败（配置目录写不进去？）"),
+        }
+    }
     despawn_hand_camera(&mut commands, cam.0);
     // 记一笔"刚从牌局出来"：主菜单据此把**反向过渡**演一遍（从坐姿退出来）
     came.0 = true;

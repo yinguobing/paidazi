@@ -1,0 +1,142 @@
+//! 退出写盘 / 下次继续：把"当前这一局"存到磁盘。
+//!
+//! 引擎是确定性的（种子 + 动作序列 → 同一副牌），所以存的东西很小：牌谱 + 系列赛的账。
+//! 格式故意和牌谱分开：牌谱是给人复现问题用的（只读、带指纹），这里还要带
+//! 「第几局、庄家、余欠」这些跨局的东西。
+
+use majiang_core::engine::Game;
+
+use crate::replay::Record;
+
+/// 存盘内容
+#[derive(Clone, Debug, Default)]
+pub struct Saved {
+    pub record: Record,
+    /// 系列赛：已经打了几局、庄家轮到谁、四家余欠
+    pub round_no: u32,
+    pub zhuang_done: usize,
+    pub carry: [i32; 4],
+    /// 已经打完了就不该"继续"
+    pub match_over: bool,
+}
+
+/// 文件放哪：跟 `settings.conf` 同一个目录
+pub fn path() -> Option<std::path::PathBuf> {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config")))?;
+    Some(base.join("majiang-3d").join("resume.json"))
+}
+
+/// 当前局面要不要存：**一将打完就不存**（没什么可继续的）。
+///
+/// 不拿"日志条数"当判据 —— 刚开一局时日志就是 0 条，但牌已经发了，
+/// 继续这一局完全合理（重放 0 步也还是同一副牌）。
+pub fn should_save(game: &Game) -> bool {
+    !matches!(game.phase, majiang_core::engine::Phase::Ended)
+}
+
+/// 把这一局写进磁盘。失败就算了（只读目录之类），游戏照常。
+pub fn save(saved: &Saved) -> Option<std::path::PathBuf> {
+    let path = path()?;
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let v = serde_json::json!({
+        "version": 1,
+        "record": saved.record.to_json(),
+        "series": {
+            "round_no": saved.round_no,
+            "zhuang_done": saved.zhuang_done,
+            "carry": saved.carry,
+            "match_over": saved.match_over,
+        }
+    });
+    std::fs::write(&path, serde_json::to_string_pretty(&v).ok()?).ok()?;
+    Some(path)
+}
+
+/// 读回来。文件不在 / 坏掉 / 版本不对 → None（当作没有存档）。
+pub fn load() -> Option<Saved> {
+    let path = path()?;
+    let text = std::fs::read_to_string(path).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let record = Record::from_json(v.get("record")?)?;
+    // 先试着重放一遍：引擎行为变过 / 文件被改过就当没有存档
+    record.replay().ok()?;
+    let series = v.get("series");
+    Some(Saved {
+        record: record.clone(),
+        round_no: series
+            .and_then(|s| s.get("round_no"))
+            .and_then(|x| x.as_u64())
+            .unwrap_or(0) as u32,
+        zhuang_done: series
+            .and_then(|s| s.get("zhuang_done"))
+            .and_then(|x| x.as_u64())
+            .unwrap_or(0) as usize,
+        carry: {
+            let mut carry = [0i32; 4];
+            if let Some(arr) = series.and_then(|s| s.get("carry")).and_then(|x| x.as_array()) {
+                for (i, v) in arr.iter().take(4).enumerate() {
+                    carry[i] = v.as_i64().unwrap_or(0) as i32;
+                }
+            }
+            carry
+        },
+            match_over: series
+            .and_then(|s| s.get("match_over"))
+            .and_then(|x| x.as_bool())
+            .unwrap_or(false),
+    })
+}
+
+/// 删掉存档（"新开一局"、或者一将打完）
+pub fn clear() {
+    if let Some(path) = path() {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use majiang_core::engine::SeatSpec;
+
+    fn started() -> Game {
+        let rules = majiang_core::rules::Rules::preset("shanxi").unwrap();
+        let seats: Vec<SeatSpec> = crate::play::SEAT_NAMES
+            .iter()
+            .map(|n| SeatSpec::new(*n))
+            .collect();
+        let mut game = Game::new(rules, 7, seats, 0);
+        game.start();
+        game
+    }
+
+    #[test]
+    fn 刚发完牌的局可以存() {
+        // 只测判据，不碰真实配置目录：牌已经发了就该能继续（重放 0 步也是同一副牌）
+        assert!(should_save(&started()), "刚发完牌的局应该能存");
+    }
+
+    #[test]
+    fn 打完的局不存盘() {
+        let mut game = started();
+        game.phase = majiang_core::engine::Phase::Ended;
+        let ev = majiang_core::engine::Event {
+            kind: majiang_core::engine::EventKind::Draw,
+            seat: Some(0),
+            tile: None,
+            self_draw: true,
+            replacement: false,
+            kong_kind: None,
+            from: None,
+            reason: None,
+        };
+        game.log.push(ev.clone());
+        game.log.push(ev);
+        assert!(!should_save(&game), "一将打完就不该再让人继续了");
+    }
+}
