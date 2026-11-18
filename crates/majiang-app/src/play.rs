@@ -431,6 +431,11 @@ pub fn log_result(mut table: ResMut<Table>) {
             round_label(table.game.circle, table.series.round_no)
         );
     }
+    // 账目留在日志里：本局的和累计的各一行（`MJ3D_TRACE` 之外也该看得到，
+    // 用户问"为什么扣我分"的时候，回答靠的是这两行）
+    let (now, total) = scores(&table);
+    info!("{}", score_line("本局", |i| now[i]));
+    info!("{}", score_line("累计", |i| total[i]));
 }
 
 /// 开下一局：走庄、记分、进圈都交给 `rounds::Series`，这里只负责建牌局。
@@ -474,9 +479,13 @@ fn start_round(table: &mut Table, dealer: usize, circle: usize) {
     game.circle = circle;
     let deal = DealPlan::for_game(&game);
     game.start();
-    for (i, p) in game.players.iter_mut().enumerate() {
-        p.score = table.series.carry[i];
-    }
+    // **`players[i].score` 永远是"这一局的分"，不是累计。**
+    //
+    // 以前这里把 `series.carry` 抄进 `players[i].score` 当起点，于是：
+    // 名牌上的累计 = carry + (carry + 本局) —— 之前几局的分被算了两遍，
+    // 而且每换一局 `finish_round` 又把 carry 加一遍，越滚越大
+    // （用户 2026-11-18："我胡牌，为何扣我5分"——那张截图里我明明是赢家）。
+    // 累计只在 `Series::carry` 里攒，显示的时候由 `scores()` 相加。
 
     table.record = crate::replay::Record::new(seed, dealer, circle, tuning().rule.clone());
     table.game = game;

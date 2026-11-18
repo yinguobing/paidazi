@@ -3,7 +3,7 @@
 use bevy::prelude::*;
 
 use majiang_ai::{Difficulty, Persona, choose_claim, choose_turn_action};
-use majiang_core::engine::{Game, Pending};
+use majiang_core::engine::{Game, Pending, Phase};
 use majiang_core::hand::evaluate_discard;
 use majiang_core::tile::Tile;
 
@@ -188,7 +188,29 @@ fn persona_of(seat: usize) -> Persona {
 ///
 /// 等待的秒数由 `pacing::delay` 给：动作分档 × 性格手速 × 随机抖动 × 偶尔长考。
 /// 全程确定性，同一局同一步的时长永远一样（截图和日志才对得上）。
-pub fn ai_driver(time: Res<Time>, clock: Res<AudioClock>, mut table: ResMut<Table>) {
+pub fn ai_driver(
+    time: Res<Time>,
+    clock: Res<AudioClock>,
+    mut table: ResMut<Table>,
+    mut auto_wait: Local<f32>,
+) {
+    // `MJ3D_AUTOPLAY` 自播：一局打完停 2.5 秒就开下一局。
+    //
+    // 为什么要有：**跨局的账只有打多局才看得见**。用户 2026-11-18 报的
+    // "我胡牌，为何扣我 5 分"是 `series.carry` 被算了两遍，只看一局
+    // （累计还是 0）永远暴露不出来。停 2.5 秒是给 `MJ3D_SHOT_END` 留够帧数，
+    // 截的还是这一局的结算画面。
+    if table.autoplay && table.game.phase == Phase::Ended {
+        *auto_wait += time.delta_secs();
+        if *auto_wait > 2.5 {
+            *auto_wait = 0.0;
+            if !table.series.match_over {
+                crate::play::next_round(&mut table);
+            }
+        }
+        return;
+    }
+    *auto_wait = 0.0;
     let Some(pending) = table.game.pending.clone() else {
         return;
     };

@@ -278,6 +278,56 @@ fn 四家分数来自引擎和累计() {
     assert_eq!(total, [17, 17, 30, 40]);
 }
 
+/// 换局以后，**上一将攒下的分不能再进本局**。
+///
+/// 以前 `start_round` 会把 `series.carry` 抄进 `players[i].score`，于是
+/// 结算牌上的"本局"其实是"累计 + 本局"、名牌上的累计又把这笔加了一遍，
+/// 而且每换一局 `finish_round` 再加一遍 —— 越滚越大。
+/// 用户 2026-11-18 报的"我胡牌，为何扣我 5 分"就是它：赢家那一格显示的是
+/// 之前几局欠下的账。
+#[test]
+fn 换局以后本局分从零开始() {
+    let mut t = my_turn(Vec::new());
+    t.series.carry = [10, 20, 30, 40];
+    t.game.phase = Phase::Ended;
+    t.game.result = win_by(0);
+    // 这一局：我（0）自摸 5 分，三家各付 5
+    t.game.players[0].score = 15;
+    for p in t.game.players.iter_mut().skip(1) {
+        p.score = -5;
+    }
+
+    next_round(&mut t);
+
+    assert_eq!(
+        t.series.carry,
+        [25, 15, 25, 35],
+        "累计 = 原来带的 + 这一局（只有一遍）"
+    );
+    for (i, p) in t.game.players.iter().enumerate() {
+        assert_eq!(p.score, 0, "座位 {i}：新一局的分要从 0 起算，不能带着累计");
+    }
+    let (now, total) = scores(&t);
+    assert_eq!(now, [0; 4], "刚开局谁都没进账");
+    assert_eq!(total, [25, 15, 25, 35], "累计分原样挂着");
+}
+
+/// 赢家那一格必须是加分 —— 结算牌上"添"的就是他。
+#[test]
+fn 结算牌上赢家是加分() {
+    let mut t = my_turn(Vec::new());
+    // 之前几局我欠了 10 分，这一局点炮胡了 5 分
+    t.series.carry = [-10, -18, 22, 6];
+    t.game.players[0].score = 5;
+    t.game.players[2].score = -5;
+    let (now, total) = scores(&t);
+    assert_eq!(now, [5, 0, -5, 0], "本局：我 +5，放铳的苏苏 -5");
+    assert_eq!(total, [-5, -18, 17, 6], "累计 = 之前欠的 + 这一局");
+    assert_eq!(crate::settle::score_text(now[0]), "添5");
+    assert_eq!(crate::settle::score_text(now[2]), "扣5");
+    assert_eq!(crate::settle::total_text(total[0]), "欠5");
+}
+
 /// 各项分数行格式统一：HUD 的"本局/累计"和结算的"分数/总分"同一份实现。
 #[test]
 fn 分数行格式一致() {
