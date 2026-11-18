@@ -661,3 +661,40 @@ fn 询问窗没有回合() {
     assert_eq!(p.acting_seat(), 1);
     assert_eq!(p.turn_seat(), Some(1), "碰完回合就是他的");
 }
+
+// --- 荒庄：牌墙尾部留多少 ------------------------------------------------
+
+/// 荒庄时牌墙**必须还留着 16 张**（8 墩）没摸。
+///
+/// 用户 2026-11-18："可摸的牌数量在山西麻将里有要求，每一局结束时，必须保留
+/// 牌墙尾部的 16 张牌"。这条从"牌墙尾部的 16 张不许摸"一路验到桌上：
+/// 把一局打空（一家都不报听，没人能胡 → 必然荒庄），数剩下的墙牌。
+#[test]
+fn 荒庄时牌墙还留着十六张() {
+    let mut g = Game::new(Rules::shanxi(), 7, seats(), 0);
+    g.start();
+    let mut guard = 0;
+    while g.phase != Phase::Ended && guard < 4000 {
+        guard += 1;
+        let Some(pending) = g.pending.clone() else {
+            break;
+        };
+        let seat = pending.acting_seat();
+        let action = match &pending {
+            Pending::Turn { .. } => {
+                let tile = majiang_core::tile::from_counts(&g.players[seat].hand)[0];
+                Action::discard(tile)
+            }
+            // 不碰不杠：这一局一个杠都没有，保留数就是干净的 8 墩
+            Pending::Claim { .. } => Action::Pass,
+        };
+        let _ = g.act(seat, action);
+    }
+    assert!(
+        matches!(g.result, Some(RoundResult::Draw)),
+        "没报听谁都不能胡，这副牌该打到荒庄，实际 {:?}",
+        g.result
+    );
+    assert_eq!(g.wall_remain(), 16, "荒庄时牌墙该剩 16 张");
+    assert_eq!(g.drawable(), 0, "一张也不能再摸了");
+}

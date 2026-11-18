@@ -108,7 +108,7 @@ impl Rules {
             hidden_hand_only: false,
             win_ends_round: true,
             kong_back_draw: true,
-            reserve_dun: 7,
+            reserve_dun: 8,
             kong_adds_reserve: true,
             deal_count: 13,
             locked_tiles: 0,
@@ -247,10 +247,19 @@ mod tests {
         assert_eq!(Rules::shanxi().with_circle_wind(0).house.circle_wind, 0);
     }
 
+    /// 牌墙尾部那几墩不摸：留 8 墩（16 张），每开一个杠再多留 1 墩。
+    ///
+    /// 16 张是用户 2026-11-18 说的山西规矩："每一局结束时，必须保留牌墙尾部的
+    /// 16 张牌"。以前这里抄的是旧版的 7 墩（14 张），少留了 2 张 ——
+    /// 结果就是荒庄点比规矩晚了 2 张，桌面最后只剩 14 张牌墙。
     #[test]
-    fn 杠多留一墩() {
+    fn 牌尾留十六张每杠再多留一墩() {
         let r = Rules::shanxi();
-        assert_eq!(reserve_tiles(&r, 0), 14);
-        assert_eq!(reserve_tiles(&r, 2), 18);
+        assert_eq!(reserve_tiles(&r, 0), 16, "8 墩 = 16 张");
+        assert_eq!(reserve_tiles(&r, 2), 20, "两个杠再多留 2 墩");
+        // 四个预设都走这条（其余三个是 `..Self::shanxi()`）
+        for preset in [Rules::shanxi(), Rules::taiyuan(), Rules::yuci(), Rules::changzhi()] {
+            assert_eq!(preset.reserve_dun, 8, "{} 的牌尾保留", preset.name);
+        }
     }
 }
