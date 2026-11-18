@@ -180,7 +180,7 @@ pub fn spawn(commands: &mut Commands, server: &AssetServer, materials: &mut Asse
 ///
 /// 牌上的名字是 60 px 烘的（2.8 px/mm → 字号 21.4 mm）；字模那张图里字形是
 /// 0.86 em 画的，所以缩放 = 21.4 / (0.86 × 20) ≈ 1.24。
-pub const TOTAL_EM: f32 = 0.0214;
+pub const TOTAL_EM: f32 = 0.0250;
 /// 名牌上"余/欠 + 数字"这一串**右端**的位置（名牌局部坐标，米）。
 /// 名牌 160 × 44 mm，名字靠左（17% 处），右边这块留给账。
 pub const TOTAL_RIGHT: f32 = 0.076;

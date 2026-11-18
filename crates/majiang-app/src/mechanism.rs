@@ -386,9 +386,11 @@ pub fn setup(
         base_color: Color::WHITE,
         // 漆：不是金属。给一层清漆当"釉"，暗灯下才有那道反光
         metallic: 0.0,
-        perceptual_roughness: 0.30,
-        clearcoat: 0.8,
-        clearcoat_perceptual_roughness: 0.10,
+        // 清漆别太亮：**顶视时镜头正对吊灯**，清漆会把整个面照成一块米白，
+        // 铜字直接从 6.56:1 掉到看不清（俯视键截图上发现的）
+        perceptual_roughness: 0.42,
+        clearcoat: 0.25,
+        clearcoat_perceptual_roughness: 0.18,
         cull_mode: None,
         uv_transform: uv_mirror,
         ..default()

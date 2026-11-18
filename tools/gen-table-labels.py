@@ -28,7 +28,7 @@ OUT = ROOT / "assets/textures/labels"
 
 INK = (255, 252, 244, 255)
 # 名牌 160 × 32 mm，2.8 px/mm（牌越浅，近沿越不会被立着的牌挡住）
-PLATE = (448, 90)
+PLATE = (448, 123)
 # 座位 1/2/3 的名字（座位 0 是玩家自己，那一侧不印）
 # 四家都印：用户 2026-11-18 定"四家都挂名牌下"，自己那侧也补一块
 NAMES = {0: "你", 1: "老炮", 2: "苏苏", 3: "老陈"}
@@ -72,7 +72,7 @@ def plate(name: str) -> Image.Image:
     # 记分槽：右侧 40%，比底板再深一档，像挖出来的一格
     text = Image.new("RGBA", PLATE, (0, 0, 0, 0))
     td = ImageDraw.Draw(text)
-    font = ImageFont.truetype(str(FONT), 60)
+    font = ImageFont.truetype(str(FONT), 70)
     l, t, r, b = td.textbbox((0, 0), name, font=font)
     # 名字居中在**左边那 60%**
     td.text((int(PLATE[0] * 0.17) - (r - l) / 2 - l, (PLATE[1] - (b - t)) / 2 - t),

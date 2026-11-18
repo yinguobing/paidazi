@@ -2530,14 +2530,15 @@ pub struct WindQuad;
 ///
 /// 直接印在木质桌沿的顶面上（像嵌进去的一块小牌子）。桌沿顶面高 18 mm，
 /// 名牌抬 1 mm 贴在上面。
-/// 名牌离桌心的距离：往**外沿**推，整块落在桌沿的外半边（0.463~0.495 m），
-/// 这样它和手牌之间隔开、不会被挡住，同时不探出桌沿。
-pub const SEAT_PLATE_RADIUS: f32 = TABLE_SIZE / 2.0 + RIM_W * 0.645;
+/// 名牌离桌心的距离：**就在边框正中**（用户 2026-11-18：
+/// "名牌不需要为了避让手牌而挪位置，它就应该位于边框的中央"）。
+///
+/// 代价是 55° 俯角下它下半截会被立着的手牌挡住 —— 这一条用**俯视键**解决
+/// （`Shift` 按住切顶视，整张桌子一览无余），而不是把牌子挪开。
+pub const SEAT_PLATE_RADIUS: f32 = TABLE_SIZE / 2.0 + RIM_W / 2.0;
 /// 名牌面片多大（米）。4:1 左右，跟烘出来的字图一致。
-/// 名牌尺寸：160 × **32** mm。浅一点是为了让它的**近沿**躲开立着的手牌 ——
-/// 55° 俯角下 42 mm 高的牌会挡住身后约 30 mm，44 mm 深的名牌下半截总被吃掉，
-/// 累计分摆上去就被切掉一块（实测）。
-pub const SEAT_PLATE_SIZE: (f32, f32) = (0.16, 0.032);
+/// 名牌尺寸：160 × 44 mm。
+pub const SEAT_PLATE_SIZE: (f32, f32) = (0.16, 0.044);
 /// 光点贴在台呢上抬 1 mm，免得跟绒毛 z-fight
 pub const LABEL_LIFT: f32 = 0.001;
 
@@ -3029,6 +3030,8 @@ pub struct CameraRig {
     pub back: f32,
     /// 备用斜俯视视角（给长辈用，F 切换）
     pub overhead: bool,
+    /// 顶视过渡的进度：0 = 原来的斜视角，1 = 正上方看全桌
+    pub peek_t: f32,
 }
 
 impl Default for CameraRig {
@@ -3038,6 +3041,7 @@ impl Default for CameraRig {
             height: env_f32("MJ3D_CAM_HEIGHT", 1.03),
             back: env_f32("MJ3D_CAM_BACK", 0.32),
             overhead: std::env::var("MJ3D_OVERHEAD").is_ok(),
+            peek_t: if std::env::var("MJ3D_PEEK").is_ok() { 1.0 } else { 0.0 },
         }
     }
 }
@@ -3055,6 +3059,22 @@ pub fn camera_transform(pitch_deg: f32, height: f32, back: f32, overhead: bool) 
     let look_dir = Vec3::new(0.0, -pitch.sin(), -pitch.cos());
     Transform::from_translation(eye).looking_at(eye + look_dir, Vec3::Y)
 }
+
+/// 顶视（"看整张桌子"）：镜头移到桌心正上方、垂直向下。
+///
+/// 高度是算出来的：垂直视野 34.6°，要罩住 0.99 m 的桌子（加一点余量取 1.06 m），
+/// 眼高 = (1.06/2) / tan(17.3°) ≈ 1.70 m。
+pub const PEEK_EYE: f32 = 1.72;
+
+/// 顶视的相机变换：正上方、垂直向下、**桌上沿朝屏幕外**（`up = -Z`）。
+///
+/// 垂直向下时不能用 `up = Y`（和视线平行，`looking_at` 会退化）。
+pub fn peek_transform() -> Transform {
+    Transform::from_xyz(0.0, PEEK_EYE, 0.0).looking_at(Vec3::new(0.0, 0.0, 0.001), Vec3::NEG_Z)
+}
+
+/// 顶视过渡的时长（秒）：按一下要"荡"过去，不能啪一下跳。
+const PEEK_SECS: f32 = 0.20;
 
 /// 键控抬头/低头 + F 切斜俯视。M6 的临时操作方式。
 pub fn camera_control(
@@ -3110,6 +3130,35 @@ pub fn camera_control(
     }
     if changed && let Ok(mut tf) = camera.single_mut() {
         *tf = camera_transform(rig.pitch_deg, rig.height, rig.back, rig.overhead);
+    }
+
+    // **按住 Shift = 顶视看全桌**，松开荡回原来的斜视角。
+    //
+    // 用户 2026-11-18 定的："我们放弃在倾斜视角下的全部元素可见，我们增加一个
+    // 切换视角功能 —— 按下功能键就切换到俯视视图，整个桌面一览无余。"
+    // 用"按住"而不是"切换"：看一眼就回去，不会把视角留在俯视里忘掉。
+    let tuning = crate::tuning::tuning();
+    // 调灯模式下 Shift 是推灯的修饰键，别抢它
+    let want_peek = (shift && !LightTuner::enabled()) || tuning.peek;
+    let dt = time.delta_secs();
+    let step = dt / PEEK_SECS;
+    let before = rig.peek_t;
+    rig.peek_t = if want_peek {
+        (rig.peek_t + step).min(1.0)
+    } else {
+        (rig.peek_t - step).max(0.0)
+    };
+    // 只要还在过渡里（或者刚起步）就每帧写一次 —— 只在"变了"的那一帧写会漏掉
+    // `MJ3D_PEEK=1` 这种一上来就停在顶视的情况（`peek_t` 一开始就是 1，没有"变"）。
+    if (rig.peek_t > 0.0 || before > 0.0)
+        && let Ok(mut tf) = camera.single_mut()
+    {
+        // 两端用缓入缓出：镜头"荡"过去，不是电机平移
+        let t = rig.peek_t * rig.peek_t * (3.0 - 2.0 * rig.peek_t);
+        let base = camera_transform(rig.pitch_deg, rig.height, rig.back, rig.overhead);
+        let peek = peek_transform();
+        tf.translation = base.translation.lerp(peek.translation, t);
+        tf.rotation = base.rotation.slerp(peek.rotation, t);
     }
 }
 

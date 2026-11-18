@@ -70,6 +70,8 @@ pub struct Tuning {
     /// 出牌时那句念牌音（0.4~0.9 s）卡住了每一手。**只给调试用**，
     /// 正常玩不要开（节奏和声音是这个游戏的一半）。
     pub fast: bool,
+    /// `MJ3D_PEEK=1`：开局就停在顶视（等价于一直按住 Shift，验收截图用）
+    pub peek: bool,
     /// `MJ3D_DRAW_DEMO=1`：开局直接摆成"荒庄"（验收荒庄牌用 —— 真荒庄要打穿牌墙才碰得到）
     pub draw_demo: bool,
     /// 从第几局开打，0 起（`MJ3D_ROUND=12` 就是「第 13 局」，验收两位数的侧板）
@@ -161,6 +163,7 @@ impl Default for Tuning {
             circle: 0,
             round: 0,
             draw_demo: false,
+            peek: false,
             fast: false,
             autoplay: false,
             no_deal: false,
@@ -227,6 +230,7 @@ impl Tuning {
                 .and_then(|v| v.trim().parse::<u32>().ok())
                 .unwrap_or(0),
             draw_demo: flag("MJ3D_DRAW_DEMO"),
+            peek: flag("MJ3D_PEEK"),
             autoplay: flag("MJ3D_AUTOPLAY"),
             no_deal: flag("MJ3D_NO_DEAL"),
             no_ghost: flag("MJ3D_NO_GHOST"),
