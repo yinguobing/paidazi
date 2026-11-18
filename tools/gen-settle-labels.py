@@ -119,14 +119,16 @@ def draw_plaque() -> Image.Image:
     d = ImageDraw.Draw(img)
     d.rectangle((0, 0, w - 1, h - 1), outline=(96, 30, 24, 255), width=max(2, w // 300))
 
-    f = ImageFont.truetype(str(FONT), int(DRAW_MM[1] * 0.40 * DRAW_PPM / 1.0))
+    # 用户："将'连庄'那两个小字放在下边而不是右边" —— 上下两行才像一块匾，
+    # 左右并排会读成"荒庄连庄"一串。
+    f = ImageFont.truetype(str(FONT), int(DRAW_MM[1] * 0.40 * DRAW_PPM))
     text = "荒庄"
     l, t, r, b = d.textbbox((0, 0), text, font=f)
-    d.text((int(w * 0.30) - (r - l) / 2 - l, int(h * 0.5) - (b - t) / 2 - t), text, font=f, fill=IVORY)
-    f2 = ImageFont.truetype(str(FONT), int(DRAW_MM[1] * 0.16 * DRAW_PPM))
-    l2, t2, r2, b2 = d.textbbox((0, 0), "连 庄", font=f2)
-    d.text((int(w * 0.70) - (r2 - l2) / 2 - l2, int(h * 0.5) - (b2 - t2) / 2 - t2),
-           "连 庄", font=f2, fill=(206, 122, 96, 255))
+    d.text((w // 2 - (r - l) / 2 - l, int(h * 0.40) - (b - t) / 2 - t), text, font=f, fill=IVORY)
+    f2 = ImageFont.truetype(str(FONT), int(DRAW_MM[1] * 0.15 * DRAW_PPM))
+    l2, t2, r2, b2 = d.textbbox((0, 0), "连庄", font=f2)
+    d.text((w // 2 - (r2 - l2) / 2 - l2, int(h * 0.73) - (b2 - t2) / 2 - t2),
+           "连庄", font=f2, fill=(206, 122, 96, 255))
     return img
 
 
