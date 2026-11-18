@@ -283,18 +283,32 @@ pub fn enter(
     //
     // 之前是"在木墙上挂一幅板"：板边是一道硬边，墙又太暗，看上去壁画浮在虚空里。
     // 铺满以后就没有"边框"这件事了 —— 整面墙就是一堂壁画，人站在壁画前打牌。
+    let envf = |key: &str, default: f32| {
+        std::env::var(key)
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(default)
+    };
+    // 壁画的亮度与上下位置（`uv` 平移）：夜里最适合的亮度因人而异，留给现场调
+    let mural_gain = envf("MJ3D_MURAL_GAIN", 1.0);
+    let mural_shift = envf("MJ3D_MURAL_SHIFT", 0.10);
     let mural_wall = materials.add(StandardMaterial {
         base_color_texture: Some(server.load("textures/mural_shanxi.jpg")),
-        base_color: Color::srgb(0.78, 0.76, 0.72),
+        base_color: Color::srgb(0.78 * mural_gain, 0.76 * mural_gain, 0.72 * mural_gain),
         // 一点点自发光：夜里靠窗光不够，整面墙会黑成一块
-        emissive: LinearRgba::new(0.055, 0.048, 0.040, 1.0),
+        emissive: LinearRgba::new(
+            0.055 * mural_gain,
+            0.048 * mural_gain,
+            0.040 * mural_gain,
+            1.0,
+        ),
         perceptual_roughness: 0.94,
         // 贴图整体往下挪 0.22：可见区间（墙面上 0.6~2.2 m）正对壁画的**中段**，
         // 看到的是完整的人形；不挪的话镜头只切到头顶和光环，人显得特别大
         uv_transform: bevy::math::Affine2::from_scale_angle_translation(
             Vec2::ONE,
             0.0,
-            Vec2::new(0.0, 0.10),
+            Vec2::new(0.0, mural_shift),
         ),
         ..default()
     });
@@ -482,13 +496,18 @@ pub fn enter(
         ..default()
     });
     let shade_h = 0.13;
+    // 灯整体平移（`MJ3D_LAMP_DX/DZ`）：构图要挪灯的时候不用改常量
+    let lamp_dx = envf("MJ3D_LAMP_DX", 0.0);
+    let lamp_dz = envf("MJ3D_LAMP_DZ", 0.0);
+    let lamp_gain = envf("MJ3D_LAMP_I", 1.0);
+    let lamp_at = |y: f32| Vec3::new(lamp_dx, y, lamp_dz);
     backdrop.props.push(
         commands
             .spawn((
                 MenuProp,
                 Mesh3d(meshes.add(frustum(0.072, 0.128, shade_h, 48))),
                 MeshMaterial3d(paper_outer),
-                Transform::from_xyz(0.0, LAMP_LIGHT_Y - 0.02 + shade_h / 2.0, 0.0),
+                Transform::from_translation(lamp_at(LAMP_LIGHT_Y - 0.02 + shade_h / 2.0)),
                 // 罩子不投影：聚光灯就在罩口里，罩子投影会在桌上扣一个黑圈
                 bevy::light::NotShadowCaster,
             ))
@@ -501,7 +520,7 @@ pub fn enter(
                 MenuProp,
                 Mesh3d(meshes.add(Circle::new(0.074).mesh())),
                 MeshMaterial3d(paper_cap),
-                Transform::from_xyz(0.0, LAMP_LIGHT_Y - 0.02 + shade_h, 0.0)
+                Transform::from_translation(lamp_at(LAMP_LIGHT_Y - 0.02 + shade_h))
                     .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
                 bevy::light::NotShadowCaster,
             ))
@@ -515,7 +534,7 @@ pub fn enter(
                 MenuProp,
                 Mesh3d(meshes.add(Sphere::new(0.026).mesh())),
                 MeshMaterial3d(bulb_mat),
-                Transform::from_xyz(0.0, LAMP_LIGHT_Y + 0.03, 0.0),
+                Transform::from_translation(lamp_at(LAMP_LIGHT_Y + 0.03)),
                 bevy::light::NotShadowCaster,
             ))
             .id(),
@@ -529,12 +548,12 @@ pub fn enter(
                 PointLight {
                     color: Color::srgb(1.0, 0.84, 0.60),
                     // 用户 2026-11-18：外表面比内表面还亮，把罩内这盏灯翻一倍看看
-                    intensity: 1800.0,
+                    intensity: 1800.0 * lamp_gain,
                     range: 6.0,
                     shadow_maps_enabled: false,
                     ..default()
                 },
-                Transform::from_xyz(0.0, LAMP_LIGHT_Y + 0.03, 0.0),
+                Transform::from_translation(lamp_at(LAMP_LIGHT_Y + 0.03)),
             ))
             .id(),
     );
@@ -553,7 +572,7 @@ pub fn enter(
                 MenuProp,
                 Mesh3d(meshes.add(Cylinder::new(0.0032, 2.2).mesh())),
                 MeshMaterial3d(cord_mat.clone()),
-                Transform::from_xyz(0.0, LAMP_LIGHT_Y + 0.11 + 1.1, 0.0),
+                Transform::from_translation(lamp_at(LAMP_LIGHT_Y + 0.11 + 1.1)),
                 bevy::light::NotShadowCaster,
             ))
             .id(),
@@ -565,7 +584,7 @@ pub fn enter(
                 MenuProp,
                 Mesh3d(meshes.add(Cylinder::new(0.0105, 0.035).mesh())),
                 MeshMaterial3d(brass.clone()),
-                Transform::from_xyz(0.0, LAMP_LIGHT_Y + 0.128, 0.0),
+                Transform::from_translation(lamp_at(LAMP_LIGHT_Y + 0.128)),
                 bevy::light::NotShadowCaster,
             ))
             .id(),
@@ -581,7 +600,7 @@ pub fn enter(
                     MenuProp,
                     Mesh3d(meshes.add(Cylinder::new(r, 0.008).mesh())),
                     MeshMaterial3d(brass.clone()),
-                    Transform::from_xyz(0.0, y, 0.0),
+                    Transform::from_translation(lamp_at(y)),
                     bevy::light::NotShadowCaster,
                 ))
                 .id(),
@@ -600,6 +619,23 @@ fn spawn_text(
     backdrop: &mut MenuBackdrop,
 ) {
     let font: FontSource = assets.font.clone().into();
+    // 暗角：四角压下去，眼睛才会落在灯上（也顺手把画面边缘的"没做完"盖住）
+    commands
+        .spawn((
+            MenuUi,
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(0),
+                top: px(0),
+                width: percent(100.0),
+                height: percent(100.0),
+                ..default()
+            },
+            ImageNode::new(server.load("labels/vignette.png"))
+                .with_mode(bevy::ui::widget::NodeImageMode::Stretch),
+        ))
+        .id();
+
     // 压暗层：壁画再好看，也不能跟字抢。整屏铺一条"左透明、右压黑"的渐变
     let scrim = server.load("labels/scrim.png");
     backdrop.ui.push(
