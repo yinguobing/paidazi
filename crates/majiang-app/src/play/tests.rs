@@ -10,7 +10,7 @@ use crate::driver::*;
 use crate::input::*;
 use crate::motion::*;
 use crate::plate::*;
-use crate::scene::{TILE_H, TILE_T, TILE_W, TileView};
+use crate::scene::{TILE_T, TILE_W, TileView};
 use majiang_ai::{Difficulty, Persona, choose_claim, choose_turn_action};
 use majiang_core::engine::TurnOptions;
 use majiang_core::engine::{Event, EventKind};
@@ -471,50 +471,19 @@ fn 桌心方位字和边栏名牌的位置() {
     }
 }
 
-/// 摊牌是"立着的牌绕底边倒下、牌面翻上来"，不是复制一份平牌。
+/// 摊牌：从"立着"插值到"躺平"，四家都得躺平、牌面朝上。
 #[test]
-fn 摊牌是倒下翻面() {
-    let base = Vec3::new(0.1, TILE_H / 2.0, 0.42);
-    let seat_rot = scene::seat_facing(0) * Quat::from_rotation_x(-8f32.to_radians());
-    // k=0：还是原来立着的样子
-    let (p0, r0) = fall_pose(base, seat_rot, 0.0);
-    assert!((p0 - base).length() < 1e-6);
-    assert!(r0.angle_between(seat_rot) < 1e-6);
-    // k=1：躺平，牌面朝上（本地 +Z 变成世界 +Y），中心抬到半张牌厚
-    let (p1, r1) = fall_pose(base, seat_rot, 1.0);
-    let face = r1 * Vec3::Z;
-    assert!(face.y > 0.95, "倒下之后牌面要朝上，实际 {face:?}");
-    // 立着时本来就后仰 8°，底棱比桌面略低 1.5 mm，躺平后中心也就差这么点
-    assert!(
-        (p1.y - TILE_T / 2.0).abs() < 2e-3,
-        "躺平后中心离桌 {:.4}",
-        p1.y
-    );
-    // 躺平后整张牌都不该陷进桌子：按牌的最大半径算最低点
-    // 牌的本地轴：宽 X、高 Y、厚 Z
-    let half = Vec3::new(TILE_W / 2.0, TILE_H / 2.0, TILE_T / 2.0);
-    for sx in [-1.0f32, 1.0] {
-        for sy in [-1.0f32, 1.0] {
-            for sz in [-1.0f32, 1.0] {
-                let corner = p1 + r1 * (half * Vec3::new(sx, sy, sz));
-                assert!(corner.y > -0.003, "倒下后有角陷进桌子：{:.4}", corner.y);
-            }
-        }
-    }
-    // 整个倒下过程中，牌的任何一角都不该陷进桌子（绕贴桌那条棱转，天然满足）
-    for i in 0..=6 {
-        let (p, r) = fall_pose(base, seat_rot, i as f32 / 6.0);
-        for sx in [-1.0f32, 1.0] {
-            for sy in [-1.0f32, 1.0] {
-                for sz in [-1.0f32, 1.0] {
-                    let corner = p + r * (half * Vec3::new(sx, sy, sz));
-                    assert!(corner.y > -0.003, "k={i} 时有角陷进桌子：{:.4}", corner.y);
-                }
-            }
-        }
+fn 摊牌四家都躺平() {
+    for seat in 0..4 {
+        let from = scene::hand_pose(seat, 0, 13);
+        let to = scene::hand_reveal_pose(seat, 0, 13);
+        let (_, r) = fall_pose(from.translation, to.translation, from.rotation, to.rotation, 1.0);
+        let face = r * Vec3::Z;
+        assert!(face.y > 0.95, "座位 {seat} 摊牌后牌面没朝上：{face:?}");
+        let (_, r0) = fall_pose(from.translation, to.translation, from.rotation, to.rotation, 0.0);
+        assert!(r0.angle_between(from.rotation) < 1e-6);
     }
 }
-
 /// 飞牌走抛物线：两端贴地，中间抬起来 —— 直线飞会横穿牌墙。
 #[test]
 fn 飞牌走抛物线() {

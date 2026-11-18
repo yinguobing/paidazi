@@ -3603,3 +3603,25 @@ mod mesh_tests {
 }
 
 
+
+#[cfg(test)]
+mod reveal_tests {
+    use super::*;
+
+    /// 摊牌：四家的牌都得**躺平、面朝上**。牌的本地 +Y 是厚度方向（面朝 +Y 才是面朝上），
+    /// 所以四条边里的"厚"那条要指世界上方。
+    #[test]
+    fn 摊牌的牌面一律朝上() {
+        for seat in 0..4 {
+            for i in 0..13 {
+                let rot = hand_reveal_pose(seat, i, 13).rotation;
+                // 牌面法线是本地 +Z（牌是"XY 平面 + Z 厚度"建出来的）
+                let up = rot * Vec3::Z;
+                assert!(
+                    up.dot(Vec3::Y) > 0.9,
+                    "座位 {seat} 第 {i} 张没躺平：厚度方向 {up:?}"
+                );
+            }
+        }
+    }
+}

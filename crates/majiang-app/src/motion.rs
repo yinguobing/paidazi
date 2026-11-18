@@ -12,7 +12,7 @@ use crate::audio::{AudioClock, draw_wait};
 use crate::deal;
 use crate::layout;
 use crate::play::Table;
-use crate::scene::{self, TILE_H, TILE_T, TileAssets, TileView, spawn_tile};
+use crate::scene::{self, TileAssets, TileView, spawn_tile};
 use crate::tuning::tuning;
 use bevy::light::NotShadowCaster;
 
@@ -363,8 +363,10 @@ fn apply_anim(
                     commands.entity(entity).insert(slide);
                 }
             }
-            layout::Anim::Fall { delay } => {
+            layout::Anim::Fall { from, delay } => {
                 commands.entity(entity).insert(Fall {
+                    from_pos: from.translation,
+                    from_rot: from.rotation,
                     delay: delay * scale,
                     dur: 0.30 * scale,
                     elapsed: 0.0,
@@ -476,31 +478,24 @@ pub fn tick_wall_taken(
  */
 #[derive(Component)]
 pub struct Fall {
+    /// 从哪儿开始倒（立着的那一版位姿）
+    from_pos: Vec3,
+    from_rot: Quat,
     /// 这一张什么时候开始倒（摊牌是一张接一张）
     delay: f32,
     dur: f32,
     elapsed: f32,
 }
 
-/// 倒下动画在进度 `k` 处：绕底边转 `90° * ease(k)`，中心沿圆弧走。
+/// 倒下动画在进度 `k` 处：位置和朝向都在"立着"和"躺平"之间插值。
 ///
-/// 返回 (位置, 旋转)。抽成纯函数好测：k=0 是原来立着的样子，k=1 是平躺。
-pub fn fall_pose(base: Vec3, base_rot: Quat, k: f32) -> (Vec3, Quat) {
+/// 起点和终点都是已知位姿（`hand_pose` → `hand_reveal_pose`），所以不对朝向做任何反解。
+/// 位置抬一条小弧，免得中途蹭到桌面。
+pub fn fall_pose(from: Vec3, to: Vec3, from_rot: Quat, to_rot: Quat, k: f32) -> (Vec3, Quat) {
     let k = k.clamp(0.0, 1.0);
     let ease = 1.0 - (1.0 - k) * (1.0 - k);
-    // 手牌是"朝向座位、略微后仰 8°"立着的。先把这 8° 从 base_rot 里剥掉，
-    // 只让俯仰角从 -8° 倒到 -90°，朝向（座位）一点不动。
-    let tilt = scene::HAND_TILT_DEG.to_radians();
-    let facing = base_rot * Quat::from_rotation_x(tilt);
-    let standing = facing * Quat::from_rotation_x(-tilt);
-    let pitch = -scene::HAND_TILT_DEG + (-90.0 + scene::HAND_TILT_DEG) * ease;
-    let rot = facing * Quat::from_rotation_x(pitch.to_radians());
-    // 绕"后下方那条棱"倒下：棱始终贴在桌面上，牌身绕着它翻，最后正好躺在桌上
-    // （只绕中心平面那条边转会陷进去半张牌厚）
-    let arm = Vec3::new(0.0, TILE_H / 2.0, TILE_T / 2.0);
-    let pivot = base + standing * Vec3::new(0.0, -TILE_H / 2.0, -TILE_T / 2.0);
-    let pos = pivot + rot * arm;
-    (pos, rot)
+    let lift = (std::f32::consts::PI * k).sin() * 0.004;
+    (from.lerp(to, ease) + Vec3::Y * lift, from_rot.slerp(to_rot, ease))
 }
 
 /// 胡的那张牌：抬起来、轻轻跳。纯靠位移/缩放，不换材质 ——
@@ -880,7 +875,13 @@ pub fn animate_entry(time: Res<Time>, mut tiles: TileEntryQuery) {
         if let Some(mut fall) = fall {
             fall.elapsed += dt;
             let t = (fall.elapsed - fall.delay).max(0.0);
-            let (pos, rot) = fall_pose(view.base, view.base_rot, t / fall.dur);
+            let (pos, rot) = fall_pose(
+                fall.from_pos,
+                view.base,
+                fall.from_rot,
+                view.base_rot,
+                t / fall.dur,
+            );
             if pose.pos != Some(pos) {
                 pose.pos = Some(pos);
             }
