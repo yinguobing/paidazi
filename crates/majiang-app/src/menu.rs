@@ -620,7 +620,8 @@ fn spawn_text(
 ) {
     let font: FontSource = assets.font.clone().into();
     // 暗角：四角压下去，眼睛才会落在灯上（也顺手把画面边缘的"没做完"盖住）
-    commands
+    backdrop.ui.push(
+        commands
         .spawn((
             MenuUi,
             Node {
@@ -634,7 +635,8 @@ fn spawn_text(
             ImageNode::new(server.load("labels/vignette.png"))
                 .with_mode(bevy::ui::widget::NodeImageMode::Stretch),
         ))
-        .id();
+            .id(),
+    );
 
     // 压暗层：壁画再好看，也不能跟字抢。整屏铺一条"左透明、右压黑"的渐变
     let scrim = server.load("labels/scrim.png");
