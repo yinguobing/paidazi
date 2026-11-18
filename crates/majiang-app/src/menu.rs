@@ -195,6 +195,7 @@ pub struct MenuBackdrop {
 // --- 摆景 ---------------------------------------------------------------
 
 /// 进菜单：摆墙、窗、灯，把镜头拉到平视，挂上景深。
+#[allow(clippy::too_many_arguments)]
 pub fn enter(
     mut commands: Commands,
     assets: Option<Res<MenuAssets>>,
@@ -203,7 +204,6 @@ pub fn enter(
     server: Res<AssetServer>,
     mut backdrop: ResMut<MenuBackdrop>,
     mut camera: Query<(Entity, &mut Transform), With<crate::scene::MainCamera>>,
-    mut hand: Query<&mut Camera, (With<crate::scene::HandCamera>, Without<crate::scene::MainCamera>)>,
     mut main_bloom: Query<&mut Bloom, With<crate::scene::MainCamera>>,
 ) {
     let Some(assets) = assets else {
@@ -559,16 +559,12 @@ pub fn exit(
     mut backdrop: ResMut<MenuBackdrop>,
     rig: Res<crate::scene::CameraRig>,
     mut camera: Query<(Entity, &mut Transform), With<crate::scene::MainCamera>>,
-    mut hand: Query<&mut Camera, (With<crate::scene::HandCamera>, Without<crate::scene::MainCamera>)>,
     mut main_bloom: Query<&mut Bloom, With<crate::scene::MainCamera>>,
 ) {
     let props: Vec<Entity> = std::mem::take(&mut backdrop.props);
     let ui: Vec<Entity> = std::mem::take(&mut backdrop.ui);
     for e in props.into_iter().chain(ui) {
         commands.entity(e).despawn();
-    }
-    if let Ok(mut hand_cam) = hand.single_mut() {
-        hand_cam.is_active = true;
     }
     if let Ok(mut bloom) = main_bloom.single_mut() {
         bloom.intensity = 0.0;

@@ -1647,7 +1647,7 @@ fn spawn_table(
 }
 
 /// 两台相机：主相机（透视 + 环境光 + SSAO/接触阴影）和手牌层的正交相机。
-fn spawn_cameras(commands: &mut Commands, rig: &CameraRig, aspect: f32, env: EnvMaps) {
+fn spawn_cameras(commands: &mut Commands, rig: &CameraRig, _aspect: f32, env: EnvMaps) {
     // 相机：眼高 1200 mm（桌面在 720 mm，所以比桌面高 480 mm）、
     // 距近边 380 mm、FOV 58°（PLAN §3）。
     //
