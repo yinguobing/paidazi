@@ -46,8 +46,8 @@ fn shuffle_seed(round_no: u32) -> u32 {
     base.wrapping_add(round_no)
 }
 
-fn rules_from_env() -> Rules {
-    let key = &tuning().rule;
+/// 规则预设：菜单选的优先，命令行/默认值兜底（`MJ3D_RULE`）。
+fn rules_from(key: &str) -> Rules {
     let rules = Rules::preset(key).unwrap_or_else(|| {
         warn!("未知规则 {key}，用山西");
         Rules::shanxi()
@@ -170,6 +170,7 @@ pub fn start_game(
     asset_server: &AssetServer,
     bank: SoundBank,
     voice: Option<VoiceBank>,
+    rule_key: &str,
 ) -> DealPlan {
     commands.insert_resource(bank);
     // 环境声（虫鸣/风叶/溪流）不卡加载界面：一共 400 KB，撤屏之后才铺，
@@ -217,7 +218,7 @@ pub fn start_game(
     }
 
     let seats = seats();
-    let rules = rules_from_env();
+    let rules = rules_from(rule_key);
     let seed = shuffle_seed(0);
     info!("开局 · 洗牌种子 {seed}（MJ3D_SEED={seed} 可复现这一副牌）");
     // 启动把这些"会让手感和平时不一样"的开关打出来 —— 排查"怎么这么慢"时第一眼看这里
@@ -570,3 +571,44 @@ pub fn settle_plaques(table: &Table) -> Plaques {
 
 #[cfg(test)]
 mod tests;
+
+/// 这一局在桌面上留下的东西（回主菜单时要一起收掉）。
+type RoundDebris = (
+    With<crate::scene::TileView>,
+    With<crate::motion::DiscardMarker>,
+    With<crate::settle::SettlePlaque>,
+    With<crate::chips::Chip>,
+);
+
+/// 离开牌局回主菜单：桌面上所有"这一局的东西"都收掉。
+///
+/// 收的是牌局产物，**不收桌子本身**（桌子、灯、机关、名牌都是启动时摆好的）。
+/// 机关钮要顺便翻回去 —— 结算时它们翻上来显示账，回菜单还立着就是一桌"打完没收"。
+pub fn teardown(
+    mut commands: Commands,
+    tiles: Query<Entity, Or<RoundDebris>>,
+    ui: Query<Entity, With<crate::ui::UiRoot>>,
+    digits: Query<Entity, With<crate::settle::TotalDigit>>,
+    mut totals: Option<ResMut<crate::settle::TotalsShown>>,
+    mut plates: Query<&mut crate::mechanism::Plate>,
+) {
+    for entity in &tiles {
+        commands.entity(entity).despawn();
+    }
+    for entity in &ui {
+        commands.entity(entity).despawn();
+    }
+    // 名牌上的余/欠是上一将的账，别留在菜单里；顺手把"上次摆过什么"作废，
+    // 下一局就算分还是同一个数也会重新摆
+    for entity in &digits {
+        commands.entity(entity).despawn();
+    }
+    if let Some(totals) = totals.as_deref_mut() {
+        totals.0 = None;
+    }
+    for mut plate in &mut plates {
+        plate.action = None;
+        plate.target = 0.0;
+    }
+    commands.remove_resource::<Table>();
+}

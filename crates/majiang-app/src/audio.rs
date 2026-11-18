@@ -146,13 +146,14 @@ impl SoundBank {
 }
 
 /// 念牌音：每个座位一个音色（JS 版是服务端 TTS，这里用离线烘好的 39 条音频）。
-#[derive(Resource)]
+#[derive(Resource, Clone)]
 pub(crate) struct VoiceBank {
     seats: Vec<SeatVoice>,
     /// 每个座位用的音色 id（trace 里打出来，改错了才看得见）
     ids: Vec<&'static str>,
 }
 
+#[derive(Clone)]
 struct SeatVoice {
     /// 34 张牌的念牌音（t00..t33）
     tiles: Vec<Clip>,

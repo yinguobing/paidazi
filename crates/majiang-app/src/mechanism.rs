@@ -193,6 +193,7 @@ fn label_of(action: ButtonAction) -> &'static str {
         ButtonAction::Hu => "胡",
         ButtonAction::Pass => "过",
         ButtonAction::NextRound | ButtonAction::NewMatch => "继续",
+        ButtonAction::MainMenu => "主菜单",
     }
 }
 
@@ -213,6 +214,9 @@ pub fn action_slot(action: ButtonAction) -> usize {
         // 但两者永远不会同时出现：胡只在牌局中、"继续"只在一局结束之后）
         ButtonAction::Declare => 0,
         ButtonAction::NextRound | ButtonAction::NewMatch => 4,
+        // 一将打完时"再来一将"占桌心，主菜单退回自己那一侧（东）——
+        // 那个位置平时是"听"，两者永远不会同时出现
+        ButtonAction::MainMenu => 0,
     }
 }
 
@@ -918,6 +922,7 @@ pub fn plate_interaction(
     plates: Query<(&Plate, &Transform)>,
     mut focus: ResMut<PlateFocus>,
     mut table: ResMut<crate::play::Table>,
+    mut next_state: ResMut<NextState<crate::AppState>>,
 ) {
     focus.pressed = mouse.pressed(MouseButton::Left);
     let Some(cursor) = windows.single().ok().and_then(|w| w.cursor_position()) else {
@@ -950,10 +955,13 @@ pub fn plate_interaction(
     if !mouse.just_pressed(MouseButton::Left) {
         return;
     }
-    if let Some((_, action)) = hit
-        && let Err(err) = crate::ui::resolve(&mut table, action)
-    {
-        warn!("机关 {action:?} 失败：{err}");
+    if let Some((_, action)) = hit {
+        // 「回主菜单」是状态切换，不走 `resolve`（它只有 `&mut Table`）
+        if action == ButtonAction::MainMenu {
+            next_state.set(crate::AppState::Menu);
+        } else if let Err(err) = crate::ui::resolve(&mut table, action) {
+            warn!("机关 {action:?} 失败：{err}");
+        }
     }
 }
 

@@ -55,6 +55,12 @@ pub fn numbers(game: &Game, series: &Series) -> (u32, u32) {
     (game.circle as u32 + 1, series.round_no + 1)
 }
 
+/// 右侧桌沿那块托板 + 局牌。
+///
+/// 主菜单里要把它收起来：还没开局的桌子上挂着"第一圈 第一局"是假的。
+#[derive(Component)]
+pub struct SideBoard;
+
 /// 局牌用的材质与贴图。
 #[derive(Resource)]
 pub struct Plaque {
@@ -116,6 +122,7 @@ pub fn spawn(
     for i in 0..2 {
         commands
             .spawn((
+                SideBoard,
                 Mesh3d(meshes.add(Cuboid::new(TRAY_PROTRUDE, TRAY_THICK, TRAY_LEN))),
                 MeshMaterial3d(wood.clone()),
                 Transform::from_xyz(tray_x, tray_top - TRAY_THICK / 2.0, TRAY_Z + board_z(i)),

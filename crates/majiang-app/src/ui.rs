@@ -62,6 +62,8 @@ pub enum ButtonAction {
     NextRound,
     /// 一将打完了：重开一将（分数清零、回东圈）
     NewMatch,
+    /// 回主菜单（只在"一将打完"那一屏出现；平时用 Esc → M）
+    MainMenu,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -215,6 +217,13 @@ pub fn buttons_for(table: &Table) -> Vec<BarButton> {
                 label: "下一局",
             }
         });
+        // 一将打完：除了再来一将，也留一条回主菜单的路（用户 2026-11-18 定的入口之一）
+        if table.series.match_over {
+            out.push(BarButton {
+                action: ButtonAction::MainMenu,
+                label: "主菜单",
+            });
+        }
     }
     out
 }
@@ -256,6 +265,11 @@ pub fn resolve(table: &mut Table, action: ButtonAction) -> Result<(), String> {
         ButtonAction::NextRound => {
             play::next_round(table);
             return Ok(());
+        }
+        ButtonAction::MainMenu => {
+            // 状态切换要 `NextState`，`resolve` 只有 `&mut Table` ——
+            // 由调用方（`chips.rs` / `mechanism.rs`）在调它之前先拦这一条
+            return Err("回主菜单由调用方处理".into());
         }
         ButtonAction::NewMatch => {
             play::new_match(table);
@@ -372,6 +386,7 @@ pub fn spawn_ui(commands: &mut Commands, font: Handle<Font>) {
     // 调光读数：只有调灯时才生成（`MJ3D_LIGHT_TUNE=1`）
     if crate::scene::LightTuner::enabled() {
         commands.spawn((
+            UiRoot,
             Node {
                 position_type: PositionType::Absolute,
                 left: px(PLAQUE_INSET),
@@ -401,6 +416,7 @@ pub fn spawn_ui(commands: &mut Commands, font: Handle<Font>) {
     // 现在信息只占两个角，中间整片空出来。
     commands
         .spawn((
+            UiRoot,
             StatusPanel,
             Visibility::Hidden,
             Node {
@@ -450,6 +466,7 @@ pub fn spawn_ui(commands: &mut Commands, font: Handle<Font>) {
 
     // 暂停遮罩：整屏压暗 + 一张说明卡。平时隐藏，Esc 时由 `sync_pause` 打开。
     commands.spawn((
+        UiRoot,
         PauseOverlay,
         Node {
             position_type: PositionType::Absolute,
@@ -476,7 +493,7 @@ pub fn spawn_ui(commands: &mut Commands, font: Handle<Font>) {
             BorderColor::all(BRASS),
             children![(
                 Text::new(
-                    "暂停\n\nEsc 继续　[ ] AI 快慢　- / = 音量（按住 Shift 调念牌音）\nH 听牌提示档位　F2 存牌谱"
+                    "暂停\n\nEsc 继续　M 回主菜单\n[ ] AI 快慢　- / = 音量（按住 Shift 调念牌音）\nH 听牌提示档位　F2 存牌谱"
                 ),
                 TextFont {
                     font: font_for_overlay.clone().into(),
@@ -493,6 +510,7 @@ pub fn spawn_ui(commands: &mut Commands, font: Handle<Font>) {
     // "该显示哪些、点了做什么"（`buttons_for` / `resolve`）跟 3D 是共用的。
     if std::env::var("MJ3D_UI_2D").is_ok() {
         commands.spawn((
+            UiRoot,
             BarRoot,
             Node {
                 position_type: PositionType::Absolute,
@@ -775,6 +793,12 @@ pub fn update_bar_layout(
 
 // 座位名统一放在 play 里（座位表也只有一个入口）
 
+/// 屏幕 UI 的根节点（顶层的几块都是）。
+///
+/// 回主菜单时要整块拆掉 —— 牌局没了，HUD 留着就是"一张空桌子上挂着一块计分屏"。
+#[derive(Component)]
+pub struct UiRoot;
+
 /// 暂停遮罩（平时 `Visibility::Hidden`）。
 #[derive(Component)]
 pub struct PauseOverlay;
@@ -845,6 +869,7 @@ pub fn handle_clicks(
     windows: Query<&Window, With<PrimaryWindow>>,
     layout: Res<BarLayout>,
     mut table: ResMut<Table>,
+    mut next_state: ResMut<NextState<crate::AppState>>,
 ) {
     if !mouse.just_pressed(MouseButton::Left) {
         return;
@@ -858,7 +883,9 @@ pub fn handle_clicks(
     let Some(action) = layout.hit(cursor) else {
         return;
     };
-    if let Err(err) = resolve(&mut table, action) {
+    if action == ButtonAction::MainMenu {
+        next_state.set(crate::AppState::Menu);
+    } else if let Err(err) = resolve(&mut table, action) {
         warn!("按钮 {action:?} 失败：{err}");
     }
 }
@@ -992,7 +1019,12 @@ mod tests {
         t.game.circle = 3;
         t.series.carry = [12, -4, 6, 0];
         let buttons = buttons_for(&t);
-        assert_eq!(labels(&buttons), vec!["再来一将"]);
+        // 一将打完有两颗：再来一将（桌心）+ 主菜单（自己那一侧）
+        assert_eq!(labels(&buttons), vec!["再来一将", "主菜单"]);
+        assert_eq!(
+            buttons.iter().map(|b| b.action).collect::<Vec<_>>(),
+            vec![ButtonAction::NewMatch, ButtonAction::MainMenu]
+        );
 
         resolve(&mut t, ButtonAction::NewMatch).expect("重开一将");
         assert!(!t.series.match_over);

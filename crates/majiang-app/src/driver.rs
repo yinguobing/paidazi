@@ -84,10 +84,20 @@ pub fn adjust_pace(
 }
 
 /// `Esc`：暂停/继续。暂停时 AI 不动、点击不响应，屏幕上压一层说明。
-pub fn toggle_pause(keys: Res<ButtonInput<KeyCode>>, mut table: ResMut<Table>) {
+pub fn toggle_pause(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut table: ResMut<Table>,
+    mut next_state: ResMut<NextState<crate::AppState>>,
+) {
     if keys.just_pressed(KeyCode::Escape) && !table.dealing() {
         table.paused = !table.paused;
         info!("{}", if table.paused { "暂停" } else { "继续" });
+    }
+    // 回主菜单：**只在暂停面板里**（用户 2026-11-18 定的入口）。
+    // 不挂全局键是怕打着打着误按一把牌没了。
+    if table.paused && keys.just_pressed(KeyCode::KeyM) {
+        info!("回主菜单");
+        next_state.set(crate::AppState::Menu);
     }
 }
 

@@ -24,6 +24,7 @@ mod hint;
 mod input;
 mod layout;
 mod mechanism;
+mod menu;
 mod motion;
 mod pacing;
 mod plate;
@@ -145,7 +146,36 @@ fn main() {
     })
     .init_resource::<chips::ChipFocus>()
     .init_resource::<mechanism::PlateFocus>()
-    .add_systems(Startup, chips::load_chip_assets)
+    // 主菜单：加载 → 菜单 → 牌局。`Boot` 是默认，`boot_gate` 把素材等齐了才切出来
+    .init_state::<AppState>()
+    .add_systems(
+        Startup,
+        (chips::load_chip_assets, menu::setup_assets),
+    )
+    .init_resource::<boot::PendingDeal>()
+    // 主菜单页：摆一桌实物、处理点击、出临时读数
+    .add_systems(OnEnter(AppState::Menu), menu::spawn_menu)
+    .add_systems(OnExit(AppState::Menu), menu::sink_menu)
+    // 牌局页：进来建牌局、发牌；出去把这一局的东西全收掉
+    .add_systems(OnEnter(AppState::Play), boot::start_play)
+    .add_systems(OnExit(AppState::Play), play::teardown)
+    .add_systems(
+        Update,
+        boot::begin_play.run_if(in_state(AppState::Play)),
+    )
+    .add_systems(
+        Update,
+        (menu::sync_menu, menu::sync_toast)
+            .chain()
+            .run_if(in_state(AppState::Menu)),
+    )
+    // 下沉动画要跨状态跑（点「开始」的那一瞬间菜单就开始沉，牌也开始发）
+    .add_systems(
+        Update,
+        // 下沉动画要跨状态跑（点「开始」的那一瞬间菜单就开始沉，牌也开始发）；
+        // 托板跟着状态显隐
+        (menu::animate_sink, menu::sync_sideboard, menu::auto_back),
+    )
     .insert_resource(SceneMode::from_env())
     // 聚光灯的影子用的是这张贴图（Bevy 走的是点光影子贴图数组），
     // 1024 对 2 cm 的牌来说 texel 太粗，配合小偏置会出锯齿；给到 2048
@@ -190,11 +220,9 @@ fn main() {
                 motion::tick_wall_taken,
                 motion::celebrate,
                 motion::update_sparks,
-                plate::sync_table_labels,
                 motion::animate_ghost,
                 driver::ai_driver,
                 mechanism::sync_plates,
-                mechanism::animate_plates,
                 mechanism::plate_interaction,
                 chips::sync_chips,
                 chips::chip_interaction,
@@ -251,12 +279,26 @@ fn main() {
     app.add_systems(
         Update,
         (
+            // 机关板自己的两件事：翻面动画、方槽的显隐。**都不依赖牌局** ——
+            // 以前它们跟着牌局跑，于是主菜单里（还没有 Table）四个方槽一直露着，
+            // 空桌子上凭空多出三条缝（用户看到的就是这个）；回菜单时翻起来的
+            // 记分板也放不回去。
+            mechanism::animate_plates,
             mechanism::sync_holes,
+            // 方位字/名牌的透明度也是这里给的 —— 没有牌局（主菜单）时给出厂色，
+            // 不然它们在菜单里是全透明的
+            plate::sync_table_labels,
+        )
+            .run_if(is_table),
+    );
+    app.add_systems(
+        Update,
+        (
             mechanism::debug_plate_faces,
             mechanism::sync_score_digits,
             settle::sync_totals,
         )
-            // 记分面要读牌局（一局结束才翻上来），开局之前这张桌子还没有 Table
+            // 这两样要读牌局（一局结束才翻上来），开局之前这张桌子还没有 Table
             .run_if(resource_exists::<play::Table>),
     );
     // 结算牌：一局结束后摆在赢家那一侧（荒庄摆一块宽的）
@@ -294,6 +336,22 @@ fn main() {
     }
 
     app.run();
+}
+
+/// 做到哪一步了：**加载 → 主菜单 → 牌局**。
+///
+/// 以前没有状态：素材一就绪就直接开局，连"要不要开这一局"都没得选。现在主菜单
+/// 是桌子上的实物（`menu.rs`），开局由它触发。加载界面（`boot.rs`）自己还有一套
+/// 更细的阶段机，它只管"素材到齐没有"，状态切换由这里收口。
+#[derive(States, Default, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AppState {
+    /// 加载界面还扣着（素材没到齐 / 3D 还没画出东西）
+    #[default]
+    Boot,
+    /// 主菜单：一张空桌子
+    Menu,
+    /// 打牌
+    Play,
 }
 
 /// 场景选择：`MJ3D_SCENE=faces` 是牌面验收墙，默认是开局局面。

@@ -30,6 +30,9 @@ bevy = { version = "0.20", default-features = false, features = [
     # 应用骨架
     "bevy_asset",
     "bevy_log",
+    # 状态机：加载 → 主菜单 → 牌局。以前没用过（默认特性组里那几个都没开），
+    # 2026-11-18 做主菜单才需要 —— 只多编一个 `bevy_state`，不带 picking/gilrs 那些
+    "bevy_state",
     "async_executor",
     "multi_threaded",
     "std",

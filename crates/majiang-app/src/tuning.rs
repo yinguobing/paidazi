@@ -72,6 +72,25 @@ pub struct Tuning {
     pub fast: bool,
     /// `MJ3D_PEEK=1`：开局就停在顶视（等价于一直按住 Shift，验收截图用）
     pub peek: bool,
+    /// `MJ3D_AUTOSTART=1`：跳过主菜单直接开局（`MJ3D_FAST` 也隐含这一条）。
+    ///
+    /// 验收脚本要的是牌局本身：`MJ3D_SHOT_END` / 自播 / 牌谱重放都得有牌局。
+    /// 主菜单上来以后它们会停在菜单上，所以这一档得有。
+    pub autostart: bool,
+    /// `MJ3D_MENU_PAGE=1`：主菜单直接停在设置页（截图验收用）
+    pub menu_page: Option<u8>,
+    /// `MJ3D_MENU_RULE=2`：主菜单默认选中第几套规矩（0 起，截图验收用）
+    pub menu_rule: Option<usize>,
+    /// `MJ3D_MENU_CLICK=start`：进菜单后第 5 帧替玩家点一下那颗钮。
+    ///
+    /// 只给验收用：`MJ3D_AUTOSTART` 能跳过菜单，但那就验不到"点下去以后
+    /// 状态真的切过去了"这一段。取值：`start / settings / quit / rule<N> /
+    /// vol- / vol+ / pace- / pace+`
+    pub menu_click: Option<String>,
+    /// `MJ3D_MENU_BACK=200`：进牌局第 N 帧自动"回主菜单"（等价于 Esc 再按 M）。
+    ///
+    /// 验收用：不这么写就没法在没有人操作窗口的情况下验"回菜单以后桌子真的空了"。
+    pub menu_back: Option<u32>,
     /// `MJ3D_PEEK_AT=0.42`：把顶视进度**钉死**在这个值上（0~1）。
     ///
     /// 过渡的每一帧都长得不一样，等不到、也截不准 —— 钉住它才能一张张验收
@@ -174,6 +193,11 @@ impl Default for Tuning {
             draw_demo: false,
             peek: false,
             peek_at: None,
+            autostart: false,
+            menu_page: None,
+            menu_rule: None,
+            menu_click: None,
+            menu_back: None,
             peek_after: None,
             fast: false,
             autoplay: false,
@@ -242,6 +266,15 @@ impl Tuning {
                 .unwrap_or(0),
             draw_demo: flag("MJ3D_DRAW_DEMO"),
             peek: flag("MJ3D_PEEK"),
+            autostart: flag("MJ3D_AUTOSTART"),
+            menu_page: num("MJ3D_MENU_PAGE").map(|v| v as u8),
+            menu_rule: std::env::var("MJ3D_MENU_RULE")
+                .ok()
+                .and_then(|v| v.trim().parse::<usize>().ok()),
+            menu_click: std::env::var("MJ3D_MENU_CLICK").ok(),
+            menu_back: std::env::var("MJ3D_MENU_BACK")
+                .ok()
+                .and_then(|v| v.trim().parse::<u32>().ok()),
             peek_at: num("MJ3D_PEEK_AT").map(|v| v.clamp(0.0, 1.0)),
             peek_after: std::env::var("MJ3D_PEEK_AFTER")
                 .ok()
@@ -287,6 +320,9 @@ impl Tuning {
             fast: flag("MJ3D_FAST"),
         };
         // `MJ3D_FAST` 是"一条顶一串"的快捷开关：显式给过的单项仍然赢
+        if t.fast {
+            t.autostart = true;
+        }
         // （比如 `MJ3D_FAST=1 MJ3D_ANIM_SCALE=0.3` 就用 0.3）。
         if t.fast {
             t.anim_scale = std::env::var("MJ3D_ANIM_SCALE").ok().and_then(|v| v.parse().ok()).unwrap_or(0.05);

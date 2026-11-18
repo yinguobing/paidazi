@@ -20,12 +20,16 @@ pub fn sync_table_labels(
     mut glow: Local<[f32; 4]>,
     mut seen: Local<SeenPending>,
 ) {
-    let (Some(table), Some(assets)) = (table, assets) else {
+    let Some(assets) = assets else {
         return;
     };
-    let dealer = table.game.dealer;
-    // 只有"真的轮到他"才亮；询问窗（`Claim`）不换高亮。语义见 `Pending::turn_seat`。
-    let turn = table.game.pending.as_ref().and_then(|p| p.turn_seat());
+    // **没有牌局（主菜单）也要跑**：方位字和名牌的透明度是这里给的，不跑它们就是
+    // 全透明的 —— 表现为"空桌子上那些字和名牌都不见了"（2026-11-18 做主菜单时撞到的）。
+    // 没有牌局就按"没坐庄、没人报听、谁都不轮"来上出厂色。
+    let table = table.as_deref();
+    let dealer = table.map(|t| t.game.dealer);
+    let turn = table.and_then(|t| t.game.pending.as_ref().and_then(|p| p.turn_seat()));
+    let declared = |seat: usize| table.is_some_and(|t| t.game.players[seat].declared);
 
     // 轮到谁，谁亮起来：亮度先平滑追过去（别一换人就"啪"一下），追到位再叠呼吸。
     //
@@ -34,8 +38,9 @@ pub fn sync_table_labels(
     // 先亮一下，等他过了再亮回真正该亮的那家 —— 用户报的"南风先亮、然后我的东风亮"。
     let dt = time.delta_secs();
     let breathe = 0.72 + 0.28 * (time.elapsed_secs() * 3.2).sin().abs();
-    // `MJ3D_TRACE`：只在"等谁"变了的时候打一行，好复盘"高亮为什么跳"。
-    if crate::tuning::tuning().trace {
+    if let Some(table) = table
+        && crate::tuning::tuning().trace
+    {
         let now = (
             table.game.log.len(),
             table.game.pending.as_ref().map(|p| (p.kind_str(), p.acting_seat())),
@@ -49,18 +54,18 @@ pub fn sync_table_labels(
             }
         }
     }
-    if let Some(turn) = turn {
-        for seat in 0..4 {
-            let target = if seat == turn { 1.0 } else { 0.0 };
-            glow[seat] += (target - glow[seat]) * (1.0 - (-12.0 * dt).exp());
-        }
+    // 没有牌局 / 没有待办：亮度往回收（回主菜单时别把上一位的灯留着）
+    for (seat, value) in glow.iter_mut().enumerate() {
+        let target = if turn == Some(seat) { 1.0 } else { 0.0 };
+        *value += (target - *value) * (1.0 - (-12.0 * dt).exp());
     }
 
     // 桌心方位字：东南西北一直印在那儿，轮到谁最亮。
     // **庄家不再染金色** —— 那是形状通道的事（圆角框），见下面的 `frames`。
+    let wind_frame = crate::tuning::tuning().wind_frame;
     for (seat, handle) in assets.wind_materials.iter().enumerate() {
         if let Some(mut mat) = materials.get_mut(handle) {
-            let gold = dealer_gold(seat, dealer, crate::tuning::tuning().wind_frame);
+            let gold = dealer.is_some_and(|d| dealer_gold(seat, d, wind_frame));
             mat.base_color = wind_tint(gold, glow[seat], breathe);
         }
     }
@@ -73,8 +78,8 @@ pub fn sync_table_labels(
     if let Some(plates) = plates.as_ref() {
         for (seat, handle) in plates.frames.iter().enumerate() {
             let alpha = wind_frame_alpha(
-                seat == dealer,
-                crate::tuning::tuning().wind_frame,
+                dealer == Some(seat),
+                wind_frame,
                 glow[seat],
                 breathe,
             );
@@ -87,10 +92,9 @@ pub fn sync_table_labels(
     // 边栏名牌：暗金底色常亮，庄家那家亮一档
     for (seat, handle) in assets.seat_plate_materials.iter().enumerate() {
         if let Some(mut mat) = materials.get_mut(handle) {
-            let declared = table.game.players[seat].declared;
             // 庄家标在桌心的框上（`MJ3D_WIND_FRAME_OFF=1` 时退回旧样：名牌也用金色）
-            let gold = dealer_gold(seat, dealer, crate::tuning::tuning().wind_frame);
-            mat.base_color = nameplate_tint(gold, declared, glow[seat], breathe);
+            let gold = dealer.is_some_and(|d| dealer_gold(seat, d, wind_frame));
+            mat.base_color = nameplate_tint(gold, declared(seat), glow[seat], breathe);
         }
     }
 }

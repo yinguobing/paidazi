@@ -203,6 +203,7 @@ pub fn spawn(commands: &mut Commands, server: &AssetServer, materials: &mut Asse
         draw_mat,
     });
     commands.init_resource::<SettleShown>();
+    commands.init_resource::<TotalsShown>();
 }
 
 // --- 名牌右边的累计分 -----------------------------------------------------
@@ -238,6 +239,13 @@ pub struct TotalsAssets {
 
 #[derive(Component)]
 pub struct TotalDigit;
+
+/// 上一次摆出来的累计分。
+///
+/// 以前是 `Local`，回主菜单时清不掉 —— 桌上还挂着上一将的余/欠。
+/// 做成资源，进牌局/回菜单时能被显式作废。
+#[derive(Resource, Default)]
+pub struct TotalsShown(pub Option<[i32; 4]>);
 
 pub fn spawn_totals(
     commands: &mut Commands,
@@ -282,16 +290,16 @@ pub fn sync_totals(
     plates: Query<(Entity, &SeatPlate)>,
     children: Query<&Children>,
     digits: Query<(), With<TotalDigit>>,
-    mut last: Local<Option<[i32; 4]>>,
+    mut shown: ResMut<TotalsShown>,
 ) {
     let Some(assets) = assets else {
         return;
     };
     let (_, total) = crate::play::scores(&table);
-    if last.as_ref() == Some(&total) {
+    if shown.0.as_ref() == Some(&total) {
         return;
     }
-    *last = Some(total);
+    shown.0 = Some(total);
     for (entity, plate) in &plates {
         if let Ok(kids) = children.get(entity) {
             for kid in kids.iter() {

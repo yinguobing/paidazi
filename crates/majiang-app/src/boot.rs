@@ -82,8 +82,6 @@ pub struct BootAssets {
     lit_at: Option<f32>,
     /// 进度条已经走到过的最大百分比：只能往前，不能回退
     shown_pct: f32,
-    /// 开局那副牌的发牌计划（等画面出来再演）
-    deal: Option<crate::deal::DealPlan>,
 }
 
 impl BootAssets {
@@ -110,7 +108,6 @@ impl BootAssets {
             woke_at: None,
             lit_at: None,
             shown_pct: 0.0,
-            deal: None,
         }
     }
 
@@ -336,7 +333,7 @@ pub fn boot_gate(
     server: Res<AssetServer>,
     assets: Option<Res<TileAssets>>,
     mut boot: ResMut<BootAssets>,
-    table: Option<ResMut<play::Table>>,
+    mut next_state: ResMut<NextState<crate::AppState>>,
     mut probe: Option<ResMut<WarmProbe>>,
     mut texts: Query<(&LoadingText, &mut Text, &mut TextFont)>,
     mut bars: Query<&mut Node, With<LoadingBar>>,
@@ -405,24 +402,14 @@ pub fn boot_gate(
             if done < total {
                 warn!("素材等太久了（{done}/{total}），先往下走，缺的会边打边补");
             }
-            // 齐了：再给第一帧一点时间编译着色器，不然发牌第一秒会一顿
+            // 齐了：再给第一帧一点时间编译着色器，不然第一屏就是一顿
             if ready_at_reached(&mut boot, now) {
-                let Some(assets) = assets else {
-                    return;
-                };
-                info!("素材就绪（{done}/{total}），{now:.2} s 开始建牌局");
-                let plan = play::start_game(
-                    &mut commands,
-                    &assets,
-                    &server,
-                    boot.sounds.clone(),
-                    boot.voice.take(),
-                );
-                boot.deal = Some(plan);
+                let _ = &assets;
+                info!("素材就绪（{done}/{total}），{now:.2} s 撤加载界面");
                 boot.phase = BootPhase::Waking;
                 boot.woke_at = Some(now);
                 boot.lit_at = None;
-                // 之前探针看到的是**空桌子**；牌是刚摆上去的，从这一刻重新数
+                // 之前探针看到的是**空桌子**；主菜单的实物要摆上去，从这一刻重新数
                 if let Some(probe) = probe.as_deref_mut() {
                     probe.showing = false;
                 }
@@ -456,19 +443,58 @@ pub fn boot_gate(
                 commands.entity(entity).despawn();
             }
             let _ = &probe_cameras;
-            // 洗牌声不在这儿放：`play::play_shuffle` 会在加载界面撤掉以后跟着发牌响，
-            // 不然声音出来了画面还是黑屏（以前就是"听得到洗牌、看不见桌子"）
-            ui::spawn_ui(&mut commands, boot.font.clone());
-            if let Some(mut table) = table {
-                table.release();
-                if let Some(plan) = boot.deal.take() {
-                    play::begin_deal(&mut table, plan);
-                }
-            }
             boot.phase = BootPhase::Running;
+            // 加载界面撤了 → 进主菜单。开局由菜单上的「开始」触发（见 `start_play`），
+            // 洗牌声也跟着那一步走 —— 不在黑屏里响。
+            next_state.set(if crate::tuning::tuning().autostart {
+                // 验收/自播：跳过菜单，直接开局
+                crate::AppState::Play
+            } else {
+                crate::AppState::Menu
+            });
         }
         BootPhase::Running => {}
     }
+}
+
+/// 建牌局之后的发牌计划，等 `Table` 真的进了世界再放（同一个系统里拿不到它）。
+#[derive(Resource, Default)]
+pub struct PendingDeal(Option<crate::deal::DealPlan>);
+
+/// 进牌局：建牌局、发牌、把屏幕 UI 摆出来。菜单只负责把状态切过来。
+///
+/// 分两步是因为 `start_game` 只是把 `Table` 塞进 Commands，同一个系统里拿不到；
+/// 发牌交给下一帧的 `begin_play`。
+pub fn start_play(
+    mut commands: Commands,
+    server: Res<AssetServer>,
+    assets: Option<Res<TileAssets>>,
+    boot: Option<Res<BootAssets>>,
+    choice: Res<crate::menu::MenuChoice>,
+    mut pending: ResMut<PendingDeal>,
+) {
+    let (Some(assets), Some(boot)) = (assets, boot) else {
+        return;
+    };
+    let plan = play::start_game(
+        &mut commands,
+        &assets,
+        &server,
+        boot.sounds.clone(),
+        boot.voice.clone(),
+        choice.rule_key(),
+    );
+    pending.0 = Some(plan);
+    ui::spawn_ui(&mut commands, boot.font.clone());
+}
+
+/// 牌局进了世界：放开、开始发牌。
+pub fn begin_play(table: Option<ResMut<play::Table>>, mut pending: ResMut<PendingDeal>) {
+    let (Some(mut table), Some(plan)) = (table, pending.0.take()) else {
+        return;
+    };
+    table.release();
+    play::begin_deal(&mut table, plan);
 }
 
 /// 素材齐了之后再缓 `SETTLE_SECS`，把第一帧的着色器编译让出去。

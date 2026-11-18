@@ -77,7 +77,7 @@ const PRESS_SINK: f32 = 0.0012;
 
 /// 筹码的姿态：先绕 X 转 -90°（把牌面从 +z 翻到朝上），再往回倒一点，
 /// 让牌面朝向玩家（相机在 +z 上方）。倾角由 `CHIP_TILT_DEG` 给。
-fn chip_rotation() -> Quat {
+pub fn chip_rotation() -> Quat {
     let tilt = CHIP_TILT_DEG.to_radians();
     Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2 + tilt)
 }
@@ -137,6 +137,7 @@ fn label_of(action: ButtonAction) -> Option<&'static str> {
         ButtonAction::Hu => Some("胡"),
         ButtonAction::Pass => Some("过"),
         ButtonAction::NextRound | ButtonAction::NewMatch => Some("继续"),
+        ButtonAction::MainMenu => Some("主菜单"),
     }
 }
 
@@ -395,6 +396,7 @@ pub fn chip_interaction(
     chips: Query<(&Chip, &Transform)>,
     mut focus: ResMut<ChipFocus>,
     mut table: ResMut<crate::play::Table>,
+    mut next_state: ResMut<NextState<crate::AppState>>,
 ) {
     let cursor = windows.single().ok().and_then(|w| w.cursor_position());
     let hovered = cursor.and_then(|c| pick_chip(c, &cameras, &chips));
@@ -403,9 +405,13 @@ pub fn chip_interaction(
     // 点下去就执行：动作是即时生效的（碰/杠/胡/过/继续都是"点了就算"）
     if mouse.just_pressed(MouseButton::Left)
         && let Some(action) = hovered
-        && let Err(err) = crate::ui::resolve(&mut table, action)
     {
-        warn!("筹码 {action:?} 失败：{err}");
+        // 「回主菜单」是状态切换，不走 `resolve`（它只有 `&mut Table`）
+        if action == crate::ui::ButtonAction::MainMenu {
+            next_state.set(crate::AppState::Menu);
+        } else if let Err(err) = crate::ui::resolve(&mut table, action) {
+            warn!("筹码 {action:?} 失败：{err}");
+        }
     }
 }
 
