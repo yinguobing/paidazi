@@ -188,6 +188,15 @@ pub struct MenuAssets {
     font: Handle<Font>,
 }
 
+/// 开机时的相机机位。
+///
+/// 不开 `MJ3D_AUTOSTART` 时，游戏一启动就应该是**主菜单那一屏** —— 相机出生就放在
+/// 菜单机位，否则会先闪一帧"打牌场景"再跳过去（用户报的"先显示打牌场景"）。
+pub fn boot_camera() -> Transform {
+    let tune = MenuTune::default();
+    Transform::from_translation(tune.eye).looking_at(tune.look, Vec3::Y)
+}
+
 /// 主菜单这一屏**可现场手调**的参数（用户 2026-11-20：「开放参数，我来手动调」）。
 ///
 /// 全部有按键（见 `tune_keys`），屏幕左上角实时显示读数，按 `P` 把当前值打到日志里。

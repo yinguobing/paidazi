@@ -1655,7 +1655,13 @@ fn spawn_cameras(commands: &mut Commands, rig: &CameraRig, _aspect: f32, env: En
     // 自己的手牌和近侧牌墙都在画面下沿之外 —— 这正是 PLAN §3 警告的那个坑。
     // 默认给 35°（坐下低头看牌），M6 用鼠标/按键在 18°~50° 之间调。
     // 视角只在这一处定义（camera_transform），启动与运行时调整共用
-    let initial_transform = camera_transform(rig.pitch_deg, rig.height, rig.back, rig.overhead);
+    // 开机第一帧：要进主菜单就先站在菜单机位（不然会闪一帧打牌场景再跳过去），
+    // 自动开局（`MJ3D_AUTOSTART`，验收脚本用）才用牌局的坐姿机位。
+    let initial_transform = if crate::tuning::tuning().autostart {
+        camera_transform(rig.pitch_deg, rig.height, rig.back, rig.overhead)
+    } else {
+        crate::menu::boot_camera()
+    };
     // PLAN 的 58° 按水平视野理解；Bevy 的 fov 是垂直的，按 16:9 换算
     let hfov = env_f32("MJ3D_HFOV", 58.0).to_radians();
     let vfov = 2.0 * (hfov / 2.0).tan().atan2(16.0 / 9.0);
