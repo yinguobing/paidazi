@@ -95,7 +95,21 @@ pub fn sync_scene(
     mut shown_log: Local<usize>,
     // 只用来诊断："这次重建收掉了哪些还在飞的牌"（见下面的 `打断`）
     flying: Query<(&'static Appear, Option<&'static TileView>)>,
+    // 顶视时要把手牌从"屏幕下方那一层"切回"桌上那一排"（见下）
+    rig: Option<Res<crate::scene::CameraRig>>,
+    // 上一次用的手牌层开关
+    mut layer_now: Local<Option<bool>>,
 ) {
+    // **顶视时手牌切回桌面上那一排**：手牌层是单独的正交相机、压在最前面，
+    // 顶视时它会把近端桌沿和玩家自己的名牌整个盖住（用户 2026-11-18 要看全桌）。
+    // 切回世界里的手牌之后，整张桌子（含四块名牌）都在画面里。
+    let peeking = rig.as_ref().is_some_and(|r| r.peek_t > 0.5);
+    let want_layer = tuning().hand_layer && !peeking;
+    if *layer_now != Some(want_layer) {
+        *layer_now = Some(want_layer);
+        // 布局只在 dirty 时重建，所以状态一变就得手动催一次
+        table.dirty = true;
+    }
     if !table.dirty {
         return;
     }
@@ -122,7 +136,7 @@ pub fn sync_scene(
         // 动画"接着演"要用同一个时钟（`Appear.elapsed` 也是按 delta 累加的）
         now: time.elapsed_secs(),
         // 手牌层：正交相机单独一层，不跟桌面同一套透视（默认开，`MJ3D_HAND_LAYER=0` 可退回）
-        hand_layer: tuning().hand_layer,
+        hand_layer: want_layer,
         // 上家打牌落地以后，下家才摸牌（引擎是一步做完的，这里补节奏）。
         // 传**没缩放**的秒：`apply_anim` 会统一乘动画倍率。
         // 另外要等**声音落定**：念牌还没念完，下一家不该摸牌（用户："我牌还没念完他就动了"）

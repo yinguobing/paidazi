@@ -181,11 +181,12 @@ pub fn spawn(commands: &mut Commands, server: &AssetServer, materials: &mut Asse
 /// 牌上的名字是 60 px 烘的（2.8 px/mm → 字号 21.4 mm）；字模那张图里字形是
 /// 0.86 em 画的，所以缩放 = 21.4 / (0.86 × 20) ≈ 1.24。
 pub const TOTAL_EM: f32 = 0.0250;
-/// 名牌上"余/欠 + 数字"这一串**右端**的位置（名牌局部坐标，米）。
-/// 名牌 160 × 44 mm，名字靠左（17% 处），右边这块留给账。
-pub const TOTAL_RIGHT: f32 = 0.076;
-/// 留给数字的宽度（米）—— 超过就整体缩一点，别压到名字上
-pub const TOTAL_ROOM: f32 = 0.074;
+/// 名牌上"余/欠 + 数字"这一串**左端**的位置（名牌局部坐标，米）。
+/// 名牌 160 × 44 mm：名字右对齐到 46%（局部 -6.4 mm），这一串从正中（0）起，
+/// 和名字之间留 6.4 mm —— 用户："名字与积分之间距离太大"。
+pub const TOTAL_LEFT: f32 = 0.0;
+/// 这一串能用的宽度（米）：到右边留 8 mm 边
+pub const TOTAL_ROOM: f32 = 0.072;
 pub const TOTAL_Z: f32 = 0.0;
 
 /// 一个字模的步进（按格宽的倍数）：数字窄（≈0.62 em），汉字满格（1.0 em）。
@@ -274,8 +275,7 @@ pub fn sync_totals(
             k *= TOTAL_ROOM / span;
         }
         let cell = DIGIT_W * k;
-        let width: f32 = text.chars().map(|c| advance(c) * cell).sum();
-        let mut x = TOTAL_RIGHT - width;
+        let mut x = TOTAL_LEFT;
         for ch in text.chars() {
             let Some(g) = glyph_of(ch) else {
                 continue;

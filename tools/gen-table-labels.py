@@ -74,8 +74,9 @@ def plate(name: str) -> Image.Image:
     td = ImageDraw.Draw(text)
     font = ImageFont.truetype(str(FONT), 70)
     l, t, r, b = td.textbbox((0, 0), name, font=font)
-    # 名字居中在**左边那 60%**
-    td.text((int(PLATE[0] * 0.17) - (r - l) / 2 - l, (PLATE[1] - (b - t)) / 2 - t),
+    # 名字**右对齐到分栏线**（60 mm 处，1~2 个字都贴着这条线），积分紧跟在后面 ——
+    # 居中的话"你"和"老炮"右沿差一截，积分反而离得远（用户："名字与积分之间距离太大"）
+    td.text((int(PLATE[0] * 0.46) - (r - l) - l, (PLATE[1] - (b - t)) / 2 - t),
             name, font=font, fill=INK)
     glow = halo(text, 7, 120)
     return Image.alpha_composite(Image.alpha_composite(img, glow), text)
