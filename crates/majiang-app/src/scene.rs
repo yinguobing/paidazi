@@ -1792,8 +1792,11 @@ pub fn enter_play_camera(mut commands: Commands, windows: Query<&Window, With<Pr
 pub fn leave_play_camera(
     mut commands: Commands,
     cam: Res<HandCameraEntity>,
+    mut came: ResMut<crate::menu::CameFromPlay>,
 ) {
     despawn_hand_camera(&mut commands, cam.0);
+    // 记一笔"刚从牌局出来"：主菜单据此把**反向过渡**演一遍（从坐姿退出来）
+    came.0 = true;
 }
 
 /// 删掉手牌层相机（离场时）

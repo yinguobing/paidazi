@@ -457,22 +457,41 @@ pub fn boot_gate(
     }
 }
 
-/// 建牌局之后的发牌计划，等 `Table` 真的进了世界再放（同一个系统里拿不到它）。
-#[derive(Resource, Default)]
-pub struct PendingDeal(Option<crate::deal::DealPlan>);
-
-/// 进牌局：建牌局、发牌、把屏幕 UI 摆出来。菜单只负责把状态切过来。
+/// 进牌局时要不要**先拆掉旧局、重新开局**。
 ///
-/// 分两步是因为 `start_game` 只是把 `Table` 塞进 Commands，同一个系统里拿不到；
-/// 发牌交给下一帧的 `begin_play`。
-pub fn start_play(
+/// 主菜单里点「新开一局」或"没有遗留的局"时置 true；点「继续对局」保持 false，
+/// 那就不拆、直接接着打（牌局的 `Table` 和各实体都还在）。
+#[derive(Resource, Default)]
+pub struct FreshGame(pub bool);
+
+/// 进牌局：有旧局就继续，没有（或点了新开）就建新的。
+///
+/// `teardown` 只在"要重开"的时候跑 —— 回主菜单再点继续，桌面、牌、账都还在。
+#[allow(clippy::too_many_arguments)]
+pub fn enter_play(
+    mut fresh: ResMut<FreshGame>,
+    table: Option<Res<play::Table>>,
     mut commands: Commands,
     server: Res<AssetServer>,
     assets: Option<Res<TileAssets>>,
     boot: Option<Res<BootAssets>>,
     choice: Res<crate::menu::MenuChoice>,
     mut pending: ResMut<PendingDeal>,
+    debris: Query<Entity, Or<play::RoundDebris>>,
+    ui: Query<Entity, With<crate::ui::UiRoot>>,
+    digits: Query<Entity, With<crate::settle::TotalDigit>>,
+    mut totals: Option<ResMut<crate::settle::TotalsShown>>,
+    mut plates: Query<&mut crate::mechanism::Plate>,
 ) {
+    // 继续：旧局还在，什么都不用建（镜头由 `enter_play_camera` 摆）
+    if table.is_some() && !fresh.0 {
+        fresh.0 = false;
+        return;
+    }
+    fresh.0 = false;
+    // 新开：先把上一局的东西收干净
+    let leftovers: Vec<Entity> = debris.iter().chain(ui.iter()).chain(digits.iter()).collect();
+    play::teardown_entities(&mut commands, &leftovers, totals.as_deref_mut(), &mut plates);
     let (Some(assets), Some(boot)) = (assets, boot) else {
         return;
     };
@@ -487,6 +506,10 @@ pub fn start_play(
     pending.0 = Some(plan);
     ui::spawn_ui(&mut commands, boot.font.clone());
 }
+
+/// 建牌局之后的发牌计划，等 `Table` 真的进了世界再放（同一个系统里拿不到它）。
+#[derive(Resource, Default)]
+pub struct PendingDeal(Option<crate::deal::DealPlan>);
 
 /// 牌局进了世界：放开、开始发牌。
 pub fn begin_play(table: Option<ResMut<play::Table>>, mut pending: ResMut<PendingDeal>) {

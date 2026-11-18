@@ -123,7 +123,10 @@ pub struct MenuItem {
 /// 菜单动作
 #[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MenuAct {
+    /// 开始 / 继续（有局就接着打）
     Start,
+    /// 丢掉手上的局，重开一局
+    NewGame,
     Settings,
     About,
     Quit,
@@ -140,8 +143,36 @@ pub enum MenuAct {
     ResetAll,
 }
 
-/// 当前页 / 焦点 / 这一页的条目（按显示顺序）
+/// 点「开始一将」之后的**镜头过渡**：从菜单机位推到牌局机位。
+///
+/// 用户要过这个："菜单的灯照的是同一张桌子，点开局 = 景深收拢 + 镜头推进，是'入席'"。
+/// 做法是留在 Menu 状态里演完这段再切 Play —— 切早了牌局会把镜头按回坐姿。
 #[derive(Resource, Default)]
+pub struct MenuLeave {
+    /// 演到第几秒（0 = 没在演）
+    pub t: f32,
+    pub active: bool,
+}
+
+/// 过渡时长（秒）
+const LEAVE_SECS: f32 = 0.9;
+
+/// 牌局离场时置 true，主菜单读到它就演"退出来"那段反向过渡。
+///
+/// 用**资源里的布尔**而不是 `commands.insert_resource`：状态切换时 OnExit 里下的
+/// 命令不保证在 OnEnter 之前落地，命令式写法可能读不到。
+#[derive(Resource, Default)]
+pub struct CameFromPlay(pub bool);
+
+/// 反向过渡：从牌局坐姿退到菜单机位，0.9 s，文字淡入
+#[derive(Resource, Default)]
+pub struct MenuEnter {
+    pub t: f32,
+    pub active: bool,
+}
+
+/// 当前页 / 焦点 / 这一页的条目（按显示顺序）
+#[derive(Resource)]
 pub struct MenuNav {
     pub page: u8,
     pub focus: usize,
@@ -149,6 +180,20 @@ pub struct MenuNav {
     pub hovered: Option<Entity>,
     /// 从哪一页进来的（返回时弹回去，三级菜单就靠它）
     pub history: Vec<u8>,
+    /// 退场动画的文字透明度（1 = 正常，0 = 全透明）
+    pub fade: f32,
+}
+
+impl Default for MenuNav {
+    fn default() -> Self {
+        MenuNav {
+            page: 0,
+            focus: 0,
+            hovered: None,
+            history: Vec::new(),
+            fade: 1.0,
+        }
+    }
 }
 
 /// 手调时的读数（按 `T` 显隐；按 `P` 把当前值打进日志）
@@ -264,6 +309,9 @@ pub fn setup_assets(mut commands: Commands, server: Res<AssetServer>) {
     commands.insert_resource(choice);
     commands.init_resource::<MenuTune>();
     commands.init_resource::<MenuNav>();
+    commands.init_resource::<MenuLeave>();
+    commands.init_resource::<MenuEnter>();
+    commands.init_resource::<CameFromPlay>();
     commands.insert_resource(MenuSettings {
         inner: crate::settings::load(),
         note: String::new(),
@@ -293,6 +341,12 @@ pub fn enter(
     mut camera: Query<(Entity, &mut Transform), With<crate::scene::MainCamera>>,
     mut main_bloom: Query<&mut Bloom, With<crate::scene::MainCamera>>,
     tune: Res<MenuTune>,
+    mut nav: ResMut<MenuNav>,
+    mut leave: ResMut<MenuLeave>,
+    mut enter_anim: ResMut<MenuEnter>,
+    rig: Res<crate::scene::CameraRig>,
+    mut came: ResMut<CameFromPlay>,
+    session: Option<Res<crate::play::Table>>,
 ) {
     let Some(assets) = assets else {
         return;
@@ -301,6 +355,30 @@ pub fn enter(
         bevy::log::warn!("菜单：找不到主相机");
         return;
     };
+    nav.history.clear();
+    leave.active = false;
+    leave.t = 0.0;
+
+    // 从牌局回来：**反向过渡** —— 镜头先停在坐姿，再退到菜单机位，文字同时淡入
+    let came_from_play = came.0;
+    came.0 = false;
+    bevy::log::info!(
+        "主菜单：从牌局回来 = {came_from_play}，遗留的局 = {}（{}）",
+        session.is_some(),
+        session
+            .as_ref()
+            .map(|t| format!("第 {} 局", t.series.round_no + 1))
+            .unwrap_or_default()
+    );
+    if came_from_play {
+        *tf = crate::scene::camera_transform(rig.pitch_deg, rig.height, rig.back, rig.overhead);
+        nav.fade = 0.0;
+        enter_anim.active = true;
+        enter_anim.t = 0.0;
+    } else {
+        nav.fade = 1.0;
+        enter_anim.active = false;
+    }
     let tune = tune.clone();
     *tf = Transform::from_translation(tune.eye).looking_at(tune.look, Vec3::Y);
     bevy::log::info!("菜单：镜头到位 {:?}，参数 {:?}", tf.translation, tune);
@@ -926,7 +1004,9 @@ pub fn page_items(page: u8) -> Vec<(&'static str, MenuAct)> {
     match page {
         // 一级：只有四件事（用户："首页仅保留开始、设置、关于、退出"）
         0 => vec![
-            ("开始一将", MenuAct::Start),
+            ("开始一局", MenuAct::Start),
+            // 有遗留的局时才显示（`sync_menu` 按会话状态切 `Display`）
+            ("新开一局", MenuAct::NewGame),
             ("设置", MenuAct::Settings),
             ("关于", MenuAct::About),
             ("退出", MenuAct::Quit),
@@ -1006,6 +1086,8 @@ pub fn idle_sway(
     mut camera: Query<&mut Transform, With<crate::scene::MainCamera>>,
     mut once: Local<bool>,
     tune: Res<MenuTune>,
+    leave: Res<MenuLeave>,
+    enter: Res<MenuEnter>,
 ) {
     if !*once {
         *once = true;
@@ -1017,6 +1099,10 @@ pub fn idle_sway(
         (t * 0.17).sin() * 0.003,
         (t * 0.13).cos() * 0.003,
     );
+    // 任何过渡在演的时候，镜头都归 `leave_anim` / `enter_anim` 管，这里让位
+    if leave.active || enter.active {
+        return;
+    }
     if let Ok(mut tf) = camera.single_mut() {
         let want = tune.eye + offset;
         if tf.translation != want {
@@ -1059,6 +1145,9 @@ pub fn menu_input(
     mut choice: ResMut<MenuChoice>,
     mut exit: MessageWriter<AppExit>,
     mut settings: ResMut<MenuSettings>,
+    mut leave: ResMut<MenuLeave>,
+    session: Option<Res<crate::play::Table>>,
+    mut fresh: ResMut<crate::boot::FreshGame>,
 ) {
     // ---- 当前页的条目，按节点在屏幕上的位置从上到下排 ----
     let mut rows: Vec<(f32, f32, Entity, MenuAct, Vec2, Vec2)> = Vec::new();
@@ -1114,21 +1203,117 @@ pub fn menu_input(
 
     // ---- 执行 ----
     if let Some(act) = clicked {
-        apply(act, &mut next, &mut exit, &mut nav, &mut choice, &mut settings);
+        apply(act, &mut next, &mut exit, &mut nav, &mut choice, &mut settings, &mut leave, session.as_deref(), &mut fresh);
+    }
+}
+
+/// 镜头过渡：菜单机位 → 牌局坐姿，0.9 s，缓入缓出。
+///
+/// 两端都从"参数"算出来：起点是菜单的 `MenuTune`，终点是牌局的 `scene::camera_transform`。
+/// 位置线性插值、朝向用 `look_at` 各自算 —— 直接插四元数会在中间扭一下。
+pub fn leave_anim(
+    time: Res<Time>,
+    mut leave: ResMut<MenuLeave>,
+    tune: Res<MenuTune>,
+    rig: Res<crate::scene::CameraRig>,
+    mut nav: ResMut<MenuNav>,
+    mut next: ResMut<NextState<crate::AppState>>,
+    mut camera: Query<&mut Transform, With<crate::scene::MainCamera>>,
+) {
+    if !leave.active {
+        return;
+    }
+    leave.t += time.delta_secs();
+    let k = (leave.t / LEAVE_SECS).clamp(0.0, 1.0);
+    // 缓入缓出：smoothstep
+    let e = k * k * (3.0 - 2.0 * k);
+
+    let from = tune.eye;
+    let to = crate::scene::camera_transform(rig.pitch_deg, rig.height, rig.back, rig.overhead);
+    let eye = from.lerp(to.translation, e);
+    // 起点朝 tune.look，终点朝牌局机位的正前方
+    let to_fwd = to.translation + to.forward().as_vec3() * 3.0;
+    let look = tune.look.lerp(to_fwd, e);
+    if let Ok(mut tf) = camera.single_mut() {
+        *tf = Transform::from_translation(eye).looking_at(look, Vec3::Y);
+    }
+    // 文字跟着淡出（`sync_menu` 里按这个系数压 alpha）
+    nav.fade = 1.0 - e;
+    if k >= 1.0 {
+        leave.active = false;
+        // **不要把 fade 弹回 1**：弹回去那一帧文字会重新不透明地闪一下，
+        // 要等下一帧 `menu::exit` 才消失（用户看到的"淡出后突然闪一下"）。
+        // 复位放到下次进菜单（`enter`）里做。
+        nav.fade = 0.0;
+        next.set(crate::AppState::Play);
+    }
+}
+
+/// 反向过渡：牌局坐姿 → 菜单机位，0.9 s，文字淡入。
+///
+/// 由 `menu::enter` 在"刚从牌局出来"时启动（`JustLeftPlay`）。
+pub fn enter_anim(
+    time: Res<Time>,
+    mut anim: ResMut<MenuEnter>,
+    tune: Res<MenuTune>,
+    rig: Res<crate::scene::CameraRig>,
+    mut nav: ResMut<MenuNav>,
+    mut camera: Query<&mut Transform, With<crate::scene::MainCamera>>,
+) {
+    if !anim.active {
+        return;
+    }
+    anim.t += time.delta_secs();
+    let k = (anim.t / LEAVE_SECS).clamp(0.0, 1.0);
+    let e = k * k * (3.0 - 2.0 * k);
+
+    let from = crate::scene::camera_transform(rig.pitch_deg, rig.height, rig.back, rig.overhead);
+    let eye = from.translation.lerp(tune.eye, e);
+    let from_fwd = from.translation + from.forward().as_vec3() * 3.0;
+    let look = from_fwd.lerp(tune.look, e);
+    if let Ok(mut tf) = camera.single_mut() {
+        *tf = Transform::from_translation(eye).looking_at(look, Vec3::Y);
+    }
+    nav.fade = e;
+    if k >= 1.0 {
+        anim.active = false;
+        nav.fade = 1.0;
     }
 }
 
 /// 执行一个菜单动作（鼠标、键盘、验收脚本共用同一条路径）
+#[allow(clippy::too_many_arguments)]
 pub fn apply(
     act: MenuAct,
-    next: &mut NextState<crate::AppState>,
+    _next: &mut NextState<crate::AppState>,
     exit: &mut MessageWriter<AppExit>,
     nav: &mut MenuNav,
     choice: &mut MenuChoice,
     settings: &mut MenuSettings,
+    leave: &mut MenuLeave,
+    session: Option<&crate::play::Table>,
+    fresh: &mut crate::boot::FreshGame,
 ) {
     match act {
-        MenuAct::Start => next.set(crate::AppState::Play),
+        // 不是立刻切状态：先把镜头推过去（见 `leave_anim`）
+        MenuAct::Start => {
+            // 没有遗留的局 → 就是要开新的一局
+            // 没有遗留的局 → 这一下就是在开新局
+            if session.is_none() {
+                fresh.0 = true;
+            }
+            if !leave.active {
+                leave.active = true;
+                leave.t = 0.0;
+            }
+        }
+        MenuAct::NewGame => {
+            fresh.0 = true;
+            if !leave.active {
+                leave.active = true;
+                leave.t = 0.0;
+            }
+        }
         MenuAct::Quit => {
             exit.write(AppExit::Success);
         }
@@ -1233,11 +1418,13 @@ type MenuItemQuery<'w, 's> = Query<
         &'static UiGlobalTransform,
         &'static mut Text,
         &'static mut TextColor,
+        &'static mut Node,
     ),
     Without<MenuTitle>,
 >;
 
 /// 把焦点/悬停画出来：目标行加「› 」并提亮，其余压暗；同时按页切显隐、刷新标题。
+#[allow(clippy::too_many_arguments)]
 pub fn sync_menu(
     nav: Res<MenuNav>,
     choice: Res<MenuChoice>,
@@ -1245,6 +1432,8 @@ pub fn sync_menu(
     mut items: MenuItemQuery,
     mut pages: Query<(&MenuPageRoot, &mut Node), Without<MenuItem>>,
     mut title: Query<(&mut Text, &mut TextFont), With<MenuTitle>>,
+    mut title_color: Query<&mut TextColor, (With<MenuTitle>, Without<MenuItem>)>,
+    session: Option<Res<crate::play::Table>>,
 ) {
     for (page, mut node) in &mut pages {
         let want = if page.0 == nav.page {
@@ -1257,10 +1446,12 @@ pub fn sync_menu(
         }
     }
 
+    let has_session = session.is_some();
     // 当前页的条目按屏幕 y 排一遍：`nav.focus` 就是这条序列的下标
     let mut rows: Vec<(f32, Entity)> = Vec::new();
-    for (entity, item, _, tf, _, _) in &items {
-        if item.page == nav.page {
+    for (entity, item, _, tf, _, _, node) in &items {
+        // 隐藏的条目（没有遗留局时的"新开一局"）不参与焦点序列
+        if item.page == nav.page && node.display != Display::None {
             rows.push((tf.translation.y, entity));
         }
     }
@@ -1270,15 +1461,31 @@ pub fn sync_menu(
         None => rows.get(nav.focus.min(rows.len().saturating_sub(1))).map(|r| r.1),
     };
 
-    for (entity, item, _, _, mut text, mut color) in &mut items {
+    for (entity, item, _, _, mut text, mut color, mut node) in &mut items {
         let on_page = item.page == nav.page;
         let focused = on_page && Some(entity) == focused_entity;
         // 设置页的字面带当前值（"牌声 85%"），其它页就是固定字面
-        let base = if item.page == 1 {
-            item_label(item.act, &settings, choice.rule)
-        } else {
-            item.label.to_string()
+        let base = match (item.page, item.act) {
+            (1, act) => item_label(act, &settings, choice.rule),
+            // 首页第一项：有遗留的局就是「继续对局」
+            (0, MenuAct::Start) => {
+                if has_session {
+                    "继续对局".to_string()
+                } else {
+                    "开始一局".to_string()
+                }
+            }
+            _ => item.label.to_string(),
         };
+        // "新开一局"只在有遗留的局时出现（用户定的规则）
+        let want_display = if item.page == 0 && item.act == MenuAct::NewGame && !has_session {
+            Display::None
+        } else {
+            Display::Flex
+        };
+        if node.display != want_display {
+            node.display = want_display;
+        }
         let want = if focused {
             format!("› {base} ‹")
         } else {
@@ -1287,7 +1494,9 @@ pub fn sync_menu(
         if text.0 != want {
             text.0 = want;
         }
-        let want_color = TextColor(if focused { TEXT } else { DIM });
+        let base = if focused { TEXT } else { DIM };
+        let a = base.alpha() * nav.fade.clamp(0.0, 1.0);
+        let want_color = TextColor(base.with_alpha(a));
         if color.0 != want_color.0 {
             *color = want_color;
         }
@@ -1300,12 +1509,20 @@ pub fn sync_menu(
         2 => ("关于", 40.0),
         _ => ("规矩", 40.0),
     };
+    let title_alpha = nav.fade.clamp(0.0, 1.0);
     for (mut text, mut font) in &mut title {
         if text.0 != want_text {
             text.0 = want_text.to_string();
         }
         if font.font_size != FontSize::Px(want_px) {
             font.font_size = FontSize::Px(want_px);
+        }
+    }
+    // 标题的颜色也按 fade 压（`TextColor` 不在 title 查询里，单独取一次）
+    if let Ok(mut color) = title_color.single_mut() {
+        let want = TEXT.with_alpha(TEXT.alpha() * title_alpha);
+        if color.0 != want {
+            color.0 = want;
         }
     }
 }
@@ -1458,6 +1675,9 @@ pub fn scripted_click(
     mut choice: ResMut<MenuChoice>,
     mut settings: ResMut<MenuSettings>,
     mut exit: MessageWriter<AppExit>,
+    mut leave: ResMut<MenuLeave>,
+    session: Option<Res<crate::play::Table>>,
+    mut fresh: ResMut<crate::boot::FreshGame>,
 ) {
     *frames += 1;
     if *frames != 5 {
@@ -1493,7 +1713,7 @@ pub fn scripted_click(
             }
         };
         info!("菜单脚本：{step}");
-        apply(act, &mut next, &mut exit, &mut nav, &mut choice, &mut settings);
+        apply(act, &mut next, &mut exit, &mut nav, &mut choice, &mut settings, &mut leave, session.as_deref(), &mut fresh);
     }
 }
 
@@ -1538,17 +1758,20 @@ mod tests {
 
     /// 每页的条目都能排成一条竖列，且动作不重复（防止手滑写成两个 Start）
     #[test]
-    fn 首页只有四件事() {
+    fn 首页只有开局设置关于退出() {
+        // 首页允许五项，但第五项是"新开一局"——它**只在有遗留局时显示**，
+        // 显示与否由 `sync_menu` 按会话状态切 `Display`
         let acts: Vec<MenuAct> = page_items(0).into_iter().map(|(_, a)| a).collect();
         assert_eq!(
             acts,
             vec![
                 MenuAct::Start,
+                MenuAct::NewGame,
                 MenuAct::Settings,
                 MenuAct::About,
                 MenuAct::Quit
             ],
-            "首页只能有开始、设置、关于、退出"
+            "首页只能有开局/新开/设置/关于/退出"
         );
     }
 

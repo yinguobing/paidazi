@@ -89,15 +89,18 @@ pub fn toggle_pause(
     mut table: ResMut<Table>,
     mut next_state: ResMut<NextState<crate::AppState>>,
 ) {
+    // **Esc = 回主菜单**（用户 2026-11-19 定的）。离开不会再拆局，
+    // 桌面上这一局原样留着，主菜单里会变成「继续对局」。
+    // 发牌那一下不响应，免得手滑把刚发的牌打断。
     if keys.just_pressed(KeyCode::Escape) && !table.dealing() {
+        info!("Esc：回主菜单（这一局留着）");
+        next_state.set(crate::AppState::Menu);
+        return;
+    }
+    // 暂停放空格：Esc 已经让给"回主菜单"了
+    if keys.just_pressed(KeyCode::Space) && !table.dealing() {
         table.paused = !table.paused;
         info!("{}", if table.paused { "暂停" } else { "继续" });
-    }
-    // 回主菜单：**只在暂停面板里**（用户 2026-11-18 定的入口）。
-    // 不挂全局键是怕打着打着误按一把牌没了。
-    if table.paused && keys.just_pressed(KeyCode::KeyM) {
-        info!("回主菜单");
-        next_state.set(crate::AppState::Menu);
     }
 }
 

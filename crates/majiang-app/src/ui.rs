@@ -493,7 +493,7 @@ pub fn spawn_ui(commands: &mut Commands, font: Handle<Font>) {
             BorderColor::all(BRASS),
             children![(
                 Text::new(
-                    "暂停\n\nEsc 继续　M 回主菜单\n[ ] AI 快慢　- / = 音量（按住 Shift 调念牌音）\nH 听牌提示档位　F2 存牌谱"
+                    "暂停\n\n空格 继续　Esc 回主菜单（这一局留着）\n[ ] AI 快慢　- / = 音量（按住 Shift 调念牌音）\nH 听牌提示档位　F2 存牌谱"
                 ),
                 TextFont {
                     font: font_for_overlay.clone().into(),
