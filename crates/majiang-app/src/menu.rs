@@ -1220,21 +1220,27 @@ fn hint_name(h: crate::hint::Hint) -> &'static str {
 }
 
 /// 把焦点/悬停画出来：目标行加「› 」并提亮，其余压暗；同时按页切显隐、刷新规矩行。
+/// 菜单条目那条查询（Clippy：类型太长，拆个别名）
+type MenuItemQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static MenuItem,
+        &'static ComputedNode,
+        &'static UiGlobalTransform,
+        &'static mut Text,
+        &'static mut TextColor,
+    ),
+    Without<MenuTitle>,
+>;
+
+/// 把焦点/悬停画出来：目标行加「› 」并提亮，其余压暗；同时按页切显隐、刷新标题。
 pub fn sync_menu(
     nav: Res<MenuNav>,
     choice: Res<MenuChoice>,
     settings: Res<MenuSettings>,
-    mut items: Query<
-        (
-            Entity,
-            &MenuItem,
-            &ComputedNode,
-            &UiGlobalTransform,
-            &mut Text,
-            &mut TextColor,
-        ),
-        Without<MenuTitle>,
-    >,
+    mut items: MenuItemQuery,
     mut pages: Query<(&MenuPageRoot, &mut Node), Without<MenuItem>>,
     mut title: Query<(&mut Text, &mut TextFont), With<MenuTitle>>,
 ) {
