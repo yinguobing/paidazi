@@ -27,8 +27,8 @@ pub const PLAQUE_T: f32 = 0.010;
 pub const PLAQUE_GAP: f32 = 0.008;
 /// 一排牌离桌心的距离 —— 就是收拢弃牌让出来的那条带子（`discard_pose_gathered`）
 pub const PLAQUE_R: f32 = 0.200;
-/// 荒庄牌：更宽的一块。
-pub const DRAW_W: f32 = 0.120;
+/// 荒庄牌：比番牌宽一点的一块（78 mm；120 mm 那版用户说"太宽了不好看"）。
+pub const DRAW_W: f32 = 0.078;
 
 /// 落牌的节奏：一块一块往下按，不是一排放上去。
 const DROP_STAGGER: f32 = 0.11;
@@ -162,9 +162,11 @@ pub fn sync_settle(
     match plaques {
         Plaques::None => {}
         Plaques::Draw => {
+            // `count` 必须是 1：整排居中的公式是 `index - (count-1)/2`，
+            // 传 0 就等于把这一块推出去**半格**（用户报的"没有居中"就是这个）。
             spawn_plaque(
                 &mut commands, &mut meshes, &assets, 0, 0.0, DRAW_W, PLAQUE_H,
-                assets.draw_mat.clone(), assets.body.clone(), 0,
+                assets.draw_mat.clone(), assets.body.clone(), 1,
             );
         }
         Plaques::Fan { seat, names } => {

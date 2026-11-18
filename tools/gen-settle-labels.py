@@ -28,9 +28,10 @@ OUT = ROOT / "assets/textures/labels"
 # 番牌：跟 `settle.rs` 的常量一一对应
 PLAQUE_MM = (40.0, 62.0)
 PLAQUE_PPM = 20          # 20 px/mm → 800 × 1240，够近看
-# 荒庄牌：更宽，是"结果"不是"属性"
-DRAW_MM = (120.0, 62.0)
-DRAW_PPM = 16            # 1920 × 992
+# 荒庄牌：比例上比番牌宽一点就够 —— 用户看过 120 mm 那版："太宽了不好看"。
+# 78 mm 刚好放下横排的「荒庄」加上下留边，和番牌同一进深（62 mm），一排能对齐。
+DRAW_MM = (78.0, 62.0)
+DRAW_PPM = 20            # 1560 × 1240
 
 INK = (32, 26, 20, 255)        # 黑漆字
 RED = (176, 52, 38, 255)       # 番值的朱红
@@ -121,13 +122,13 @@ def draw_plaque() -> Image.Image:
 
     # 用户："将'连庄'那两个小字放在下边而不是右边" —— 上下两行才像一块匾，
     # 左右并排会读成"荒庄连庄"一串。
-    f = ImageFont.truetype(str(FONT), int(DRAW_MM[1] * 0.40 * DRAW_PPM))
+    f = ImageFont.truetype(str(FONT), int(DRAW_MM[1] * 0.34 * DRAW_PPM))
     text = "荒庄"
     l, t, r, b = d.textbbox((0, 0), text, font=f)
-    d.text((w // 2 - (r - l) / 2 - l, int(h * 0.40) - (b - t) / 2 - t), text, font=f, fill=IVORY)
-    f2 = ImageFont.truetype(str(FONT), int(DRAW_MM[1] * 0.15 * DRAW_PPM))
+    d.text((w // 2 - (r - l) / 2 - l, int(h * 0.42) - (b - t) / 2 - t), text, font=f, fill=IVORY)
+    f2 = ImageFont.truetype(str(FONT), int(DRAW_MM[1] * 0.13 * DRAW_PPM))
     l2, t2, r2, b2 = d.textbbox((0, 0), "连庄", font=f2)
-    d.text((w // 2 - (r2 - l2) / 2 - l2, int(h * 0.73) - (b2 - t2) / 2 - t2),
+    d.text((w // 2 - (r2 - l2) / 2 - l2, int(h * 0.75) - (b2 - t2) / 2 - t2),
            "连庄", font=f2, fill=(206, 122, 96, 255))
     return img
 
