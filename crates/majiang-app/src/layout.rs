@@ -418,8 +418,10 @@ fn layout_hands(
             };
             *n += 1;
 
-            // 一局结束：别家的手牌摊开（自己的本来就看得见）
-            let reveal = game.phase == Phase::Ended && seat != 0;
+            // 一局结束：**四家的手牌都摊开**（用户 2026-11-18："游戏结束后四家摊牌，
+            // 我的牌也应该是牌面向上"）。自己那手从"屏幕下方那一层"换回桌面上的
+            // 那一排，再一起倒下 —— 手牌层的开关在 `motion.rs` 里按 phase 切。
+            let reveal = game.phase == Phase::Ended;
             // 报听了要把手牌扣倒 —— 但只扣**别家**的。自己那手还得看：
             // 报听以后虽然不改牌，也得知道自己在等哪张。
             let declared = game.players[seat].declared && !hand_layer;
@@ -433,13 +435,12 @@ fn layout_hands(
             } else {
                 scene::hand_pose(seat, i, count)
             };
-            let pose = if declared {
-                // 别家：真躺平。牌局没结束是背朝上（扣倒）；结束了要翻成面朝上
-                if reveal {
-                    scene::hand_reveal_pose(seat, i, count)
-                } else {
-                    scene::hand_lay_pose(seat, i, count)
-                }
+            let pose = if reveal {
+                // 摊牌：四家一样，躺平、面朝上
+                scene::hand_reveal_pose(seat, i, count)
+            } else if declared {
+                // 报听（局还没完）：真躺平、背朝上
+                scene::hand_lay_pose(seat, i, count)
             } else {
                 standing
             };
@@ -456,7 +457,7 @@ fn layout_hands(
             let mut placement = Placement::new(key, tile, pose, spec, Role::Hand);
 
             if reveal {
-                if declared {
+                if declared && !hand_layer {
                     // 报听那家已经躺平、背朝上：翻个面就行（再"倒下"会扭成麻花）。
                     // 起点必须是"背朝上"那个朝向，终点是布局给的"面朝上"
                     placement.anims.push(Anim::Flip {

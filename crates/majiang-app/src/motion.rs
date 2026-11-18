@@ -104,7 +104,9 @@ pub fn sync_scene(
     // 顶视时它会把近端桌沿和玩家自己的名牌整个盖住（用户 2026-11-18 要看全桌）。
     // 切回世界里的手牌之后，整张桌子（含四块名牌）都在画面里。
     let peeking = rig.as_ref().is_some_and(|r| r.peek_t > 0.5);
-    let want_layer = tuning().hand_layer && !peeking;
+    // 一局结束也切回桌面：四家摊牌，自己那手要能躺在桌上看（见 `layout.rs` 的 `reveal`）
+    let ended = table.game.phase == majiang_core::engine::Phase::Ended;
+    let want_layer = tuning().hand_layer && !peeking && !ended;
     if *layer_now != Some(want_layer) {
         *layer_now = Some(want_layer);
         // 布局只在 dirty 时重建，所以状态一变就得手动催一次
