@@ -972,25 +972,23 @@ const MARKER_HALF_ANGLE_DEG: f32 = 30.0;
 ///
 /// 为什么不用"牌上面/牌旁边抬起来的小图标"：这张牌本身要是被挪了位置，
 /// 玩家就会看成"动画没演完"。箭头躺在台呢上，跟牌是分开的，不会有这个歧义。
-pub fn marker_tip(seat: usize, index: usize) -> Vec3 {
-    let per_row = 6usize;
-    let row = index / per_row;
-    let col = index % per_row;
-    let offset = (col as f32 - (per_row as f32 - 1.0) / 2.0) * DISCARD_PITCH;
-    let radial = TABLE_SIZE / 2.0 - HAND_INSET - 0.18 - row as f32 * DISCARD_ROW;
-    let local = Vec3::new(
-        offset,
-        TABLE_TOP_Y + MARKER_HEIGHT / 2.0,
-        radial - TILE_H / 2.0 - MARKER_GAP,
-    );
-    seat_facing(seat) * local
+pub fn marker_tip(seat: usize, at: Vec3) -> Vec3 {
+    // 直接从那张牌自己的位姿推：弃牌的格子会随张数加宽（`discard_slot`），
+    // 箭头要是按"第几张"另算一套，张数一多就指到别人身上去了
+    let local = seat_facing(seat).inverse() * at;
+    seat_facing(seat)
+        * Vec3::new(
+            local.x,
+            TABLE_TOP_Y + MARKER_HEIGHT / 2.0,
+            local.z - TILE_H / 2.0 - MARKER_GAP,
+        )
 }
 
 /// 箭头的两根杆（V 形）：尖在 `marker_tip` 上、朝回指着牌，两根杆往桌心方向张开。
 ///
 /// 复用烟花那套小方块网格和一支白色 unlit 材质 —— 不新增网格、不新增管线。
-pub fn discard_marker_bars(seat: usize, index: usize) -> [Transform; 2] {
-    let tip = marker_tip(seat, index);
+pub fn discard_marker_bars(seat: usize, at: Vec3) -> [Transform; 2] {
+    let tip = marker_tip(seat, at);
     let facing = seat_facing(seat);
     let half = MARKER_HALF_ANGLE_DEG.to_radians();
     // 杆从尖端往**桌心**那一侧伸（座位本地 -z），两根各偏 ±30°
@@ -1012,9 +1010,9 @@ pub fn spawn_discard_marker(
     assets: &TileAssets,
     tile: Entity,
     seat: usize,
-    index: usize,
+    at: Vec3,
 ) {
-    for bar in discard_marker_bars(seat, index) {
+    for bar in discard_marker_bars(seat, at) {
         commands.spawn((
             Mesh3d(assets.spark_mesh.clone()),
             MeshMaterial3d(assets.marker.clone()),
@@ -2356,11 +2354,35 @@ pub fn meld_pose(seat: usize, leading: usize, tile_index: usize, tiles: usize) -
 }
 
 /// 弃牌：每家 6 张一行，朝各自方向；行数够了往桌心方向再开一行。
-pub fn discard_pose(seat: usize, index: usize) -> Transform {
-    let per_row = 6usize;
-    let row = index / per_row;
-    let col = index % per_row;
-    let offset = (col as f32 - (per_row as f32 - 1.0) / 2.0) * DISCARD_PITCH;
+/// 弃牌区第一排摆几张。前两排先横着摆满，再一列一对地往右边加。
+const DISCARD_BASE_COLS: usize = 6;
+
+/// 第 `index` 张弃牌落在(第几排, 第几列, 这一块一共几列)。
+///
+/// **永远只摆两排。** 再往里 45 mm 就是桌心那五块机关牌了 —— 记分牌翻起来是
+/// 一块 1 cm 厚的象牙钮，弃牌会从牌身上穿过去
+/// （用户 2026-11-18："台呢分数牌与弃牌穿模了"）。
+/// 实测单家一局最多 19 张弃牌（200 局 / 800 次），两排装得下，所以张数多了是
+/// **加宽**，不是往里加深。
+///
+/// 前 12 张的摆法跟以前一模一样（横着摆满两排），多的那几张一列一对补在右边，
+/// 这样"这一张算哪一排"永远不会因为张数变了而改 —— 否则加列时会有牌从内排
+/// 跳到外排去。
+fn discard_slot(index: usize, total: usize) -> (usize, usize, usize) {
+    let extra = total.saturating_sub(2 * DISCARD_BASE_COLS);
+    let cols = DISCARD_BASE_COLS + extra.div_ceil(2);
+    if index < 2 * DISCARD_BASE_COLS {
+        (index / DISCARD_BASE_COLS, index % DISCARD_BASE_COLS, cols)
+    } else {
+        // 先补内排、再补外排，一对一对往右长
+        let k = index - 2 * DISCARD_BASE_COLS;
+        (1 - k % 2, DISCARD_BASE_COLS + k / 2, cols)
+    }
+}
+
+pub fn discard_pose(seat: usize, index: usize, total: usize) -> Transform {
+    let (row, col, cols) = discard_slot(index, total);
+    let offset = (col as f32 - (cols as f32 - 1.0) / 2.0) * DISCARD_PITCH;
     let inward = row as f32 * DISCARD_ROW;
     let local = Vec3::new(
         offset,

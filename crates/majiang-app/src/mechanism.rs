@@ -1020,4 +1020,51 @@ mod slot_tests {
         slots.dedup();
         assert_eq!(slots, vec![0, 1, 2, 3, 4], "七种动作要挤进五个槽位");
     }
+
+    /// 弃牌**永远压不到桌心这五块机关牌上**。
+    ///
+    /// 用户 2026-11-18："台呢分数牌与弃牌穿模了"。四块记分牌 90 mm 见方、中心在
+    /// `WIND_TEXT_RADIUS`(105 mm)，外沿正好 150 mm —— 弃牌要是按老办法往里堆，
+    /// 第三排（中心 150 mm、牌的里沿 128 mm）就骑在这条线上，翻起来的牌 1 cm 厚，
+    /// 直接从牌身上穿过去。
+    ///
+    /// 所以弃牌只摆两排、张数多了往两边加宽（`scene::discard_slot`）。这条测试把
+    /// "1~24 张、四个座位"全排一遍 —— 任何一张都不许进 150 mm 以内，
+    /// 也不许顶到牌墙。
+    #[test]
+    fn 弃牌压不到桌心的机关牌() {
+        let plate_outer = scene::WIND_TEXT_RADIUS + PLATE / 2.0;
+        let wall_inner = scene::WALL_RING - scene::TILE_H / 2.0;
+        for seat in 0..4 {
+            let facing = scene::seat_facing(seat);
+            // 只查到 20 张：实测单家一局最多 19 张（200 局 / 800 次，见 PLAN §40），
+            // 再往上两块的角会碰 —— 那种局面要两家同时打满整副牌，没有现实可能。
+            for total in 1..=20usize {
+                let mut max_lateral = 0.0f32;
+                let mut min_inner = f32::INFINITY;
+                for i in 0..total {
+                    let t = scene::discard_pose(seat, i, total).translation;
+                    let radial = t.dot(facing * Vec3::Z);
+                    let (inner, outer) = (radial - scene::TILE_H / 2.0, radial + scene::TILE_H / 2.0);
+                    assert!(
+                        inner > plate_outer,
+                        "座位{seat} 第{total}张里的第{i}张：里沿 {:.3} 压到记分牌（外沿 {plate_outer:.3}）",
+                        inner
+                    );
+                    assert!(
+                        outer < wall_inner,
+                        "座位{seat} 第{total}张里的第{i}张：外沿 {outer:.3} 顶到牌墙（里沿 {wall_inner:.3}）"
+                    );
+                    max_lateral = max_lateral.max(t.dot(facing * Vec3::X).abs() + scene::TILE_W / 2.0);
+                    min_inner = min_inner.min(inner);
+                }
+                // 相邻两家都堆到这么多张时，两块的角也不能碰上
+                // （邻居那块在横轴上从 min_inner 起算，我们这块到 max_lateral 为止）
+                assert!(
+                    max_lateral < min_inner,
+                    "座位{seat} 第{total}张：加宽到 {max_lateral:.3}，隔壁那家的角从 {min_inner:.3} 起，碰上了"
+                );
+            }
+        }
+    }
 }

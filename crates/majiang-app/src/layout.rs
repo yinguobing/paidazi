@@ -958,7 +958,7 @@ fn layout_discards(game: &Game, mem: &mut SceneMemory, cfg: Cfg, out: &mut Vec<P
                 Some((s, total, half)) if s == seat => {
                     scene::discard_pose_gathered(seat, i, total, half)
                 }
-                _ => scene::discard_pose(seat, i),
+                _ => scene::discard_pose(seat, i, p.discards.len()),
             };
             let is_last = i + 1 == p.discards.len()
                 && game.last_discard.map(|(s, t)| s == seat && t == *tile) == Some(true);
@@ -1165,7 +1165,8 @@ fn plan_meld_flights(
                     // 碰/明杠的头一张是别人打出来的：从那张弃牌还在桌上时的位置飞过来。
                     // 引擎已经把这张从弃牌堆里拿走了，所以"它当时在第几格"就是这个长度。
                     let discarder = &game.players[meld.from];
-                    scene::discard_pose(meld.from, discarder.discards.len()).translation
+                    scene::discard_pose(meld.from, discarder.discards.len(), discarder.discards.len() + 1)
+                        .translation
                 } else {
                     // 剩下的从自己手牌那儿飞过来：手心抬高一截，牌是"从手里按到桌上"的
                     let spread = (k as f32 - (tiles as f32 - 1.0) / 2.0) * 0.05;
@@ -1804,7 +1805,7 @@ mod tests {
         let last = discards[0];
         assert!(last.spec.marked, "唯一那张弃牌该带箭头标记");
         // 位置就是弃牌行本身，一点都不能偏
-        let slot = scene::discard_pose(0, 0);
+        let slot = scene::discard_pose(0, 0, 1);
         assert!(
             (last.pose.translation - slot.translation).length() < 1e-6,
             "最新弃牌被抬离了弃牌行：{:?} vs {:?}",
@@ -1840,8 +1841,8 @@ mod tests {
     fn 最新弃牌旁边有箭头() {
         for seat in 0..4 {
             for index in [0usize, 3, 5, 6, 12, 17] {
-                let tile = scene::discard_pose(seat, index).translation;
-                let tip = scene::marker_tip(seat, index);
+                let tile = scene::discard_pose(seat, index, index + 1).translation;
+                let tip = scene::marker_tip(seat, tile);
                 let facing = scene::seat_facing(seat);
                 let local = |p: Vec3| facing.inverse() * p;
 
@@ -1869,7 +1870,7 @@ mod tests {
                 );
 
                 // 3) 两根杆：都从尖往右张开，最远端比尖端离牌**更远**（= 尖指着牌）
-                let bars = scene::discard_marker_bars(seat, index);
+                let bars = scene::discard_marker_bars(seat, tile);
                 let d_tip = (tip - tile).length();
                 for (i, bar) in bars.iter().enumerate() {
                     let far = bar.translation + bar.rotation * Vec3::X * scene::MARKER_ARM / 2.0;
@@ -1905,7 +1906,7 @@ mod tests {
                     if !hand_layer && seat != 0 {
                         continue;
                     }
-                    let to = scene::discard_pose(seat, index).translation;
+                    let to = scene::discard_pose(seat, index, index + 1).translation;
                     let (from, from_rot, arc) = match discard_entry(seat, 13, hand_layer, to) {
                         Anim::DiscardEntry {
                             from,
@@ -1994,7 +1995,7 @@ mod tests {
         assert!(origin.x < scene::TABLE_SIZE / 2.0 && origin.z < scene::TABLE_SIZE / 2.0);
         // 比弃牌落点（0.24）和外圈手牌行（0.42）之间的那条缝更靠外一点点：
         // 牌是从玩家这一侧、手背后翻出来的
-        let nearest = scene::discard_pose(0, 0).translation;
+        let nearest = scene::discard_pose(0, 0, 1).translation;
         assert!(
             origin.z > nearest.z + 0.15,
             "起点该明显比弃牌行更靠近玩家：{:.3} vs {:.3}",
@@ -2497,7 +2498,7 @@ mod tests {
         assert_eq!(flight.from.len(), 3);
         // 头一张从那张弃牌还在桌上时的位置出发（引擎已经把它从弃牌堆拿走了，
         // 所以"当时在第几格"就是现在弃牌堆的长度）
-        let discard_at = scene::discard_pose(0, 0).translation;
+        let discard_at = scene::discard_pose(0, 0, 1).translation;
         assert!((flight.from[0].unwrap() - discard_at).length() < 1e-6);
         // 另外两张从自己手牌那片地方出发
         let hand_center = scene::hand_region(1, 0.0);

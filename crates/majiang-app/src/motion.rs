@@ -230,9 +230,15 @@ pub fn sync_scene(
         }
         // 最新那张弃牌旁边放一支箭头（牌本身不动、不改色）
         if p.spec.marked
-            && let layout::PlaceKey::Discard { seat, index } = p.key
+            && let layout::PlaceKey::Discard { seat, .. } = p.key
         {
-            scene::spawn_discard_marker(&mut commands, &assets, entity, seat, index);
+            scene::spawn_discard_marker(
+                &mut commands,
+                &assets,
+                entity,
+                seat,
+                p.pose.translation,
+            );
             if tuning().trace {
                 info!("最新弃牌箭头：{:?}", p.key);
             }

@@ -434,6 +434,16 @@ pub fn log_result(mut table: ResMut<Table>) {
     // 账目留在日志里：本局的和累计的各一行（`MJ3D_TRACE` 之外也该看得到，
     // 用户问"为什么扣我分"的时候，回答靠的是这两行）
     let (now, total) = scores(&table);
+    info!(
+        "弃牌张数 {}",
+        table
+            .game
+            .players
+            .iter()
+            .map(|p| p.discards.len().to_string())
+            .collect::<Vec<_>>()
+            .join(" / ")
+    );
     info!("{}", score_line("本局", |i| now[i]));
     info!("{}", score_line("累计", |i| total[i]));
 }
