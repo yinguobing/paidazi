@@ -21,7 +21,7 @@ from PIL import Image, ImageEnhance
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "assets" / "textures" / "mural_shanxi.jpg"
-TITLE = "File:元 马君祥等 朝元图（永乐宫三清殿壁画）.jpg"
+TITLE = "File:元 马君祥等 朝元图（永乐宫三清殿壁画）分段2.tif"
 UA = {"User-Agent": "majiang-3d/0.2 (mural asset)"}
 
 
@@ -46,19 +46,26 @@ def thumb_url(width: int) -> str:
 
 
 def main() -> None:
-    url = thumb_url(3840)
-    with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=300) as r:
-        raw = r.read()
     tmp = Path("/tmp/mural_seg_raw.jpg")
-    tmp.write_bytes(raw)
+    if not tmp.exists():
+        url = thumb_url(3840)
+        with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=300) as r:
+            tmp.write_bytes(r.read())
+        print("下载完成，缓存在", tmp)
     im = Image.open(tmp).convert("RGB")
     w, h = im.size
 
-    # 整个画幅都用上：之前只裁中间一条（两尊大像），铺满整面墙时人物太大、
-    # 像特写。用全宽、去掉上下那几%的边，画面里人物就多了，尺度才像"一堂壁画"。
-    top = int(h * 0.03)
-    bottom = h - int(h * 0.03)
-    box = (0, top, w, bottom)
+    # **按墙面的比例裁**，不拉伸。
+    #
+    # 墙面是 9 × 3.8 m（比例 2.37），贴图原来是 1.47 —— 按 1:1 的 uv 铺上去，
+    # 横向被拉了 1.6 倍，人物整个变胖（用户 2026-11-19 一眼看出来的"形变"）。
+    # 这里直接从源图裁成 2.37 的横条：横向像素不动，只裁高度，比例天然对齐。
+    wall_aspect = 9.0 / 5.4
+    crop_h = int(round(w / wall_aspect))
+    crop_h = min(crop_h, h)
+    # 竖向位置：取人物头部那一段（天上云气占太多的话，画面里全是云）
+    top = int((h - crop_h) * 0.35)
+    box = (0, top, w, top + crop_h)
     im = im.crop(box)
     im = im.resize((2048, int(2048 * im.size[1] / im.size[0])), Image.LANCZOS)
 

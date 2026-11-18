@@ -408,7 +408,9 @@ pub fn enter(
         commands
             .spawn((
                 MenuProp,
-                Mesh3d(meshes.add(Plane3d::default().mesh().size(9.0, WALL_H))),
+                // 9 × 5.4 m：比例 1.67，跟源图的 1.27 差得少 —— 竖着裁掉的少，
+                // 人物就不会被放大成特写（比例还是 1:1，不拉伸）
+                Mesh3d(meshes.add(Plane3d::default().mesh().size(9.0, 5.4))),
                 MeshMaterial3d(mural_wall),
                 // 面朝 +z（朝着坐在 +z 这侧的玩家）
                 Transform::from_xyz(0.0, WALL_H / 2.0 - 1.4, WALL_FRONT_Z)
