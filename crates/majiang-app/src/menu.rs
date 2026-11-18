@@ -57,7 +57,11 @@ const SHADE_R: f32 = 0.128;
 const LAMP_LIGHT_Y: f32 = -0.72 + 1.95;
 
 /// 墙：桌子后面一面、左边一面（带窗）。
+///
+/// 2026-11-20 换构图：机位从桌子**另一头**往回看（桌沿在下、灯在上、壁画在中间），
+/// 所以挂壁画的那面墙挪到了桌子远端 `WALL_FRONT_Z`。
 const WALL_BACK_Z: f32 = -1.55;
+const WALL_FRONT_Z: f32 = 2.60;
 const WALL_LEFT_X: f32 = -1.55;
 const WALL_H: f32 = 3.8;
 
@@ -168,8 +172,10 @@ pub struct MenuTune {
 
 impl Default for MenuTune {
     fn default() -> Self {
-        let eye = env_vec3("MJ3D_MENU_EYE", Vec3::new(0.50, 1.30, 0.55));
-        let look = env_vec3("MJ3D_MENU_LOOK", Vec3::new(0.00, 1.26, -0.35));
+        // 桌上那盏灯在 (0, 1.28, 0)，桌子 0.9 m 见方、桌面 y=0。
+        // 站在桌子这头往后看：桌沿在下三分之一，灯在上三分之一，壁画在中间。
+        let eye = env_vec3("MJ3D_MENU_EYE", Vec3::new(0.14, 1.34, -2.30));
+        let look = env_vec3("MJ3D_MENU_LOOK", Vec3::new(0.00, 0.72, 0.30));
         let param = |key: &str, default: f32| {
             std::env::var(key)
                 .ok()
@@ -290,7 +296,7 @@ pub fn enter(
             .unwrap_or(default)
     };
     // 壁画的亮度与上下位置（`uv` 平移）：夜里最适合的亮度因人而异，留给现场调
-    let mural_gain = envf("MJ3D_MURAL_GAIN", 1.0);
+    let mural_gain = envf("MJ3D_MURAL_GAIN", 0.85);
     let mural_shift = envf("MJ3D_MURAL_SHIFT", 0.10);
     let mural_wall = materials.add(StandardMaterial {
         base_color_texture: Some(server.load("textures/mural_shanxi.jpg")),
@@ -347,6 +353,33 @@ pub fn enter(
             .id(),
     );
 
+    // 远端那面墙（镜头正对的那面）：整面《朝元图》。
+    // 和 `WALL_BACK_Z` 那面同尺寸，只是摆在桌子另一头。
+    let mural_wall = materials.add(StandardMaterial {
+        base_color_texture: Some(server.load("textures/mural_shanxi.jpg")),
+        base_color: Color::srgb(0.78, 0.76, 0.72),
+        emissive: LinearRgba::new(0.055, 0.048, 0.040, 1.0),
+        perceptual_roughness: 0.94,
+        uv_transform: bevy::math::Affine2::from_scale_angle_translation(
+            Vec2::ONE,
+            0.0,
+            Vec2::new(0.0, -0.10),
+        ),
+        ..default()
+    });
+    backdrop.props.push(
+        commands
+            .spawn((
+                MenuProp,
+                Mesh3d(meshes.add(Plane3d::default().mesh().size(6.0, WALL_H))),
+                MeshMaterial3d(mural_wall),
+                // 面朝 -z（朝着镜头）
+                Transform::from_xyz(0.0, WALL_H / 2.0 - 1.4, WALL_FRONT_Z)
+                    .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
+            ))
+            .id(),
+    );
+
     // 墙角压条：木饰面（左墙）和壁画（后墙）直接对撞时，那条线像"画被切断"。
     // 一根 5 cm 的木条压在角上，屋里就有了"这是两个面"的解释。
     let corner_mat = materials.add(StandardMaterial {
@@ -359,8 +392,20 @@ pub fn enter(
             .spawn((
                 MenuProp,
                 Mesh3d(meshes.add(Cuboid::new(0.05, WALL_H, 0.05))),
-                MeshMaterial3d(corner_mat),
+                MeshMaterial3d(corner_mat.clone()),
                 Transform::from_xyz(WALL_LEFT_X, WALL_H / 2.0 - 1.4, WALL_BACK_Z),
+            ))
+            .id(),
+    );
+
+    // 新构图这一侧的墙角（桌子远端那面墙 × 左墙）也要一根压条
+    backdrop.props.push(
+        commands
+            .spawn((
+                MenuProp,
+                Mesh3d(meshes.add(Cuboid::new(0.05, WALL_H, 0.05))),
+                MeshMaterial3d(corner_mat.clone()),
+                Transform::from_xyz(WALL_LEFT_X, WALL_H / 2.0 - 1.4, WALL_FRONT_Z),
             ))
             .id(),
     );
@@ -430,7 +475,7 @@ pub fn enter(
                 MenuProp,
                 SpotLight {
                     color: Color::srgb(1.0, 0.84, 0.62),
-                    intensity: 95_000.0,
+                    intensity: 38_000.0,
                     range: 7.0,
                     inner_angle: 0.35,
                     outer_angle: 0.85,
@@ -469,7 +514,9 @@ pub fn enter(
         // 真正的照明靠罩子里那盏点光）。薄纸在灯下就是这个亮度，太暗就成纸板
         // 纸纹只在 uv 铺一次的时候被拉成一片糊 —— 绕一圈铺 5 次，纤维才看得见
         uv_transform: bevy::math::Affine2::from_scale(Vec2::new(5.0, 2.0)),
-        emissive: LinearRgba::new(1.05, 0.74, 0.42, 1.0),
+        // 灯必须是画面最亮的东西。之前量过：壁画均值 67、灯罩 90 —— 太接近了，
+        // 观众第一眼会落在壁画上。抬到 1.35。
+        emissive: LinearRgba::new(1.35, 0.96, 0.55, 1.0),
         // **单面**（剔除背面）：双面的话它自己的远侧背面会挡在"内壁"前面，
         // 罩口里看到的就是一块没被照亮的暗背面（染色验证过：内壁一直是黑的）
         cull_mode: Some(bevy::render::render_resource::Face::Back),
