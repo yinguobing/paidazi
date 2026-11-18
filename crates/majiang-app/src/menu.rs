@@ -507,6 +507,66 @@ pub fn enter(
             .id(),
     );
 
+    // ---- 电线和拉绳：**没有这两根，灯就是飘在空中的**（用户 2026-11-20）----
+    let cord_mat = materials.add(StandardMaterial {
+        // 老式编织线：近黑的褐，粗糙，不吃高光
+        base_color: Color::srgb(0.10, 0.082, 0.068),
+        perceptual_roughness: 0.95,
+        ..default()
+    });
+    // 吊线：从罩顶一直吊到画面上方
+    backdrop.props.push(
+        commands
+            .spawn((
+                MenuProp,
+                Mesh3d(meshes.add(Cylinder::new(0.0032, 2.2).mesh())),
+                MeshMaterial3d(cord_mat.clone()),
+                Transform::from_xyz(0.0, LAMP_LIGHT_Y + 0.11 + 1.1, 0.0),
+                bevy::light::NotShadowCaster,
+            ))
+            .id(),
+    );
+    // 吊线跟罩顶之间那段**灯头**（黄铜的，灯罩就卡在它上面）
+    backdrop.props.push(
+        commands
+            .spawn((
+                MenuProp,
+                Mesh3d(meshes.add(Cylinder::new(0.0105, 0.035).mesh())),
+                MeshMaterial3d(brass.clone()),
+                Transform::from_xyz(0.0, LAMP_LIGHT_Y + 0.128, 0.0),
+                bevy::light::NotShadowCaster,
+            ))
+            .id(),
+    );
+    // 拉绳：从罩口内侧垂下来，末端一颗小铜坠子（老式拉线开关）
+    let pull_x = 0.052;
+    let pull_top = LAMP_LIGHT_Y - 0.02;
+    // 长度要让它**在画面里收尾**（铜坠子露在框内），不然拉绳像一根垂到画外的线
+    // 足够长：让它**明显穿出画面下沿**（在边缘刚好截断会被看成"断了"）
+    let pull_len = 0.45;
+    backdrop.props.push(
+        commands
+            .spawn((
+                MenuProp,
+                Mesh3d(meshes.add(Cylinder::new(0.0022, pull_len).mesh())),
+                MeshMaterial3d(cord_mat),
+                Transform::from_xyz(pull_x, pull_top - pull_len / 2.0, 0.018),
+                bevy::light::NotShadowCaster,
+            ))
+            .id(),
+    );
+    backdrop.props.push(
+        commands
+            .spawn((
+                MenuProp,
+                Mesh3d(meshes.add(Sphere::new(0.0085).mesh())),
+                MeshMaterial3d(brass.clone()),
+                Transform::from_xyz(pull_x, pull_top - pull_len - 0.006, 0.018),
+                bevy::light::NotShadowCaster,
+            ))
+            .id(),
+    );
+
     // 上下两道铜箍：近看时是"这盏灯有做工"的唯一暗示
     for (y, r) in [
         (LAMP_LIGHT_Y - 0.02 + shade_h, 0.074),
