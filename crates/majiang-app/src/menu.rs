@@ -45,38 +45,8 @@ fn env_vec3(key: &str, default: Vec3) -> Vec3 {
     }
 }
 
-/// 灯的局部特写：镜头贴着灯（0.35 m 左右），灯只露出左半边，右半边是墙。
-fn eye() -> Vec3 {
-    env_vec3("MJ3D_MENU_EYE", Vec3::new(0.50, 1.30, 0.55))
-}
-
-fn look_at() -> Vec3 {
-    env_vec3("MJ3D_MENU_LOOK", Vec3::new(0.00, 1.26, -0.35))
-}
-
-/// 光圈（f 值）：越小景深越浅。0.9 是"只有一片清楚、其余化开"那一档
-fn aperture() -> f32 {
-    std::env::var("MJ3D_MENU_FSTOP")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0.66)
-}
-
-/// 弥散圆上限（像素）：模糊到底糊成多大一块
-fn coc() -> f32 {
-    std::env::var("MJ3D_MENU_COC")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(26.0)
-}
-
-/// 对焦距离：`MJ3D_MENU_FOCAL` 可调（"看不清"的那个旋钮）
-fn focal() -> f32 {
-    std::env::var("MJ3D_MENU_FOCAL")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0.66)
-}
+/// 灯罩下沿半径（`frustum(0.072, 0.128, ..)` 的下口）
+const SHADE_R: f32 = 0.128;
 
 
 
@@ -137,6 +107,16 @@ pub struct MenuProp;
 #[derive(Component)]
 pub struct MenuUi;
 
+/// 手调时的读数（按 `T` 显隐；按 `P` 把当前值打进日志）
+#[derive(Component)]
+pub struct MenuHud;
+
+/// 读数是否显示。默认关 —— 最终画面不该挂着一排调试字。
+#[derive(Resource, Default)]
+pub struct TuneHud {
+    pub shown: bool,
+}
+
 /// 屏幕上的标题/条目字号（逻辑像素）
 const TITLE_PX: f32 = 92.0;
 const ITEM_PX: f32 = 34.0;
@@ -163,10 +143,52 @@ impl MenuChoice {
     }
 }
 
-/// 菜单用到的资源：字体，以及"上一帧相机是不是在菜单上"
+/// 菜单用到的资源：字体
 #[derive(Resource)]
 pub struct MenuAssets {
     font: Handle<Font>,
+}
+
+/// 主菜单这一屏**可现场手调**的参数（用户 2026-11-20：「开放参数，我来手动调」）。
+///
+/// 全部有按键（见 `tune_keys`），屏幕左上角实时显示读数，按 `P` 把当前值打到日志里。
+#[derive(Resource, Clone, Debug)]
+pub struct MenuTune {
+    pub eye: Vec3,
+    pub look: Vec3,
+    /// 对焦距离（米，沿视线方向的深度）
+    pub focal: f32,
+    /// 光圈 f 值：越小越浅
+    pub fstop: f32,
+    /// 弥散圆上限（像素）
+    pub coc: f32,
+    /// 辉光强度
+    pub bloom: f32,
+}
+
+impl Default for MenuTune {
+    fn default() -> Self {
+        let eye = env_vec3("MJ3D_MENU_EYE", Vec3::new(0.50, 1.30, 0.55));
+        let look = env_vec3("MJ3D_MENU_LOOK", Vec3::new(0.00, 1.26, -0.35));
+        let param = |key: &str, default: f32| {
+            std::env::var(key)
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(default)
+        };
+        // 对焦默认按几何算到"灯罩最右侧那一点"
+        let forward = (look - eye).normalize();
+        let right_edge = Vec3::new(SHADE_R, LAMP_LIGHT_Y + 0.04, 0.0);
+        let default_focal = (right_edge - eye).dot(forward).max(0.05);
+        MenuTune {
+            eye,
+            look,
+            focal: param("MJ3D_MENU_FOCAL", default_focal),
+            fstop: param("MJ3D_MENU_FSTOP", 5.6),
+            coc: param("MJ3D_MENU_COC", 20.0),
+            bloom: param("MJ3D_MENU_BLOOM", 0.14),
+        }
+    }
 }
 
 pub fn setup_assets(mut commands: Commands, server: Res<AssetServer>) {
@@ -182,6 +204,8 @@ pub fn setup_assets(mut commands: Commands, server: Res<AssetServer>) {
         choice.page = page.min(1);
     }
     commands.insert_resource(choice);
+    commands.init_resource::<MenuTune>();
+    commands.init_resource::<TuneHud>();
     commands.init_resource::<MenuBackdrop>();
 }
 
@@ -205,6 +229,7 @@ pub fn enter(
     mut backdrop: ResMut<MenuBackdrop>,
     mut camera: Query<(Entity, &mut Transform), With<crate::scene::MainCamera>>,
     mut main_bloom: Query<&mut Bloom, With<crate::scene::MainCamera>>,
+    tune: Res<MenuTune>,
 ) {
     let Some(assets) = assets else {
         return;
@@ -213,8 +238,9 @@ pub fn enter(
         bevy::log::warn!("菜单：找不到主相机");
         return;
     };
-    *tf = Transform::from_translation(eye()).looking_at(look_at(), Vec3::Y);
-    bevy::log::info!("菜单：镜头到位 {:?}", tf.translation);
+    let tune = tune.clone();
+    *tf = Transform::from_translation(tune.eye).looking_at(tune.look, Vec3::Y);
+    bevy::log::info!("菜单：镜头到位 {:?}，参数 {:?}", tf.translation, tune);
 
     // ---- 景深 + 辉光 ----
     //
@@ -232,17 +258,14 @@ pub fn enter(
     if let Ok(mut bloom) = main_bloom.single_mut() {
         // 亮度交给 `MJ3D_MENU_BLOOM`（默认 0.35）；**改强度是安全的**，
         // 加/删组件不是 —— 那个会把整帧卡死。
-        bloom.intensity = std::env::var("MJ3D_MENU_BLOOM")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(0.35);
+        bloom.intensity = tune.bloom;
     } else {
         // 没有预先挂 `Bloom`（没开 MJ3D_BLOOM）就现场加 —— 会卡，所以只加景深
     }
     commands.entity(cam).insert(DepthOfField {
-        focal_distance: focal(),
-        aperture_f_stops: aperture(),
-        max_circle_of_confusion_diameter: coc(),
+        focal_distance: tune.focal,
+        aperture_f_stops: tune.fstop,
+        max_circle_of_confusion_diameter: tune.coc,
         max_depth: 12.0,
         ..default()
     });
@@ -388,6 +411,8 @@ pub fn enter(
         perceptual_roughness: 0.92,
         // 纸透光：整块纸暖着亮起来（自发光只负责"看起来在发光"，
         // 真正的照明靠罩子里那盏点光）。薄纸在灯下就是这个亮度，太暗就成纸板
+        // 纸纹只在 uv 铺一次的时候被拉成一片糊 —— 绕一圈铺 5 次，纤维才看得见
+        uv_transform: bevy::math::Affine2::from_scale(Vec2::new(5.0, 2.0)),
         emissive: LinearRgba::new(1.05, 0.74, 0.42, 1.0),
         // **单面**（剔除背面）：双面的话它自己的远侧背面会挡在"内壁"前面，
         // 罩口里看到的就是一块没被照亮的暗背面（染色验证过：内壁一直是黑的）
@@ -482,8 +507,9 @@ fn spawn_text(commands: &mut Commands, assets: &MenuAssets, backdrop: &mut MenuB
             MenuUi,
             Node {
                 position_type: PositionType::Absolute,
-                left: percent(7.0),
-                bottom: percent(14.0),
+                // 左右两栏：左边给灯，内容整块放在右栏
+                left: percent(58.0),
+                bottom: percent(16.0),
                 flex_direction: FlexDirection::Column,
                 row_gap: px(6),
                 ..default()
@@ -527,6 +553,25 @@ fn spawn_text(commands: &mut Commands, assets: &MenuAssets, backdrop: &mut MenuB
                     TextLayout::new(Justify::Left, LineBreak::WordBoundary),
                 ));
             }
+            // 手调读数（左上角，小字）
+            root.spawn((
+                MenuHud,
+                Visibility::Hidden,
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(0),
+                    top: px(-210),
+                    width: px(420),
+                    ..default()
+                },
+                Text::new(""),
+                TextFont {
+                    font: font.clone(),
+                    font_size: FontSize::Px(15.0),
+                    ..default()
+                },
+                TextColor(Color::srgba(0.93, 0.90, 0.83, 0.55)),
+            ));
             // 规矩：一行小字，选中的那颗是亮的
             root.spawn((
                 Node {
@@ -585,6 +630,7 @@ pub fn idle_sway(
     time: Res<Time>,
     mut camera: Query<&mut Transform, With<crate::scene::MainCamera>>,
     mut once: Local<bool>,
+    tune: Res<MenuTune>,
 ) {
     if !*once {
         *once = true;
@@ -597,11 +643,11 @@ pub fn idle_sway(
         (t * 0.13).cos() * 0.003,
     );
     if let Ok(mut tf) = camera.single_mut() {
-        let want = eye() + offset;
+        let want = tune.eye + offset;
         if tf.translation != want {
             tf.translation = want;
             // 目标也跟着挪一点，镜头才不"晃头"
-            tf.look_at(look_at() + offset * 0.6, Vec3::Y);
+            tf.look_at(tune.look + offset * 0.6, Vec3::Y);
         }
     }
 }
@@ -619,6 +665,126 @@ pub fn sync_sideboard(
     for mut vis in &mut boards {
         if *vis != want {
             *vis = want;
+        }
+    }
+}
+
+/// 现场手调：焦距 / 光圈 / 弥散圆 / 辉光 / 机位，全部有按键，读数在左上角。
+///
+/// | 键 | 作用 |
+/// |---|---|
+/// | `[` `]` | 对焦距离 ∓ 2 cm |
+/// | `-` `=` | 光圈 f 值 ÷/× 1.15 |
+/// | `;` `'` | 弥散圆上限 ∓ 2 px |
+/// | `,` `.` | 辉光强度 ∓ 0.02 |
+/// | `W` `S` `A` `D` `Q` `E` | 机位（前后 / 左右 / 高低） |
+/// | `I` `K` `J` `L` | 看向哪里（前后 / 左右） |
+/// | `R` | 回到默认 | 
+/// | `P` | 把当前值打印到日志 |
+pub fn tune_keys(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut tune: ResMut<MenuTune>,
+    mut hud_state: ResMut<TuneHud>,
+    mut hud_vis: Query<&mut Visibility, With<MenuHud>>,
+    mut camera: Query<&mut Transform, With<crate::scene::MainCamera>>,
+    mut dof: Query<&mut DepthOfField, With<crate::scene::MainCamera>>,
+    mut bloom: Query<&mut Bloom, With<crate::scene::MainCamera>>,
+    mut hud: Query<&mut Text, With<MenuHud>>,
+    mut dirty: Local<bool>,
+) {
+    let step = |keys: &ButtonInput<KeyCode>, lo: KeyCode, hi: KeyCode, amount: f32| {
+        let mut d = 0.0;
+        if keys.pressed(lo) {
+            d -= amount;
+        }
+        if keys.pressed(hi) {
+            d += amount;
+        }
+        d
+    };
+    let mut changed = false;
+    let df = step(&keys, KeyCode::BracketLeft, KeyCode::BracketRight, 0.02);
+    let dn = step(&keys, KeyCode::Minus, KeyCode::Equal, 1.0);
+    let dc = step(&keys, KeyCode::Semicolon, KeyCode::Quote, 2.0);
+    let db = step(&keys, KeyCode::Comma, KeyCode::Period, 0.02);
+    if df != 0.0 {
+        tune.focal = (tune.focal + df).clamp(0.05, 4.0);
+        changed = true;
+    }
+    if dn != 0.0 {
+        tune.fstop = (tune.fstop * if dn > 0.0 { 1.15 } else { 1.0 / 1.15 }).clamp(0.5, 22.0);
+        changed = true;
+    }
+    if dc != 0.0 {
+        tune.coc = (tune.coc + dc).clamp(2.0, 80.0);
+        changed = true;
+    }
+    if db != 0.0 {
+        tune.bloom = (tune.bloom + db).clamp(0.0, 2.0);
+        changed = true;
+    }
+    // 机位
+    let mv = 0.01;
+    let dx = step(&keys, KeyCode::KeyA, KeyCode::KeyD, mv);
+    let dz = step(&keys, KeyCode::KeyW, KeyCode::KeyS, mv);
+    let dy = step(&keys, KeyCode::KeyQ, KeyCode::KeyE, mv);
+    if dx != 0.0 || dy != 0.0 || dz != 0.0 {
+        tune.eye += Vec3::new(dx, dy, dz);
+        changed = true;
+    }
+    // 看向
+    let dlx = step(&keys, KeyCode::KeyJ, KeyCode::KeyL, mv * 2.0);
+    let dlz = step(&keys, KeyCode::KeyI, KeyCode::KeyK, mv * 2.0);
+    if dlx != 0.0 || dlz != 0.0 {
+        tune.look += Vec3::new(dlx, 0.0, dlz);
+        changed = true;
+    }
+    if keys.just_pressed(KeyCode::KeyR) {
+        *tune = MenuTune::default();
+        changed = true;
+    }
+    if keys.just_pressed(KeyCode::KeyT) {
+        hud_state.shown = !hud_state.shown;
+        if let Ok(mut v) = hud_vis.single_mut() {
+            *v = if hud_state.shown {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            };
+        }
+        info!("手调读数：{}", if hud_state.shown { "显示" } else { "隐藏" });
+    }
+    if keys.just_pressed(KeyCode::KeyP) || (changed && *dirty) {
+        info!(
+            "菜单参数 eye={:?} look={:?} focal={:.3} fstop={:.2} coc={:.1} bloom={:.2}",
+            tune.eye, tune.look, tune.focal, tune.fstop, tune.coc, tune.bloom
+        );
+    }
+    *dirty = changed;
+    if changed {
+        if let Ok(mut tf) = camera.single_mut() {
+            *tf = Transform::from_translation(tune.eye).looking_at(tune.look, Vec3::Y);
+        }
+        if let Ok(mut d) = dof.single_mut() {
+            d.focal_distance = tune.focal;
+            d.aperture_f_stops = tune.fstop;
+            d.max_circle_of_confusion_diameter = tune.coc;
+        }
+        if let Ok(mut b) = bloom.single_mut() {
+            b.intensity = tune.bloom;
+        }
+    }
+    if hud_state.shown
+        && let Ok(mut text) = hud.single_mut()
+    {
+        let want = format!(
+            "对焦 {:.2}  f/{:.1}  圈 {:.0}  辉光 {:.2}\n\
+             [ ]  对焦    − =  光圈    ; '  圈    , .  辉光\n\
+             WASD/QE 机位    IJKL 看向    R 复位    P 打印    T 收起",
+            tune.focal, tune.fstop, tune.coc, tune.bloom
+        );
+        if text.0 != want {
+            text.0 = want;
         }
     }
 }

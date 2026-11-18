@@ -165,7 +165,12 @@ fn main() {
     )
     .add_systems(
         Update,
-        (menu::idle_sway, menu::scripted_click).run_if(in_state(AppState::Menu)),
+        (
+            menu::idle_sway,
+            menu::scripted_click,
+            menu::tune_keys,
+        )
+            .run_if(in_state(AppState::Menu)),
     )
     // 下沉动画要跨状态跑（点「开始」的那一瞬间菜单就开始沉，牌也开始发）
     .add_systems(Update, (menu::sync_sideboard, menu::auto_back))
