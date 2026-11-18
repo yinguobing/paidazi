@@ -1699,23 +1699,10 @@ fn spawn_cameras(commands: &mut Commands, rig: &CameraRig, _aspect: f32, env: En
     {
         camera_entity.insert(Tonemapping::TonyMcMapface);
     }
-    // `MJ3D_BLOOM=1`：**在相机出生时**就挂上辉光 + HDR。
-    //
-    // 之前是进主菜单以后才 `insert(Bloom)`，整帧会卡在进菜单前那一帧。分不清是
-    // "运行中挂辉光"的问题还是"辉光本身"的问题，所以留这个开关：出生就挂，
-    // 能跑就说明是**运行中插入**把它搞坏的（渲染图在 specialize 之后改了）。
-    // 默认开（`MJ3D_BLOOM=0` 可关）：主菜单要靠它让灯发光。
-    if std::env::var("MJ3D_BLOOM").map(|v| v != "0").unwrap_or(true) {
-        // **强度先给 0**：牌局不要辉光（牌面的字必须干净）。主菜单进来再把它调起来
-        // （见 `menu::enter`）。运行中改强度安全，运行中 add/remove 组件会卡渲染。
-        camera_entity.insert((
-            bevy::camera::Hdr,
-            bevy::post_process::bloom::Bloom {
-                intensity: 0.0,
-                ..bevy::post_process::bloom::Bloom::NATURAL
-            },
-        ));
-    }
+    // **主相机不再常驻 HDR/辉光**：手牌层相机（order 1，往同一个窗口叠加）跟
+    // 带 `Hdr` 的主相机同帧时，手牌会被画两遍（每张牌下方多出半张，用户截图里
+    // 的"残影"）。所以 HDR + 辉光改成**只在主菜单里挂**（`menu::enter` / `exit`），
+    // 进牌局前就摘掉。
     // 屏幕空间环境光遮蔽 + 接触阴影：牌根、桌沿、牌与牌之间的缝会暗下去
     // 这两个是屏幕空间效果，跟光源无关。诊断开关：`MJ3D_NO_SSAO` / `MJ3D_NO_CONTACT`
     if std::env::var("MJ3D_NO_SSAO").is_err() {
@@ -1768,6 +1755,11 @@ pub fn spawn_hand_camera(
             Camera {
                 order: 1,
                 clear_color: ClearColorConfig::None,
+                // **关掉 MSAA writeback**：这只"叠在主画面上、不清屏"的相机按 Auto
+                // 会把上一帧的主纹理拷过来（里面已经有上一帧的手牌），于是手牌出现
+                // 重影（用户截图里的"残影"就是这么来的）。两边都是 Msaa::Off，
+                // 根本没东西要写回。
+                msaa_writeback: bevy::camera::MsaaWriteback::Off,
                 ..default()
             },
             Msaa::Off,
@@ -1781,6 +1773,7 @@ pub fn spawn_hand_camera(
             HandCamera,
         ))
         .id();
+    bevy::log::info!("建手牌层相机 {hand_camera:?}");
     commands.insert_resource(HandCameraEntity(hand_camera));
 }
 

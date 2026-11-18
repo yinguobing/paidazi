@@ -304,9 +304,15 @@ pub fn enter(
     // 两个相机同帧写一个窗口时，辉光的中间纹理 + MSAA writeback 会把整帧卡住
     // （实测：`MJ3D_NO_HAND=1` 时辉光正常出图，带着手牌相机就卡）。
     // 主菜单本来就不需要手牌，停掉它，辉光就能给"灯在发光"这口气。
+    // 主相机在这一屏才带 HDR + 辉光（牌局里它们会跟手牌层相机打架）
+    commands.entity(cam).insert((
+        bevy::camera::Hdr,
+        Bloom {
+            intensity: tune.bloom,
+            ..Bloom::NATURAL
+        },
+    ));
     if let Ok(mut bloom) = main_bloom.single_mut() {
-        // 亮度交给 `MJ3D_MENU_BLOOM`（默认 0.35）；**改强度是安全的**，
-        // 加/删组件不是 —— 那个会把整帧卡死。
         bloom.intensity = tune.bloom;
     } else {
         // 没有预先挂 `Bloom`（没开 MJ3D_BLOOM）就现场加 —— 会卡，所以只加景深
@@ -811,9 +817,15 @@ fn spawn_text(
                     },
                     TextColor(DIM),
                     TextLayout::new(Justify::Center, LineBreak::WordBoundary),
-                    // 上下留 3 px，行与行之间不挤
+                    // **整行都是按钮**：固定宽高，文字在行里居中。
+                    // 只有文字本身当命中区的话，从"开始一将"移到"退出"时，
+                    // 光标会经过空白处、悬停状态中途丢掉（用户实测）。
                     Node {
-                        margin: UiRect::vertical(px(3)),
+                        width: px(420),
+                        height: px(if page == 0 { 44 } else { 36 }),
+                        margin: UiRect::vertical(px(2)),
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
                         ..default()
                     },
                 ));
@@ -948,7 +960,11 @@ pub fn exit(
     }
     if let Ok((entity, mut tf)) = camera.single_mut() {
         // 牌局不要景深（牌面的字必须清楚）
-        commands.entity(entity).remove::<DepthOfField>();
+        commands
+            .entity(entity)
+            .remove::<DepthOfField>()
+            .remove::<Bloom>()
+            .remove::<bevy::camera::Hdr>();
         // **镜头要交回牌局机位**：菜单把它拉到平视了，不还回去的话开局是"盯着墙打球"。
         // `camera_control` 只在顶视过渡时写镜头，平时不写，所以这里得显式还原。
         *tf = crate::scene::camera_transform(rig.pitch_deg, rig.height, rig.back, rig.overhead);
