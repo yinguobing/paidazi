@@ -279,11 +279,23 @@ pub fn enter(
     // **只做镜头看得见的两面**，而且不做细节：它们在焦外，木纹 + 一点暗就够了。
     // 注意 `Plane3d` 是躺在 XZ 平面（法线 +Y）的 —— 当墙用必须立起来：
     // 后墙绕 X 转 +90°（法线 +Z，正对镜头），左墙再绕 Y 转 +90°（法线 +X）。
+    // 后墙：**整面墙就是永乐宫《朝元图》**（用户："要不把壁画铺满？"）。
+    //
+    // 之前是"在木墙上挂一幅板"：板边是一道硬边，墙又太暗，看上去壁画浮在虚空里。
+    // 铺满以后就没有"边框"这件事了 —— 整面墙就是一堂壁画，人站在壁画前打牌。
+    let mural_wall = materials.add(StandardMaterial {
+        base_color_texture: Some(server.load("textures/mural_shanxi.jpg")),
+        base_color: Color::srgb(0.78, 0.76, 0.72),
+        // 一点点自发光：夜里靠窗光不够，整面墙会黑成一块
+        emissive: LinearRgba::new(0.055, 0.048, 0.040, 1.0),
+        perceptual_roughness: 0.94,
+        ..default()
+    });
+    // 左墙（带窗）还是木饰面：一面墙是画、一面是木头，才像屋子。
+    // 不能压太黑 —— 太黑的话墙角那条线会看成"壁画被割开"（用户说的就是这个）
     let wall_mat = materials.add(StandardMaterial {
         base_color_texture: Some(server.load("textures/floor_planks.jpg")),
-        // 压暗：夜里的墙只该剩一点点反光
-        // 墙要比灯**冷、暗**：不然整幅画一片暖褐，灯和墙分不开（用户："像地下赌场"）
-        base_color: Color::srgb(0.30, 0.30, 0.31),
+        base_color: Color::srgb(0.42, 0.40, 0.38),
         uv_transform: bevy::math::Affine2::from_scale(Vec2::splat(3.0)),
         perceptual_roughness: 0.82,
         ..default()
@@ -296,7 +308,7 @@ pub fn enter(
             .spawn((
                 MenuProp,
                 Mesh3d(wall_mesh.clone()),
-                MeshMaterial3d(wall_mat.clone()),
+                MeshMaterial3d(mural_wall),
                 Transform::from_xyz(0.0, WALL_H / 2.0 - 1.4, WALL_BACK_Z).with_rotation(upright),
             ))
             .id(),
@@ -310,33 +322,6 @@ pub fn enter(
                 MeshMaterial3d(wall_mat),
                 Transform::from_xyz(WALL_LEFT_X, WALL_H / 2.0 - 1.4, -0.4)
                     .with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2) * upright),
-            ))
-            .id(),
-    );
-
-    // ---- 背景墙：永乐宫《朝元图》壁画（山西芮城，1325 年，Public domain）----
-    //
-    // 用户要"山西特色"。山西最出名的壁画就是永乐宫三清殿这一堂，正对得上"山西麻将"。
-    // 单独做一块板挂在木墙上（不是把木墙换成壁画）：夜里的墙是木饰面，壁画是
-    // 挂在墙上的**一幅** —— 有边框、有厚度，才像一间屋子而不是一张贴图。
-    let mural = materials.add(StandardMaterial {
-        base_color_texture: Some(server.load("textures/mural_shanxi.jpg")),
-        // 壁画不发光：夜里全靠窗光那一点。压暗一档，别抢灯
-        base_color: Color::srgb(0.62, 0.60, 0.57),
-        perceptual_roughness: 0.95,
-        // 一点点自发光：焦外的那块墙也得"看得见是壁画"，不然整块是黑的
-        emissive: LinearRgba::new(0.028, 0.024, 0.020, 1.0),
-        ..default()
-    });
-    let (mural_w, mural_h) = (3.1, 2.1);
-    backdrop.props.push(
-        commands
-            .spawn((
-                MenuProp,
-                Mesh3d(meshes.add(Plane3d::default().mesh().size(mural_w, mural_h))),
-                MeshMaterial3d(mural),
-                // 贴在木墙上、往屋里挪 8 mm（有一层"画"的厚度）
-                Transform::from_xyz(0.0, 0.72, WALL_BACK_Z + 0.008).with_rotation(upright),
             ))
             .id(),
     );
@@ -538,35 +523,6 @@ pub fn enter(
             ))
             .id(),
     );
-    // 拉绳：从罩口内侧垂下来，末端一颗小铜坠子（老式拉线开关）
-    let pull_x = 0.052;
-    let pull_top = LAMP_LIGHT_Y - 0.02;
-    // 长度要让它**在画面里收尾**（铜坠子露在框内），不然拉绳像一根垂到画外的线
-    // 足够长：让它**明显穿出画面下沿**（在边缘刚好截断会被看成"断了"）
-    let pull_len = 0.45;
-    backdrop.props.push(
-        commands
-            .spawn((
-                MenuProp,
-                Mesh3d(meshes.add(Cylinder::new(0.0022, pull_len).mesh())),
-                MeshMaterial3d(cord_mat),
-                Transform::from_xyz(pull_x, pull_top - pull_len / 2.0, 0.018),
-                bevy::light::NotShadowCaster,
-            ))
-            .id(),
-    );
-    backdrop.props.push(
-        commands
-            .spawn((
-                MenuProp,
-                Mesh3d(meshes.add(Sphere::new(0.0085).mesh())),
-                MeshMaterial3d(brass.clone()),
-                Transform::from_xyz(pull_x, pull_top - pull_len - 0.006, 0.018),
-                bevy::light::NotShadowCaster,
-            ))
-            .id(),
-    );
-
     // 上下两道铜箍：近看时是"这盏灯有做工"的唯一暗示
     for (y, r) in [
         (LAMP_LIGHT_Y - 0.02 + shade_h, 0.074),
