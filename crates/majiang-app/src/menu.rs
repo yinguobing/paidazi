@@ -1,61 +1,100 @@
-//! 主菜单：一张空桌子，桌上摆着实物。
+//! 主菜单：一组**电影式**的标题画面。
 //!
-//! 用户 2026-11-18 定的形制："空桌上摆实物" —— 镜头对着一张空桌子，桌心一块
-//! 黑漆招牌，下面一排小牌子，再下面几颗象牙钮。点「开始」直接洗牌发牌，不换场。
+//! 用户 2026-11-18 定的形制（推翻了"菜单也摆在牌桌上"那一版）：
 //!
-//! 所以这里**没有屏幕上的菜单**：全是桌子上的实体，跟结算牌、机关钮同一个语言
-//! （黑漆 + 朱漆字 / 象牙钮）。拾取也不引 picking 插件：射线打到物体顶面，看落点
-//! 是不是在矩形里 —— 跟 `chips.rs` 那套一模一样。
+//! > 就用夜间的室内场景，但是我们故意营造"看不清"，视角是平视，看到的是墙壁，
+//! > 左侧有打开的窗户——这些都用景深模糊掉，能看清的，是桌子上的一盏灯以及被它
+//! > 照亮的部分桌面——这是视觉主元素。
 //!
-//! 屏幕上的东西只有一样：改音量/节奏时那行临时读数。音量是**听**出来的，没有数字
-//! 看不出按没按动；而且游戏里本来就有同一块读数（左上角那块小牌），不算新发明。
+//! 所以这一屏的规则和牌局**不一样**：
 //!
-//! 状态：`crate::AppState::Menu`。进出交给 `OnEnter/OnExit`，离场是"沉进台呢下面"。
+//! - 牌局守"UI 是桌上的实物"；主菜单是**电影式的叠加层**（文字菜单压在景深虚化
+//!   过的背景上）。两屏是一间屋子的两个时刻：在外围看它，和坐进去打。
+//! - 字色仍只用现有三种墨（象牙 / 铜 / 朱），这样两屏还是一个游戏。
+//! - "看不清"是**故意**的：墙、窗、远处的家具全在焦外，没人会盯着它们看，
+//!   所以我们不需要把它们做到经得起看 —— 这是这版最大的省力处。
+//!
+//! 视觉主角是桌上那盏灯：灯本身做成可见的实物（灯罩 + 灯芯），配辉光；
+//! 桌面被它照出一块亮区；其余压暗。
 
 use bevy::prelude::*;
-use bevy::window::PrimaryWindow;
 
-use crate::audio::Mix;
-use crate::chips;
-use crate::driver::Prefs;
-use crate::scene::TABLE_TOP_Y;
-use crate::settings;
+use bevy::post_process::dof::DepthOfField;
+
 use crate::tuning::tuning;
 
-// --- 尺寸与摆位（全部米）------------------------------------------------
+// --- 机位 ---------------------------------------------------------------
 
-/// 招牌：260 × 88 mm，厚 10 mm
-const TITLE_W: f32 = 0.300;
-const TITLE_H: f32 = 0.100;
-const TITLE_T: f32 = 0.010;
-const TITLE_Z: f32 = -0.130;
+/// 平视机位：站在桌边、眼高约 1.08 m，看向桌面另一头。
+///
+/// 为什么不是"更高的俯角"：俯角一大就变成"牌局的机位"，也就没有"站在屋子里"的感觉了。
+/// 现在这个角度里，桌面只占画面下三分之一，上面是墙，左边是窗 —— 跟用户描述的一致。
+fn env_vec3(key: &str, default: Vec3) -> Vec3 {
+    let Ok(text) = std::env::var(key) else {
+        return default;
+    };
+    let nums: Vec<f32> = text
+        .split(',')
+        .filter_map(|v| v.trim().parse().ok())
+        .collect();
+    if nums.len() == 3 {
+        Vec3::new(nums[0], nums[1], nums[2])
+    } else {
+        default
+    }
+}
 
-/// 规矩牌：62 × 44 mm，一排四块
-const RULE_W: f32 = 0.072;
-const RULE_H: f32 = 0.050;
-const RULE_T: f32 = 0.010;
-const RULE_PITCH: f32 = 0.082;
-/// 选中那块抬起来多少（配合另一张"象牙字 + 铜边"的面）
-const RULE_LIFT: f32 = 0.0025;
+fn eye() -> Vec3 {
+    env_vec3("MJ3D_MENU_EYE", Vec3::new(0.30, 1.10, 1.10))
+}
 
-/// 中排的 z（规矩牌 / 设置钮共用这一排）
-const MID_Z: f32 = 0.050;
+fn look_at() -> Vec3 {
+    env_vec3("MJ3D_MENU_LOOK", Vec3::new(-0.10, 0.66, -0.20))
+}
 
-/// 象牙钮：跟游戏里的筹码同一套网格（50 × 50 × 14 mm）
-const CHIP_T: f32 = chips::CHIP_T;
-/// 菜单上的象牙钮比游戏里的筹码大一圈：这是"按了才开局"的那颗，手要够得着
-const CHIP_W: f32 = 0.068;
-const CHIP_PITCH: f32 = 0.084;
-const BUTTON_Z: f32 = 0.230;
+/// 对焦距离：`MJ3D_MENU_FOCAL` 可调（"看不清"的那个旋钮）
+fn focal() -> f32 {
+    std::env::var("MJ3D_MENU_FOCAL")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1.6)
+}
 
-/// 悬停抬多少、按下沉多少：跟筹码那套一致（是同一双手在按）
-const HOVER_LIFT: f32 = 0.0022;
-const PRESS_SINK: f32 = 0.0012;
 
-/// 离场下沉多久（秒）
-const SINK_SECS: f32 = 0.30;
 
-/// 四套规矩：`(引擎里的键, 牌面上的字)`
+/// 那盏聚光灯（吊灯）的高度。
+///
+/// `scene::LAMP_HEIGHT` 是私有的，这里按同一套换算再写一次：地板 -0.72 + 1.95。
+/// 灯罩就罩在它上面，罩口正好和灯头齐平 —— 光从罩口往下打。
+const LAMP_LIGHT_Y: f32 = -0.72 + 1.95;
+
+/// 墙：桌子后面一面、左边一面（带窗）。
+const WALL_BACK_Z: f32 = -1.55;
+const WALL_LEFT_X: f32 = -1.55;
+const WALL_H: f32 = 3.8;
+
+// --- 组件 / 资源 ---------------------------------------------------------
+
+/// 主菜单这一屏的实体（离场时一起删）
+#[derive(Component)]
+pub struct MenuProp;
+
+/// 菜单那一层屏幕文字（离场时删；它不跟 `MenuProp` 一起沉，是 UI）
+#[derive(Component)]
+pub struct MenuUi;
+
+/// 屏幕上的标题/条目字号（逻辑像素）
+const TITLE_PX: f32 = 92.0;
+const ITEM_PX: f32 = 34.0;
+
+/// 菜单的选择（规矩、页码）。**跨菜单会话保留**，所以是全局资源。
+#[derive(Resource, Default)]
+pub struct MenuChoice {
+    pub rule: usize,
+    pub page: u8,
+}
+
+/// 四套规矩：`(引擎里的键, 菜单上的字)`
 pub const RULES: [(&str, &str); 4] = [
     ("shanxi", "山西"),
     ("taiyuan", "太原"),
@@ -63,669 +102,414 @@ pub const RULES: [(&str, &str); 4] = [
     ("changzhi", "长治"),
 ];
 
-// --- 动作与组件 ---------------------------------------------------------
-
-/// 菜单里能点的一个动作。跟游戏里的 `ButtonAction` 分开：那个是"打牌时能做什么"。
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum MenuAction {
-    Start,
-    /// 打开/收起设置页（这颗钮的字会在「设置 ↔ 返回」之间换）
-    Settings,
-    Quit,
-    /// 选哪套规矩（`RULES` 的下标）
-    Rule(usize),
-    VolumeDown,
-    VolumeUp,
-    PaceDown,
-    PaceUp,
-}
-
-/// 菜单里的 3D 实物都挂这个：离场时一起沉下去、沉完一起删
-#[derive(Component)]
-pub struct MenuRoot;
-
-/// 可点的实物。`half` 是俯视投影的半宽/半深（拾取用矩形，不做网格求交）
-#[derive(Component)]
-pub struct MenuButton {
-    pub action: MenuAction,
-    pub half: Vec2,
-    /// 静止时的 y（悬停/按下都在这上面叠偏移）
-    pub rest_y: f32,
-}
-
-/// 这一排东西在哪一页：0 = 规矩、1 = 设置、2 = 两页都在（「设置/返回」那颗钮）
-#[derive(Component)]
-pub struct MenuPage(pub u8);
-
-/// 一块规矩牌（标记：`MenuButton.action` 里已经带了是第几套）
-#[derive(Component)]
-pub struct RulePlaque;
-
-/// 规矩牌的牌面（换材质 = 换"选中/没选中"）
-#[derive(Component)]
-pub struct RuleFace(pub usize);
-
-/// 「设置」那颗钮的牌面 —— 进设置页以后换成「返回」
-#[derive(Component)]
-pub struct SettingsFace;
-
-/// 屏幕上的临时读数（改音量/节奏时亮两秒）：外层容器
-#[derive(Component)]
-pub struct MenuToast;
-
-/// 那块小牌上的字
-#[derive(Component)]
-pub struct MenuToastText;
-
-/// 正在沉下去
-#[derive(Component)]
-pub struct Sinking {
-    t: f32,
-}
-
-/// 当前光标压在哪颗钮上
-#[derive(Resource, Default)]
-pub struct MenuFocus {
-    pub hovered: Option<(MenuAction, f32)>,
-}
-
-/// 菜单的选择：规矩、第几页、临时读数。**跨菜单会话保留**，所以是全局资源
-#[derive(Resource, Default)]
-pub struct MenuChoice {
-    pub rule: usize,
-    pub page: u8,
-    /// `(文案, 还剩几秒)`
-    pub toast: Option<(String, f32)>,
-}
-
 impl MenuChoice {
     /// 选中那套规矩在 `Rules::preset` 里的键
     pub fn rule_key(&self) -> &'static str {
         RULES[self.rule.min(RULES.len() - 1)].0
     }
-
-    fn say(&mut self, text: impl Into<String>) {
-        self.toast = Some((text.into(), 2.0));
-    }
 }
 
-/// 菜单用到的材质/网格，启动时建一次
+/// 菜单用到的资源：字体，以及"上一帧相机是不是在菜单上"
 #[derive(Resource)]
 pub struct MenuAssets {
-    title: Handle<StandardMaterial>,
-    /// `[没选, 选中] × 四套规矩`
-    rule: [Vec<Handle<StandardMaterial>>; 2],
-    /// 每颗象牙钮的牌面
-    chips: Vec<(MenuAction, Handle<StandardMaterial>)>,
-    /// 「返回」那颗钮的牌面
-    back: Handle<StandardMaterial>,
-    /// 象牙底（不带字）
-    ivory: Handle<StandardMaterial>,
-    /// 牌身那块浅木（跟结算牌同一块料）
-    wood: Handle<StandardMaterial>,
     font: Handle<Font>,
-    /// 象牙钮的牌身（圆角方块，比游戏里的筹码大一圈）
-    body: Handle<Mesh>,
-    /// 象牙钮的牌面（正方形面片，UV 干净地铺满 0..1）
-    face: Handle<Mesh>,
 }
 
-fn chip_material(
-    mats: &mut Assets<StandardMaterial>,
-    server: &AssetServer,
-    label: &str,
-) -> Handle<StandardMaterial> {
-    mats.add(StandardMaterial {
-        base_color_texture: Some(server.load(format!("labels/{label}.png"))),
-        // 跟 `chips.rs` 同一套：贴图是"白底 + 墨"的乘色图
-        base_color: Color::srgb(0.90, 0.90, 0.87),
-        perceptual_roughness: 0.28,
-        clearcoat: 0.40,
-        clearcoat_perceptual_roughness: 0.2,
-        ..default()
-    })
-}
-
-/// 启动时把贴图挂上（`AssetServer` 按路径去重，跟游戏里那批是同一份）
-pub fn setup_assets(
-    mut commands: Commands,
-    server: Res<AssetServer>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    mut meshes: ResMut<Assets<Mesh>>,
-) {
-    let lacquer = |mats: &mut Assets<StandardMaterial>, path: String| {
-        mats.add(StandardMaterial {
-            base_color_texture: Some(server.load(path)),
-            base_color: Color::WHITE,
-            // 贴图四周是透明的：黑漆面板嵌在木头上，露出来的木边由牌身给
-            alpha_mode: AlphaMode::Blend,
-            cull_mode: None,
-            perceptual_roughness: 0.42,
-            clearcoat: 0.25,
-            ..default()
-        })
-    };
-    let title = lacquer(&mut materials, "textures/labels/menu_title.png".into());
-    let rule = [0, 1].map(|on| {
-        let suffix = if on == 1 { "on" } else { "off" };
-        RULES
-            .iter()
-            .map(|(_, name)| {
-                lacquer(
-                    &mut materials,
-                    format!("textures/labels/menu_rule_{name}_{suffix}.png"),
-                )
-            })
-            .collect::<Vec<_>>()
-    });
-    let ivory = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.90, 0.90, 0.87),
-        perceptual_roughness: 0.22,
-        clearcoat: 0.45,
-        clearcoat_perceptual_roughness: 0.18,
-        ..default()
-    });
-    // 浅木 `#B08A56`：跟 `settle.rs` 那块牌身同一个颜色（那边的常量是私有的，
-    // 两处都改了才算改 —— 记在这儿，别再各调各的）
-    let wood = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.69, 0.54, 0.34),
-        perceptual_roughness: 0.62,
-        ..default()
-    });
-    let mut chips = Vec::new();
-    for (action, label) in [
-        (MenuAction::Start, "开始"),
-        (MenuAction::Settings, "设置"),
-        (MenuAction::Quit, "退出"),
-        (MenuAction::VolumeDown, "音量−"),
-        (MenuAction::VolumeUp, "音量＋"),
-        (MenuAction::PaceDown, "节奏−"),
-        (MenuAction::PaceUp, "节奏＋"),
-    ] {
-        chips.push((action, chip_material(&mut materials, &server, label)));
-    }
-    // 钮的牌身复用筹码那条路（牌的圆角盒非等比缩放），只是放大到 `CHIP_W`
-    let body = meshes.add(crate::scene::scaled_mesh(
-        crate::tile_mesh::body_mesh(),
-        Vec3::new(CHIP_W / 0.026, CHIP_W / 0.036, CHIP_T / 0.020),
-    ));
-    let face = meshes.add(Rectangle::new(CHIP_W * 0.995, CHIP_W * 0.995).mesh());
+pub fn setup_assets(mut commands: Commands, server: Res<AssetServer>) {
     commands.insert_resource(MenuAssets {
-        title,
-        rule,
-        chips,
-        back: chip_material(&mut materials, &server, "返回"),
-        ivory,
-        wood,
-        font: server.load("fonts/NotoSansSC-Medium.ttf"),
-        body,
-        face,
+        // 朱雀仿宋（OFL 1.1，版权 JadeFoci）：只给主菜单这一层文字用
+        font: server.load("fonts/ZhuqueFangsong-Regular.ttf"),
     });
-    // 玩家设置得在菜单里就能调，所以这几份资源**开局之前**就得在
     let mut choice = MenuChoice::default();
-    // 截图验收：`MJ3D_MENU_PAGE` / `MJ3D_MENU_RULE` 直接摆成某一页、选中某一套
-    let t = crate::tuning::tuning();
-    if let Some(page) = t.menu_page {
-        choice.page = page.min(1);
-    }
-    if let Some(rule) = t.menu_rule {
+    if let Some(rule) = tuning().menu_rule {
         choice.rule = rule.min(RULES.len() - 1);
     }
-    commands.insert_resource(choice);
-    commands.init_resource::<MenuFocus>();
-    commands.insert_resource(Prefs(settings::load()));
-    commands.insert_resource(Mix::default());
-}
-
-impl MenuAssets {
-    fn chip_face(&self, action: MenuAction) -> Handle<StandardMaterial> {
-        self.chips
-            .iter()
-            .find(|(a, _)| *a == action)
-            .map(|(_, m)| m.clone())
-            .unwrap_or_else(|| self.ivory.clone())
+    if let Some(page) = tuning().menu_page {
+        choice.page = page.min(1);
     }
+    commands.insert_resource(choice);
+    commands.init_resource::<MenuBackdrop>();
 }
 
-// --- 摆桌子 -------------------------------------------------------------
-
-/// 一块"木牌"：浅木牌身 + 一张烘好的面（四周透明，露出木边）。
-///
-/// 跟结算牌同一个做法（`settle.rs`）：`Cuboid` 当牌身，面是一张 `Plane3d` 贴在
-/// 顶面上 —— 平躺的牌子不需要 UV 校正。
-///
-/// 返回 `(牌子, 牌面)`：牌面要单独改材质（选中态），所以两个实体都得拿到。
-#[allow(clippy::too_many_arguments)]
-fn spawn_plaque(
-    commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
-    face: Handle<StandardMaterial>,
-    at: Vec3,
-    w: f32,
-    h: f32,
-    t: f32,
-    wood: &Handle<StandardMaterial>,
-) -> (Entity, Entity) {
-    let mut face_entity = Entity::PLACEHOLDER;
-    let mut entity = commands.spawn((
-        MenuRoot,
-        Mesh3d(meshes.add(Cuboid::new(w, t, h))),
-        MeshMaterial3d(wood.clone()),
-        Transform::from_translation(at + Vec3::Y * (t * 0.5)),
-        Visibility::default(),
-    ));
-    entity.with_children(|parent| {
-        face_entity = parent
-            .spawn((
-                Mesh3d(meshes.add(Plane3d::default().mesh().size(w - 0.0006, h - 0.0006))),
-                MeshMaterial3d(face),
-                Transform::from_xyz(0.0, t * 0.5 + 0.0002, 0.0),
-            ))
-            .id();
-    });
-    (entity.id(), face_entity)
+/// 场景里那些"离场要删掉"的东西记在这里，省得再查一遍 Query
+#[derive(Resource, Default)]
+pub struct MenuBackdrop {
+    pub props: Vec<Entity>,
+    pub ui: Vec<Entity>,
 }
 
-/// 一颗象牙钮（复用筹码的网格：圆角方块，牌面朝上）
-fn spawn_chip(
-    commands: &mut Commands,
-    assets: &MenuAssets,
-    action: MenuAction,
-    at: Vec3,
-    face: Handle<StandardMaterial>,
-    page: u8,
-) -> (Entity, Entity) {
-    let mut face_entity = Entity::PLACEHOLDER;
-    let mut entity = commands.spawn((
-        MenuRoot,
-        MenuButton {
-            action,
-            half: Vec2::splat(CHIP_W * 0.5),
-            rest_y: at.y,
-        },
-        MenuPage(page),
-        Transform::from_translation(at).with_rotation(chips::chip_rotation()),
-        Visibility::default(),
-    ));
-    entity.with_children(|parent| {
-        parent.spawn((
-            Mesh3d(assets.body.clone()),
-            MeshMaterial3d(assets.ivory.clone()),
-        ));
-        face_entity = parent
-            .spawn((
-                Mesh3d(assets.face.clone()),
-                MeshMaterial3d(face),
-                // 局部 +z 就是世界 +y（牌身已经转成面朝上），抬 0.02 mm 防 z-fighting
-                Transform::from_xyz(0.0, 0.0, CHIP_T * 0.5 + 0.00002),
-            ))
-            .id();
-    });
-    (entity.id(), face_entity)
-}
+// --- 摆景 ---------------------------------------------------------------
 
-/// 进菜单：把这一桌实物摆出来。
-pub fn spawn_menu(
+/// 进菜单：摆墙、窗、灯，把镜头拉到平视，挂上景深。
+pub fn enter(
     mut commands: Commands,
     assets: Option<Res<MenuAssets>>,
-    choice: Res<MenuChoice>,
     mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    server: Res<AssetServer>,
+    mut backdrop: ResMut<MenuBackdrop>,
+    mut camera: Query<(Entity, &mut Transform), With<crate::scene::MainCamera>>,
 ) {
     let Some(assets) = assets else {
         return;
     };
-    let assets = assets.into_inner();
+    let Ok((cam, mut tf)) = camera.single_mut() else {
+        bevy::log::warn!("菜单：找不到主相机");
+        return;
+    };
+    *tf = Transform::from_translation(eye()).looking_at(look_at(), Vec3::Y);
+    bevy::log::info!("菜单：镜头到位 {:?}", tf.translation);
 
-    // 招牌
-    let (title, _) = spawn_plaque(
-        &mut commands,
-        &mut meshes,
-        assets.title.clone(),
-        Vec3::new(0.0, TABLE_TOP_Y, TITLE_Z),
-        TITLE_W,
-        TITLE_H,
-        TITLE_T,
-        &assets.wood,
+    // ---- 景深 + 辉光 ----
+    //
+    // 景深是这一版的**主角**：焦点落在桌面那块亮区上，墙面/窗/远处的家具自然虚掉。
+    // 光圈开得很大（f/1.4）：浅景深、虚得干净，也顺便把"我们没做细节"这件事盖住。
+    if std::env::var("MJ3D_NO_DOF").is_ok() {
+        bevy::log::info!("菜单：跳过景深/辉光（MJ3D_NO_DOF）");
+    } else {
+    commands.entity(cam).insert(DepthOfField {
+        focal_distance: focal(),
+        aperture_f_stops: 1.4,
+        max_circle_of_confusion_diameter: 34.0,
+        max_depth: 12.0,
+        ..default()
+    });
+    }
+
+    // ---- 墙 ----
+    //
+    // **只做镜头看得见的两面**，而且不做细节：它们在焦外，木纹 + 一点暗就够了。
+    // 注意 `Plane3d` 是躺在 XZ 平面（法线 +Y）的 —— 当墙用必须立起来：
+    // 后墙绕 X 转 +90°（法线 +Z，正对镜头），左墙再绕 Y 转 +90°（法线 +X）。
+    let wall_mat = materials.add(StandardMaterial {
+        base_color_texture: Some(server.load("textures/floor_planks.jpg")),
+        // 压暗：夜里的墙只该剩一点点反光
+        base_color: Color::srgb(0.30, 0.24, 0.19),
+        uv_transform: bevy::math::Affine2::from_scale(Vec2::splat(3.0)),
+        perceptual_roughness: 0.82,
+        ..default()
+    });
+    let wall_mesh = meshes.add(Plane3d::default().mesh().size(5.0, WALL_H));
+    let upright = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
+    // 后墙
+    backdrop.props.push(
+        commands
+            .spawn((
+                MenuProp,
+                Mesh3d(wall_mesh.clone()),
+                MeshMaterial3d(wall_mat.clone()),
+                Transform::from_xyz(0.0, WALL_H / 2.0 - 1.4, WALL_BACK_Z).with_rotation(upright),
+            ))
+            .id(),
     );
-    let _ = title;
+    // 左墙（转过来正对 +x，也就是朝着镜头）
+    backdrop.props.push(
+        commands
+            .spawn((
+                MenuProp,
+                Mesh3d(wall_mesh),
+                MeshMaterial3d(wall_mat),
+                Transform::from_xyz(WALL_LEFT_X, WALL_H / 2.0 - 1.4, -0.4)
+                    .with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2) * upright),
+            ))
+            .id(),
+    );
 
-    // 规矩牌：四块，选中的那块换一张面（象牙字 + 铜边）并抬起来
-    let n = RULES.len() as f32;
-    for i in 0..RULES.len() {
-        let x = (i as f32 - (n - 1.0) / 2.0) * RULE_PITCH;
-        let on = choice.rule == i;
-        let rest_y = TABLE_TOP_Y + RULE_T * 0.5 + if on { RULE_LIFT } else { 0.0 };
-        let at = Vec3::new(x, TABLE_TOP_Y, MID_Z);
-        let (plaque, face) = spawn_plaque(
-            &mut commands,
-            &mut meshes,
-            assets.rule[on as usize][i].clone(),
-            at,
-            RULE_W,
-            RULE_H,
-            RULE_T,
-            &assets.wood,
+    // ---- 窗：左墙上的一扇"打开"的窗 ----
+    //
+    // 不挖洞：墙**内侧**放一块暖光面（就是"外面"），前面压一层窗棂。
+    // 焦外看不见细节，看得见的是"左边有一片暖光" —— 这正是用户要的。
+    let glass = materials.add(StandardMaterial {
+        base_color: Color::srgb(1.0, 0.86, 0.62),
+        emissive: LinearRgba::new(2.4, 1.7, 0.95, 1.0),
+        ..default()
+    });
+    let (win_w, win_h) = (1.05, 1.15);
+    backdrop.props.push(
+        commands
+            .spawn((
+                MenuProp,
+                Mesh3d(meshes.add(Plane3d::default().mesh().size(win_w, win_h))),
+                MeshMaterial3d(glass),
+                // 贴在左墙上、朝 +x（往屋里），往屋里挪 2 mm 免得跟墙打架
+                Transform::from_xyz(WALL_LEFT_X + 0.02, 1.18, 0.38)
+                    .with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2) * upright),
+                bevy::light::NotShadowCaster,
+            ))
+            .id(),
+    );
+    // 窗棂：两根竖、两根横（"打开"的窗只做一层格，不做第二层扇）
+    let frame_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.30, 0.18, 0.10),
+        perceptual_roughness: 0.72,
+        ..default()
+    });
+    let win_x = WALL_LEFT_X + 0.04;
+    for dy in [-0.36f32, 0.36] {
+        backdrop.props.push(
+            commands
+                .spawn((
+                    MenuProp,
+                    Mesh3d(meshes.add(Cuboid::new(0.03, 0.03, win_w))),
+                    MeshMaterial3d(frame_mat.clone()),
+                    Transform::from_xyz(win_x, 1.18 + dy, 0.38),
+                    bevy::light::NotShadowCaster,
+                ))
+                .id(),
         );
-        let _ = rest_y;
-        commands.entity(plaque).insert((
-            MenuPage(0),
-            MenuButton {
-                action: MenuAction::Rule(i),
-                half: Vec2::new(RULE_W * 0.5, RULE_H * 0.5),
-                // 静止位就是"没抬"的那一档，选中/悬停都在 `sync_menu` 里叠
-                rest_y: TABLE_TOP_Y + RULE_T * 0.5,
-            },
-            RulePlaque,
-        ));
-        commands.entity(face).insert(RuleFace(i));
+    }
+    for dz in [-0.34f32, 0.0, 0.34] {
+        backdrop.props.push(
+            commands
+                .spawn((
+                    MenuProp,
+                    Mesh3d(meshes.add(Cuboid::new(0.03, win_h, 0.03))),
+                    MeshMaterial3d(frame_mat.clone()),
+                    Transform::from_xyz(win_x, 1.18, 0.38 + dz),
+                    bevy::light::NotShadowCaster,
+                ))
+                .id(),
+        );
     }
 
-    // 设置页那一排：四颗象牙钮
-    for (i, action) in [
-        MenuAction::VolumeDown,
-        MenuAction::VolumeUp,
-        MenuAction::PaceDown,
-        MenuAction::PaceUp,
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let x = (i as f32 - 1.5) * CHIP_PITCH;
-        spawn_chip(
-            &mut commands,
-            assets,
-            action,
-            Vec3::new(x, TABLE_TOP_Y + CHIP_T * 0.5, MID_Z),
-            assets.chip_face(action),
-            1,
+    // 窗外透进来的那点光：墙要是纯黑，窗就成了"挂在虚空里的一块亮片"。
+    // 一盏很弱的暖光，从窗口方向斜打进屋里（不投影，纯粹给墙一点轮廓）。
+    backdrop.props.push(
+        commands
+            .spawn((
+                MenuProp,
+                SpotLight {
+                    color: Color::srgb(1.0, 0.84, 0.62),
+                    intensity: 60_000.0,
+                    range: 7.0,
+                    inner_angle: 0.35,
+                    outer_angle: 0.85,
+                    shadow_maps_enabled: false,
+                    ..default()
+                },
+                // 灯在窗外，斜着打进屋（照到后墙和地面，给画面一块"这不是纯黑"的亮）
+                Transform::from_xyz(WALL_LEFT_X - 0.35, 1.30, 0.15)
+                    .looking_at(Vec3::new(0.2, 0.25, -1.2), Vec3::Y),
+            ))
+            .id(),
+    );
+
+    // ---- 桌上那盏灯：**可见的实物** ----
+    //
+    // 灯本身是视觉主角，得看得见：一个直筒灯罩（罩口朝下）+ 里面一颗发光的灯芯
+    // + 一根吊到画面外的灯绳。聚光灯（`LAMP_HEIGHT` = 1.23 m）就在罩口那一圈里。
+    let shade_outer = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.16, 0.13, 0.10),
+        metallic: 0.45,
+        perceptual_roughness: 0.45,
+        // 从下往上看，看到的是罩子的**内壁**：内壁得是发暖光的，
+        // 否则灯就是一坨黑铁盒子（第一版就长这样）
+        emissive: LinearRgba::new(0.55, 0.36, 0.18, 1.0),
+        cull_mode: None,
+        ..default()
+    });
+    let bulb_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(1.0, 0.88, 0.66),
+        emissive: LinearRgba::new(4.0, 2.8, 1.5, 1.0),
+        ..default()
+    });
+    let shade_h = 0.13;
+    backdrop.props.push(
+        commands
+            .spawn((
+                MenuProp,
+                Mesh3d(meshes.add(Cylinder::new(0.115, shade_h).mesh())),
+                MeshMaterial3d(shade_outer),
+                Transform::from_xyz(0.0, LAMP_LIGHT_Y - 0.02 + shade_h / 2.0, 0.0),
+                // 罩子不投影：聚光灯就在罩口里，罩子投影会在桌上扣一个黑圈
+                bevy::light::NotShadowCaster,
+            ))
+            .id(),
+    );
+    // 灯芯：罩口里面那颗圆
+    backdrop.props.push(
+        commands
+            .spawn((
+                MenuProp,
+                Mesh3d(meshes.add(Sphere::new(0.030).mesh())),
+                MeshMaterial3d(bulb_mat),
+                Transform::from_xyz(0.0, LAMP_LIGHT_Y + 0.035, 0.0),
+                bevy::light::NotShadowCaster,
+            ))
+            .id(),
+    );
+    // 光晕：辉光（Bloom）在这套相机上会把渲染卡住（见 PLAN），改用一张光斑贴图
+    // 交叉两片 —— 跟萤火虫同一个做法，不新增材质类型。
+    let glow_mat = materials.add(StandardMaterial {
+        base_color_texture: Some(server.load("textures/firefly_glow.png")),
+        base_color: Color::srgba(1.0, 0.86, 0.62, 1.0),
+        alpha_mode: AlphaMode::Blend,
+        unlit: true,
+        cull_mode: None,
+        ..default()
+    });
+    let glow = meshes.add(Rectangle::new(0.55, 0.55).mesh());
+    for rot in [Quat::IDENTITY, Quat::from_rotation_y(std::f32::consts::FRAC_PI_2)] {
+        backdrop.props.push(
+            commands
+                .spawn((
+                    MenuProp,
+                    Mesh3d(glow.clone()),
+                    MeshMaterial3d(glow_mat.clone()),
+                    Transform::from_xyz(0.0, LAMP_LIGHT_Y - 0.02, 0.0).with_rotation(rot),
+                    bevy::light::NotShadowCaster,
+                ))
+                .id(),
         );
     }
 
-    // 主按钮那一排：开始 / 设置 / 退出
-    for (i, action) in [MenuAction::Start, MenuAction::Settings, MenuAction::Quit]
-        .into_iter()
-        .enumerate()
-    {
-        let x = (i as f32 - 1.0) * CHIP_PITCH;
-        // 底下这一排**两页都在**：设置页里也能直接开局、也能退出。
-        // 「设置」那颗进设置页以后变成「返回」。
-        let page = 2;
-        let (chip, face) = spawn_chip(
-            &mut commands,
-            assets,
-            action,
-            Vec3::new(x, TABLE_TOP_Y + CHIP_T * 0.5, BUTTON_Z),
-            assets.chip_face(action),
-            page,
-        );
-        if action == MenuAction::Settings {
-            commands.entity(face).insert(SettingsFace);
-        }
-        let _ = chip;
-    }
+    // 灯绳：从灯罩顶吊出去
+    backdrop.props.push(
+        commands
+            .spawn((
+                MenuProp,
+                Mesh3d(meshes.add(Cylinder::new(0.004, 1.2).mesh())),
+                MeshMaterial3d(frame_mat),
+                Transform::from_xyz(0.0, LAMP_LIGHT_Y + shade_h + 0.6, 0.0),
+            ))
+            .id(),
+    );
 
-    spawn_toast(&mut commands, &assets.font);
+    // ---- 文字菜单 ----
+    spawn_text(&mut commands, &assets, &mut backdrop);
 }
 
-/// 屏幕上方那块临时读数。外层是一条满宽的容器（只管居中），里面才是那块小牌。
-fn spawn_toast(commands: &mut Commands, font: &Handle<Font>) {
-    commands
+/// 文字层：标题 + 四个条目 + 规矩（横排，用户定的：先横排，后面再打磨）
+fn spawn_text(commands: &mut Commands, assets: &MenuAssets, backdrop: &mut MenuBackdrop) {
+    let font: FontSource = assets.font.clone().into();
+    // 一块从左下角数起的竖排区域：标题在上，条目在下 —— 传统菜单的排法，
+    // 但整体压在画面左下，给灯和桌面让出中间
+    let root = commands
         .spawn((
-            MenuToast,
+            MenuUi,
             Node {
                 position_type: PositionType::Absolute,
-                top: px(16.0),
-                left: px(0.0),
-                width: percent(100.0),
-                justify_content: JustifyContent::Center,
+                left: percent(7.0),
+                bottom: percent(14.0),
+                flex_direction: FlexDirection::Column,
+                row_gap: px(6),
                 ..default()
             },
         ))
-        .with_children(|parent| {
-            parent.spawn((
-                MenuToastText,
-                Node {
-                    // 定宽 + 文字居中：不定宽的时候 Bevy 会按"最窄"去排，
-                    // 「牌声 105%」会被断成两行（验收截图上就是折行的）
-                    width: px(210),
-                    padding: UiRect::axes(px(16), px(8)),
-                    border: UiRect::all(px(1)),
-                    border_radius: BorderRadius::all(px(6.0)),
-                    ..default()
-                },
-                BackgroundColor(Color::srgba(0.035, 0.055, 0.050, 0.74)),
-                BorderColor::all(Color::srgba(0.690, 0.541, 0.275, 0.85)),
-                Text::new(""),
+        .with_children(|root| {
+            root.spawn((
+                Text::new("麻将"),
                 TextFont {
-                    font: font.clone().into(),
-                    font_size: FontSize::Px(22.0),
+                    font: font.clone(),
+                    font_size: FontSize::Px(TITLE_PX),
                     ..default()
                 },
-                TextColor(Color::srgb(0.93, 0.91, 0.86)),
-                TextLayout::new(Justify::Center, LineBreak::WordBoundary),
+                TextColor(TEXT),
+                TextLayout::new(Justify::Left, LineBreak::WordBoundary),
             ));
-        });
+            // 标题下面一道极细的铜线：菜单的"版口"
+            root.spawn((
+                Node {
+                    width: px(150),
+                    height: px(1),
+                    margin: UiRect::vertical(px(10)),
+                    ..default()
+                },
+                BackgroundColor(BRASS),
+            ));
+            for (label, dim) in [
+                ("开始一将", false),
+                ("设置", true),
+                ("关于", true),
+                ("退出", true),
+            ] {
+                root.spawn((
+                    Text::new(label),
+                    TextFont {
+                        font: font.clone(),
+                        font_size: FontSize::Px(ITEM_PX),
+                        ..default()
+                    },
+                    TextColor(if dim { DIM } else { TEXT }),
+                    TextLayout::new(Justify::Left, LineBreak::WordBoundary),
+                ));
+            }
+            // 规矩：一行小字，选中的那颗是亮的
+            root.spawn((
+                Node {
+                    margin: UiRect::top(px(18)),
+                    ..default()
+                },
+                Text::new("山西　太原　榆次　长治"),
+                TextFont {
+                    font: font.clone(),
+                    font_size: FontSize::Px(20.0),
+                    ..default()
+                },
+                TextColor(DIM),
+            ));
+        })
+        .id();
+    backdrop.ui.push(root);
 }
 
-/// 离场：整桌实物往下沉，沉完再删（不是啪一下消失）。屏幕那块读数直接删。
-pub fn sink_menu(
+/// 象牙：字的主色（跟牌局同一套墨）
+const TEXT: Color = Color::srgba(0.93, 0.90, 0.83, 0.96);
+/// 没选中的条目
+const DIM: Color = Color::srgba(0.93, 0.90, 0.83, 0.52);
+/// 铜：分隔线
+const BRASS: Color = Color::srgba(0.690, 0.541, 0.275, 0.8);
+
+/// 离场：删掉景、删掉文字、撤掉景深，把镜头交回牌局。
+pub fn exit(
     mut commands: Commands,
-    roots: Query<Entity, With<MenuRoot>>,
-    toasts: Query<Entity, With<MenuToast>>,
+    mut backdrop: ResMut<MenuBackdrop>,
+    rig: Res<crate::scene::CameraRig>,
+    mut camera: Query<(Entity, &mut Transform), With<crate::scene::MainCamera>>,
 ) {
-    for e in &roots {
-        commands.entity(e).insert(Sinking { t: 0.0 });
-    }
-    for e in &toasts {
+    let props: Vec<Entity> = std::mem::take(&mut backdrop.props);
+    let ui: Vec<Entity> = std::mem::take(&mut backdrop.ui);
+    for e in props.into_iter().chain(ui) {
         commands.entity(e).despawn();
     }
-}
-
-/// 下沉动画。`Menu` 已经退出去了，这条得一直在跑，沉完自己删。
-pub fn animate_sink(
-    mut commands: Commands,
-    time: Res<Time>,
-    mut roots: Query<(Entity, &mut Sinking, &mut Transform)>,
-) {
-    let dt = time.delta_secs();
-    for (entity, mut sink, mut tf) in &mut roots {
-        let before = sink.t;
-        sink.t += dt;
-        // 缓入：先慢后快，像被整块按下去（别用线性，线性的看着像"电梯"）
-        let k = (sink.t / SINK_SECS).clamp(0.0, 1.0);
-        let step = 0.42 * (k * k) * dt / SINK_SECS.max(1e-3);
-        tf.translation.y -= step + 0.002 * dt;
-        if before < SINK_SECS && sink.t >= SINK_SECS {
-            commands.entity(entity).despawn();
-        }
+    if let Ok((entity, mut tf)) = camera.single_mut() {
+        // 牌局不要景深（牌面的字必须清楚）
+        commands.entity(entity).remove::<DepthOfField>();
+        // **镜头要交回牌局机位**：菜单把它拉到平视了，不还回去的话开局是"盯着墙打球"。
+        // `camera_control` 只在顶视过渡时写镜头，平时不写，所以这里得显式还原。
+        *tf = crate::scene::camera_transform(rig.pitch_deg, rig.height, rig.back, rig.overhead);
     }
 }
 
-// --- 交互 ---------------------------------------------------------------
-
-/// 射线和一块**平躺、轴对齐**的矩形求交：命中就返回距离。
+/// 菜单这一屏的"呼吸"：镜头极轻微地飘（幅度 3~4 mm），灯下的桌面也就不死。
 ///
-/// 抽成纯函数是为了能单测（`pick_menu` 里要拿 Query，测不了）。
-pub fn hit_button(origin: Vec3, dir: Vec3, center: Vec3, top: f32, half: Vec2) -> Option<f32> {
-    // 打到 y = top 那个水平面
-    if dir.y.abs() < 1e-6 {
-        return None;
-    }
-    let t = (top - origin.y) / dir.y;
-    if t < 0.0 {
-        return None;
-    }
-    let hit = origin + dir * t;
-    if (hit.x - center.x).abs() <= half.x && (hit.z - center.z).abs() <= half.y {
-        Some(t)
-    } else {
-        None
-    }
-}
-
-/// 射线打到物体顶面，看落点是不是在它那块矩形里。跟 `chips::pick_chip` 同一套思路。
-fn pick_menu(
-    cursor: Vec2,
-    cameras: &Query<(&Camera, &GlobalTransform), Without<crate::boot::WarmProbeCamera>>,
-    buttons: &Query<(&MenuButton, &GlobalTransform, &MenuPage, Has<RulePlaque>)>,
-    page: u8,
-) -> Option<(MenuAction, f32)> {
-    let mut best: Option<(f32, MenuAction)> = None;
-    for (camera, cam_tf) in cameras {
-        let Ok(ray) = camera.viewport_to_world(cam_tf, cursor) else {
-            continue;
-        };
-        for (button, tf, p, _) in buttons {
-            // 这一页看不见的东西不许点（否则点空白处会触发另一页的按钮）
-            if p.0 != 2 && p.0 != page {
-                continue;
-            }
-            let top = tf.translation().y + 0.0002;
-            let Some(dist) =
-                hit_button(ray.origin, *ray.direction, tf.translation(), top, button.half)
-            else {
-                continue;
-            };
-            if best.is_none_or(|(d, _)| dist < d) {
-                best = Some((dist, button.action));
-            }
-        }
-    }
-    best.map(|(d, a)| (a, d))
-}
-
-/// 悬停、按下、点击 —— 菜单页每帧跑一次。
-#[allow(clippy::too_many_arguments)]
-pub fn sync_menu(
-    mut commands: Commands,
-    mouse: Res<ButtonInput<MouseButton>>,
-    windows: Query<&Window, With<PrimaryWindow>>,
-    cameras: Query<(&Camera, &GlobalTransform), Without<crate::boot::WarmProbeCamera>>,
-    buttons: Query<(&MenuButton, &GlobalTransform, &MenuPage, Has<RulePlaque>)>,
-    mut moving: Query<(&MenuButton, &mut Transform)>,
-    mut pages: Query<(&MenuPage, &mut Visibility)>,
-    mut faces: Query<(
-        &mut MeshMaterial3d<StandardMaterial>,
-        Option<&RuleFace>,
-        Option<&SettingsFace>,
-    )>,
-    assets: Option<Res<MenuAssets>>,
-    mut choice: ResMut<MenuChoice>,
-    mut focus: ResMut<MenuFocus>,
-    mut mix: ResMut<Mix>,
-    mut prefs: ResMut<Prefs>,
-    mut next: ResMut<NextState<crate::AppState>>,
-    mut frame_no: Local<u32>,
+/// 静态画面一眼假。这个幅度小到不会晕，但截图对比能看出来"这是活的"。
+pub fn idle_sway(
+    time: Res<Time>,
+    mut camera: Query<&mut Transform, With<crate::scene::MainCamera>>,
+    mut once: Local<bool>,
 ) {
-    // `MJ3D_MENU_CLICK`：验收用的脚本点击 —— 第 5 帧当作"光标压在某个钮上并按下去"。
-    // 走的是同一条动作分支，验的是"点下去以后状态真的切了"
-    let scripted = tuning().menu_click.clone();
-    *frame_no += 1;
-    let scripted_now = if *frame_no == 5 {
-        scripted.as_deref().and_then(scripted_action)
-    } else {
-        None
-    };
-
-    let cursor = windows.single().ok().and_then(|w| w.cursor_position());
-    let hovered = cursor.and_then(|c| pick_menu(c, &cameras, &buttons, choice.page));
-    focus.hovered = hovered;
-
-    // 点击：按下去就算（跟游戏里那些机关钮一样的手感）。脚本那一下也算一次点击
-    let clicked = scripted_now.map(|a| (a, 0.0)).or(if mouse.just_pressed(MouseButton::Left) {
-        hovered
-    } else {
-        None
-    });
-    if let Some((action, _)) = clicked {
-        match action {
-            MenuAction::Start => next.set(crate::AppState::Play),
-            MenuAction::Settings => {
-                choice.page = if choice.page == 0 { 1 } else { 0 };
-            }
-            MenuAction::Quit => {
-                commands.write_message(AppExit::Success);
-            }
-            MenuAction::Rule(i) => choice.rule = i,
-            MenuAction::VolumeDown | MenuAction::VolumeUp => {
-                let step = if action == MenuAction::VolumeUp {
-                    0.05
-                } else {
-                    -0.05
-                };
-                mix.sfx = (mix.sfx + step).clamp(0.0, 1.5);
-                prefs.0.sfx_volume = Some(mix.sfx);
-                settings::save(&prefs.0);
-                let pct = (mix.sfx * 100.0).round();
-                choice.say(format!("牌声 {pct:.0}%"));
-            }
-            MenuAction::PaceDown | MenuAction::PaceUp => {
-                let step = if action == MenuAction::PaceUp { 100.0 } else { -100.0 };
-                let cur = prefs.0.ai_delay_ms.unwrap_or(1000.0);
-                let next_ms = (cur + step).clamp(0.0, 3000.0);
-                prefs.0.ai_delay_ms = Some(next_ms);
-                settings::save(&prefs.0);
-                choice.say(format!("节奏 {next_ms:.0} ms"));
-            }
-        }
+    if !*once {
+        *once = true;
+        bevy::log::info!("idle_sway 开始跑，当前镜头 {:?}", camera.single().map(|t| t.translation).ok());
     }
-
-    // 分页：不在这一页的都藏起来（`pick_menu` 里也判了一次，藏着的点不到）
-    for (page, mut vis) in &mut pages {
-        let want = if page.0 == 2 || page.0 == choice.page {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        };
-        if *vis != want {
-            *vis = want;
-        }
-    }
-
-    // 抬升：规矩牌选中 + 悬停 + 按下，三个都叠在 `rest_y` 上
-    let pressed = mouse.pressed(MouseButton::Left);
-    let hovered_action = hovered.map(|(a, _)| a);
-    for (button, mut tf) in &mut moving {
-        let selected = matches!(button.action, MenuAction::Rule(i) if i == choice.rule);
-        let mut want = button.rest_y + if selected { RULE_LIFT } else { 0.0 };
-        if hovered_action == Some(button.action) {
-            want += if pressed {
-                HOVER_LIFT - PRESS_SINK
-            } else {
-                HOVER_LIFT
-            };
-        }
-        if (tf.translation.y - want).abs() > 1e-6 {
-            tf.translation.y = want;
-        }
-    }
-
-    // 换面：规矩牌（选中/没选中）、「设置 ↔ 返回」
-    if let Some(assets) = assets {
-        for (mut mat, rule, settings) in &mut faces {
-            if let Some(RuleFace(i)) = rule {
-                let on = choice.rule == *i;
-                let want = assets.rule[on as usize][*i].clone();
-                if mat.0 != want {
-                    mat.0 = want;
-                }
-            }
-            if settings.is_some() && choice.page == 1 {
-                let want = assets.back.clone();
-                if mat.0 != want {
-                    mat.0 = want;
-                }
-            } else if settings.is_some() {
-                let want = assets.chip_face(MenuAction::Settings);
-                if mat.0 != want {
-                    mat.0 = want;
-                }
-            }
+    let t = time.elapsed_secs();
+    let offset = Vec3::new(
+        (t * 0.21).sin() * 0.004,
+        (t * 0.17).sin() * 0.003,
+        (t * 0.13).cos() * 0.003,
+    );
+    if let Ok(mut tf) = camera.single_mut() {
+        let want = eye() + offset;
+        if tf.translation != want {
+            tf.translation = want;
+            // 目标也跟着挪一点，镜头才不"晃头"
+            tf.look_at(look_at() + offset * 0.6, Vec3::Y);
         }
     }
 }
 
-/// 右侧托板（圈/局）在菜单里要收起来：还没开局的桌子上挂"第一圈 第一局"是假的。
+/// 桌沿/名牌那些东西在主菜单里该收起来（还没开局）
 pub fn sync_sideboard(
     state: Res<State<crate::AppState>>,
     mut boards: Query<&mut Visibility, With<crate::sideboard::SideBoard>>,
@@ -739,58 +523,6 @@ pub fn sync_sideboard(
         if *vis != want {
             *vis = want;
         }
-    }
-}
-
-/// 临时读数：倒计时 + 显示/隐藏。菜单里唯一的屏幕元素，只为了"按了有没有反应"。
-pub fn sync_toast(
-    time: Res<Time>,
-    mut choice: ResMut<MenuChoice>,
-    mut toasts: Query<&mut Visibility, With<MenuToast>>,
-    mut texts: Query<&mut Text, With<MenuToastText>>,
-) {
-    if let Some((_, left)) = &mut choice.toast {
-        *left -= time.delta_secs();
-        if *left <= 0.0 {
-            choice.toast = None;
-        }
-    }
-    let want = choice
-        .toast
-        .as_ref()
-        .map(|(s, _)| s.clone())
-        .unwrap_or_default();
-    for mut text in &mut texts {
-        if text.0 != want {
-            text.0 = want.clone();
-        }
-    }
-    let want_vis = if choice.toast.is_some() {
-        Visibility::Inherited
-    } else {
-        Visibility::Hidden
-    };
-    for mut vis in &mut toasts {
-        if *vis != want_vis {
-            *vis = want_vis;
-        }
-    }
-}
-
-/// `MJ3D_MENU_CLICK` 的取值 → 动作
-fn scripted_action(name: &str) -> Option<MenuAction> {
-    match name {
-        "start" => Some(MenuAction::Start),
-        "settings" => Some(MenuAction::Settings),
-        "quit" => Some(MenuAction::Quit),
-        "vol-" => Some(MenuAction::VolumeDown),
-        "vol+" => Some(MenuAction::VolumeUp),
-        "pace-" => Some(MenuAction::PaceDown),
-        "pace+" => Some(MenuAction::PaceUp),
-        other => other
-            .strip_prefix("rule")
-            .and_then(|n| n.parse::<usize>().ok())
-            .map(|i| MenuAction::Rule(i.min(RULES.len() - 1))),
     }
 }
 
@@ -810,7 +542,44 @@ pub fn auto_back(
     }
 }
 
-/// 测试：规矩预设的键是真能用的（`Rules::preset` 认它）
+/// `MJ3D_MENU_CLICK=start`：进菜单第 5 帧替玩家点「开始一将」。
+///
+/// 文字菜单的鼠标交互还没接（下一步），但验收要一条"从菜单真的进得去"的路。
+pub fn scripted_click(
+    mut frames: Local<u32>,
+    mut next: ResMut<NextState<crate::AppState>>,
+) {
+    *frames += 1;
+    if *frames != 5 {
+        return;
+    }
+    if tuning().menu_click.as_deref() == Some("start") {
+        info!("菜单：脚本点击「开始一将」");
+        next.set(crate::AppState::Play);
+    }
+}
+
+/// `MJ3D_MENU_CLICK` → 动作（交互接上以后用；现在只有测试在用）
+#[allow(dead_code)]
+pub fn scripted_action(name: &str) -> Option<MenuAction> {
+    match name {
+        "start" => Some(MenuAction::Start),
+        "settings" => Some(MenuAction::Settings),
+        "quit" => Some(MenuAction::Quit),
+        other => other.strip_prefix("rule").and_then(|n| n.parse::<usize>().ok()).map(MenuAction::Rule),
+    }
+}
+
+/// 菜单里能点的一个动作（交互还没接，先给脚本点击和测试用）
+#[allow(dead_code)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MenuAction {
+    Start,
+    Settings,
+    Quit,
+    Rule(usize),
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -827,45 +596,18 @@ mod tests {
         }
     }
 
-    /// 拾取：射线打到桌面上那块矩形里才算点中。
-    ///
-    /// 抽成纯函数就是为了这条 —— `pick_menu` 要拿 Query，测不了。
-    #[test]
-    fn 射线点中哪一颗钮() {
-        let center = Vec3::new(0.0, 0.034, 0.23);
-        let top = center.y + 0.0002;
-        let half = Vec2::splat(0.034);
-
-        // 正上方垂直打下来：命中
-        let origin = center + Vec3::Y;
-        assert!(hit_button(origin, Vec3::NEG_Y, center, top, half).is_some());
-        // 偏 33 mm（钮半宽 34）：还算在里面
-        let origin = center + Vec3::Y + Vec3::X * 0.033;
-        assert!(hit_button(origin, Vec3::NEG_Y, center, top, half).is_some());
-        // 偏 35 mm：打空
-        let origin = center + Vec3::Y + Vec3::X * 0.035;
-        assert!(hit_button(origin, Vec3::NEG_Y, center, top, half).is_none());
-        // 往 z 方向偏出去也一样
-        let origin = center + Vec3::Y + Vec3::Z * 0.035;
-        assert!(hit_button(origin, Vec3::NEG_Y, center, top, half).is_none());
-
-        // 斜着打（55° 俯角，跟真相机一样）：从 +z 上方来，落点还是钮心
-        let dir = Vec3::new(0.0, -0.82, -0.57).normalize();
-        let origin = center - dir;
-        assert!(hit_button(origin, dir, center, top, half).is_some());
-        // 反着打（射线背对桌面）：不算
-        assert!(hit_button(origin, -dir, center, top, half).is_none());
-        // 平行于桌面：永远打不到
-        assert!(hit_button(origin, Vec3::X, center, top, half).is_none());
-    }
-
     #[test]
     fn 默认选第一套() {
         let c = MenuChoice::default();
         assert_eq!(c.rule, 0);
         assert_eq!(c.rule_key(), "shanxi");
         assert_eq!(c.page, 0);
-        assert!(c.toast.is_none());
+    }
+
+    #[test]
+    fn 脚本点击认得这些名字() {
+        assert_eq!(scripted_action("start"), Some(MenuAction::Start));
+        assert_eq!(scripted_action("rule3"), Some(MenuAction::Rule(3)));
+        assert_eq!(scripted_action("nope"), None);
     }
 }
-

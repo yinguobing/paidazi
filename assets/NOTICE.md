@@ -130,3 +130,12 @@ CC0 不要求署名，但来源记在这里，方便以后追溯和替换。
 `assets/sfx/{win,ting,deadwall}.ogg` 由 `tools/gen-sfx.mjs` 算出来，无外部素材。
 合成放在"非叙事"的提示音上（胡牌、报听、荒庄）—— 这三件事牌桌上没有对应实物，
 要的是可控和可复现；牌和桌是实物，用实录。
+
+## 主菜单字体（OFL 1.1）
+
+`fonts/ZhuqueFangsong-Regular.ttf` —— **朱雀仿宋（预览测试版）**
+
+- 版权：Copyright 2023 JadeFoci
+- 许可：SIL Open Font License 1.1（`http://scripts.sil.org/OFL`）
+- 用途：主菜单那一层文字（"传统菜单"的字面）。牌局里的字仍用 Noto Sans SC。
+- 体积 8.6 MB；菜单是封闭词汇，以后子集化能压到几 KB（还没做，见 PLAN §44）

@@ -153,9 +153,9 @@ fn main() {
         (chips::load_chip_assets, menu::setup_assets),
     )
     .init_resource::<boot::PendingDeal>()
-    // 主菜单页：摆一桌实物、处理点击、出临时读数
-    .add_systems(OnEnter(AppState::Menu), menu::spawn_menu)
-    .add_systems(OnExit(AppState::Menu), menu::sink_menu)
+    // 主菜单：电影式标题画面（平视 + 景深 + 灯 + 文字菜单）
+    .add_systems(OnEnter(AppState::Menu), menu::enter)
+    .add_systems(OnExit(AppState::Menu), menu::exit)
     // 牌局页：进来建牌局、发牌；出去把这一局的东西全收掉
     .add_systems(OnEnter(AppState::Play), boot::start_play)
     .add_systems(OnExit(AppState::Play), play::teardown)
@@ -165,17 +165,10 @@ fn main() {
     )
     .add_systems(
         Update,
-        (menu::sync_menu, menu::sync_toast)
-            .chain()
-            .run_if(in_state(AppState::Menu)),
+        (menu::idle_sway, menu::scripted_click).run_if(in_state(AppState::Menu)),
     )
     // 下沉动画要跨状态跑（点「开始」的那一瞬间菜单就开始沉，牌也开始发）
-    .add_systems(
-        Update,
-        // 下沉动画要跨状态跑（点「开始」的那一瞬间菜单就开始沉，牌也开始发）；
-        // 托板跟着状态显隐
-        (menu::animate_sink, menu::sync_sideboard, menu::auto_back),
-    )
+    .add_systems(Update, (menu::sync_sideboard, menu::auto_back))
     .insert_resource(SceneMode::from_env())
     // 聚光灯的影子用的是这张贴图（Bevy 走的是点光影子贴图数组），
     // 1024 对 2 cm 的牌来说 texel 太粗，配合小偏置会出锯齿；给到 2048

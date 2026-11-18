@@ -55,6 +55,8 @@ bevy = { version = "0.20", default-features = false, features = [
     "bevy_shader",
     "bevy_material",
     "bevy_color",
+    # 后处理：主菜单要的景深（把墙/窗虚掉、只留灯和桌面）+ 灯的辉光
+    "bevy_post_process",
     # 色调映射的 LUT（TonyMcMapface）是 KTX2 + zstd 压缩的
     "ktx2",
     "zstd_rust",
