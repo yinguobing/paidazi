@@ -64,6 +64,8 @@ pub struct Tuning {
     pub dealer: usize,
     /// 从哪一圈开打（验收用）
     pub circle: usize,
+    /// `MJ3D_DRAW_DEMO=1`：开局直接摆成"荒庄"（验收荒庄牌用 —— 真荒庄要打穿牌墙才碰得到）
+    pub draw_demo: bool,
     /// 从第几局开打，0 起（`MJ3D_ROUND=12` 就是「第 13 局」，验收两位数的侧板）
     pub round: u32,
     /// 自播（四个座位都交给 AI）
@@ -152,6 +154,7 @@ impl Default for Tuning {
             dealer: 0,
             circle: 0,
             round: 0,
+            draw_demo: false,
             autoplay: false,
             no_deal: false,
             no_ghost: false,
@@ -216,6 +219,7 @@ impl Tuning {
                 .ok()
                 .and_then(|v| v.trim().parse::<u32>().ok())
                 .unwrap_or(0),
+            draw_demo: flag("MJ3D_DRAW_DEMO"),
             autoplay: flag("MJ3D_AUTOPLAY"),
             no_deal: flag("MJ3D_NO_DEAL"),
             no_ghost: flag("MJ3D_NO_GHOST"),

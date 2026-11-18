@@ -79,6 +79,8 @@ cargo run -p majiang-ai --example stats -- 400 # 四 AI 自播 400 局的牌力�
 | `MJ3D_DEALER` | 0 | 第一局庄家 |
 | `MJ3D_CIRCLE` | 0 | 从哪一圈开打（0 东 / 1 南 / 2 西 / 3 北） |
 | `MJ3D_ROUND` | 0 | 从第几局开打，0 起（`12` = 侧板读「第 13 局」，验收两位数） |
+| `MJ3D_SHOT_END` | — | 截图改成「等一局真打完再截」（回合制靠帧数卡不准） |
+| `MJ3D_DRAW_DEMO` | — | 开局就摆成荒庄（验收荒庄牌；真荒庄要摸穿牌墙） |
 | `MJ3D_CIRCLE_WIND` | 2 | 圈风刻值；0 = 关（跟旧 JS 引擎一致） |
 | `MJ3D_AUTOPLAY` | 关 | 四个座位都交给 AI |
 | `MJ3D_DRAW_PAUSE_MS` | 430 | 摸牌前先停多久（毫秒）：上家的牌落地 → 停一下 → 下家才摸。`0` = 立刻摸 |

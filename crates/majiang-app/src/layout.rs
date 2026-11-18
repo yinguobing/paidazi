@@ -178,6 +178,8 @@ pub struct SceneMemory {
     round_no: Option<u32>,
     /// 上一手每张手牌摆在哪、摆在第几格（挪位置的起点；格子号用来判断有没有插队）
     hand_pos: HashMap<PlaceKey, (Vec3, usize)>,
+    /// 上一手每张弃牌摆在哪：一局结束"收拢到两边"时，滑动要从这里出发
+    discard_pos: HashMap<PlaceKey, Vec3>,
     /// 还在飞（或刚落地）的入场牌：重建会把它们一起收掉，重摆时按已过的秒数接着演。
     flying: Vec<FlyingIn>,
     /// 最近一次"已经演过入场动画"的摸牌：`(日志长度, 牌)`。
@@ -283,6 +285,7 @@ pub fn layout(
         // 其它"演过没有"的记忆也要清 —— 它们记的是**日志下标**，
         // 新一局日志从头开始，不清就会"这一局该演的动画被上一局记过"而不演。
         mem.hand_pos.clear();
+        mem.discard_pos.clear();
         mem.drop_shown = None;
         mem.declare_shown = None;
         mem.wall_keep_seen = None;
@@ -889,6 +892,14 @@ fn discard_arc(from: Vec3, to: Vec3) -> f32 {
 
 /// 弃牌：一桌两行。最新打出的那张**点亮**（不抬起来 —— 抬起来会被看成悬在半空）。
 fn layout_discards(game: &Game, mem: &mut SceneMemory, cfg: Cfg, out: &mut Vec<Placement>) {
+    // 一局结束：把**这张桌子要结算的那一侧**的弃牌收拢到两边，中间腾给结算牌。
+    // 赢家是谁就清谁那一侧（用户的四步：先清赢家前方的弃牌，腾出区域）；
+    // 荒庄没有赢家，清玩家自己这一侧 —— 结算牌就摆在玩家面前。
+    let gathered: Option<(usize, usize)> = match &game.result {
+        Some(RoundResult::Win(w)) => Some((w.seat, game.players[w.seat].discards.len())),
+        Some(RoundResult::Draw) => Some((0, game.players[0].discards.len())),
+        None => None,
+    };
     // 最后那次"打牌"在日志里的位置，就是这张弃牌的身份
     let last_discard_event = game.log.iter().rposition(|e| e.kind == EventKind::Discard);
     // 报听那家是"摸完立刻打"（引擎在同一个动作里做完）：这张弃牌不该从右手边滑出来，
@@ -922,7 +933,10 @@ fn layout_discards(game: &Game, mem: &mut SceneMemory, cfg: Cfg, out: &mut Vec<P
     };
     for (seat, p) in game.players.iter().enumerate() {
         for (i, tile) in p.discards.iter().enumerate() {
-            let pose = scene::discard_pose(seat, i);
+            let pose = match gathered {
+                Some((s, total)) if s == seat => scene::discard_pose_gathered(seat, i, total),
+                _ => scene::discard_pose(seat, i),
+            };
             let is_last = i + 1 == p.discards.len()
                 && game.last_discard.map(|(s, t)| s == seat && t == *tile) == Some(true);
             // 最新那张靠**点亮**做标记。以前是抬 6 mm，用户看成"动画没演完、牌悬着"
@@ -981,6 +995,20 @@ fn layout_discards(game: &Game, mem: &mut SceneMemory, cfg: Cfg, out: &mut Vec<P
                         ));
                     }
                 }
+            }
+            // 收拢：位置跟上一手不一样就滑过去（一局只发生一次）。
+            // 一张一张错开 0.045 s，像有人从中间往两边推牌，而不是整排瞬移。
+            let from = mem.discard_pos.insert(placement.key, pose.translation);
+            if !cfg.fast_forward
+                && let Some(from) = from
+                && (from - pose.translation).length() > 1e-4
+                && !placement.anims.iter().any(|a| matches!(a, Anim::DiscardEntry { .. }))
+            {
+                placement.anims.push(Anim::Slide {
+                    from,
+                    arc: 0.0,
+                    delay: 0.045 * i as f32,
+                });
             }
             out.push(placement);
         }

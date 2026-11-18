@@ -1181,6 +1181,8 @@ pub fn setup_table_scene(
         &assets,
     );
     let felt = spawn_table(&mut commands, &mut meshes, &mut materials, &maps, &asset_server);
+    // 结算牌（番牌 / 荒庄牌）：牌面在这里挂上句柄，摆不摆由 `settle::sync_settle` 决定
+    crate::settle::spawn(&mut commands, &asset_server, &mut materials);
     // 桌心机关：方位字就长在它们正面，翻转即变筹码
     let plates = crate::mechanism::setup(
         &mut commands,
@@ -2343,6 +2345,38 @@ pub fn discard_pose(seat: usize, index: usize) -> Transform {
         TILE_T / 2.0,
         // 弃牌必须落在牌墙**内侧**：墙在 0.238，牌 36 mm 长，所以从 0.185 起
         TABLE_SIZE / 2.0 - HAND_INSET - 0.18 - inward,
+    );
+    let pos = seat_facing(seat) * local;
+    let rot = seat_facing(seat) * Quat::from_rotation_x(-PI / 2.0);
+    Transform::from_translation(pos + Vec3::Y * TABLE_TOP_Y).with_rotation(rot)
+}
+
+/// 收拢后的弃牌：一局结束，把**赢家那侧**的弃牌推到两边，中间让给结算牌。
+///
+/// 为什么不收起来：一局打完是要复盘的（用户的四步里第三步就是"复盘自己这局的胜算"），
+/// 消失的弃牌等于把复盘材料扔了。所以是**推开**，不是淡出。
+///
+/// 左半边（沿桌沿的负方向）放前一半、右半边放后一半；每边三列、往外加行 ——
+/// 中间空出来的宽度按 `DISCARD_PITCH` 算：(0.175 - 1.5×0.032) × 2 ≈ 254 mm，
+/// 刚好放一排 40 mm 的结算牌（5 块 + 缝）。
+pub const DISCARD_GATHER_SHIFT: f32 = 0.175;
+
+pub fn discard_pose_gathered(seat: usize, index: usize, total: usize) -> Transform {
+    let half = total.div_ceil(2);
+    let (side, k) = if index < half {
+        (-1.0, index)
+    } else {
+        (1.0, index - half)
+    };
+    // 每边超过 12 张才加一列（一局通常打不到 24 张，加列会让中间变窄）
+    let cols = if half > 12 { 4 } else { 3 };
+    let col = (k % cols) as f32;
+    let row = (k / cols) as f32;
+    let offset = side * DISCARD_GATHER_SHIFT + (col - (cols as f32 - 1.0) / 2.0) * DISCARD_PITCH;
+    let local = Vec3::new(
+        offset,
+        TILE_T / 2.0,
+        TABLE_SIZE / 2.0 - HAND_INSET - 0.18 - row * DISCARD_ROW,
     );
     let pos = seat_facing(seat) * local;
     let rot = seat_facing(seat) * Quat::from_rotation_x(-PI / 2.0);

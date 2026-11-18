@@ -262,6 +262,11 @@ pub fn start_game(
     let mut table = Table::new(game, tuning().autoplay, true);
     // `MJ3D_ROUND=12` 直接从第 13 局开打（验收侧板上的两位数/三位数字）
     table.series.round_no = tuning().round;
+    // `MJ3D_DRAW_DEMO=1`：开局就摆成荒庄 —— 真荒庄要把牌墙摸穿，验收时等不起
+    if tuning().draw_demo {
+        table.game.result = Some(RoundResult::Draw);
+        table.game.phase = majiang_core::engine::Phase::Ended;
+    }
     table.record = crate::replay::Record::new(seed, dealer, tuning().circle, tuning().rule.clone());
     // 玩家在游戏里调过的设置优先于环境变量（环境变量只是默认值）
     let prefs = crate::settings::load();
@@ -504,6 +509,34 @@ pub fn score_line(label: &str, score: impl Fn(usize) -> i32) -> String {
         s.push_str(&format!("{name} {}", score(i)));
     }
     s
+}
+
+/// 结算牌要摆什么 —— 给 `settle.rs` 用，跟屏幕文案（`settlement`）分开：
+/// 牌子是实物，只需要"哪个番种、摆在谁那边"，不需要拼句子。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Plaques {
+    /// 没有人赢也没有荒庄（开局、打牌中）
+    #[default]
+    None,
+    /// 胡牌：赢家那一侧摆这些番牌（顺序就是引擎给的顺序）
+    Fan {
+        seat: usize,
+        names: Vec<&'static str>,
+    },
+    /// 荒庄：赢家那一侧（没有赢家就玩家自己这边）摆一块「荒庄」牌
+    Draw,
+}
+
+/// 这一局结束该摆哪些牌。纯函数，跟着引擎的结果走，不猜。
+pub fn settle_plaques(table: &Table) -> Plaques {
+    match &table.game.result {
+        Some(RoundResult::Win(w)) => Plaques::Fan {
+            seat: w.seat,
+            names: w.fan.iter().map(|f| f.name).collect(),
+        },
+        Some(RoundResult::Draw) => Plaques::Draw,
+        None => Plaques::None,
+    }
 }
 
 /// 结算面板要显示的内容：一行大字 + 下面几行小字。

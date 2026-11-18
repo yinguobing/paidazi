@@ -31,6 +31,7 @@ mod play;
 mod replay;
 mod rounds;
 mod scene;
+mod settle;
 mod settings;
 mod sideboard;
 mod sfx_manifest;
@@ -250,6 +251,14 @@ fn main() {
         Update,
         (mechanism::sync_holes, mechanism::debug_plate_faces),
     );
+    // 结算牌：一局结束后摆在赢家那一侧（荒庄摆一块宽的）
+    app.add_systems(
+        Update,
+        (settle::sync_settle, settle::animate_settle)
+            .chain()
+            .run_if(is_table)
+            .run_if(resource_exists::<play::Table>),
+    );
 
     app.init_resource::<FpsMeter>()
         .add_systems(Update, measure_fps);
@@ -322,6 +331,9 @@ pub struct Shot {
     path: String,
     delay: u32,
     frame: u32,
+    /// `MJ3D_SHOT_END=1`：不看帧数，等一局真的打完再截。
+    /// 回合制的牌局没法用帧数卡准 —— 自播一局几十秒，改个节奏参数就截在牌局中间。
+    end: bool,
     requested: bool,
     /// 从第一帧到存档的耗时，用来算平均帧率
     elapsed: f64,
@@ -366,6 +378,7 @@ fn shot_from_env() -> Option<Shot> {
         path,
         delay,
         frame: 0,
+        end: std::env::var("MJ3D_SHOT_END").is_ok_and(|v| v != "0"),
         requested: false,
         elapsed: 0.0,
     })
@@ -448,13 +461,16 @@ fn fps_log(
 }
 
 
+#[allow(clippy::too_many_arguments)]
 fn shot_driver(
     mut commands: Commands,
     shot: Option<ResMut<Shot>>,
     state: Option<Res<ShotState>>,
+    table: Option<Res<crate::play::Table>>,
     time: Res<Time>,
     meter: Res<FpsMeter>,
     capturing: Query<Entity, With<Capturing>>,
+    mut after_end: Local<u32>,
 ) {
     let (Some(mut shot), Some(state)) = (shot, state) else {
         return;
@@ -481,7 +497,20 @@ fn shot_driver(
     }
     if !shot.requested {
         shot.frame += 1;
-        if shot.frame >= shot.delay {
+        // 等一局结束：判的是引擎的 `Phase::Ended`，不是画面上的停留时间。
+        // 结束之后再数 45 帧（60 fps 下约 0.75 s）才截 —— 结算的东西要在这一帧之前生出来。
+        let ready = if shot.end {
+            let ended = table
+                .as_deref()
+                .is_some_and(|t| t.game.phase == majiang_core::engine::Phase::Ended);
+            if ended {
+                *after_end += 1;
+            }
+            *after_end >= 45
+        } else {
+            shot.frame >= shot.delay
+        };
+        if ready {
             shot.requested = true;
             commands
                 .spawn(Screenshot::primary_window())

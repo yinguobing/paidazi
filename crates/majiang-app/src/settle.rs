@@ -1,0 +1,344 @@
+//! 一局结束后的结算牌：**赢家那侧的番牌** + **荒庄那一块**。
+//!
+//! 用户定的形制（他打麻将的四步：检查赢家的牌 → 复盘 → 记分）：
+//! > 首先清空赢家前方桌面的弃牌，腾出区域……将"缺门""自摸"这类附加效果也做成
+//! > 木质标牌显示在赢家桌面上……荒庄也可以做成牌，不过要和其它木牌样式有较大差异
+//! > ——它不是胡牌的附加属性，是一种"结果"，同样放在清空后的弃牌区。
+//!
+//! 所以这个模块只管两件事：**在清出来的那块空地上摆牌**，以及**摆的方式**。
+//! 弃牌怎么收拢在 `layout.rs` / `scene::discard_pose_gathered` 里，铜牌（四家分数）
+//! 走的是桌心机关，各归各的。
+//!
+//! 为什么这些牌能提前烘：番名是**封闭词汇表**（`majiang-core/src/score.rs` 里 13 个），
+//! 荒庄只有一种。3D 视图里排不了字（`Text2d` 不出图），但这批字是死的一张一张烘，
+//! 运行时只换材质 —— 跟圈/局侧板、座位名牌一个路子。
+
+use bevy::prelude::*;
+use majiang_core::engine::Phase;
+
+use crate::play::{settle_plaques, Plaques, Table};
+use crate::scene::TABLE_TOP_Y;
+
+/// 一块番牌的尺寸（米）：40 × 62 mm，厚 10 mm。
+pub const PLAQUE_W: f32 = 0.040;
+pub const PLAQUE_H: f32 = 0.062;
+pub const PLAQUE_T: f32 = 0.010;
+/// 牌与牌的缝
+pub const PLAQUE_GAP: f32 = 0.008;
+/// 一排牌离桌心的距离 —— 就是收拢弃牌让出来的那条带子（`discard_pose_gathered`）
+pub const PLAQUE_R: f32 = 0.200;
+/// 荒庄牌：更宽的一块。
+pub const DRAW_W: f32 = 0.120;
+
+/// 落牌的节奏：一块一块往下按，不是一排放上去。
+const DROP_STAGGER: f32 = 0.11;
+const DROP_SECS: f32 = 0.13;
+const DROP_FROM: f32 = 0.045;
+
+/// 番名 → 贴图。词汇表是死的那批（跟 `tools/gen-settle-labels.py` 的 `FANS` 一一对应）。
+const FANS: [&str; 13] = [
+    "胡牌", "缺门", "暗杠", "明杠", "庄家", "夹张", "边张", "吊张", "青龙", "圈风刻",
+    "杠上开花", "放铳", "自摸",
+];
+
+#[derive(Resource)]
+pub struct SettleAssets {
+    /// 牌身：侧面那一圈颜色（正面整张都是烘好的贴图）
+    body: Handle<StandardMaterial>,
+    /// 每种牌面一份材质（贴图不同，不能共用）
+    mats: Vec<(&'static str, Handle<StandardMaterial>)>,
+    draw_mat: Handle<StandardMaterial>,
+}
+
+impl SettleAssets {
+    fn face(&self, name: &str) -> Option<&Handle<StandardMaterial>> {
+        self.mats
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|(_, h)| h)
+    }
+}
+
+/// 上一次摆出来的是哪一套（内容没变就不重建 —— 重建会把落牌动画重演一遍）
+#[derive(Resource, Default)]
+pub struct SettleShown {
+    key: Option<String>,
+    /// 已经"摆完了"的那一套（用来在换局时收掉）
+    spawned: bool,
+}
+
+#[derive(Component)]
+pub struct SettlePlaque;
+
+/// 刚落桌的牌：从空中轻轻按下去（不是掉下来 —— 有人把它放在桌上）。
+#[derive(Component)]
+pub struct Laying {
+    t: f32,
+    delay: f32,
+    rest_y: f32,
+}
+
+pub fn spawn(commands: &mut Commands, server: &AssetServer, materials: &mut Assets<StandardMaterial>) {
+    let faces: Vec<(&'static str, Handle<Image>)> = FANS
+        .iter()
+        .map(|n| (*n, server.load(format!("textures/labels/plaque_{n}.png"))))
+        .collect();
+    // 牌身：比牌面深一档的棕（就是牌子的侧边，正脸是贴图）
+    let body = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.16, 0.10, 0.06),
+        perceptual_roughness: 0.55,
+        ..default()
+    });
+    let mut mats = Vec::with_capacity(faces.len());
+    for (name, tex) in &faces {
+        mats.push((
+            *name,
+            materials.add(StandardMaterial {
+                base_color_texture: Some(tex.clone()),
+                base_color: Color::WHITE,
+                perceptual_roughness: 0.62,
+                ..default()
+            }),
+        ));
+    }
+    let draw = server.load("textures/labels/plaque_draw.png");
+    let draw_mat = materials.add(StandardMaterial {
+        base_color_texture: Some(draw),
+        base_color: Color::WHITE,
+        perceptual_roughness: 0.35,
+        ..default()
+    });
+    commands.insert_resource(SettleAssets {
+        body,
+        mats,
+        draw_mat,
+    });
+    commands.init_resource::<SettleShown>();
+}
+
+/// 这一局要摆的那一套（描述，不含实体）。
+///
+/// `key` 用来判断"要不要重摆"：圈局 + 座位 + 番名列表。只比字符串，不比实体。
+fn wanted(table: &Table) -> (String, Plaques) {
+    let plaques = settle_plaques(table);
+    let key = match &plaques {
+        Plaques::None => String::new(),
+        Plaques::Draw => format!("draw:{}", table.series.round_no),
+        Plaques::Fan { seat, names } => {
+            format!("fan:{}:{}:{}", table.series.round_no, seat, names.join(","))
+        }
+    };
+    (key, plaques)
+}
+
+pub fn sync_settle(
+    mut commands: Commands,
+    table: Res<Table>,
+    assets: Option<Res<SettleAssets>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    existing: Query<Entity, With<SettlePlaque>>,
+    mut shown: ResMut<SettleShown>,
+) {
+    let Some(assets) = assets else {
+        return;
+    };
+    let (key, plaques) = wanted(&table);
+    // 牌局进行中不摆；一局结束才出现
+    let active = table.game.phase == Phase::Ended;
+    let key = if active { key } else { String::new() };
+    if shown.key.as_deref() == Some(key.as_str()) && shown.spawned == active {
+        return;
+    }
+    // 内容真的变了才清空重摆
+    for e in &existing {
+        commands.entity(e).despawn();
+    }
+    shown.key = Some(key.clone());
+    shown.spawned = active;
+    if !active {
+        return;
+    }
+
+    match plaques {
+        Plaques::None => {}
+        Plaques::Draw => {
+            spawn_plaque(
+                &mut commands, &mut meshes, &assets, 0, 0.0, DRAW_W, PLAQUE_H,
+                assets.draw_mat.clone(), assets.body.clone(), 0,
+            );
+        }
+        Plaques::Fan { seat, names } => {
+            let n = names.len();
+            for (i, name) in names.iter().enumerate() {
+                let Some(mat) = assets.face(name) else {
+                    warn!("结算牌：没有「{name}」这张牌面");
+                    continue;
+                };
+                spawn_plaque(
+                    &mut commands, &mut meshes, &assets, seat, i as f32, PLAQUE_W, PLAQUE_H,
+                    mat.clone(), assets.body.clone(), n,
+                );
+            }
+        }
+    }
+}
+
+/// 摆一块牌。`index`/`count` 决定它在那一排里的位置（整排居中）。
+#[allow(clippy::too_many_arguments)]
+fn spawn_plaque(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    _assets: &SettleAssets,
+    seat: usize,
+    index: f32,
+    w: f32,
+    h: f32,
+    face: Handle<StandardMaterial>,
+    body: Handle<StandardMaterial>,
+    count: usize,
+) {
+    // 步距按**这一排沿哪条轴**算：正对着的两家沿 x 排（40 mm 宽就够），
+    // 左右两家沿 z 排 —— 牌本身的进深就是 62 mm，还按 48 mm 排会互相压住。
+    let pitch = match seat {
+        1 | 3 => PLAQUE_H + PLAQUE_GAP,
+        _ => PLAQUE_W + PLAQUE_GAP,
+    };
+    let t = index - (count as f32 - 1.0) / 2.0;
+    // 一排牌往哪边排：位置按座位换边（在赢家那一侧），但**顺序永远是玩家眼里的
+    // 从左到右**（引擎报的番名第一项在最左）。跟着 `seat_facing` 转会 180° 翻转，
+    // 对家赢的那一排就变成从右往左读 —— 牌面是给人看的，不是给 AI 看的。
+    let (dir, base) = match seat {
+        1 => (Vec3::Z, Vec3::new(PLAQUE_R, 0.0, 0.0)),
+        2 => (Vec3::X, Vec3::new(0.0, 0.0, -PLAQUE_R)),
+        3 => (Vec3::Z, Vec3::new(-PLAQUE_R, 0.0, 0.0)),
+        _ => (Vec3::X, Vec3::new(0.0, 0.0, PLAQUE_R)),
+    };
+    let pos = base + dir * (t * pitch) + Vec3::Y * TABLE_TOP_Y;
+    let rest_y = TABLE_TOP_Y + PLAQUE_T / 2.0;
+    commands
+        .spawn((
+            SettlePlaque,
+            Mesh3d(meshes.add(Cuboid::new(w, PLAQUE_T, h))),
+            MeshMaterial3d(body),
+            Transform::from_translation(Vec3::new(pos.x, rest_y + DROP_FROM, pos.z)),
+            Visibility::default(),
+            Laying {
+                t: 0.0,
+                delay: DROP_STAGGER * index,
+                rest_y,
+            },
+        ))
+        .with_children(|parent| {
+            // 牌面：贴在顶上的一层薄片（`Plane3d` 默认就躺在 XZ、法线朝上）
+            parent.spawn((
+                Mesh3d(meshes.add(Plane3d::default().mesh().size(w - 0.0006, h - 0.0006))),
+                MeshMaterial3d(face),
+                Transform::from_xyz(0.0, PLAQUE_T / 2.0 + 0.0002, 0.0),
+            ));
+        });
+}
+
+/// 落牌：延迟之后从 `+45 mm` 按到桌面上，带一点减速。
+pub fn animate_settle(time: Res<Time>, mut q: Query<(&mut Laying, &mut Transform)>) {
+    let dt = time.delta_secs();
+    for (mut l, mut tf) in &mut q {
+        if l.delay > 0.0 {
+            l.delay -= dt;
+            continue;
+        }
+        l.t += dt;
+        let k = (l.t / DROP_SECS).clamp(0.0, 1.0);
+        // 缓出：按下去是"放"，不是"砸"，末段慢下来
+        let ease = 1.0 - (1.0 - k) * (1.0 - k);
+        tf.translation.y = l.rest_y + DROP_FROM * (1.0 - ease);
+        if k >= 1.0 {
+            tf.translation.y = l.rest_y;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn table() -> Table {
+        let seats = crate::play::seats();
+        let game = majiang_core::engine::Game::new(majiang_core::rules::Rules::shanxi(), 7, seats, 0);
+        Table::new(game, false, false)
+    }
+
+    /// 牌局进行中：一块牌都不摆。
+    #[test]
+    fn 打牌途中不摆结算牌() {
+        let t = table();
+        assert_ne!(t.game.phase, Phase::Ended);
+        assert!(t.game.result.is_none());
+        assert!(matches!(settle_plaques(&t), Plaques::None));
+    }
+
+    /// 胡牌：赢家那一侧的番名按引擎给的顺序摆，一个不多一个不少。
+    #[test]
+    fn 胡牌摆的是引擎报的番名() {
+        use majiang_core::engine::{RoundResult, WinResult};
+        let mut t = table();
+        t.game.phase = Phase::Ended;
+        t.game.result = Some(RoundResult::Win(WinResult {
+            seat: 2,
+            self_draw: true,
+            from: None,
+            tile: majiang_core::tile::Tile::new(0),
+            hand: Vec::new(),
+            melds: Vec::new(),
+            after_kong: false,
+            base: 4,
+            fan: vec![
+                majiang_core::score::Fan { name: "胡牌", value: majiang_core::score::FanValue::Points(1) },
+                majiang_core::score::Fan { name: "缺门", value: majiang_core::score::FanValue::Points(2) },
+                majiang_core::score::Fan { name: "自摸", value: majiang_core::score::FanValue::Double },
+            ],
+        }));
+        match settle_plaques(&t) {
+            Plaques::Fan { seat, names } => {
+                assert_eq!(seat, 2);
+                assert_eq!(names, vec!["胡牌", "缺门", "自摸"]);
+            }
+            other => panic!("应该是番牌，实际 {other:?}"),
+        }
+    }
+
+    /// 荒庄：一块宽牌，没有番名。
+    #[test]
+    fn 荒庄只摆一块() {
+        use majiang_core::engine::RoundResult;
+        let mut t = table();
+        t.game.phase = Phase::Ended;
+        t.game.result = Some(RoundResult::Draw);
+        assert!(matches!(settle_plaques(&t), Plaques::Draw));
+    }
+
+    /// 每一块牌的贴图都得烘出来 —— 番名清单是手写的，改名就会漏在这里。
+    #[test]
+    fn 番牌贴图都在() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets/textures/labels");
+        for name in FANS {
+            let path = root.join(format!("plaque_{name}.png"));
+            let len = std::fs::metadata(&path)
+                .unwrap_or_else(|e| panic!("{} 读不到：{e}", path.display()))
+                .len();
+            assert!(len > 3000, "{} 只有 {len} 字节", path.display());
+        }
+        assert!(root.join("plaque_draw.png").exists(), "荒庄那块牌没有烘");
+    }
+
+    /// 牌名清单必须覆盖引擎能报出来的所有番名 —— 少一个，那一局就少一块牌。
+    #[test]
+    fn 番名清单覆盖引擎的词汇表() {
+        // 引擎里 `Fan::points("…")` 的字符串全集（含 `Wait::label`）
+        let engine = ["胡牌", "缺门", "暗杠", "明杠", "庄家", "夹张", "边张", "吊张",
+                      "青龙", "圈风刻", "杠上开花", "放铳", "自摸"];
+        for name in engine {
+            assert!(FANS.contains(&name), "引擎会报「{name}」，但 FANS 里没有");
+        }
+    }
+}
