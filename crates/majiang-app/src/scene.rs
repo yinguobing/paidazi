@@ -3160,6 +3160,7 @@ pub fn camera_control(
     mut rig: ResMut<CameraRig>,
     mut camera: Query<&mut Transform, With<MainCamera>>,
     mut wheel: MessageReader<bevy::input::mouse::MouseWheel>,
+    frames: Option<Res<crate::FpsMeter>>,
 ) {
     let mut changed = false;
     let speed = 45.0 * time.delta_secs();
@@ -3216,7 +3217,12 @@ pub fn camera_control(
     // 用"按住"而不是"切换"：看一眼就回去，不会把视角留在俯视里忘掉。
     let tuning = crate::tuning::tuning();
     // 调灯模式下 Shift 是推灯的修饰键，别抢它
-    let want_peek = (shift && !LightTuner::enabled()) || tuning.peek;
+    // `MJ3D_PEEK_AFTER`：从第 N 帧起当作 Shift 一直按着 —— 走的是**真实**的
+    // 那一路上升（`MJ3D_PEEK_AT` 是钉死进度，看不到过程）
+    let scripted = tuning
+        .peek_after
+        .is_some_and(|n| frames.as_ref().is_some_and(|f| f.total_frames() >= n));
+    let want_peek = (shift && !LightTuner::enabled()) || tuning.peek || scripted;
     let dt = time.delta_secs();
     let step = dt / PEEK_SECS;
     let before = rig.peek_t;

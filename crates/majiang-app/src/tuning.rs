@@ -77,6 +77,10 @@ pub struct Tuning {
     /// 过渡的每一帧都长得不一样，等不到、也截不准 —— 钉住它才能一张张验收
     /// "手牌在哪、朝哪、多大"。`MJ3D_PEEK` 只是它的两端（0 和 1）。
     pub peek_at: Option<f32>,
+    /// `MJ3D_PEEK_AFTER=120`：第 120 帧起当作"按住了 Shift"，**松开**、再按住
+    /// 都是真实过渡（`MJ3D_PEEK_AT` 是钉死）。录制/截图看过渡本身用这个 ——
+    /// 钉死能看每一帧长什么样，但看不到"真的按下去以后这一路是怎么走的"。
+    pub peek_after: Option<u32>,
     /// `MJ3D_DRAW_DEMO=1`：开局直接摆成"荒庄"（验收荒庄牌用 —— 真荒庄要打穿牌墙才碰得到）
     pub draw_demo: bool,
     /// 从第几局开打，0 起（`MJ3D_ROUND=12` 就是「第 13 局」，验收两位数的侧板）
@@ -170,6 +174,7 @@ impl Default for Tuning {
             draw_demo: false,
             peek: false,
             peek_at: None,
+            peek_after: None,
             fast: false,
             autoplay: false,
             no_deal: false,
@@ -238,6 +243,9 @@ impl Tuning {
             draw_demo: flag("MJ3D_DRAW_DEMO"),
             peek: flag("MJ3D_PEEK"),
             peek_at: num("MJ3D_PEEK_AT").map(|v| v.clamp(0.0, 1.0)),
+            peek_after: std::env::var("MJ3D_PEEK_AFTER")
+                .ok()
+                .and_then(|v| v.trim().parse::<u32>().ok()),
             autoplay: flag("MJ3D_AUTOPLAY"),
             no_deal: flag("MJ3D_NO_DEAL"),
             no_ghost: flag("MJ3D_NO_GHOST"),

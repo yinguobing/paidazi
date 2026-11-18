@@ -183,6 +183,12 @@ pub struct SceneMemory {
     round_no: Option<u32>,
     /// 上一手每张手牌摆在哪、摆在第几格（挪位置的起点；格子号用来判断有没有插队）
     hand_pos: HashMap<PlaceKey, (Vec3, usize)>,
+    /// 上一次重建时手牌放在哪一层（`Cfg.hand_layer`）。
+    ///
+    /// 换了层就等于换了坐标系：`hand_pos` 里记的是**另一个空间**的坐标。
+    /// 拿它当滑动起点，牌会从 1.46 m 高的地方掉到桌上 —— 用户 2026-11-18：
+    /// "切到俯视时，手牌有一个空中掉落的动画"。
+    hand_layer: Option<bool>,
     /// 上一手每张弃牌摆在哪：一局结束"收拢到两边"时，滑动要从这里出发
     discard_pos: HashMap<PlaceKey, Vec3>,
     /// 还在飞（或刚落地）的入场牌：重建会把它们一起收掉，重摆时按已过的秒数接着演。
@@ -297,6 +303,14 @@ pub fn layout(
         mem.flying.clear();
         mem.animated = None;
         mem.seen_log = 0;
+    }
+    // 手牌换了投影（屏幕下方那一层 ↔ 桌面那一排）：上一帧的位置作废。
+    // 不清就会把"从 1.46 m 高的手牌层滑到桌面"当成一次挪位置 —— 那就是一段
+    // 空中掉落。换层本来就是瞬切（两边都在画面外时才换，见 `scene::peek_exit`），
+    // 这里只需要"摆到位"，不需要任何动画。
+    if mem.hand_layer != Some(cfg.hand_layer) {
+        mem.hand_layer = Some(cfg.hand_layer);
+        mem.hand_pos.clear();
     }
     let deal_active = deal.is_some();
 
@@ -1463,6 +1477,61 @@ mod tests {
             let after = layout(&game, 0, None, &mut mem, Cfg::default());
             check_hops(&after);
         }
+    }
+
+    /// 换手牌投影时**不许**有"空中掉落"。
+    ///
+    /// 手牌层那排站在 1.46 m 高的半空里（正交/独立相机看着它），桌面那排贴着台呢。
+    /// 换层的时候如果拿上一帧的位置当滑动起点，牌就会从天上掉到桌上
+    /// （用户 2026-11-18："切到俯视时，手牌有一个空中掉落的动画"）。
+    /// 正确做法是摆到位就完事 —— 换层发生在两边都在画面外的时候，本来就看不出切换。
+    #[test]
+    fn 换手牌投影时不从空中掉下来() {
+        let mut game = Game::new(Rules::shanxi(), 7, crate::play::seats(), 0);
+        game.start();
+        let mut mem = SceneMemory::default();
+        let overlay = Cfg {
+            hand_layer: true,
+            ..Cfg::default()
+        };
+        let table = Cfg {
+            hand_layer: false,
+            ..Cfg::default()
+        };
+
+        // (这张牌摆在哪, 它从哪儿滑过来——没有滑动就是 None)
+        let hands = |ps: &[Placement]| -> Vec<(Vec3, Option<Vec3>)> {
+            ps.iter()
+                .filter(|p| p.role == Role::Hand && p.spec.seat == Some(0))
+                .map(|p| {
+                    let from = p.anims.iter().find_map(|a| match a {
+                        Anim::Slide { from, .. } => Some(*from),
+                        _ => None,
+                    });
+                    (p.pose.translation, from)
+                })
+                .collect()
+        };
+
+        let first = layout(&game, 0, None, &mut mem, overlay);
+        let before = hands(&first);
+        assert!(!before.is_empty(), "开局玩家手里得是十三四张");
+        let high = before.iter().map(|(p, _)| p.y).fold(0.0f32, f32::max);
+        assert!(high > 1.0, "手牌层那排应当在半空（实测最高 {high:.2} m）");
+
+        // 切到桌面那一排：牌落到台呢高度，而且一张都不许滑
+        let after = layout(&game, 0, None, &mut mem, table);
+        let rows = hands(&after);
+        assert_eq!(rows.len(), before.len(), "换层不该多出/少掉牌");
+        let high = rows.iter().map(|(p, _)| p.y).fold(0.0f32, f32::max);
+        assert!(high < 0.1, "桌面上那排应当贴着台呢（实测最高 {high:.2} m）");
+        let sliding: Vec<Vec3> = rows.iter().filter_map(|(_, from)| *from).collect();
+        assert!(
+            sliding.is_empty(),
+            "换投影不该有滑动（那就是空中掉落）：{} 张在滑，起点最高 {:.2} m",
+            sliding.len(),
+            sliding.iter().map(|p| p.y).fold(0.0f32, f32::max)
+        );
     }
 
     /// 一次重建里，手牌最多一张在跳，而且在动的牌不止一张。
