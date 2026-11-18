@@ -46,11 +46,11 @@ fn env_vec3(key: &str, default: Vec3) -> Vec3 {
 
 /// 灯的局部特写：镜头贴着灯（0.35 m 左右），灯只露出左半边，右半边是墙。
 fn eye() -> Vec3 {
-    env_vec3("MJ3D_MENU_EYE", Vec3::new(0.50, 1.03, 0.52))
+    env_vec3("MJ3D_MENU_EYE", Vec3::new(0.50, 1.30, 0.55))
 }
 
 fn look_at() -> Vec3 {
-    env_vec3("MJ3D_MENU_LOOK", Vec3::new(-0.02, 1.14, -0.30))
+    env_vec3("MJ3D_MENU_LOOK", Vec3::new(0.00, 1.26, -0.35))
 }
 
 /// 光圈（f 值）：越小景深越浅。0.9 是"只有一片清楚、其余化开"那一档
@@ -58,7 +58,7 @@ fn aperture() -> f32 {
     std::env::var("MJ3D_MENU_FSTOP")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(0.52)
+        .unwrap_or(0.66)
 }
 
 /// 弥散圆上限（像素）：模糊到底糊成多大一块
@@ -74,7 +74,7 @@ fn focal() -> f32 {
     std::env::var("MJ3D_MENU_FOCAL")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(0.52)
+        .unwrap_or(0.66)
 }
 
 
@@ -118,44 +118,6 @@ fn frustum(r_top: f32, r_bottom: f32, h: f32, segments: usize) -> Mesh {
     for i in 0..segments as u32 {
         let b = i * 2;
         indices.extend([b, b + 1, b + 2, b + 1, b + 3, b + 2]);
-    }
-    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
-        .with_inserted_indices(Indices::U32(indices))
-}
-
-/// 同上，但**法线朝里**（绕序反过来）：这是灯罩的内壁。
-///
-/// 从罩口往里看，看到的是远侧内壁的"正面" —— 只有法线朝里，它才会被正常着色；
-/// 拿外壁的背面当内壁，背面永远按"背离光源"算，整个罩口就是黑的（试过）。
-fn frustum_inner(r_top: f32, r_bottom: f32, h: f32, segments: usize) -> Mesh {
-    use bevy::asset::RenderAssetUsages;
-    use bevy::mesh::{Indices, PrimitiveTopology};
-
-    let mut positions = Vec::new();
-    let mut normals = Vec::new();
-    let mut uvs = Vec::new();
-    let mut indices = Vec::new();
-    let slope = (r_bottom - r_top) / h;
-    for i in 0..=segments {
-        let a = i as f32 / segments as f32 * std::f32::consts::TAU;
-        let (s, c) = a.sin_cos();
-        positions.push([c * r_bottom, -h / 2.0, s * r_bottom]);
-        positions.push([c * r_top, h / 2.0, s * r_top]);
-        // 法线取反：朝轴心
-        let n = Vec3::new(-c, -slope, -s).normalize();
-        normals.push([n.x, n.y, n.z]);
-        normals.push([n.x, n.y, n.z]);
-        let u = i as f32 / segments as f32;
-        uvs.push([u, 1.0]);
-        uvs.push([u, 0.0]);
-    }
-    for i in 0..segments as u32 {
-        let b = i * 2;
-        // 绕序反过来
-        indices.extend([b, b + 2, b + 1, b + 1, b + 2, b + 3]);
     }
     Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
@@ -409,19 +371,11 @@ pub fn enter(
         // 纸透光：整块纸暖着亮起来（自发光只负责"看起来在发光"，
         // 真正的照明靠罩子里那盏点光）。薄纸在灯下就是这个亮度，太暗就成纸板
         emissive: LinearRgba::new(1.05, 0.74, 0.42, 1.0),
+        // **单面**（剔除背面）：双面的话它自己的远侧背面会挡在"内壁"前面，
+        // 罩口里看到的就是一块没被照亮的暗背面（染色验证过：内壁一直是黑的）
+        cull_mode: Some(bevy::render::render_resource::Face::Back),
         ..default()
     });
-    // 内壁：灯泡就在它里面，所以比外壁更亮、更白
-    let paper_inner = materials.add(StandardMaterial {
-        base_color_texture: Some(server.load("textures/paper.jpg")),
-        base_color: Color::srgb(1.0, 0.95, 0.86),
-        perceptual_roughness: 0.95,
-        emissive: LinearRgba::new(1.9, 1.45, 0.95, 1.0),
-        // 两面都画：绕序写反了就看不见（试过一次），别指望它
-        cull_mode: None,
-        ..default()
-    });
-
     // 灯芯：罩子里那颗发光的灯泡
     let bulb_mat = materials.add(StandardMaterial {
         base_color: Color::srgb(1.0, 0.93, 0.78),
@@ -447,19 +401,6 @@ pub fn enter(
             ))
             .id(),
     );
-    // 内壁（法线朝里，从罩口往里看就是它）
-    backdrop.props.push(
-        commands
-            .spawn((
-                MenuProp,
-                Mesh3d(meshes.add(frustum_inner(0.0705, 0.1265, shade_h * 0.99, 48))),
-                MeshMaterial3d(paper_inner),
-                Transform::from_xyz(0.0, LAMP_LIGHT_Y - 0.02 + shade_h / 2.0, 0.0),
-                bevy::light::NotShadowCaster,
-            ))
-            .id(),
-    );
-
     // 灯泡：罩口里露出来的那一小颗
     backdrop.props.push(
         commands
@@ -480,8 +421,8 @@ pub fn enter(
                 MenuProp,
                 PointLight {
                     color: Color::srgb(1.0, 0.84, 0.60),
-                    // 亮一点：**墙面上要能看出这盏灯在照它**，这才是"它在发光"的证据
-                    intensity: 900.0,
+                    // 用户 2026-11-18：外表面比内表面还亮，把罩内这盏灯翻一倍看看
+                    intensity: 1800.0,
                     range: 6.0,
                     shadow_maps_enabled: false,
                     ..default()
