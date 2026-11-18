@@ -60,8 +60,7 @@ const LAMP_LIGHT_Y: f32 = -0.72 + 1.95;
 ///
 /// 2026-11-20 换构图：机位从桌子**另一头**往回看（桌沿在下、灯在上、壁画在中间），
 /// 所以挂壁画的那面墙挪到了桌子远端 `WALL_FRONT_Z`。
-const WALL_BACK_Z: f32 = -1.55;
-const WALL_FRONT_Z: f32 = 2.60;
+const WALL_FRONT_Z: f32 = -2.60;
 const WALL_LEFT_X: f32 = -3.10;
 const WALL_H: f32 = 3.8;
 
@@ -174,8 +173,9 @@ impl Default for MenuTune {
     fn default() -> Self {
         // 桌上那盏灯在 (0, 1.28, 0)，桌子 0.9 m 见方、桌面 y=0。
         // 站在桌子这头往后看：桌沿在下三分之一，灯在上三分之一，壁画在中间。
-        let eye = env_vec3("MJ3D_MENU_EYE", Vec3::new(0.14, 1.34, -2.30));
-        let look = env_vec3("MJ3D_MENU_LOOK", Vec3::new(0.00, 0.72, 0.30));
+        // 玩家坐在 +z 这一侧，看向**对面座位**（-z 方向）；壁画在对面那面墙上。
+        let eye = env_vec3("MJ3D_MENU_EYE", Vec3::new(0.00, 1.26, 2.45));
+        let look = env_vec3("MJ3D_MENU_LOOK", Vec3::new(0.00, 0.74, -0.30));
         let param = |key: &str, default: f32| {
             std::env::var(key)
                 .ok()
@@ -298,26 +298,6 @@ pub fn enter(
     // 壁画的亮度与上下位置（`uv` 平移）：夜里最适合的亮度因人而异，留给现场调
     let mural_gain = envf("MJ3D_MURAL_GAIN", 0.72);
     let mural_shift = envf("MJ3D_MURAL_SHIFT", 0.10);
-    let mural_wall = materials.add(StandardMaterial {
-        base_color_texture: Some(server.load("textures/mural_shanxi.jpg")),
-        base_color: Color::srgb(0.78 * mural_gain, 0.76 * mural_gain, 0.72 * mural_gain),
-        // 一点点自发光：夜里靠窗光不够，整面墙会黑成一块
-        emissive: LinearRgba::new(
-            0.055 * mural_gain,
-            0.048 * mural_gain,
-            0.040 * mural_gain,
-            1.0,
-        ),
-        perceptual_roughness: 0.94,
-        // 贴图整体往下挪 0.22：可见区间（墙面上 0.6~2.2 m）正对壁画的**中段**，
-        // 看到的是完整的人形；不挪的话镜头只切到头顶和光环，人显得特别大
-        uv_transform: bevy::math::Affine2::from_scale_angle_translation(
-            Vec2::ONE,
-            0.0,
-            Vec2::new(0.0, mural_shift),
-        ),
-        ..default()
-    });
     // 左墙（带窗）还是木饰面：一面墙是画、一面是木头，才像屋子。
     // 不能压太黑 —— 太黑的话墙角那条线会看成"壁画被割开"（用户说的就是这个）
     let wall_mat = materials.add(StandardMaterial {
@@ -329,17 +309,8 @@ pub fn enter(
     });
     let wall_mesh = meshes.add(Plane3d::default().mesh().size(5.0, WALL_H));
     let upright = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
-    // 后墙
-    backdrop.props.push(
-        commands
-            .spawn((
-                MenuProp,
-                Mesh3d(wall_mesh.clone()),
-                MeshMaterial3d(mural_wall),
-                Transform::from_xyz(0.0, WALL_H / 2.0 - 1.4, WALL_BACK_Z).with_rotation(upright),
-            ))
-            .id(),
-    );
+    // （原来还有一面 z=-1.55 的"后墙"。机位翻到 +z 以后，它正好夹在镜头和壁画之间，
+    //   是多余的，删掉。）
     // 左墙（转过来正对 +x，也就是朝着镜头）
     backdrop.props.push(
         commands
@@ -378,9 +349,9 @@ pub fn enter(
                 MenuProp,
                 Mesh3d(meshes.add(Plane3d::default().mesh().size(9.0, WALL_H))),
                 MeshMaterial3d(mural_wall),
-                // 面朝 -z（朝着镜头）
+                // 面朝 +z（朝着坐在 +z 这侧的玩家）
                 Transform::from_xyz(0.0, WALL_H / 2.0 - 1.4, WALL_FRONT_Z)
-                    .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
+                    .with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)),
             ))
             .id(),
     );
@@ -392,28 +363,19 @@ pub fn enter(
         perceptual_roughness: 0.55,
         ..default()
     });
-    backdrop.props.push(
-        commands
-            .spawn((
-                MenuProp,
-                Mesh3d(meshes.add(Cuboid::new(0.05, WALL_H, 0.05))),
-                MeshMaterial3d(corner_mat.clone()),
-                Transform::from_xyz(WALL_LEFT_X, WALL_H / 2.0 - 1.4, WALL_BACK_Z),
-            ))
-            .id(),
-    );
-
-    // 新构图这一侧的墙角（桌子远端那面墙 × 左墙）也要一根压条
-    backdrop.props.push(
-        commands
-            .spawn((
-                MenuProp,
-                Mesh3d(meshes.add(Cuboid::new(0.05, WALL_H, 0.05))),
-                MeshMaterial3d(corner_mat.clone()),
-                Transform::from_xyz(WALL_LEFT_X, WALL_H / 2.0 - 1.4, WALL_FRONT_Z),
-            ))
-            .id(),
-    );
+    // 壁画墙两侧的墙角各一根压条：木饰面和壁画直接对撞，那条线像"画被切断"
+    for side in [WALL_LEFT_X, -WALL_LEFT_X] {
+        backdrop.props.push(
+            commands
+                .spawn((
+                    MenuProp,
+                    Mesh3d(meshes.add(Cuboid::new(0.05, WALL_H, 0.05))),
+                    MeshMaterial3d(corner_mat.clone()),
+                    Transform::from_xyz(side, WALL_H / 2.0 - 1.4, WALL_FRONT_Z),
+                ))
+                .id(),
+        );
+    }
 
     // ---- 窗：左墙上的一扇"打开"的窗 ----
     //
