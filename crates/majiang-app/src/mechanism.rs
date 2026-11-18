@@ -601,10 +601,14 @@ pub fn sync_plates(
     // 一局结束：**四块风位翻上来显示这把的账**（用户："翻机关吧，符合玩家的已有认知"）。
     // 桌心那块不动 —— 它还挂着「继续 / 重开一将」。
     let show_score = table.game.phase == Phase::Ended;
+    // 这一手是 0 分的那家**不翻**（用户："如果分数为0，则该玩家记分牌不显示"）。
+    // 荒庄时四家都是 0 —— 于是四块板都不动，桌上只有那块「荒庄」牌，干净。
+    let (now, _) = crate::play::scores(&table);
+    let score_of: [bool; 4] = std::array::from_fn(|i| now[i] != 0);
     // 每块板这一手挂的是哪个动作（后面钮身/背面都按它选材质）
     let mut action_of = [None; 5];
     for mut plate in &mut plates {
-        let scoring = show_score && plate.slot < 4;
+        let scoring = show_score && plate.slot < 4 && score_of[plate.slot];
         let action = if scoring {
             None
         } else {
@@ -624,7 +628,7 @@ pub fn sync_plates(
     // 「胡」是唯一一颗反色的：朱红钮身 + 红底象牙字（用户 2026-11-17 定）。
     for (back, mut handle) in &mut backs {
         // 记分面优先：一局结束时那四块翻上来的应该是账，不是动作
-        let want = if show_score && back.0 < 4 {
+        let want = if show_score && back.0 < 4 && score_of[back.0] {
             Some(assets.score_face.clone())
         } else {
             action_of[back.0].and_then(|action| {
@@ -642,7 +646,7 @@ pub fn sync_plates(
         }
     }
     for (body, mut handle) in &mut bodies {
-        let want = if show_score && body.0 < 4 {
+        let want = if show_score && body.0 < 4 && score_of[body.0] {
             assets.lacquer_body.clone()
         } else {
             match action_of[body.0] {
@@ -709,7 +713,8 @@ pub fn sync_score_digits(
     }
     for (entity, back, _) in &backs {
         let seat = back.0;
-        if seat > 3 {
+        // 0 分那家的牌根本不翻上来，字也不必摆
+        if seat > 3 || now[seat] == 0 {
             continue;
         }
         // 铜牌上只有一个数：本局得分。位置就是身份，不写风也不写座位名。
