@@ -511,6 +511,16 @@ pub fn score_line(label: &str, score: impl Fn(usize) -> i32) -> String {
     s
 }
 
+/// 四家的分：`(本局, 累计)`。
+///
+/// 本局 = 引擎记在这一局上的分；累计 = 这一将之前带过来的（`series.carry`）+ 本局。
+/// 铜牌上两行都要：一行是这局的账，一行是这一将的总账。
+pub fn scores(table: &Table) -> ([i32; 4], [i32; 4]) {
+    let now: [i32; 4] = std::array::from_fn(|i| table.game.players[i].score);
+    let total: [i32; 4] = std::array::from_fn(|i| table.series.carry[i] + now[i]);
+    (now, total)
+}
+
 /// 结算牌要摆什么 —— 给 `settle.rs` 用，跟屏幕文案（`settlement`）分开：
 /// 牌子是实物，只需要"哪个番种、摆在谁那边"，不需要拼句子。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -537,62 +547,6 @@ pub fn settle_plaques(table: &Table) -> Plaques {
         Some(RoundResult::Draw) => Plaques::Draw,
         None => Plaques::None,
     }
-}
-
-/// 结算面板要显示的内容：一行大字 + 下面几行小字。
-///
-/// 以前返回 `Vec<String>`，UI 靠 `i == 0` 猜哪行该用大字号；换成结构体以后
-/// 排版由语义决定，多一行少一行都不会把字号带错。
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Settlement {
-    /// 大字：圈 · 第几局 · 胡法/荒庄 · 底分
-    pub headline: String,
-    /// 小字：番种、本局分数、（一将打完时）总分
-    pub details: Vec<String>,
-}
-
-impl Settlement {
-    /// 没有内容（开局、发牌中）—— 面板不该出现。
-    pub fn is_empty(&self) -> bool {
-        self.headline.is_empty()
-    }
-}
-
-/// 这一局结束该显示什么。纯函数，方便测。
-pub fn settlement(table: &Table) -> Settlement {
-    let label = round_label(table.game.circle, table.series.round_no);
-    let scores = score_line("分数", |i| table.game.players[i].score);
-    let mut s = match &table.game.result {
-        Some(RoundResult::Win(w)) => {
-            let mut details = Vec::new();
-            let fans: Vec<&str> = w.fan.iter().map(|f| f.name).collect();
-            if !fans.is_empty() {
-                details.push(fans.join("、"));
-            }
-            details.push(scores);
-            Settlement {
-                headline: format!(
-                    "{label} · {}{}，底分 {}",
-                    SEAT_NAMES[w.seat],
-                    if w.self_draw { "自摸" } else { "胡牌" },
-                    w.base
-                ),
-                details,
-            }
-        }
-        Some(RoundResult::Draw) => Settlement {
-            headline: format!("{label} · 荒庄（连庄）"),
-            details: vec![scores],
-        },
-        _ => Settlement::default(),
-    };
-    if table.series.match_over && !s.is_empty() {
-        s.details.push("一将打完（东 南 西 北四圈）".into());
-        s.details.push(score_line("总分", |i| {
-            table.series.carry[i] + table.game.players[i].score
-        }));
-    }
-    s
 }
 
 #[cfg(test)]

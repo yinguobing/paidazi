@@ -35,6 +35,40 @@ const DROP_STAGGER: f32 = 0.11;
 const DROP_SECS: f32 = 0.13;
 const DROP_FROM: f32 = 0.045;
 
+// --- 铜牌上的数字 -------------------------------------------------------
+//
+// 用户看过第一版（风字 + 座位名 + 「本局/累计」两行）："太复杂。结算牌的位置本身
+// 就代表了玩家风向，所以不需要再写风。只显示本局的得分数值就可以了。"
+//
+// 所以铜牌上**只有一个数**，居中。位置就是身份（四块板在四个风位上）。
+/// 数字的高度（米）；中心就在牌面正中
+pub const SCORE_H: f32 = 0.034;
+/// 一个字模格（烘出来是 12 × 20 mm，白色字形，颜色由材质给）
+pub const DIGIT_W: f32 = 0.012;
+pub const DIGIT_H: f32 = 0.020;
+
+/// 字模下标：0..9 是数字，10 = `+`，11 = `-`，12 = `×`。
+///
+/// 跟着 `PlateAssets.digits` 的顺序走（那份是 `digit_0..9` + `sign_plus/minus/times`）。
+pub fn glyph_of(ch: char) -> Option<usize> {
+    match ch {
+        '0'..='9' => Some(ch as usize - '0' as usize),
+        '+' => Some(10),
+        '-' => Some(11),
+        '×' => Some(12),
+        _ => None,
+    }
+}
+
+/// 一局分怎么写成字：0 就写 `0`，正数带 `+`（账上要一眼看出是进还是出）。
+pub fn score_text(v: i32) -> String {
+    if v == 0 {
+        "0".to_string()
+    } else {
+        format!("{v:+}")
+    }
+}
+
 /// 番名 → 贴图。词汇表是死的那批（跟 `tools/gen-settle-labels.py` 的 `FANS` 一一对应）。
 const FANS: [&str; 13] = [
     "胡牌", "缺门", "暗杠", "明杠", "庄家", "夹张", "边张", "吊张", "青龙", "圈风刻",
@@ -83,10 +117,12 @@ pub fn spawn(commands: &mut Commands, server: &AssetServer, materials: &mut Asse
         .iter()
         .map(|n| (*n, server.load(format!("textures/labels/plaque_{n}.png"))))
         .collect();
-    // 牌身：比牌面深一档的棕（就是牌子的侧边，正脸是贴图）
+    // 牌身：**浅木**（`#B08A56`）。为什么不跟桌框一样用红木：红木对台呢只有
+    // 1.12:1，牌子躺在台呢上会糊成一片（算过）；浅木靠亮度和投影才立得住。
+    // 面板是烘在贴图里的黑漆，周围一圈透明，露出来的就是这块浅木。
     let body = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.16, 0.10, 0.06),
-        perceptual_roughness: 0.55,
+        base_color: Color::srgb(0.69, 0.54, 0.34),
+        perceptual_roughness: 0.62,
         ..default()
     });
     let mut mats = Vec::with_capacity(faces.len());
@@ -96,6 +132,9 @@ pub fn spawn(commands: &mut Commands, server: &AssetServer, materials: &mut Asse
             materials.add(StandardMaterial {
                 base_color_texture: Some(tex.clone()),
                 base_color: Color::WHITE,
+                // 贴图**四周是透明的**：黑漆面板嵌在木头上，露出的木边由牌身给
+                alpha_mode: AlphaMode::Blend,
+                cull_mode: None,
                 perceptual_roughness: 0.62,
                 ..default()
             }),

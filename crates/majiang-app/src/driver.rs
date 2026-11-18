@@ -226,8 +226,13 @@ pub fn ai_driver(time: Res<Time>, clock: Res<AudioClock>, mut table: ResMut<Tabl
         let mut secs =
             pacing::delay(table.ai_base_ms / 1000.0, kind, seat, table.pace_seq) + wait_draw;
         // 声音还没落定就别动手：念牌念 0.5 s，手快也不能 0.2 s 就出牌
-        secs = secs.max(clock.remaining(time.elapsed_secs()) + AUDIO_TAIL);
-        if wait_draw > 0.0 {
+        //
+        // `MJ3D_FAST` 下**不等声音**：调试时每一手都要等一句"七万"念完，
+        // 一局下来几十秒全耗在这上面 —— 用户报的"得等牌报完数"就是这个。
+        if !tuning().fast {
+            secs = secs.max(clock.remaining(time.elapsed_secs()) + AUDIO_TAIL);
+        }
+        if wait_draw > 0.0 && !tuning().fast {
             // 摸牌那一手：牌从墙上飞过来要一会儿，别在它还没落定时就打出去
             // （不然会看到"动画没了"——牌刚起飞就被下一次重建收掉）。
             //

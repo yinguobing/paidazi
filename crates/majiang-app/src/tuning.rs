@@ -64,6 +64,12 @@ pub struct Tuning {
     pub dealer: usize,
     /// 从哪一圈开打（验收用）
     pub circle: usize,
+    /// `MJ3D_FAST=1`：**调试快进**。一次设置顶掉一串"等" ——
+    /// 不等念牌音、不想 0.68 s、动画 5%、摸牌不顿。
+    /// 用户："现在每一局都要等全部牌报完数才能看到结果" —— 这句话说的就是
+    /// 出牌时那句念牌音（0.4~0.9 s）卡住了每一手。**只给调试用**，
+    /// 正常玩不要开（节奏和声音是这个游戏的一半）。
+    pub fast: bool,
     /// `MJ3D_DRAW_DEMO=1`：开局直接摆成"荒庄"（验收荒庄牌用 —— 真荒庄要打穿牌墙才碰得到）
     pub draw_demo: bool,
     /// 从第几局开打，0 起（`MJ3D_ROUND=12` 就是「第 13 局」，验收两位数的侧板）
@@ -155,6 +161,7 @@ impl Default for Tuning {
             circle: 0,
             round: 0,
             draw_demo: false,
+            fast: false,
             autoplay: false,
             no_deal: false,
             no_ghost: false,
@@ -199,7 +206,7 @@ impl Tuning {
                 .ok()
                 .and_then(|v| v.trim().parse::<f32>().ok())
         };
-        Tuning {
+        let mut t = Tuning {
             rule: std::env::var("MJ3D_RULE").unwrap_or_else(|_| "shanxi".into()),
             circle_wind: num("MJ3D_CIRCLE_WIND").map(|v| v as i32).unwrap_or(2),
             seed: std::env::var("MJ3D_SEED")
@@ -258,7 +265,16 @@ impl Tuning {
             load_hold: num("MJ3D_LOAD_HOLD").unwrap_or(0.0),
             ai_delay_ms: num("MJ3D_AI_DELAY_MS"),
             draw_pause_ms: num("MJ3D_DRAW_PAUSE_MS"),
+            fast: flag("MJ3D_FAST"),
+        };
+        // `MJ3D_FAST` 是"一条顶一串"的快捷开关：显式给过的单项仍然赢
+        // （比如 `MJ3D_FAST=1 MJ3D_ANIM_SCALE=0.3` 就用 0.3）。
+        if t.fast {
+            t.anim_scale = std::env::var("MJ3D_ANIM_SCALE").ok().and_then(|v| v.parse().ok()).unwrap_or(0.05);
+            t.ai_delay_ms = Some(0.0);
+            t.draw_pause_ms = Some(0.0);
         }
+        t
     }
 
     /// 摸牌前先停多久（秒，**没缩放**）。布局层的动画延迟用这个 ——

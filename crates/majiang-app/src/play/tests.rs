@@ -258,55 +258,24 @@ fn 入场从下面升上来() {
     assert_eq!(entry.x, 0.0, "就从目标格正下方升上来");
 }
 
-/// 结算面板写清楚哪一圈第几局；一将打完再给总分。
+/// 圈/局文案只有一个来源：HUD、日志、结算牌都用它。
 #[test]
-fn 结算写清圈和局() {
-    let mut t = my_turn(Vec::new());
-    t.game.circle = 1;
-    t.series.round_no = 2;
-    t.game.phase = Phase::Ended;
-    t.game.result = Some(RoundResult::Draw);
-    let panel = settlement(&t);
-    assert!(
-        panel.headline.starts_with("南圈 · 第 3 局"),
-        "圈和局要写在标题里：{panel:?}"
-    );
-    assert!(panel.headline.contains("荒庄"), "{panel:?}");
-    assert!(
-        !panel.details.iter().any(|l| l.contains("一将打完")),
-        "{panel:?}"
-    );
-
-    t.series.carry = [10, 20, 30, 40];
-    t.series.match_over = true;
-    let panel = settlement(&t);
-    assert!(
-        panel.details.iter().any(|l| l.contains("一将打完")),
-        "{panel:?}"
-    );
-    assert!(
-        panel.details.last().unwrap().starts_with("总分 你 10"),
-        "{panel:?}"
-    );
+fn 圈局文案() {
+    assert_eq!(round_label(0, 0), "东圈 · 第 1 局");
+    assert_eq!(round_label(1, 2), "南圈 · 第 3 局");
+    assert_eq!(round_label(3, 15), "北圈 · 第 16 局");
 }
 
-/// 座位名只有一个来源：结算里不该出现写死的名字。
+/// 四家的分：本局来自引擎，累计是上一将带过来的 + 本局。
 #[test]
-fn 结算分数行用的是座位表() {
+fn 四家分数来自引擎和累计() {
     let mut t = my_turn(Vec::new());
-    t.game.phase = Phase::Ended;
-    t.game.result = Some(RoundResult::Draw);
     t.game.players[0].score = 7;
-    let panel = settlement(&t);
-    let line = panel
-        .details
-        .iter()
-        .find(|l| l.starts_with("分数"))
-        .unwrap();
-    for name in SEAT_NAMES {
-        assert!(line.contains(name), "分数行要带上每个座位名：{line}");
-    }
-    assert!(line.contains("你 7"), "{line}");
+    t.game.players[1].score = -3;
+    t.series.carry = [10, 20, 30, 40];
+    let (now, total) = scores(&t);
+    assert_eq!(now, [7, -3, 0, 0]);
+    assert_eq!(total, [17, 17, 30, 40]);
 }
 
 /// 各项分数行格式统一：HUD 的"本局/累计"和结算的"分数/总分"同一份实现。

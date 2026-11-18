@@ -21,6 +21,8 @@
 use bevy::{math::Affine2, prelude::*, window::PrimaryWindow};
 
 use crate::scene::{self, TABLE_SIZE, TABLE_TOP_Y};
+use crate::settle;
+use majiang_core::engine::Phase;
 use crate::ui::ButtonAction;
 
 /// 机关板边长（米）。和现在的方位字面片一样大，位置也完全对齐。
@@ -173,6 +175,14 @@ pub struct PlateAssets {
     /// 机关翻走时露出来的那个洞
     #[allow(dead_code)] // 建完洞之后就不再用了，留着是为了以后能换材质
     hole_material: Handle<StandardMaterial>,
+    /// **记分面**（一局结束后四块风位翻上来）：一块素黄铜底板，什么都不印。
+    /// 位置就是身份（四块板在四个风位上），数字由 `sync_score_digits` 用字模拼。
+    score_face: Handle<StandardMaterial>,
+    /// 记分面用的钮身：黑漆（只露侧边）
+    lacquer_body: Handle<StandardMaterial>,
+    /// 字模：0..9、`+`、`-`、`×`，白色字形，靠材质 `base_color` 染成刻痕色
+    digits: Vec<Handle<StandardMaterial>>,
+    digit_quad: Handle<Mesh>,
 }
 
 fn label_of(action: ButtonAction) -> &'static str {
@@ -356,6 +366,71 @@ pub fn setup(
         backs.push((ButtonAction::NewMatch, m));
     }
 
+    // —— 记分面（一局结束翻上来）——
+    //
+    // 四张黄铜面板：`uv_transform` 跟动作筹码一样要在 u 上镜像
+    // （背面是"绕 Z 翻 + 面片绕 X 翻"，两次下来 u 轴指向屏幕左）。
+    let uv_mirror = Affine2::from_scale_angle_translation(
+        Vec2::new(-1.0, 1.0),
+        0.0,
+        Vec2::new(1.0, 0.0),
+    );
+    // 分数牌的面：**黑漆 + 一圈细铜边**（贴图里就是漆、不印字）。
+    //
+    // 为什么不整块黄铜：90 mm 亮铜是桌面上除台呢之外面积最大的饱和色，而铜对台呢
+    // 只有 3.4:1 —— 和台呢是一对弱配，怎么调都像上了釉的陶片（用户 2026-11-18）。
+    // 改成黑漆底之后，桌面上"发光的"只剩那个数：铜压黑漆 6.56:1。
+    let score_tex: Handle<Image> = server.load("textures/labels/score.png");
+    let score_face = materials.add(StandardMaterial {
+        base_color_texture: Some(score_tex),
+        base_color: Color::WHITE,
+        // 漆：不是金属。给一层清漆当"釉"，暗灯下才有那道反光
+        metallic: 0.0,
+        perceptual_roughness: 0.30,
+        clearcoat: 0.8,
+        clearcoat_perceptual_roughness: 0.10,
+        cull_mode: None,
+        uv_transform: uv_mirror,
+        ..default()
+    });
+    // 钮身：跟面板同一块黑漆（翻上来看到的侧边也该是漆的）
+    let lacquer_body = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.06, 0.045, 0.035),
+        perceptual_roughness: 0.32,
+        clearcoat: 0.7,
+        clearcoat_perceptual_roughness: 0.12,
+        ..default()
+    });
+    // 数字字模：白字形，颜色由材质给（这里给铜色 —— 结算区唯一"发光"的东西）
+    let digit_mesh = meshes.add(Rectangle::new(settle::DIGIT_W, settle::DIGIT_H));
+    let mut digits = Vec::new();
+    for name in ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]
+        .into_iter()
+        .chain(["plus", "minus", "times"])
+    {
+        let file = if name.len() == 1 {
+            format!("textures/labels/digit_{name}.png")
+        } else {
+            format!("textures/labels/sign_{name}.png")
+        };
+        let tex: Handle<Image> = server.load(file);
+        digits.push(materials.add(StandardMaterial {
+            base_color_texture: Some(tex),
+            // 铜色（`#C8A460`）：整个结算区只有这几个字是铜的 —— "钱"就是这几个数
+            base_color: Color::srgb(0.784, 0.643, 0.376),
+            alpha_mode: AlphaMode::Blend,
+            // 刻字不开光照：凹进去的字"吃光"，让它吃高光反而糊
+            unlit: true,
+            cull_mode: None,
+            // **UV 转 180°，不是只镜像 u**：背面那套坐标对贴图做的是旋转 180°
+            uv_transform: Affine2::from_scale_angle_translation(
+                Vec2::new(-1.0, -1.0),
+                0.0,
+                Vec2::new(1.0, 1.0),
+            ),
+            ..default()
+        }));
+    }
     let hole_material_for_spawn = hole_material.clone();
     let assets = PlateAssets {
         body,
@@ -369,6 +444,10 @@ pub fn setup(
         hu_body,
         back_default,
         hole_material,
+        score_face,
+        lacquer_body,
+        digits,
+        digit_quad: digit_mesh,
     };
 
     // —— 每块板下面一个"洞" ——
@@ -436,7 +515,9 @@ pub fn setup(
             parent.spawn((
                 Mesh3d(assets.back_quad.clone()),
                 MeshMaterial3d(assets.back_default.clone()),
-                Transform::from_xyz(0.0, 0.0, -PLATE_T * 0.5)
+                // 往后挪 0.4 mm：不然这块面片**正好贴在钮身的背面**上，
+                // 两者同深度打架 —— 表现在圆角切点那两条竖线上（实测）。
+                Transform::from_xyz(0.0, 0.0, -(PLATE_T * 0.5 + 0.0004))
                     .with_rotation(Quat::from_rotation_x(std::f32::consts::PI)),
                 bevy::light::NotShadowCaster,
                 PlateBack(slot),
@@ -517,41 +598,140 @@ pub fn sync_plates(
         return;
     };
     let wanted = crate::ui::buttons_for(&table);
+    // 一局结束：**四块风位翻上来显示这把的账**（用户："翻机关吧，符合玩家的已有认知"）。
+    // 桌心那块不动 —— 它还挂着「继续 / 重开一将」。
+    let show_score = table.game.phase == Phase::Ended;
     // 每块板这一手挂的是哪个动作（后面钮身/背面都按它选材质）
     let mut action_of = [None; 5];
     for mut plate in &mut plates {
-        let action = wanted
-            .iter()
-            .map(|b| b.action)
-            .find(|a| action_slot(*a) == plate.slot);
+        let scoring = show_score && plate.slot < 4;
+        let action = if scoring {
+            None
+        } else {
+            wanted
+                .iter()
+                .map(|b| b.action)
+                .find(|a| action_slot(*a) == plate.slot)
+        };
         action_of[plate.slot] = action;
-        if plate.action != action {
+        let target = if action.is_some() || scoring { 1.0 } else { 0.0 };
+        if plate.action != action || plate.target != target {
             plate.action = action;
-            plate.target = if action.is_some() { 1.0 } else { 0.0 };
+            plate.target = target;
         }
     }
     // 背面贴图 + 钮身颜色跟着动作换。
     // 「胡」是唯一一颗反色的：朱红钮身 + 红底象牙字（用户 2026-11-17 定）。
     for (back, mut handle) in &mut backs {
-        let Some(action) = action_of[back.0] else { continue };
-        let mat = assets
-            .backs
-            .iter()
-            .find(|(a, _)| *a == action)
-            .map(|(_, m)| m.clone());
-        if let Some(mat) = mat
+        // 记分面优先：一局结束时那四块翻上来的应该是账，不是动作
+        let want = if show_score && back.0 < 4 {
+            Some(assets.score_face.clone())
+        } else {
+            action_of[back.0].and_then(|action| {
+                assets
+                    .backs
+                    .iter()
+                    .find(|(a, _)| *a == action)
+                    .map(|(_, m)| m.clone())
+            })
+        };
+        if let Some(mat) = want
             && handle.0 != mat
         {
             handle.0 = mat;
         }
     }
     for (body, mut handle) in &mut bodies {
-        let want = match action_of[body.0] {
-            Some(ButtonAction::Hu) => assets.hu_body.clone(),
-            _ => assets.ivory.clone(),
+        let want = if show_score && body.0 < 4 {
+            assets.lacquer_body.clone()
+        } else {
+            match action_of[body.0] {
+                Some(ButtonAction::Hu) => assets.hu_body.clone(),
+                _ => assets.ivory.clone(),
+            }
         };
         if handle.0 != want {
             handle.0 = want;
+        }
+    }
+}
+
+/// 记分面上一块数字（挂在机关背面下面，跟着板一起翻）。
+#[derive(Component)]
+pub struct ScoreDigit;
+
+/// 把四家的「本局 / 累计」拼成刻字摆在四块记分面上。
+///
+/// 为什么不烘成图：分数每局都变。字模是现成的（`digit_0..9` + `+ − ×`，白色字形），
+/// 这里只负责摆位置 —— 一行字就是一串小面片，宽度按格宽累加、整体居中。
+///
+/// 只在"翻上来"的时候存在；换局（`phase` 离开 `Ended`）就全删掉。
+pub fn sync_score_digits(
+    mut commands: Commands,
+    table: Res<crate::play::Table>,
+    assets: Option<Res<PlateAssets>>,
+    backs: Query<(Entity, &PlateBack, Option<&Children>), With<PlateBack>>,
+    children: Query<&Children>,
+    digits: Query<(), With<ScoreDigit>>,
+    mut last: Local<Option<Vec<i32>>>,
+) {
+    let Some(assets) = assets else {
+        return;
+    };
+    let showing = table.game.phase == Phase::Ended;
+    let (now, total) = crate::play::scores(&table);
+    let mut want: Vec<i32> = Vec::new();
+    if showing {
+        want.extend(now);
+        want.extend(total);
+    }
+    if last.as_ref() == Some(&want) {
+        return;
+    }
+    *last = Some(want);
+    // 先清掉上一局的数字（挂在背面下面、带 `ScoreDigit` 的那些）
+    for (_, _, kids) in &backs {
+        let Some(kids) = kids else { continue };
+        for kid in kids.iter() {
+            if digits.contains(kid) {
+                commands.entity(kid).despawn();
+            } else if let Ok(grand) = children.get(kid) {
+                for g in grand.iter() {
+                    if digits.contains(g) {
+                        commands.entity(g).despawn();
+                    }
+                }
+            }
+        }
+    }
+    if !showing {
+        return;
+    }
+    for (entity, back, _) in &backs {
+        let seat = back.0;
+        if seat > 3 {
+            continue;
+        }
+        // 铜牌上只有一个数：本局得分。位置就是身份，不写风也不写座位名。
+        let text = settle::score_text(now[seat]);
+        let k = settle::SCORE_H / settle::DIGIT_H;
+        let step = settle::DIGIT_W * k;
+        let width = step * text.chars().count() as f32;
+        for (i, ch) in text.chars().enumerate() {
+            let Some(g) = settle::glyph_of(ch) else {
+                continue;
+            };
+            // 背面那套坐标是"绕 X 翻 180°"的：它的 +X 指向屏幕**左**。
+            // 所以要反着排，否则 "−5" 会摆成 "5−"（实测踩过）。
+            let x = width / 2.0 - step * (i as f32 + 0.5);
+            commands.entity(entity).with_children(|parent| {
+                parent.spawn((
+                    ScoreDigit,
+                    Mesh3d(assets.digit_quad.clone()),
+                    MeshMaterial3d(assets.digits[g].clone()),
+                    Transform::from_xyz(x, 0.0, 0.0006).with_scale(Vec3::new(k, k, 1.0)),
+                ));
+            });
         }
     }
 }

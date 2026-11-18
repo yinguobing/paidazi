@@ -225,7 +225,6 @@ fn main() {
                 motion::animate_entry,
                 motion::animate_lift,
                 motion::apply_pose,
-                ui::sync_settlement,
                 ui::sync_hud,
                 play::log_result,
                 scene::animate_fireflies,
@@ -249,7 +248,13 @@ fn main() {
     // 机关相关的系统单独一组（上面那串已经快到 Bevy 的 20 元组上限了）
     app.add_systems(
         Update,
-        (mechanism::sync_holes, mechanism::debug_plate_faces),
+        (
+            mechanism::sync_holes,
+            mechanism::debug_plate_faces,
+            mechanism::sync_score_digits,
+        )
+            // 记分面要读牌局（一局结束才翻上来），开局之前这张桌子还没有 Table
+            .run_if(resource_exists::<play::Table>),
     );
     // 结算牌：一局结束后摆在赢家那一侧（荒庄摆一块宽的）
     app.add_systems(

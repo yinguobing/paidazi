@@ -99,7 +99,8 @@ impl BootAssets {
                 .map(|n| server.load(format!("textures/wind/{n}.png")))
                 .collect(),
             sounds: SoundBank::load(server),
-            voice: if crate::tuning::tuning().no_voice {
+            // `MJ3D_FAST` 也不读音：既省等待，也省加载
+            voice: if crate::tuning::tuning().no_voice || crate::tuning::tuning().fast {
                 None
             } else {
                 Some(VoiceBank::load(server))

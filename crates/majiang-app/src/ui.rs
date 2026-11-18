@@ -273,8 +273,6 @@ pub struct UiAssets {
     pub font: Handle<Font>,
     /// 上次建出来的按钮（动作 + 文案）。文案也会变（报听 ↔ 取消报听），所以一起比。
     pub last_buttons: Vec<(ButtonAction, &'static str)>,
-    /// 上次画出来的结算内容（一样就不重画）
-    pub last_settlement: play::Settlement,
 }
 
 /// 每帧算好的按钮矩形（逻辑像素，原点左上）。
@@ -295,12 +293,6 @@ impl BarLayout {
 #[derive(Component)]
 pub struct BarRoot;
 
-#[derive(Component)]
-pub struct SettlementPanel;
-
-/// 结算卡上的两种字号：标题一行大字，说明几行小字。
-const TITLE_PX: f32 = 34.0;
-const DETAIL_PX: f32 = 26.0;
 
 /// 调光灯 HUD 的文本实体（只在 `MJ3D_LIGHT_TUNE=1` 时存在）。
 #[derive(Component)]
@@ -374,7 +366,6 @@ pub fn spawn_ui(commands: &mut Commands, font: Handle<Font>) {
     commands.insert_resource(UiAssets {
         font: font.clone(),
         last_buttons: Vec::new(),
-        last_settlement: play::Settlement::default(),
     });
     commands.init_resource::<BarLayout>();
 
@@ -872,70 +863,6 @@ pub fn handle_clicks(
     }
 }
 
-/// 结算面板：一局结束才出现，换局就换内容。
-pub fn sync_settlement(
-    mut commands: Commands,
-    table: Res<Table>,
-    ui: Option<ResMut<UiAssets>>,
-    panels: Query<Entity, With<SettlementPanel>>,
-) {
-    let Some(mut ui) = ui else {
-        return;
-    };
-    let panel = play::settlement(&table);
-    if panel == ui.last_settlement {
-        return;
-    }
-    ui.last_settlement = panel.clone();
-
-    for entity in &panels {
-        commands.entity(entity).despawn();
-    }
-    if panel.is_empty() {
-        return;
-    }
-
-    let font = ui.font.clone();
-    commands
-        .spawn((
-            SettlementPanel,
-            Node {
-                position_type: PositionType::Absolute,
-                top: px(86),
-                left: percent(50),
-                // 一块居中的半透明"结算卡"，压在台呢上也读得清
-                margin: UiRect::left(percent(-27)),
-                width: percent(54),
-                padding: UiRect::axes(px(28), px(18)),
-                justify_content: JustifyContent::Center,
-                flex_direction: FlexDirection::Column,
-                align_items: AlignItems::Center,
-                row_gap: px(8),
-                border: UiRect::all(px(1)),
-                border_radius: BorderRadius::all(px(PLAQUE_RADIUS)),
-                ..default()
-            },
-            BackgroundColor(INK_PANEL),
-            BorderColor::all(BRASS),
-        ))
-        .with_children(|parent| {
-            // 标题一行大字，说明几行小字：字号跟内容走，不跟序号走
-            for (text, size) in std::iter::once((&panel.headline, TITLE_PX))
-                .chain(panel.details.iter().map(|line| (line, DETAIL_PX)))
-            {
-                parent.spawn((
-                    Text::new(text.clone()),
-                    TextFont {
-                        font: font.clone().into(),
-                        font_size: FontSize::Px(size),
-                        ..default()
-                    },
-                    TextColor(TEXT_LIGHT),
-                ));
-            }
-        });
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1051,9 +978,8 @@ mod tests {
         t.game.phase = Phase::Ended;
         t.game.result = Some(RoundResult::Draw);
         assert_eq!(labels(&buttons_for(&t)), vec!["下一局"]);
-        let panel = play::settlement(&t);
-        assert!(panel.headline.contains("荒庄"), "结算文案：{panel:?}");
-        assert!(panel.details[0].contains("分数"), "结算文案：{panel:?}");
+        // 屏幕上不再有结算卡片：一局结束的信息全在桌上（番牌 / 荒庄牌 / 四块铜牌）
+        assert!(matches!(crate::play::settle_plaques(&t), crate::play::Plaques::Draw));
     }
 
     /// 一将打完：按钮换成"再来一将"，按下去分数清零、回东圈。
