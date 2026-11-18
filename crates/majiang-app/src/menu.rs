@@ -44,12 +44,29 @@ fn env_vec3(key: &str, default: Vec3) -> Vec3 {
     }
 }
 
+/// 灯的局部特写：镜头贴着灯（0.35 m 左右），灯只露出左半边，右半边是墙。
 fn eye() -> Vec3 {
-    env_vec3("MJ3D_MENU_EYE", Vec3::new(0.30, 1.10, 1.10))
+    env_vec3("MJ3D_MENU_EYE", Vec3::new(0.50, 1.03, 0.52))
 }
 
 fn look_at() -> Vec3 {
-    env_vec3("MJ3D_MENU_LOOK", Vec3::new(-0.10, 0.66, -0.20))
+    env_vec3("MJ3D_MENU_LOOK", Vec3::new(-0.02, 1.14, -0.30))
+}
+
+/// 光圈（f 值）：越小景深越浅。0.9 是"只有一片清楚、其余化开"那一档
+fn aperture() -> f32 {
+    std::env::var("MJ3D_MENU_FSTOP")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0.52)
+}
+
+/// 弥散圆上限（像素）：模糊到底糊成多大一块
+fn coc() -> f32 {
+    std::env::var("MJ3D_MENU_COC")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(26.0)
 }
 
 /// 对焦距离：`MJ3D_MENU_FOCAL` 可调（"看不清"的那个旋钮）
@@ -57,7 +74,7 @@ fn focal() -> f32 {
     std::env::var("MJ3D_MENU_FOCAL")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(1.6)
+        .unwrap_or(0.52)
 }
 
 
@@ -72,6 +89,42 @@ const LAMP_LIGHT_Y: f32 = -0.72 + 1.95;
 const WALL_BACK_Z: f32 = -1.55;
 const WALL_LEFT_X: f32 = -1.55;
 const WALL_H: f32 = 3.8;
+
+/// 圆台（截头圆锥）：灯罩就是这个形状 —— 上窄下宽。
+///
+/// Bevy 没有现成的截头圆锥（`Cone` 是尖顶的），手搓一圈四边形就够了。
+/// 两端开口（灯罩本来就是通的）；UV 给一圈 u、上下两档 v，贴织纹用。
+fn frustum(r_top: f32, r_bottom: f32, h: f32, segments: usize) -> Mesh {
+    use bevy::asset::RenderAssetUsages;
+    use bevy::mesh::{Indices, PrimitiveTopology};
+
+    let mut positions = Vec::new();
+    let mut normals = Vec::new();
+    let mut uvs = Vec::new();
+    let mut indices = Vec::new();
+    let slope = (r_bottom - r_top) / h;
+    for i in 0..=segments {
+        let a = i as f32 / segments as f32 * std::f32::consts::TAU;
+        let (s, c) = a.sin_cos();
+        positions.push([c * r_bottom, -h / 2.0, s * r_bottom]);
+        positions.push([c * r_top, h / 2.0, s * r_top]);
+        let n = Vec3::new(c, slope, s).normalize();
+        normals.push([n.x, n.y, n.z]);
+        normals.push([n.x, n.y, n.z]);
+        let u = i as f32 / segments as f32;
+        uvs.push([u, 1.0]);
+        uvs.push([u, 0.0]);
+    }
+    for i in 0..segments as u32 {
+        let b = i * 2;
+        indices.extend([b, b + 1, b + 2, b + 1, b + 3, b + 2]);
+    }
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+        .with_inserted_indices(Indices::U32(indices))
+}
 
 // --- 组件 / 资源 ---------------------------------------------------------
 
@@ -169,8 +222,8 @@ pub fn enter(
     } else {
     commands.entity(cam).insert(DepthOfField {
         focal_distance: focal(),
-        aperture_f_stops: 1.4,
-        max_circle_of_confusion_diameter: 34.0,
+        aperture_f_stops: aperture(),
+        max_circle_of_confusion_diameter: coc(),
         max_depth: 12.0,
         ..default()
     });
@@ -184,7 +237,8 @@ pub fn enter(
     let wall_mat = materials.add(StandardMaterial {
         base_color_texture: Some(server.load("textures/floor_planks.jpg")),
         // 压暗：夜里的墙只该剩一点点反光
-        base_color: Color::srgb(0.30, 0.24, 0.19),
+        // 墙要比灯**冷、暗**：不然整幅画一片暖褐，灯和墙分不开（用户："像地下赌场"）
+        base_color: Color::srgb(0.30, 0.30, 0.31),
         uv_transform: bevy::math::Affine2::from_scale(Vec2::splat(3.0)),
         perceptual_roughness: 0.82,
         ..default()
@@ -280,7 +334,7 @@ pub fn enter(
                 MenuProp,
                 SpotLight {
                     color: Color::srgb(1.0, 0.84, 0.62),
-                    intensity: 60_000.0,
+                    intensity: 95_000.0,
                     range: 7.0,
                     inner_angle: 0.35,
                     outer_angle: 0.85,
@@ -298,14 +352,22 @@ pub fn enter(
     //
     // 灯本身是视觉主角，得看得见：一个直筒灯罩（罩口朝下）+ 里面一颗发光的灯芯
     // + 一根吊到画面外的灯绳。聚光灯（`LAMP_HEIGHT` = 1.23 m）就在罩口那一圈里。
+    // 灯罩：**纸/布**的质感（复用台呢那张织纹贴图）—— 近看时金属太"CG"，
+    // 纸罩被灯芯透过来的那种不均匀才是真的。
     let shade_outer = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.16, 0.13, 0.10),
-        metallic: 0.45,
-        perceptual_roughness: 0.45,
-        // 从下往上看，看到的是罩子的**内壁**：内壁得是发暖光的，
-        // 否则灯就是一坨黑铁盒子（第一版就长这样）
-        emissive: LinearRgba::new(0.55, 0.36, 0.18, 1.0),
+        base_color_texture: Some(server.load("textures/felt_diffuse.jpg")),
+        base_color: Color::srgb(0.92, 0.80, 0.62),
+        emissive: LinearRgba::new(0.72, 0.48, 0.24, 1.0),
+        perceptual_roughness: 0.78,
+        // 双面：从下往上看看到的是内壁
         cull_mode: None,
+        uv_transform: bevy::math::Affine2::from_scale(Vec2::splat(2.0)),
+        ..default()
+    });
+    let brass = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.70, 0.56, 0.32),
+        metallic: 0.85,
+        perceptual_roughness: 0.35,
         ..default()
     });
     let bulb_mat = materials.add(StandardMaterial {
@@ -318,7 +380,7 @@ pub fn enter(
         commands
             .spawn((
                 MenuProp,
-                Mesh3d(meshes.add(Cylinder::new(0.115, shade_h).mesh())),
+                Mesh3d(meshes.add(frustum(0.072, 0.128, shade_h, 48))),
                 MeshMaterial3d(shade_outer),
                 Transform::from_xyz(0.0, LAMP_LIGHT_Y - 0.02 + shade_h / 2.0, 0.0),
                 // 罩子不投影：聚光灯就在罩口里，罩子投影会在桌上扣一个黑圈
@@ -326,6 +388,24 @@ pub fn enter(
             ))
             .id(),
     );
+    // 上下两道铜箍：近看时是"这盏灯有做工"的唯一暗示
+    for (y, r) in [
+        (LAMP_LIGHT_Y - 0.02 + shade_h, 0.074),
+        (LAMP_LIGHT_Y - 0.02, 0.130),
+    ] {
+        backdrop.props.push(
+            commands
+                .spawn((
+                    MenuProp,
+                    Mesh3d(meshes.add(Cylinder::new(r, 0.008).mesh())),
+                    MeshMaterial3d(brass.clone()),
+                    Transform::from_xyz(0.0, y, 0.0),
+                    bevy::light::NotShadowCaster,
+                ))
+                .id(),
+        );
+    }
+
     // 灯芯：罩口里面那颗圆
     backdrop.props.push(
         commands
@@ -342,13 +422,13 @@ pub fn enter(
     // 交叉两片 —— 跟萤火虫同一个做法，不新增材质类型。
     let glow_mat = materials.add(StandardMaterial {
         base_color_texture: Some(server.load("textures/firefly_glow.png")),
-        base_color: Color::srgba(1.0, 0.86, 0.62, 1.0),
+        base_color: Color::srgba(1.0, 0.86, 0.62, 0.55),
         alpha_mode: AlphaMode::Blend,
         unlit: true,
         cull_mode: None,
         ..default()
     });
-    let glow = meshes.add(Rectangle::new(0.55, 0.55).mesh());
+    let glow = meshes.add(Rectangle::new(0.34, 0.34).mesh());
     for rot in [Quat::IDENTITY, Quat::from_rotation_y(std::f32::consts::FRAC_PI_2)] {
         backdrop.props.push(
             commands
