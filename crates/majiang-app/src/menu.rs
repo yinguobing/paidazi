@@ -126,6 +126,44 @@ fn frustum(r_top: f32, r_bottom: f32, h: f32, segments: usize) -> Mesh {
         .with_inserted_indices(Indices::U32(indices))
 }
 
+/// 同上，但**法线朝里**（绕序反过来）：这是灯罩的内壁。
+///
+/// 从罩口往里看，看到的是远侧内壁的"正面" —— 只有法线朝里，它才会被正常着色；
+/// 拿外壁的背面当内壁，背面永远按"背离光源"算，整个罩口就是黑的（试过）。
+fn frustum_inner(r_top: f32, r_bottom: f32, h: f32, segments: usize) -> Mesh {
+    use bevy::asset::RenderAssetUsages;
+    use bevy::mesh::{Indices, PrimitiveTopology};
+
+    let mut positions = Vec::new();
+    let mut normals = Vec::new();
+    let mut uvs = Vec::new();
+    let mut indices = Vec::new();
+    let slope = (r_bottom - r_top) / h;
+    for i in 0..=segments {
+        let a = i as f32 / segments as f32 * std::f32::consts::TAU;
+        let (s, c) = a.sin_cos();
+        positions.push([c * r_bottom, -h / 2.0, s * r_bottom]);
+        positions.push([c * r_top, h / 2.0, s * r_top]);
+        // 法线取反：朝轴心
+        let n = Vec3::new(-c, -slope, -s).normalize();
+        normals.push([n.x, n.y, n.z]);
+        normals.push([n.x, n.y, n.z]);
+        let u = i as f32 / segments as f32;
+        uvs.push([u, 1.0]);
+        uvs.push([u, 0.0]);
+    }
+    for i in 0..segments as u32 {
+        let b = i * 2;
+        // 绕序反过来
+        indices.extend([b, b + 2, b + 1, b + 1, b + 2, b + 3]);
+    }
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+        .with_inserted_indices(Indices::U32(indices))
+}
+
 // --- 组件 / 资源 ---------------------------------------------------------
 
 /// 主菜单这一屏的实体（离场时一起删）
@@ -220,6 +258,8 @@ pub fn enter(
     if std::env::var("MJ3D_NO_DOF").is_ok() {
         bevy::log::info!("菜单：跳过景深/辉光（MJ3D_NO_DOF）");
     } else {
+    // 辉光（`Bloom`）在我们这套相机上会把整帧卡住 —— 带不带 `Hdr` 都复现过（见 PLAN §44），
+    // 所以灯的"光晕"用一张光斑贴图（交叉两片）伪造，跟萤火虫同一招。
     commands.entity(cam).insert(DepthOfField {
         focal_distance: focal(),
         aperture_f_stops: aperture(),
@@ -355,14 +395,37 @@ pub fn enter(
     // 灯罩是**纸糊的罩子，自己不发光**（用户 2026-11-18 晚上纠正）：
     // 它是被**上面那盏灯**照亮的 —— 所以上半截亮、往下渐暗，罩口里面是暗的。
     // 之前那版让它内壁自发光，看着像"一盏发光的灯"，方向就错了。
-    let shade_outer = materials.add(StandardMaterial {
+    // 纸罩：**是灯，自己在发光**（用户 2026-11-18 深夜纠正）。
+    //
+    // 工程上要分两件事，别混：
+    //   1. **看起来在发光** —— 材质自发光（Bevy 的自发光面**不会照亮别的东西**，
+    //      这是实时渲染的通例，不是 Bevy 的毛病）；
+    //   2. **真的照亮周围** —— 罩子里放一盏点光（灯芯那颗），墙、灯绳、纸罩内壁靠它照。
+    // 只做 1 会像一块塑料发光板；只做 2 纸罩本身是暗的。两样一起才有"纸灯"。
+    let paper_outer = materials.add(StandardMaterial {
         base_color_texture: Some(server.load("textures/paper.jpg")),
-        base_color: Color::srgb(0.94, 0.88, 0.78),
+        base_color: Color::srgb(0.96, 0.90, 0.80),
         perceptual_roughness: 0.92,
-        // 纸有点透：给一点点自发光当"透进来的光"，但绝不能让罩子看起来是光源
-        emissive: LinearRgba::new(0.05, 0.035, 0.018, 1.0),
-        // 双面：从下往上看看到的是内壁（内壁应当更暗，但没有单独的材质就先这样）
+        // 纸透光：整块纸暖着亮起来（自发光只负责"看起来在发光"，
+        // 真正的照明靠罩子里那盏点光）。薄纸在灯下就是这个亮度，太暗就成纸板
+        emissive: LinearRgba::new(1.05, 0.74, 0.42, 1.0),
+        ..default()
+    });
+    // 内壁：灯泡就在它里面，所以比外壁更亮、更白
+    let paper_inner = materials.add(StandardMaterial {
+        base_color_texture: Some(server.load("textures/paper.jpg")),
+        base_color: Color::srgb(1.0, 0.95, 0.86),
+        perceptual_roughness: 0.95,
+        emissive: LinearRgba::new(1.9, 1.45, 0.95, 1.0),
+        // 两面都画：绕序写反了就看不见（试过一次），别指望它
         cull_mode: None,
+        ..default()
+    });
+
+    // 灯芯：罩子里那颗发光的灯泡
+    let bulb_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(1.0, 0.93, 0.78),
+        emissive: LinearRgba::new(6.0, 4.4, 2.6, 1.0),
         ..default()
     });
     let brass = materials.add(StandardMaterial {
@@ -377,13 +440,57 @@ pub fn enter(
             .spawn((
                 MenuProp,
                 Mesh3d(meshes.add(frustum(0.072, 0.128, shade_h, 48))),
-                MeshMaterial3d(shade_outer),
+                MeshMaterial3d(paper_outer),
                 Transform::from_xyz(0.0, LAMP_LIGHT_Y - 0.02 + shade_h / 2.0, 0.0),
                 // 罩子不投影：聚光灯就在罩口里，罩子投影会在桌上扣一个黑圈
                 bevy::light::NotShadowCaster,
             ))
             .id(),
     );
+    // 内壁（法线朝里，从罩口往里看就是它）
+    backdrop.props.push(
+        commands
+            .spawn((
+                MenuProp,
+                Mesh3d(meshes.add(frustum_inner(0.0705, 0.1265, shade_h * 0.99, 48))),
+                MeshMaterial3d(paper_inner),
+                Transform::from_xyz(0.0, LAMP_LIGHT_Y - 0.02 + shade_h / 2.0, 0.0),
+                bevy::light::NotShadowCaster,
+            ))
+            .id(),
+    );
+
+    // 灯泡：罩口里露出来的那一小颗
+    backdrop.props.push(
+        commands
+            .spawn((
+                MenuProp,
+                Mesh3d(meshes.add(Sphere::new(0.026).mesh())),
+                MeshMaterial3d(bulb_mat),
+                Transform::from_xyz(0.0, LAMP_LIGHT_Y + 0.03, 0.0),
+                bevy::light::NotShadowCaster,
+            ))
+            .id(),
+    );
+    // **罩子里那盏灯**：它才是"照亮周围"的那一个（纸罩的亮靠材质自发光，
+    // 自发光不照明，见上面那段注释）。不投影 —— 罩子自己就在它上面。
+    backdrop.props.push(
+        commands
+            .spawn((
+                MenuProp,
+                PointLight {
+                    color: Color::srgb(1.0, 0.84, 0.60),
+                    // 亮一点：**墙面上要能看出这盏灯在照它**，这才是"它在发光"的证据
+                    intensity: 900.0,
+                    range: 6.0,
+                    shadow_maps_enabled: false,
+                    ..default()
+                },
+                Transform::from_xyz(0.0, LAMP_LIGHT_Y + 0.03, 0.0),
+            ))
+            .id(),
+    );
+
     // 上下两道铜箍：近看时是"这盏灯有做工"的唯一暗示
     for (y, r) in [
         (LAMP_LIGHT_Y - 0.02 + shade_h, 0.074),
@@ -401,27 +508,6 @@ pub fn enter(
                 .id(),
         );
     }
-
-    // 灯罩上面那盏灯：真正照它的光。**位置在罩子上方**（用户："被它上边的灯照亮"），
-    // 往下打在纸罩的顶面和外侧面上 —— 这就是"上半截亮、罩口暗"的来源。
-    backdrop.props.push(
-        commands
-            .spawn((
-                MenuProp,
-                SpotLight {
-                    color: Color::srgb(1.0, 0.86, 0.62),
-                    intensity: 90_000.0,
-                    range: 3.0,
-                    inner_angle: 0.25,
-                    outer_angle: 0.75,
-                    shadow_maps_enabled: false,
-                    ..default()
-                },
-                Transform::from_xyz(0.12, LAMP_LIGHT_Y + 0.75, 0.18)
-                    .looking_at(Vec3::new(0.0, LAMP_LIGHT_Y + 0.05, 0.0), Vec3::Y),
-            ))
-            .id(),
-    );
 
     // ---- 文字菜单 ----
     spawn_text(&mut commands, &assets, &mut backdrop);
@@ -522,7 +608,10 @@ pub fn exit(
     }
     if let Ok((entity, mut tf)) = camera.single_mut() {
         // 牌局不要景深（牌面的字必须清楚）
-        commands.entity(entity).remove::<DepthOfField>();
+        commands
+            .entity(entity)
+            .remove::<DepthOfField>()
+            ;
         // **镜头要交回牌局机位**：菜单把它拉到平视了，不还回去的话开局是"盯着墙打球"。
         // `camera_control` 只在顶视过渡时写镜头，平时不写，所以这里得显式还原。
         *tf = crate::scene::camera_transform(rig.pitch_deg, rig.height, rig.back, rig.overhead);
