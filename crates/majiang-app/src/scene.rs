@@ -1802,7 +1802,11 @@ pub fn leave_play_camera(
         table.as_deref().map(|t| t.game.log.len()).unwrap_or(0),
         table.as_deref().map(|t| t.game.phase),
     );
-    if let Some(table) = table.as_deref()
+    // 一将打完了就别存 —— 否则下次启动会冒出"继续"一个已经打完的局
+    if table.as_deref().is_some_and(|t| t.series.match_over) {
+        crate::resume::clear();
+        info!("一将打完，清掉中途存档");
+    } else if let Some(table) = table.as_deref()
         && crate::resume::should_save(&table.game)
     {
         let mut record = table.record.clone();
