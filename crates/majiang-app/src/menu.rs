@@ -128,7 +128,12 @@ pub enum MenuAct {
     About,
     Quit,
     Back,
-    RuleCycle,
+    /// 进"规矩"那页（三级）
+    Rules,
+    /// 选中第几套规矩
+    Rule(usize),
+    /// 只显示、点了不做事（关于页那几行）
+    Noop,
     Volume(i8),
     Pace(i8),
     HintCycle,
@@ -142,6 +147,8 @@ pub struct MenuNav {
     pub focus: usize,
     /// 鼠标悬停的条目
     pub hovered: Option<Entity>,
+    /// 从哪一页进来的（返回时弹回去，三级菜单就靠它）
+    pub history: Vec<u8>,
 }
 
 /// 手调时的读数（按 `T` 显隐；按 `P` 把当前值打进日志）
@@ -157,8 +164,6 @@ pub struct TuneHud {
 /// 屏幕上的标题/条目字号（逻辑像素）
 const TITLE_PX: f32 = 92.0;
 const ITEM_PX: f32 = 34.0;
-/// 二级页（设置/关于）条目小一档
-const ITEM_PX_SM: f32 = 26.0;
 
 /// 菜单的选择（规矩、页码）。**跨菜单会话保留**，所以是全局资源。
 #[derive(Resource, Default)]
@@ -762,7 +767,7 @@ fn spawn_text(
                 position_type: PositionType::Absolute,
                 left: percent(0.0),
                 width: percent(100.0),
-                bottom: percent(30.0),
+                bottom: percent(26.0),
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::Center,
                 row_gap: px(6),
@@ -775,6 +780,7 @@ fn spawn_text(
     // 标题 + 铜线（三页共用，不参与换页）
     commands.entity(root).with_children(|root| {
         root.spawn((
+            MenuTitle,
             Text::new("麻将"),
             TextFont {
                 font: font.clone(),
@@ -796,7 +802,7 @@ fn spawn_text(
     });
 
     // 每一页一个子容器；条目都带 `MenuItem{page}`，换页只切显隐
-    for page in 0..3u8 {
+    for page in 0..4u8 {
         let list = commands
             .spawn((
                 MenuPageRoot(page),
@@ -821,7 +827,7 @@ fn spawn_text(
                     Text::new(label),
                     TextFont {
                         font: font.clone(),
-                        font_size: FontSize::Px(if page == 0 { ITEM_PX } else { ITEM_PX_SM }),
+                        font_size: FontSize::Px(if page == 0 { ITEM_PX } else { 22.0 }),
                         ..default()
                     },
                     TextColor(DIM),
@@ -833,7 +839,7 @@ fn spawn_text(
                     // 选中标记会跳回上一次的位置（用户实测的"跳来跳去"）。
                     Node {
                         width: px(420),
-                        height: px(if page == 0 { 46 } else { 38 }),
+                        height: px(if page == 0 { 46 } else { 32 }),
                         justify_content: JustifyContent::Center,
                         align_items: AlignItems::Center,
                         ..default()
@@ -842,29 +848,6 @@ fn spawn_text(
             }
         });
     }
-
-    // 规矩那行：只在第 0 页
-    let rules = commands
-        .spawn((
-            MenuPageRoot(0),
-            Node {
-                margin: UiRect::top(px(14)),
-                display: Display::Flex,
-                ..default()
-            },
-            Text::new(rule_line(0)),
-            TextFont {
-                font: font.clone(),
-                font_size: FontSize::Px(20.0),
-                ..default()
-            },
-            TextColor(DIM),
-            TextLayout::new(Justify::Center, LineBreak::WordBoundary),
-            RuleLine,
-        ))
-        .id();
-    commands.entity(root).add_child(rules);
-    backdrop.ui.push(rules);
 
     // 手调读数（默认隐藏）
     let hud = commands
@@ -895,28 +878,12 @@ fn spawn_text(
 #[derive(Component)]
 pub struct MenuPageRoot(pub u8);
 
-/// 规矩那一行（换规矩时要重写）
+/// 那一行大标题（首页「麻将」，二级页是自己的名字）
 #[derive(Component)]
-pub struct RuleLine;
-
-/// 三行规矩里的选中项用「」括起来
-fn rule_line(rule: usize) -> String {
-    RULES
-        .iter()
-        .enumerate()
-        .map(|(i, (_, name))| {
-            if i == rule {
-                format!("「{name}」")
-            } else {
-                name.to_string()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("　")
-}
+pub struct MenuTitle;
 
 /// 设置页的条目字面：带上当前值，一眼能看出调到多少
-pub fn item_label(act: MenuAct, settings: &MenuSettings) -> String {
+pub fn item_label(act: MenuAct, settings: &MenuSettings, rule: usize) -> String {
     let pct = |v: Option<f32>| format!("{:.0}%", v.unwrap_or(1.0) * 100.0);
     match act {
         MenuAct::Volume(-1) => format!("- 牌声 {}", pct(settings.inner.sfx_volume)),
@@ -935,6 +902,15 @@ pub fn item_label(act: MenuAct, settings: &MenuSettings) -> String {
             "听牌提示 {}",
             hint_name(settings.inner.hint.unwrap_or(crate::hint::Hint::Off))
         ),
+        MenuAct::Rules => format!("规矩 {}", RULES[rule.min(RULES.len() - 1)].1),
+        MenuAct::Rule(i) => {
+            let name = RULES[i.min(RULES.len() - 1)].1;
+            if rule == i {
+                format!("「{name}」")
+            } else {
+                name.to_string()
+            }
+        }
         other => page_items(1)
             .into_iter()
             .find(|(_, a)| *a == other)
@@ -946,13 +922,14 @@ pub fn item_label(act: MenuAct, settings: &MenuSettings) -> String {
 /// 各页的条目表：`(字面, 动作)`。顺序就是上下键的顺序。
 pub fn page_items(page: u8) -> Vec<(&'static str, MenuAct)> {
     match page {
+        // 一级：只有四件事（用户："首页仅保留开始、设置、关于、退出"）
         0 => vec![
             ("开始一将", MenuAct::Start),
             ("设置", MenuAct::Settings),
             ("关于", MenuAct::About),
-            ("规矩", MenuAct::RuleCycle),
             ("退出", MenuAct::Quit),
         ],
+        // 二级：设置（"规矩"是三级入口）
         1 => vec![
             ("牌声 -", MenuAct::Volume(-1)),
             ("牌声 +", MenuAct::Volume(1)),
@@ -961,13 +938,23 @@ pub fn page_items(page: u8) -> Vec<(&'static str, MenuAct)> {
             ("节奏 -", MenuAct::Pace(-1)),
             ("节奏 +", MenuAct::Pace(1)),
             ("听牌提示", MenuAct::HintCycle),
+            ("规矩", MenuAct::Rules),
             ("还原出厂", MenuAct::ResetAll),
             ("返回", MenuAct::Back),
         ],
+        // 二级：关于
+        2 => vec![
+            ("版本 0.2.0", MenuAct::Noop),
+            ("字体 朱雀仿宋（OFL 1.1）", MenuAct::Noop),
+            ("壁画 永乐宫《朝元图》（公有领域）", MenuAct::Noop),
+            ("返回", MenuAct::Back),
+        ],
+        // 三级：规矩
         _ => vec![
-            ("版本 0.2.0", MenuAct::Back),
-            ("字体 朱雀仿宋（OFL 1.1）", MenuAct::Back),
-            ("壁画 永乐宫《朝元图》（公有领域）", MenuAct::Back),
+            ("山西", MenuAct::Rule(0)),
+            ("太原立四", MenuAct::Rule(1)),
+            ("榆次", MenuAct::Rule(2)),
+            ("长治推倒胡", MenuAct::Rule(3)),
             ("返回", MenuAct::Back),
         ],
     }
@@ -1144,20 +1131,28 @@ pub fn apply(
             exit.write(AppExit::Success);
         }
         MenuAct::Settings => {
+            nav.history.push(nav.page);
             nav.page = 1;
             nav.focus = 0;
         }
         MenuAct::About => {
+            nav.history.push(nav.page);
             nav.page = 2;
             nav.focus = 0;
         }
+        MenuAct::Rules => {
+            nav.history.push(nav.page);
+            nav.page = 3;
+            nav.focus = choice.rule;
+        }
         MenuAct::Back => {
-            nav.page = 0;
+            nav.page = nav.history.pop().unwrap_or(0);
             nav.focus = 0;
         }
-        MenuAct::RuleCycle => {
-            choice.rule = (choice.rule + 1) % RULES.len();
+        MenuAct::Rule(i) => {
+            choice.rule = i.min(RULES.len() - 1);
         }
+        MenuAct::Noop => {}
         MenuAct::Volume(k) => settings.bump_volume(k),
         MenuAct::Pace(k) => settings.bump_pace(k),
         MenuAct::HintCycle => settings.cycle_hint(),
@@ -1224,25 +1219,24 @@ fn hint_name(h: crate::hint::Hint) -> &'static str {
     }
 }
 
-/// 规矩那一行的查询（Clippy：拆个别名出来，省得类型太长）
-type RuleLineQuery<'w, 's> =
-    Query<'w, 's, (&'static mut Text, &'static mut TextColor), (With<RuleLine>, Without<MenuItem>)>;
-
 /// 把焦点/悬停画出来：目标行加「› 」并提亮，其余压暗；同时按页切显隐、刷新规矩行。
 pub fn sync_menu(
     nav: Res<MenuNav>,
     choice: Res<MenuChoice>,
     settings: Res<MenuSettings>,
-    mut items: Query<(
-        Entity,
-        &MenuItem,
-        &ComputedNode,
-        &UiGlobalTransform,
-        &mut Text,
-        &mut TextColor,
-    )>,
+    mut items: Query<
+        (
+            Entity,
+            &MenuItem,
+            &ComputedNode,
+            &UiGlobalTransform,
+            &mut Text,
+            &mut TextColor,
+        ),
+        Without<MenuTitle>,
+    >,
     mut pages: Query<(&MenuPageRoot, &mut Node), Without<MenuItem>>,
-    mut rules: RuleLineQuery,
+    mut title: Query<(&mut Text, &mut TextFont), With<MenuTitle>>,
 ) {
     for (page, mut node) in &mut pages {
         let want = if page.0 == nav.page {
@@ -1273,7 +1267,7 @@ pub fn sync_menu(
         let focused = on_page && Some(entity) == focused_entity;
         // 设置页的字面带当前值（"牌声 85%"），其它页就是固定字面
         let base = if item.page == 1 {
-            item_label(item.act, &settings)
+            item_label(item.act, &settings, choice.rule)
         } else {
             item.label.to_string()
         };
@@ -1291,12 +1285,20 @@ pub fn sync_menu(
         }
     }
 
-    for (mut line, mut color) in &mut rules {
-        let want = rule_line(choice.rule);
-        if line.0 != want {
-            line.0 = want;
+    // 标题：首页大字「麻将」，二级/三级页是这一页的名字（小一号）
+    let (want_text, want_px) = match nav.page {
+        0 => ("麻将", TITLE_PX),
+        1 => ("设置", 40.0),
+        2 => ("关于", 40.0),
+        _ => ("规矩", 40.0),
+    };
+    for (mut text, mut font) in &mut title {
+        if text.0 != want_text {
+            text.0 = want_text.to_string();
         }
-        let _ = &mut color;
+        if font.font_size != FontSize::Px(want_px) {
+            font.font_size = FontSize::Px(want_px);
+        }
     }
 }
 
@@ -1464,7 +1466,11 @@ pub fn scripted_click(
             "about" => MenuAct::About,
             "quit" => MenuAct::Quit,
             "back" => MenuAct::Back,
-            "rule" => MenuAct::RuleCycle,
+            "rules" => MenuAct::Rules,
+            "rule0" => MenuAct::Rule(0),
+            "rule1" => MenuAct::Rule(1),
+            "rule2" => MenuAct::Rule(2),
+            "rule3" => MenuAct::Rule(3),
             "volume+" => MenuAct::Volume(1),
             "volume-" => MenuAct::Volume(-1),
             "voice+" => MenuAct::Volume(2),
@@ -1515,36 +1521,52 @@ mod tests {
             choice.rule = (choice.rule + 1) % RULES.len();
             assert_eq!(choice.rule, want);
         }
-        assert_eq!(rule_line(0), "「山西」　太原　榆次　长治");
-        assert_eq!(rule_line(2), "山西　太原　「榆次」　长治");
+        // 规矩页上，当前那套用「」括起来
+        let settings = MenuSettings::default();
+        assert_eq!(item_label(MenuAct::Rule(0), &settings, 0), "「山西」");
+        assert_eq!(item_label(MenuAct::Rule(2), &settings, 0), "榆次");
+        assert_eq!(item_label(MenuAct::Rule(2), &settings, 2), "「榆次」");
     }
 
     /// 每页的条目都能排成一条竖列，且动作不重复（防止手滑写成两个 Start）
     #[test]
-    fn 三页都有自己的条目() {
-        for page in 0..3u8 {
+    fn 首页只有四件事() {
+        let acts: Vec<MenuAct> = page_items(0).into_iter().map(|(_, a)| a).collect();
+        assert_eq!(
+            acts,
+            vec![
+                MenuAct::Start,
+                MenuAct::Settings,
+                MenuAct::About,
+                MenuAct::Quit
+            ],
+            "首页只能有开始、设置、关于、退出"
+        );
+    }
+
+    /// 每一页都不重名、二级以上都能返回；规矩是三级，从设置进
+    #[test]
+    fn 三页都有返回而且入口齐全() {
+        for page in 0..4u8 {
             let items = page_items(page);
             assert!(!items.is_empty(), "第 {page} 页没有条目");
             let labels: std::collections::HashSet<_> = items.iter().map(|(l, _)| *l).collect();
             assert_eq!(labels.len(), items.len(), "第 {page} 页有重名字面");
         }
-        // 第 0 页必须能开局、能退出、能进设置和关于
-        let acts: Vec<MenuAct> = page_items(0).into_iter().map(|(_, a)| a).collect();
-        for want in [
-            MenuAct::Start,
-            MenuAct::Settings,
-            MenuAct::About,
-            MenuAct::Quit,
-            MenuAct::RuleCycle,
-        ] {
-            assert!(acts.contains(&want), "第 0 页缺 {want:?}");
-        }
-        // 二级页都有"返回"
-        for page in 1..3u8 {
+        for page in 1..4u8 {
             assert!(
                 page_items(page).iter().any(|(_, a)| *a == MenuAct::Back),
                 "第 {page} 页没有返回"
             );
         }
+        assert!(page_items(1).iter().any(|(_, a)| *a == MenuAct::Rules));
+        let rules: Vec<usize> = page_items(3)
+            .into_iter()
+            .filter_map(|(_, a)| match a {
+                MenuAct::Rule(i) => Some(i),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(rules, vec![0, 1, 2, 3], "规矩页应该正好四套");
     }
 }
