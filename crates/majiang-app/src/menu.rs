@@ -62,7 +62,7 @@ const LAMP_LIGHT_Y: f32 = -0.72 + 1.95;
 /// 所以挂壁画的那面墙挪到了桌子远端 `WALL_FRONT_Z`。
 const WALL_BACK_Z: f32 = -1.55;
 const WALL_FRONT_Z: f32 = 2.60;
-const WALL_LEFT_X: f32 = -1.55;
+const WALL_LEFT_X: f32 = -3.10;
 const WALL_H: f32 = 3.8;
 
 /// 圆台（截头圆锥）：灯罩就是这个形状 —— 上窄下宽。
@@ -296,7 +296,7 @@ pub fn enter(
             .unwrap_or(default)
     };
     // 壁画的亮度与上下位置（`uv` 平移）：夜里最适合的亮度因人而异，留给现场调
-    let mural_gain = envf("MJ3D_MURAL_GAIN", 0.85);
+    let mural_gain = envf("MJ3D_MURAL_GAIN", 0.72);
     let mural_shift = envf("MJ3D_MURAL_SHIFT", 0.10);
     let mural_wall = materials.add(StandardMaterial {
         base_color_texture: Some(server.load("textures/mural_shanxi.jpg")),
@@ -346,7 +346,7 @@ pub fn enter(
             .spawn((
                 MenuProp,
                 Mesh3d(wall_mesh),
-                MeshMaterial3d(wall_mat),
+                MeshMaterial3d(wall_mat.clone()),
                 Transform::from_xyz(WALL_LEFT_X, WALL_H / 2.0 - 1.4, -0.4)
                     .with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2) * upright),
             ))
@@ -357,13 +357,18 @@ pub fn enter(
     // 和 `WALL_BACK_Z` 那面同尺寸，只是摆在桌子另一头。
     let mural_wall = materials.add(StandardMaterial {
         base_color_texture: Some(server.load("textures/mural_shanxi.jpg")),
-        base_color: Color::srgb(0.78, 0.76, 0.72),
-        emissive: LinearRgba::new(0.055, 0.048, 0.040, 1.0),
+        base_color: Color::srgb(0.78 * mural_gain, 0.76 * mural_gain, 0.72 * mural_gain),
+        emissive: LinearRgba::new(
+            0.055 * mural_gain,
+            0.048 * mural_gain,
+            0.040 * mural_gain,
+            1.0,
+        ),
         perceptual_roughness: 0.94,
         uv_transform: bevy::math::Affine2::from_scale_angle_translation(
             Vec2::ONE,
             0.0,
-            Vec2::new(0.0, -0.10),
+            Vec2::new(0.0, -mural_shift),
         ),
         ..default()
     });
@@ -371,7 +376,7 @@ pub fn enter(
         commands
             .spawn((
                 MenuProp,
-                Mesh3d(meshes.add(Plane3d::default().mesh().size(6.0, WALL_H))),
+                Mesh3d(meshes.add(Plane3d::default().mesh().size(9.0, WALL_H))),
                 MeshMaterial3d(mural_wall),
                 // 面朝 -z（朝着镜头）
                 Transform::from_xyz(0.0, WALL_H / 2.0 - 1.4, WALL_FRONT_Z)
@@ -425,9 +430,9 @@ pub fn enter(
             .spawn((
                 MenuProp,
                 Mesh3d(meshes.add(Plane3d::default().mesh().size(win_w, win_h))),
-                MeshMaterial3d(glass),
+                MeshMaterial3d(glass.clone()),
                 // 贴在左墙上、朝 +x（往屋里），往屋里挪 2 mm 免得跟墙打架
-                Transform::from_xyz(WALL_LEFT_X + 0.02, 1.18, 0.38)
+                Transform::from_xyz(WALL_LEFT_X + 0.02, 1.18, -0.10)
                     .with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2) * upright),
                 bevy::light::NotShadowCaster,
             ))
@@ -447,7 +452,7 @@ pub fn enter(
                     MenuProp,
                     Mesh3d(meshes.add(Cuboid::new(0.03, 0.03, win_w))),
                     MeshMaterial3d(frame_mat.clone()),
-                    Transform::from_xyz(win_x, 1.18 + dy, 0.38),
+                    Transform::from_xyz(win_x, 1.18 + dy, -0.10),
                     bevy::light::NotShadowCaster,
                 ))
                 .id(),
@@ -460,7 +465,7 @@ pub fn enter(
                     MenuProp,
                     Mesh3d(meshes.add(Cuboid::new(0.03, win_h, 0.03))),
                     MeshMaterial3d(frame_mat.clone()),
-                    Transform::from_xyz(win_x, 1.18, 0.38 + dz),
+                    Transform::from_xyz(win_x, 1.18, -0.10 + dz),
                     bevy::light::NotShadowCaster,
                 ))
                 .id(),
@@ -485,6 +490,32 @@ pub fn enter(
                 // 灯在窗外，斜着打进屋（照到后墙和地面，给画面一块"这不是纯黑"的亮）
                 Transform::from_xyz(WALL_LEFT_X - 0.35, 1.30, 0.15)
                     .looking_at(Vec3::new(0.2, 0.25, -1.2), Vec3::Y),
+            ))
+            .id(),
+    );
+
+    // 右墙 + 右窗：**居中构图要对称**。左边有窗、右边空着的话，画面会往右沉。
+    let right_x = -WALL_LEFT_X;
+    backdrop.props.push(
+        commands
+            .spawn((
+                MenuProp,
+                Mesh3d(meshes.add(Plane3d::default().mesh().size(5.0, WALL_H))),
+                MeshMaterial3d(wall_mat.clone()),
+                Transform::from_xyz(right_x, WALL_H / 2.0 - 1.4, -0.4)
+                    .with_rotation(Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2) * upright),
+            ))
+            .id(),
+    );
+    backdrop.props.push(
+        commands
+            .spawn((
+                MenuProp,
+                Mesh3d(meshes.add(Plane3d::default().mesh().size(win_w, win_h))),
+                MeshMaterial3d(glass.clone()),
+                Transform::from_xyz(right_x - 0.02, 1.30, -0.10)
+                    .with_rotation(Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2) * upright),
+                bevy::light::NotShadowCaster,
             ))
             .id(),
     );
@@ -595,6 +626,8 @@ pub fn enter(
                 PointLight {
                     color: Color::srgb(1.0, 0.84, 0.60),
                     // 用户 2026-11-18：外表面比内表面还亮，把罩内这盏灯翻一倍看看
+                    // 罩内那盏点光：照亮墙、吊线、周围。实测它对台呢的贡献很小
+                    // （台呢主要是头顶那盏聚光在照），所以别指望靠它提亮桌面
                     intensity: 1800.0 * lamp_gain,
                     range: 6.0,
                     shadow_maps_enabled: false,
@@ -710,10 +743,12 @@ fn spawn_text(
             MenuUi,
             Node {
                 position_type: PositionType::Absolute,
-                // 左右两栏：左边给灯，内容整块放在右栏
-                left: percent(58.0),
-                bottom: percent(16.0),
+                // **纯粹的居中**：整宽一行，内容居中，落在画面下方
+                left: percent(0.0),
+                width: percent(100.0),
+                bottom: percent(30.0),
                 flex_direction: FlexDirection::Column,
+                align_items: AlignItems::Center,
                 row_gap: px(6),
                 ..default()
             },
