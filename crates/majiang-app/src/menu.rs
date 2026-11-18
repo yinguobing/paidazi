@@ -19,6 +19,7 @@
 
 use bevy::prelude::*;
 
+use bevy::post_process::bloom::Bloom;
 use bevy::post_process::dof::DepthOfField;
 
 use crate::tuning::tuning;
@@ -202,6 +203,8 @@ pub fn enter(
     server: Res<AssetServer>,
     mut backdrop: ResMut<MenuBackdrop>,
     mut camera: Query<(Entity, &mut Transform), With<crate::scene::MainCamera>>,
+    mut hand: Query<&mut Camera, (With<crate::scene::HandCamera>, Without<crate::scene::MainCamera>)>,
+    mut main_bloom: Query<&mut Bloom, With<crate::scene::MainCamera>>,
 ) {
     let Some(assets) = assets else {
         return;
@@ -220,8 +223,22 @@ pub fn enter(
     if std::env::var("MJ3D_NO_DOF").is_ok() {
         bevy::log::info!("菜单：跳过景深/辉光（MJ3D_NO_DOF）");
     } else {
-    // 辉光（`Bloom`）在我们这套相机上会把整帧卡住 —— 带不带 `Hdr` 都复现过（见 PLAN §44），
-    // 所以灯的"光晕"用一张光斑贴图（交叉两片）伪造，跟萤火虫同一招。
+    // **辉光**：这一屏终于能开了 —— 条件是把"手牌层相机"停掉。
+    //
+    // 那只相机（order 1、`ClearColorConfig::None`、叠在同一窗口上）跟辉光打架：
+    // 两个相机同帧写一个窗口时，辉光的中间纹理 + MSAA writeback 会把整帧卡住
+    // （实测：`MJ3D_NO_HAND=1` 时辉光正常出图，带着手牌相机就卡）。
+    // 主菜单本来就不需要手牌，停掉它，辉光就能给"灯在发光"这口气。
+    if let Ok(mut bloom) = main_bloom.single_mut() {
+        // 亮度交给 `MJ3D_MENU_BLOOM`（默认 0.35）；**改强度是安全的**，
+        // 加/删组件不是 —— 那个会把整帧卡死。
+        bloom.intensity = std::env::var("MJ3D_MENU_BLOOM")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0.35);
+    } else {
+        // 没有预先挂 `Bloom`（没开 MJ3D_BLOOM）就现场加 —— 会卡，所以只加景深
+    }
     commands.entity(cam).insert(DepthOfField {
         focal_distance: focal(),
         aperture_f_stops: aperture(),
@@ -229,6 +246,7 @@ pub fn enter(
         max_depth: 12.0,
         ..default()
     });
+
     }
 
     // ---- 墙 ----
@@ -541,18 +559,23 @@ pub fn exit(
     mut backdrop: ResMut<MenuBackdrop>,
     rig: Res<crate::scene::CameraRig>,
     mut camera: Query<(Entity, &mut Transform), With<crate::scene::MainCamera>>,
+    mut hand: Query<&mut Camera, (With<crate::scene::HandCamera>, Without<crate::scene::MainCamera>)>,
+    mut main_bloom: Query<&mut Bloom, With<crate::scene::MainCamera>>,
 ) {
     let props: Vec<Entity> = std::mem::take(&mut backdrop.props);
     let ui: Vec<Entity> = std::mem::take(&mut backdrop.ui);
     for e in props.into_iter().chain(ui) {
         commands.entity(e).despawn();
     }
+    if let Ok(mut hand_cam) = hand.single_mut() {
+        hand_cam.is_active = true;
+    }
+    if let Ok(mut bloom) = main_bloom.single_mut() {
+        bloom.intensity = 0.0;
+    }
     if let Ok((entity, mut tf)) = camera.single_mut() {
         // 牌局不要景深（牌面的字必须清楚）
-        commands
-            .entity(entity)
-            .remove::<DepthOfField>()
-            ;
+        commands.entity(entity).remove::<DepthOfField>();
         // **镜头要交回牌局机位**：菜单把它拉到平视了，不还回去的话开局是"盯着墙打球"。
         // `camera_control` 只在顶视过渡时写镜头，平时不写，所以这里得显式还原。
         *tf = crate::scene::camera_transform(rig.pitch_deg, rig.height, rig.back, rig.overhead);

@@ -157,8 +157,8 @@ fn main() {
     .add_systems(OnEnter(AppState::Menu), menu::enter)
     .add_systems(OnExit(AppState::Menu), menu::exit)
     // 牌局页：进来建牌局、发牌；出去把这一局的东西全收掉
-    .add_systems(OnEnter(AppState::Play), boot::start_play)
-    .add_systems(OnExit(AppState::Play), play::teardown)
+    .add_systems(OnEnter(AppState::Play), (boot::start_play, scene::enter_play_camera))
+    .add_systems(OnExit(AppState::Play), (play::teardown, scene::leave_play_camera))
     .add_systems(
         Update,
         boot::begin_play.run_if(in_state(AppState::Play)),

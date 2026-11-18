@@ -1699,6 +1699,23 @@ fn spawn_cameras(commands: &mut Commands, rig: &CameraRig, aspect: f32, env: Env
     {
         camera_entity.insert(Tonemapping::TonyMcMapface);
     }
+    // `MJ3D_BLOOM=1`：**在相机出生时**就挂上辉光 + HDR。
+    //
+    // 之前是进主菜单以后才 `insert(Bloom)`，整帧会卡在进菜单前那一帧。分不清是
+    // "运行中挂辉光"的问题还是"辉光本身"的问题，所以留这个开关：出生就挂，
+    // 能跑就说明是**运行中插入**把它搞坏的（渲染图在 specialize 之后改了）。
+    // 默认开（`MJ3D_BLOOM=0` 可关）：主菜单要靠它让灯发光。
+    if std::env::var("MJ3D_BLOOM").map(|v| v != "0").unwrap_or(true) {
+        // **强度先给 0**：牌局不要辉光（牌面的字必须干净）。主菜单进来再把它调起来
+        // （见 `menu::enter`）。运行中改强度安全，运行中 add/remove 组件会卡渲染。
+        camera_entity.insert((
+            bevy::camera::Hdr,
+            bevy::post_process::bloom::Bloom {
+                intensity: 0.0,
+                ..bevy::post_process::bloom::Bloom::NATURAL
+            },
+        ));
+    }
     // 屏幕空间环境光遮蔽 + 接触阴影：牌根、桌沿、牌与牌之间的缝会暗下去
     // 这两个是屏幕空间效果，跟光源无关。诊断开关：`MJ3D_NO_SSAO` / `MJ3D_NO_CONTACT`
     if std::env::var("MJ3D_NO_SSAO").is_err() {
@@ -1721,8 +1738,28 @@ fn spawn_cameras(commands: &mut Commands, rig: &CameraRig, aspect: f32, env: Env
     let camera_entity = camera_entity.id();
     commands.insert_resource(MainCameraEntity(camera_entity));
 
-    // 手牌层相机：正交投影（没有灭点），只渲染第 1 层，叠在主画面上。
-    // 视口按窗口宽高比算（见 hand_view），不然图案会被拉成椭圆。
+    // MJ3D_NO_HAND=1：不建手牌层相机（诊断用 —— 查"第二个相机跟辉光打架"）
+    if std::env::var("MJ3D_NO_HAND").is_ok() {
+        commands.insert_resource(HandCameraEntity(Entity::PLACEHOLDER));
+        return;
+    }
+
+    // 手牌层相机**不在启动时建**（见 `spawn_hand_camera`）：主相机一旦带 `Hdr`，
+    // 再叠加第二只写同一窗口的相机，整帧就卡住。所以它跟着"牌局"这个状态来：
+    // 进牌局建、离牌局删（`main.rs` 的 OnEnter/OnExit(Play)）。
+    commands.insert_resource(HandCameraEntity(Entity::PLACEHOLDER));
+}
+
+/// 手牌层相机：正交投影（没有灭点），只渲染第 1 层，叠在主画面上。
+///
+/// **为什么它是可建可删的**：主菜单要在主相机上开 HDR + 辉光（灯要发光），
+/// 而 HDR 的主相机 + 另一只叠在同一窗口的相机 = 渲染卡死（0.20.1 实测）。
+/// 主菜单不需要手牌，进牌局才建。
+pub fn spawn_hand_camera(
+    commands: &mut Commands,
+    windows: &Query<&Window, With<PrimaryWindow>>,
+) {
+    let aspect = window_aspect(windows);
     let (_, view_h) = hand_view(aspect);
     let hand_camera = commands
         .spawn((
@@ -1733,15 +1770,9 @@ fn spawn_cameras(commands: &mut Commands, rig: &CameraRig, aspect: f32, env: Env
                 clear_color: ClearColorConfig::None,
                 ..default()
             },
-            // 采样数必须跟主相机一致（都在 Msaa::Off）。不一致时这个"叠在主画面上、
-            // 不清屏"的相机会做 MSAA writeback：把上一帧的叠加内容带过来，
-            // 抬起来的牌落下去之后，抬起的位置会留一张一模一样的残影。
             Msaa::Off,
             RenderLayers::layer(1),
             hand_camera_transform(view_h),
-            // **手牌层自己的环境光**：这类组件挂在相机上会覆盖全局 `GlobalAmbientLight`，
-            // 所以手牌的底色不再跟着场景环境光走 —— 场景怎么调夜、手牌都是同一块亮度。
-            // 之前没有它，手牌是在吃全局环境光（牌身倒角实测随环境光 0→200 变了 +3%）。
             AmbientLight {
                 color: kelvin_color(env_f32("MJ3D_HAND_KELVIN", 4000.0)),
                 brightness: env_f32("MJ3D_HAND_AMBIENT", 25.0),
@@ -1751,6 +1782,27 @@ fn spawn_cameras(commands: &mut Commands, rig: &CameraRig, aspect: f32, env: Env
         ))
         .id();
     commands.insert_resource(HandCameraEntity(hand_camera));
+}
+
+/// 进牌局：建手牌层相机（主菜单里它是没有的，见 `spawn_hand_camera` 的说明）
+pub fn enter_play_camera(mut commands: Commands, windows: Query<&Window, With<PrimaryWindow>>) {
+    spawn_hand_camera(&mut commands, &windows);
+}
+
+/// 离牌局：删手牌层相机
+pub fn leave_play_camera(
+    mut commands: Commands,
+    cam: Res<HandCameraEntity>,
+) {
+    despawn_hand_camera(&mut commands, cam.0);
+}
+
+/// 删掉手牌层相机（离场时）
+pub fn despawn_hand_camera(commands: &mut Commands, cam: Entity) {
+    if cam != Entity::PLACEHOLDER {
+        commands.entity(cam).despawn();
+    }
+    commands.insert_resource(HandCameraEntity(Entity::PLACEHOLDER));
 }
 
 /// 可调光源的名字，下标就是 HUD 里按 1..4 的顺序。
