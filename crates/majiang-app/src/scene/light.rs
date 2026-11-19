@@ -325,6 +325,8 @@ pub(crate) fn spawn_lights(commands: &mut Commands) {
         DirectionalLight {
             color: key_color(),
             illuminance: hand_light,
+            // 手牌不投影：牌与牌同高、灯又几乎与牌面平行，开过一版接触阴影，
+            // 实测整幅画最多只差 13 级、平均 0.0 —— 收益是零，白付一张阴影图
             shadow_maps_enabled: false,
             ..default()
         },

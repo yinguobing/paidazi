@@ -186,7 +186,16 @@ pub fn setup(
                 })
                 .load("faces/normal/32-Hatsu.png"),
         ),
-        perceptual_roughness: 0.42,
+        // 墨哑光 / 象牙抛光：这一屏是唯一看得清材质的地方，跟手牌同一套图
+        metallic_roughness_texture: Some(
+            server
+                .load_builder()
+                .with_settings(|settings: &mut bevy::image::ImageLoaderSettings| {
+                    settings.is_srgb = false;
+                })
+                .load("faces/mr/32-Hatsu.png"),
+        ),
+        perceptual_roughness: 1.0,
         ..default()
     });
 

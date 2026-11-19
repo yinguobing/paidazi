@@ -254,13 +254,53 @@ impl TileAssets {
         // 象牙：不光是白，要有一层清漆似的高光 —— 真实牌是抛光骨/塑料
         // 象牙：**别给暖底色**。原来 (0.88,0.85,0.77) 本身就偏黄，再被一盏暖灯一照，
         // 牌面就是"发黄的塑料"（用户原话）。真象牙是微暖的中性白，暖度让灯给就行。
-        let ivory = materials.add(StandardMaterial {
+        // 牌身：抛光塑料/骨。`plastic_normal` + `plastic_rough` 是程序化生成的
+        // 极细橘皮纹（`tools/gen-tile-surface.py`）——在近景里，"完美无瑕"才是模型感。
+        // 平铺 6×：牌面 26 mm 上落 6 个循环，纹理尺度约 4 mm，够细又不至于摩尔纹。
+        let mut ivory_mat = StandardMaterial {
             base_color: Color::srgb(0.90, 0.90, 0.87),
-            perceptual_roughness: 0.22,
-            clearcoat: 0.45,
-            clearcoat_perceptual_roughness: 0.18,
+            perceptual_roughness: 1.0,
+            clearcoat: env_f32("MJ3D_IVORY_CC", 0.45),
+            clearcoat_perceptual_roughness: env_f32("MJ3D_IVORY_CCR", 0.18),
             ..default()
-        });
+        };
+        if env_f32("MJ3D_BODY_SURFACE", 1.0) > 0.5 {
+            ivory_mat.normal_map_texture = Some(
+                asset_server
+                    .load_builder()
+                    .with_settings(|settings: &mut bevy::image::ImageLoaderSettings| {
+                        settings.is_srgb = false;
+                        settings.sampler = bevy::image::ImageSampler::Descriptor(
+                            bevy::image::ImageSamplerDescriptor {
+                                address_mode_u: bevy::image::ImageAddressMode::Repeat,
+                                address_mode_v: bevy::image::ImageAddressMode::Repeat,
+                                address_mode_w: bevy::image::ImageAddressMode::Repeat,
+                                ..default()
+                            },
+                        );
+                    })
+                    .load("textures/plastic_normal.png"),
+            );
+            ivory_mat.metallic_roughness_texture = Some(
+                asset_server
+                    .load_builder()
+                    .with_settings(|settings: &mut bevy::image::ImageLoaderSettings| {
+                        settings.is_srgb = false;
+                        settings.sampler = bevy::image::ImageSampler::Descriptor(
+                            bevy::image::ImageSamplerDescriptor {
+                                address_mode_u: bevy::image::ImageAddressMode::Repeat,
+                                address_mode_v: bevy::image::ImageAddressMode::Repeat,
+                                address_mode_w: bevy::image::ImageAddressMode::Repeat,
+                                ..default()
+                            },
+                        );
+                    })
+                    .load("textures/plastic_rough.png"),
+            );
+            ivory_mat.uv_transform =
+                Affine2::from_scale_angle_translation(Vec2::splat(6.0), 0.0, Vec2::ZERO);
+        }
+        let ivory = materials.add(ivory_mat);
         // 牌背青绿。注意 sRGB 转线性后会暗一大截：写 (0.09,0.33,0.28) 渲染出来接近黑，
         // 所以这里按"线性空间看着像青绿"来取值，再补一点点自发光当桌面反光。
         // 牌背：墨绿。真麻将的背面就是深色（墨绿/深蓝），中间那版浅青玉是走偏了 ——
@@ -290,32 +330,32 @@ impl TileAssets {
                         settings.is_srgb = false;
                     })
                     .load(format!("faces/normal/{file}"));
+                // 粗糙度也按线性加载：G = 粗糙度，B = 金属度（这里恒 0）
+                let mr: Handle<Image> = asset_server
+                    .load_builder()
+                    .with_settings(|settings: &mut bevy::image::ImageLoaderSettings| {
+                        settings.is_srgb = false;
+                    })
+                    .load(format!("faces/mr/{file}"));
                 materials.add(StandardMaterial {
                     base_color_texture: Some(asset_server.load(format!("faces/png/{file}"))),
                     // 刻痕：图案是刻进象牙再填墨的，法线来自高度梯度（tools/gen-faces.py）
                     normal_map_texture: Some(normal),
+                    // 墨哑光、象牙抛光：这一条比颜色更能拉开"印上去"和"一块塑料"的区别
+                    metallic_roughness_texture: Some(mr),
                     // 留一圈象牙边：UV 往四周多采一点点，ClampToEdge 会把图像边缘那
                     // 圈象牙色延拓出去 —— 图案四周就多出一条边，像真牌的留白
                     uv_transform: face_shift(id) * face_inset() * face_uv,
-                    perceptual_roughness: 0.45,
+                    // 贴图里已经是绝对粗糙度（0.24 象牙 / 0.62 墨），这里必须是 1.0 让贴图说话
+                    perceptual_roughness: 1.0,
                     ..default()
                 })
             })
             .collect();
-        let ivory_overlay = materials.add(StandardMaterial {
-            base_color: Color::srgb(0.95, 0.92, 0.84),
-            // 注意单位：`LinearRgba` 是**线性**值。0.18 线性 ≈ sRGB 0.47 ——
-            // 那等于给每张牌糊一层中灰，墨迹全被洗白。这里只给 0.025 当"微微自发光"。
-            //
-            // 这个值还有一个作用：**压住牌边的亮度**。手牌的牌面是 unlit 的贴图，
-            // 牌身（倒角那一圈）是受光的 —— 自发光给多了，倒角会比牌面还亮，
-            // 一圈边发光，看上去像"光从底下打上来"（用户就说了这个）。
-            emissive: LinearRgba::rgb(0.025, 0.024, 0.022),
-            perceptual_roughness: 0.28,
-            clearcoat: 0.45,
-            clearcoat_perceptual_roughness: 0.2,
-            ..default()
-        });
+        // 手牌牌身 = 桌面牌身：同一套材质（含橘皮法线）。2026-11-19 与牌面同一个理由 ——
+        // 牌在手里和在桌上应该是同一种东西。原先那份单独调的象牙色 + 0.025 自发光
+        // 是"牌面 unlit、牌身受光"那个年代的补丁，牌面改受光以后就不需要了。
+        let ivory_overlay = ivory.clone();
         let green_overlay = materials.add(StandardMaterial {
             base_color: green_color,
             emissive: LinearRgba::from(green_color) * 0.9,
@@ -521,6 +561,9 @@ impl Layer {
 
     /// 这一层要不要吃场景阴影（手牌层是"拟真 UI"，不该在台呢上投一排影子）。
     fn casts_shadow(self) -> bool {
+        // 手牌层不投影：它浮在桌面上方 1.6 m，吊灯会把整排牌的影子糊到台呢正中。
+        // 手牌灯开过一版投影试接触阴影 —— 牌与牌同高、灯又几乎与牌面平行，
+        // 整幅画最多差 13 级、平均 0.0，收益为零，白付一张阴影图。
         self == Layer::World
     }
 }
@@ -863,15 +906,20 @@ pub fn setup_table_scene(
         &mut commands,
         &rig,
         window_aspect(&windows),
-        env,
+        env.clone(),
         boot_cam.as_deref(),
     );
+    commands.insert_resource(env);
     spawn_lights(&mut commands);
 
     commands.insert_resource(assets);
 }
 
 /// 环境光照贴图：由 `tools/gen-ibl.py` 从 HDRI 烘出来的两张立方体贴图。
+///
+/// 做成资源是为了**手牌层相机也能挂同一份环境光** —— 它原来没有 IBL，
+/// 手牌只能吃一盏平行光 + 环境色，塑料的清漆反射完全没了（看着像硬纸板）。
+#[derive(Resource, Clone)]
 pub(crate) struct EnvMaps {
     diffuse: Handle<Image>,
     specular: Handle<Image>,

@@ -114,6 +114,7 @@ pub(crate) fn spawn_cameras(
 pub fn spawn_hand_camera(
     commands: &mut Commands,
     windows: &Query<&Window, With<PrimaryWindow>>,
+    env: &super::EnvMaps,
 ) {
     let aspect = window_aspect(windows);
     let (_, view_h) = hand_view(aspect);
@@ -139,6 +140,14 @@ pub fn spawn_hand_camera(
                 brightness: env_f32("MJ3D_HAND_AMBIENT", 25.0),
                 ..default()
             },
+            // 跟主相机同一份 IBL：手牌的清漆/塑料感全靠它（没有环境反射，
+            // 受光的牌面也只是一块均匀的哑光板）
+            EnvironmentMapLight {
+                diffuse_map: env.diffuse.clone(),
+                specular_map: env.specular.clone(),
+                intensity: env_f32("MJ3D_HAND_IBL", 260.0),
+                ..default()
+            },
             HandCamera,
         ))
         .id();
@@ -147,8 +156,12 @@ pub fn spawn_hand_camera(
 }
 
 /// 进牌局：建手牌层相机（主菜单里它是没有的，见 `spawn_hand_camera` 的说明）
-pub fn enter_play_camera(mut commands: Commands, windows: Query<&Window, With<PrimaryWindow>>) {
-    spawn_hand_camera(&mut commands, &windows);
+pub fn enter_play_camera(
+    mut commands: Commands,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    env: Res<super::EnvMaps>,
+) {
+    spawn_hand_camera(&mut commands, &windows, &env);
 }
 
 /// 离牌局：删手牌层相机

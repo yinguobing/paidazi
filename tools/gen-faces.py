@@ -51,6 +51,11 @@ INK = (0x23, 0x20, 0x1A)
 IVORY = (0xF6, 0xF1, 0xE3)
 
 # 刻痕参数（相对牌宽）。墨水凹槽深 0.35 mm 对应 26 mm 牌宽 ≈ 1.3%，这里按贴图像素给
+# 墨与象牙的粗糙度（金属度都是 0）。印上去的墨是哑光的，象牙面是抛光的 ——
+# 这个差别在近景里比颜色差别更"真"：墨不反光，牌身反光。
+INK_ROUGHNESS = 0.62
+IVORY_ROUGHNESS = 0.24
+
 GROOVE_DEPTH = 0.35     # 高度场里凹槽的深度（1.0 = 象牙面）
 BEVEL_SIGMA = 1.2       # 倒角宽度（像素，@512 宽）
 NORMAL_STRENGTH = 10.0  # 法线坡度放大倍数（3.2 在加载屏上都看不出来）
@@ -370,6 +375,27 @@ def bake_normal(img, w, h):
     return Image.fromarray((np.clip(rgb, 0, 1) * 255).astype(np.uint8))
 
 
+def bake_mr(img):
+    """金属-粗糙度图（G = 粗糙度，B = 金属度，都是 0..1 的线性值）。
+
+    墨是印/填进凹槽的颜料：哑光（0.62）；象牙面是抛光塑料：亮（0.24）。
+    材质侧 `perceptual_roughness` 要设成 1.0，否则会跟这里的值相乘。
+    """
+    import numpy as np
+    a = np.asarray(img, dtype=np.float32) / 255.0
+    ivory = np.array(IVORY, dtype=np.float32) / 255.0
+    ink = np.abs(a - ivory).sum(axis=2) > 0.10
+    # 边缘用一圈羽化，免得粗糙度突变出一条硬线
+    f = np.asarray(Image.fromarray((ink * 255).astype(np.uint8))
+                   .filter(ImageFilter.GaussianBlur(0.8)), dtype=np.float32) / 255.0
+    rough = IVORY_ROUGHNESS + (INK_ROUGHNESS - IVORY_ROUGHNESS) * f
+    h, w = rough.shape
+    out = np.zeros((h, w, 3), dtype=np.float32)
+    out[..., 1] = rough          # G = roughness
+    out[..., 2] = 0.0            # B = metallic（非金属）
+    return Image.fromarray((np.clip(out, 0, 1) * 255).astype(np.uint8))
+
+
 def main() -> None:
     global BOX, CXC, CYC, GROOVE_DEPTH, BEVEL_SIGMA, NORMAL_STRENGTH
     ap = argparse.ArgumentParser()
@@ -394,6 +420,7 @@ def main() -> None:
 
     OUT.mkdir(parents=True, exist_ok=True)
     (ROOT / "assets/faces/normal").mkdir(parents=True, exist_ok=True)
+    (ROOT / "assets/faces/mr").mkdir(parents=True, exist_ok=True)
     tiles = []
     for tile, name in zip(data["tiles"], FILES):
         img = bake(tile, big, scale, oy).resize((w, h), Image.LANCZOS)
@@ -401,6 +428,7 @@ def main() -> None:
         if not args.no_normal:
             normal = bake_normal(img, w, h)
             normal.save(ROOT / "assets/faces/normal" / name)
+            bake_mr(img).save(ROOT / "assets/faces/mr" / name)
         tiles.append(img)
     print(f"写出 {OUT.relative_to(ROOT)}/{len(tiles)} 张 {w}×{h}")
 
