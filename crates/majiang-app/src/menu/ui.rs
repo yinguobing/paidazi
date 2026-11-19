@@ -22,6 +22,10 @@ pub fn menu_input(
     mut saved: ResMut<crate::session::PendingResume>,
     mut fresh: ResMut<crate::session::FreshGame>,
 ) {
+
+    // 桌上有局吗（内存里的，或磁盘上上次的存档）—— Esc 在首页要不要回牌局看它
+    let has_session = session.is_some() || saved.0.is_some();
+
     // ---- 当前页的条目，按节点在屏幕上的位置从上到下排 ----
     let mut rows: Vec<(f32, f32, Entity, MenuAct, Vec2, Vec2)> = Vec::new();
     for (entity, node, tf, item, vis) in &items {
@@ -40,11 +44,16 @@ pub fn menu_input(
     if let Ok(window) = windows.single()
         && let Some(cursor) = window.cursor_position()
     {
+        // **光标真的动了，悬停才接管焦点**。用户报的"上下键没反应"就是这么来的：
+        // 光标恰好停在某一项上，`focused_entity` 优先用 `hovered`，
+        // 方向键改的 `focus` 永远显示不出来。
+        let moved = nav.last_cursor != Some(cursor);
+        nav.last_cursor = Some(cursor);
         // 只在**打中**的时候改悬停，打不中（比如光标在菜单外面）就保持上一次 ——
         // 否则标记会跳回键盘焦点那一项，看着像在乱跳。
         for (i, (_, _, entity, act, center, size)) in rows.iter().enumerate() {
             if (cursor - *center).abs().cmple(*size / 2.0).all() {
-                if nav.hovered != Some(*entity) {
+                if moved && nav.hovered != Some(*entity) {
                     nav.hovered = Some(*entity);
                     // 键盘焦点跟着鼠标走：接着按 ↓ 是从这一项往下
                     nav.focus = i;
@@ -60,18 +69,30 @@ pub fn menu_input(
     // ---- 键盘 ----
     let n = rows.len();
     if n > 0 {
-        if keys.just_pressed(KeyCode::ArrowDown) {
+        let down = keys.just_pressed(KeyCode::ArrowDown);
+        let up = keys.just_pressed(KeyCode::ArrowUp);
+        if down || up {
+            // 键盘接管：把悬停清掉，不然 `focused_entity` 还是看光标
+            nav.hovered = None;
+        }
+        if down {
             nav.focus = (nav.focus + 1) % n;
         }
-        if keys.just_pressed(KeyCode::ArrowUp) {
+        if up {
             nav.focus = (nav.focus + n - 1) % n;
         }
         if keys.just_pressed(KeyCode::Enter) && clicked.is_none() {
             clicked = Some(rows[nav.focus.min(n - 1)].3);
         }
     }
-    if keys.just_pressed(KeyCode::Escape) && nav.page != 0 {
-        clicked = Some(MenuAct::Back);
+    if keys.just_pressed(KeyCode::Escape) {
+        if nav.page != 0 {
+            // 二级/三级页：退回上一页
+            clicked = Some(MenuAct::Back);
+        } else if has_session {
+            // 首页：跟「继续对局」同义 —— Esc 开菜单，再 Esc 回牌局（用户 2026-11-19 要的）
+            clicked = Some(MenuAct::Start);
+        }
     }
 
     // ---- 执行 ----

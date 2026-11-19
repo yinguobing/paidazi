@@ -152,6 +152,10 @@ pub struct MenuNav {
     pub history: Vec<u8>,
     /// 退场动画的文字透明度（1 = 正常，0 = 全透明）
     pub fade: f32,
+    /// 上一帧光标在哪。**只有光标真的动了才让悬停接管焦点** ——
+    /// 否则光标停在某一行上时，方向键改了 `focus` 也会被 `hovered` 压掉，
+    /// 表现就是"上下键没反应"（用户 2026-11-19 报的）。
+    pub last_cursor: Option<Vec2>,
 }
 
 impl Default for MenuNav {
@@ -162,6 +166,7 @@ impl Default for MenuNav {
             hovered: None,
             history: Vec::new(),
             fade: 1.0,
+            last_cursor: None,
         }
     }
 }

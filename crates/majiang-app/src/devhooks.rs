@@ -186,10 +186,14 @@ pub fn scripted_keys(
             *play_frames += 1;
             ("牌局", *play_frames)
         }
-        _ => {
+        crate::AppState::Menu => {
             *menu_frames += 1;
             ("菜单", *menu_frames)
         }
+        // 加载界面那一段既不是菜单也不是牌局：不计数。
+        // 以前 `_ =>` 把它算成"菜单"，于是"菜单第 40 帧"其实是 Loading 的第 40 帧，
+        // 按下的键落在进菜单之前，方向键验收全错（2026-11-19 查出来）。
+        _ => return,
     };
     let Some(spec) = tuning().script_key.clone() else {
         return;

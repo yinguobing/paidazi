@@ -195,7 +195,10 @@ pub fn run() {
     // 按键脚本：验收时替玩家按键。它要**跨状态**跑（菜单里验"方向键会不会偷动镜头"，
     // 牌局里验"镜头按键还灵不灵"），而且必须排在菜单读键之前 ——
     // 菜单翻条读的是 `just_pressed`，晚一帧就什么都不发生
-    .add_systems(Update, devhooks::scripted_keys.before(menu::menu_input))
+    .add_systems(
+        PreUpdate,
+        devhooks::scripted_keys.after(bevy::input::keyboard::keyboard_input_system),
+    )
     // 下沉动画要跨状态跑（点「开始」的那一瞬间菜单就开始沉，牌也开始发）
     .add_systems(Update, (menu::sync_sideboard, devhooks::auto_back, devhooks::scripted_quit))
     .insert_resource(SceneMode::from_env())
