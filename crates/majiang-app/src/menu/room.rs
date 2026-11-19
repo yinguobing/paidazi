@@ -1,0 +1,700 @@
+//! 从 `menu.rs` 拆出来的部分（`use super::*` 拿类型和常量）。
+
+use super::*;
+
+/// 圆台（截头圆锥）：灯罩就是这个形状 —— 上窄下宽。
+///
+/// Bevy 没有现成的截头圆锥（`Cone` 是尖顶的），手搓一圈四边形就够了。
+/// 两端开口（灯罩本来就是通的）；UV 给一圈 u、上下两档 v，贴织纹用。
+fn frustum(r_top: f32, r_bottom: f32, h: f32, segments: usize) -> Mesh {
+    use bevy::asset::RenderAssetUsages;
+    use bevy::mesh::{Indices, PrimitiveTopology};
+
+    let mut positions = Vec::new();
+    let mut normals = Vec::new();
+    let mut uvs = Vec::new();
+    let mut indices = Vec::new();
+    let slope = (r_bottom - r_top) / h;
+    for i in 0..=segments {
+        let a = i as f32 / segments as f32 * std::f32::consts::TAU;
+        let (s, c) = a.sin_cos();
+        positions.push([c * r_bottom, -h / 2.0, s * r_bottom]);
+        positions.push([c * r_top, h / 2.0, s * r_top]);
+        let n = Vec3::new(c, slope, s).normalize();
+        normals.push([n.x, n.y, n.z]);
+        normals.push([n.x, n.y, n.z]);
+        let u = i as f32 / segments as f32;
+        uvs.push([u, 1.0]);
+        uvs.push([u, 0.0]);
+    }
+    for i in 0..segments as u32 {
+        let b = i * 2;
+        indices.extend([b, b + 1, b + 2, b + 1, b + 3, b + 2]);
+    }
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+        .with_inserted_indices(Indices::U32(indices))
+}
+
+/// 进菜单：摆墙、窗、灯，把镜头拉到平视，挂上景深。
+#[allow(clippy::too_many_arguments)]
+pub fn enter(
+    mut commands: Commands,
+    assets: Option<Res<MenuAssets>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    server: Res<AssetServer>,
+    mut backdrop: ResMut<MenuBackdrop>,
+    mut camera: Query<(Entity, &mut Transform), With<crate::scene::MainCamera>>,
+    mut main_bloom: Query<&mut Bloom, With<crate::scene::MainCamera>>,
+    tune: Res<MenuTune>,
+    mut nav: ResMut<MenuNav>,
+    mut leave: ResMut<MenuLeave>,
+    mut enter_anim: ResMut<MenuEnter>,
+    rig: Res<crate::scene::CameraRig>,
+    mut came: ResMut<crate::session::CameFromPlay>,
+    session: Option<Res<crate::play::Table>>,
+    saved: Option<Res<crate::session::PendingResume>>,
+) {
+    let Some(assets) = assets else {
+        return;
+    };
+    let Ok((cam, mut tf)) = camera.single_mut() else {
+        bevy::log::warn!("菜单：找不到主相机");
+        return;
+    };
+    nav.history.clear();
+    leave.active = false;
+    leave.t = 0.0;
+
+    // 从牌局回来：**反向过渡** —— 镜头先停在坐姿，再退到菜单机位，文字同时淡入
+    let came_from_play = came.0;
+    came.0 = false;
+    bevy::log::info!(
+        "主菜单：从牌局回来 = {came_from_play}，内存里有局 = {}（{}），磁盘上有存档 = {}",
+        session.is_some(),
+        session
+            .as_ref()
+            .map(|t| format!("第 {} 局", t.series.round_no + 1))
+            .unwrap_or_default(),
+        // 这一条以前只在日志里看 `session`，于是"关掉程序再进"时写着"没有局"，
+        // 主菜单却显示「继续对局」—— 两个判据不一致，正是这次的 bug
+        saved.as_ref().is_some_and(|p| p.0.is_some()),
+    );
+    if came_from_play {
+        *tf = crate::scene::camera_transform(rig.pitch_deg, rig.height, rig.back, rig.overhead);
+        nav.fade = 0.0;
+        enter_anim.active = true;
+        enter_anim.t = 0.0;
+    } else {
+        nav.fade = 1.0;
+        enter_anim.active = false;
+    }
+    let tune = tune.clone();
+    *tf = Transform::from_translation(tune.eye).looking_at(tune.look, Vec3::Y);
+    bevy::log::info!("菜单：镜头到位 {:?}，参数 {:?}", tf.translation, tune);
+
+    // ---- 景深 + 辉光 ----
+    //
+    // 景深是这一版的**主角**：焦点落在桌面那块亮区上，墙面/窗/远处的家具自然虚掉。
+    // 光圈开得很大（f/1.4）：浅景深、虚得干净，也顺便把"我们没做细节"这件事盖住。
+    if std::env::var("MJ3D_NO_DOF").is_ok() {
+        bevy::log::info!("菜单：跳过景深/辉光（MJ3D_NO_DOF）");
+    } else {
+    // **辉光**：这一屏终于能开了 —— 条件是把"手牌层相机"停掉。
+    //
+    // 那只相机（order 1、`ClearColorConfig::None`、叠在同一窗口上）跟辉光打架：
+    // 两个相机同帧写一个窗口时，辉光的中间纹理 + MSAA writeback 会把整帧卡住
+    // （实测：`MJ3D_NO_HAND=1` 时辉光正常出图，带着手牌相机就卡）。
+    // 主菜单本来就不需要手牌，停掉它，辉光就能给"灯在发光"这口气。
+    // 主相机在这一屏才带 HDR + 辉光（牌局里它们会跟手牌层相机打架）
+    commands.entity(cam).insert((
+        bevy::camera::Hdr,
+        Bloom {
+            intensity: tune.bloom,
+            ..Bloom::NATURAL
+        },
+    ));
+    if let Ok(mut bloom) = main_bloom.single_mut() {
+        bloom.intensity = tune.bloom;
+    } else {
+        // 没有预先挂 `Bloom`（没开 MJ3D_BLOOM）就现场加 —— 会卡，所以只加景深
+    }
+    commands.entity(cam).insert(DepthOfField {
+        focal_distance: tune.focal,
+        aperture_f_stops: tune.fstop,
+        max_circle_of_confusion_diameter: tune.coc,
+        max_depth: 12.0,
+        ..default()
+    });
+
+    }
+
+    // ---- 墙 ----
+    //
+    // **只做镜头看得见的两面**，而且不做细节：它们在焦外，木纹 + 一点暗就够了。
+    // 注意 `Plane3d` 是躺在 XZ 平面（法线 +Y）的 —— 当墙用必须立起来：
+    // 后墙绕 X 转 +90°（法线 +Z，正对镜头），左墙再绕 Y 转 +90°（法线 +X）。
+    // 后墙：**整面墙就是永乐宫《朝元图》**（用户："要不把壁画铺满？"）。
+    //
+    // 之前是"在木墙上挂一幅板"：板边是一道硬边，墙又太暗，看上去壁画浮在虚空里。
+    // 铺满以后就没有"边框"这件事了 —— 整面墙就是一堂壁画，人站在壁画前打牌。
+    let envf = |key: &str, default: f32| {
+        std::env::var(key)
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(default)
+    };
+    // 壁画的亮度与上下位置（`uv` 平移）：夜里最适合的亮度因人而异，留给现场调
+    let mural_gain = envf("MJ3D_MURAL_GAIN", 0.72);
+    let mural_shift = envf("MJ3D_MURAL_SHIFT", 0.10);
+    // 左墙（带窗）还是木饰面：一面墙是画、一面是木头，才像屋子。
+    // 不能压太黑 —— 太黑的话墙角那条线会看成"壁画被割开"（用户说的就是这个）
+    let wall_mat = materials.add(StandardMaterial {
+        base_color_texture: Some(server.load("textures/floor_planks.jpg")),
+        base_color: Color::srgb(0.42, 0.40, 0.38),
+        uv_transform: bevy::math::Affine2::from_scale(Vec2::splat(3.0)),
+        perceptual_roughness: 0.82,
+        ..default()
+    });
+    let wall_mesh = meshes.add(Plane3d::default().mesh().size(5.0, WALL_H));
+    let upright = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
+    // （原来还有一面 z=-1.55 的"后墙"。机位翻到 +z 以后，它正好夹在镜头和壁画之间，
+    //   是多余的，删掉。）
+    // 左墙（转过来正对 +x，也就是朝着镜头）
+    backdrop.props.push(
+        commands
+            .spawn((
+                MenuProp,
+                Mesh3d(wall_mesh),
+                MeshMaterial3d(wall_mat.clone()),
+                Transform::from_xyz(WALL_LEFT_X, WALL_H / 2.0 - 1.4, -0.4)
+                    .with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2) * upright),
+            ))
+            .id(),
+    );
+
+    // 远端那面墙（镜头正对的那面）：整面《朝元图》。
+    // 和 `WALL_BACK_Z` 那面同尺寸，只是摆在桌子另一头。
+    let mural_wall = materials.add(StandardMaterial {
+        base_color_texture: Some(server.load("textures/mural_shanxi.jpg")),
+        base_color: Color::srgb(0.78 * mural_gain, 0.76 * mural_gain, 0.72 * mural_gain),
+        emissive: LinearRgba::new(
+            0.055 * mural_gain,
+            0.048 * mural_gain,
+            0.040 * mural_gain,
+            1.0,
+        ),
+        perceptual_roughness: 0.94,
+        uv_transform: bevy::math::Affine2::from_scale_angle_translation(
+            Vec2::ONE,
+            0.0,
+            Vec2::new(0.0, -mural_shift),
+        ),
+        ..default()
+    });
+    backdrop.props.push(
+        commands
+            .spawn((
+                MenuProp,
+                // 9 × 5.4 m：比例 1.67，跟源图的 1.27 差得少 —— 竖着裁掉的少，
+                // 人物就不会被放大成特写（比例还是 1:1，不拉伸）
+                Mesh3d(meshes.add(Plane3d::default().mesh().size(9.0, 5.4))),
+                MeshMaterial3d(mural_wall),
+                // 面朝 +z（朝着坐在 +z 这侧的玩家）
+                Transform::from_xyz(0.0, WALL_H / 2.0 - 1.4, WALL_FRONT_Z)
+                    .with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)),
+            ))
+            .id(),
+    );
+
+    // 墙角压条：木饰面（左墙）和壁画（后墙）直接对撞时，那条线像"画被切断"。
+    // 一根 5 cm 的木条压在角上，屋里就有了"这是两个面"的解释。
+    let corner_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.20, 0.13, 0.09),
+        perceptual_roughness: 0.55,
+        ..default()
+    });
+    // 壁画墙两侧的墙角各一根压条：木饰面和壁画直接对撞，那条线像"画被切断"
+    for side in [WALL_LEFT_X, -WALL_LEFT_X] {
+        backdrop.props.push(
+            commands
+                .spawn((
+                    MenuProp,
+                    Mesh3d(meshes.add(Cuboid::new(0.05, WALL_H, 0.05))),
+                    MeshMaterial3d(corner_mat.clone()),
+                    Transform::from_xyz(side, WALL_H / 2.0 - 1.4, WALL_FRONT_Z),
+                ))
+                .id(),
+        );
+    }
+
+    // ---- 窗：左墙上的一扇"打开"的窗 ----
+    //
+    // 不挖洞：墙**内侧**放一块暖光面（就是"外面"），前面压一层窗棂。
+    // 焦外看不见细节，看得见的是"左边有一片暖光" —— 这正是用户要的。
+    let glass = materials.add(StandardMaterial {
+        base_color: Color::srgb(1.0, 0.86, 0.62),
+        emissive: LinearRgba::new(2.4, 1.7, 0.95, 1.0),
+        ..default()
+    });
+    let (win_w, win_h) = (1.05, 1.15);
+    backdrop.props.push(
+        commands
+            .spawn((
+                MenuProp,
+                Mesh3d(meshes.add(Plane3d::default().mesh().size(win_w, win_h))),
+                MeshMaterial3d(glass.clone()),
+                // 贴在左墙上、朝 +x（往屋里），往屋里挪 2 mm 免得跟墙打架
+                Transform::from_xyz(WALL_LEFT_X + 0.02, 1.18, -0.10)
+                    .with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2) * upright),
+                bevy::light::NotShadowCaster,
+            ))
+            .id(),
+    );
+    // 窗棂：两根竖、两根横（"打开"的窗只做一层格，不做第二层扇）
+    let frame_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.30, 0.18, 0.10),
+        perceptual_roughness: 0.72,
+        ..default()
+    });
+    let win_x = WALL_LEFT_X + 0.04;
+    for dy in [-0.36f32, 0.36] {
+        backdrop.props.push(
+            commands
+                .spawn((
+                    MenuProp,
+                    Mesh3d(meshes.add(Cuboid::new(0.03, 0.03, win_w))),
+                    MeshMaterial3d(frame_mat.clone()),
+                    Transform::from_xyz(win_x, 1.18 + dy, -0.10),
+                    bevy::light::NotShadowCaster,
+                ))
+                .id(),
+        );
+    }
+    for dz in [-0.34f32, 0.0, 0.34] {
+        backdrop.props.push(
+            commands
+                .spawn((
+                    MenuProp,
+                    Mesh3d(meshes.add(Cuboid::new(0.03, win_h, 0.03))),
+                    MeshMaterial3d(frame_mat.clone()),
+                    Transform::from_xyz(win_x, 1.18, -0.10 + dz),
+                    bevy::light::NotShadowCaster,
+                ))
+                .id(),
+        );
+    }
+
+    // 窗外透进来的那点光：墙要是纯黑，窗就成了"挂在虚空里的一块亮片"。
+    // 一盏很弱的暖光，从窗口方向斜打进屋里（不投影，纯粹给墙一点轮廓）。
+    backdrop.props.push(
+        commands
+            .spawn((
+                MenuProp,
+                SpotLight {
+                    color: Color::srgb(1.0, 0.84, 0.62),
+                    intensity: 38_000.0,
+                    range: 7.0,
+                    inner_angle: 0.35,
+                    outer_angle: 0.85,
+                    shadow_maps_enabled: false,
+                    ..default()
+                },
+                // 灯在窗外，斜着打进屋（照到后墙和地面，给画面一块"这不是纯黑"的亮）
+                Transform::from_xyz(WALL_LEFT_X - 0.35, 1.30, 0.15)
+                    .looking_at(Vec3::new(0.2, 0.25, -1.2), Vec3::Y),
+            ))
+            .id(),
+    );
+
+    // 右墙 + 右窗：**居中构图要对称**。左边有窗、右边空着的话，画面会往右沉。
+    let right_x = -WALL_LEFT_X;
+    backdrop.props.push(
+        commands
+            .spawn((
+                MenuProp,
+                Mesh3d(meshes.add(Plane3d::default().mesh().size(5.0, WALL_H))),
+                MeshMaterial3d(wall_mat.clone()),
+                Transform::from_xyz(right_x, WALL_H / 2.0 - 1.4, -0.4)
+                    .with_rotation(Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2) * upright),
+            ))
+            .id(),
+    );
+    backdrop.props.push(
+        commands
+            .spawn((
+                MenuProp,
+                Mesh3d(meshes.add(Plane3d::default().mesh().size(win_w, win_h))),
+                MeshMaterial3d(glass.clone()),
+                Transform::from_xyz(right_x - 0.02, 1.30, -0.10)
+                    .with_rotation(Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2) * upright),
+                bevy::light::NotShadowCaster,
+            ))
+            .id(),
+    );
+
+    // ---- 桌上那盏灯：**可见的实物** ----
+    //
+    // 灯本身是视觉主角，得看得见：一个直筒灯罩（罩口朝下）+ 里面一颗发光的灯芯
+    // + 一根吊到画面外的灯绳。聚光灯（`LAMP_HEIGHT` = 1.23 m）就在罩口那一圈里。
+    // 灯罩是**纸糊的罩子，自己不发光**（用户 2026-11-18 晚上纠正）：
+    // 它是被**上面那盏灯**照亮的 —— 所以上半截亮、往下渐暗，罩口里面是暗的。
+    // 之前那版让它内壁自发光，看着像"一盏发光的灯"，方向就错了。
+    // 纸罩：**是灯，自己在发光**（用户 2026-11-18 深夜纠正）。
+    //
+    // 工程上要分两件事，别混：
+    //   1. **看起来在发光** —— 材质自发光（Bevy 的自发光面**不会照亮别的东西**，
+    //      这是实时渲染的通例，不是 Bevy 的毛病）；
+    //   2. **真的照亮周围** —— 罩子里放一盏点光（灯芯那颗），墙、灯绳、纸罩内壁靠它照。
+    // 只做 1 会像一块塑料发光板；只做 2 纸罩本身是暗的。两样一起才有"纸灯"。
+    let paper_outer = materials.add(StandardMaterial {
+        base_color_texture: Some(server.load("textures/paper.jpg")),
+        base_color: Color::srgb(0.96, 0.90, 0.80),
+        perceptual_roughness: 0.92,
+        // **法线图**：灯罩离镜头 0.6 m，纸的纤维和搭接的那道缝只有法线才看得见；
+        // 只给 albedo 的话，近看就是一块从亮到暗的渐变（"灯质感差"的一半原因）
+        normal_map_texture: Some(server.load("textures/paper_normal.jpg")),
+        // 纸透光：整块纸暖着亮起来（自发光只负责"看起来在发光"，
+        // 真正的照明靠罩子里那盏点光）。薄纸在灯下就是这个亮度，太暗就成纸板
+        // 纸纹只在 uv 铺一次的时候被拉成一片糊 —— 绕一圈铺 5 次，纤维才看得见
+        uv_transform: bevy::math::Affine2::from_scale(Vec2::new(5.0, 2.0)),
+        // 灯必须是画面最亮的东西。之前量过：壁画均值 67、灯罩 90 —— 太接近了，
+        // 观众第一眼会落在壁画上。抬到 1.35。
+        emissive: LinearRgba::new(1.35, 0.96, 0.55, 1.0),
+        // **单面**（剔除背面）：双面的话它自己的远侧背面会挡在"内壁"前面，
+        // 罩口里看到的就是一块没被照亮的暗背面（染色验证过：内壁一直是黑的）
+        cull_mode: Some(bevy::render::render_resource::Face::Back),
+        ..default()
+    });
+    // 收口用的纸：比罩身稍暗一档（顶面朝上，不直接对着灯泡）
+    let paper_cap = materials.add(StandardMaterial {
+        base_color_texture: Some(server.load("textures/paper.jpg")),
+        base_color: Color::srgb(0.86, 0.80, 0.70),
+        perceptual_roughness: 0.94,
+        emissive: LinearRgba::new(0.62, 0.44, 0.25, 1.0),
+        ..default()
+    });
+    // 灯芯：罩子里那颗发光的灯泡
+    let bulb_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(1.0, 0.93, 0.78),
+        emissive: LinearRgba::new(6.0, 4.4, 2.6, 1.0),
+        ..default()
+    });
+    let brass = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.70, 0.56, 0.32),
+        metallic: 0.85,
+        perceptual_roughness: 0.35,
+        ..default()
+    });
+    let shade_h = 0.13;
+    // 灯整体平移（`MJ3D_LAMP_DX/DZ`）：构图要挪灯的时候不用改常量
+    let lamp_dx = envf("MJ3D_LAMP_DX", 0.0);
+    let lamp_dz = envf("MJ3D_LAMP_DZ", 0.0);
+    let lamp_gain = envf("MJ3D_LAMP_I", 1.0);
+    let lamp_at = |y: f32| Vec3::new(lamp_dx, y, lamp_dz);
+    backdrop.props.push(
+        commands
+            .spawn((
+                MenuProp,
+                Mesh3d(meshes.add(frustum(0.072, 0.128, shade_h, 48))),
+                MeshMaterial3d(paper_outer),
+                Transform::from_translation(lamp_at(LAMP_LIGHT_Y - 0.02 + shade_h / 2.0)),
+                // 罩子不投影：聚光灯就在罩口里，罩子投影会在桌上扣一个黑圈
+                bevy::light::NotShadowCaster,
+            ))
+            .id(),
+    );
+    // 上口收口：纸罩顶上一块圆片（比上口径略大一点，像折边）
+    backdrop.props.push(
+        commands
+            .spawn((
+                MenuProp,
+                Mesh3d(meshes.add(Circle::new(0.074).mesh())),
+                MeshMaterial3d(paper_cap),
+                Transform::from_translation(lamp_at(LAMP_LIGHT_Y - 0.02 + shade_h))
+                    .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
+                bevy::light::NotShadowCaster,
+            ))
+            .id(),
+    );
+
+    // 灯泡：罩口里露出来的那一小颗
+    backdrop.props.push(
+        commands
+            .spawn((
+                MenuProp,
+                Mesh3d(meshes.add(Sphere::new(0.026).mesh())),
+                MeshMaterial3d(bulb_mat),
+                Transform::from_translation(lamp_at(LAMP_LIGHT_Y + 0.03)),
+                bevy::light::NotShadowCaster,
+            ))
+            .id(),
+    );
+    // **罩子里那盏灯**：它才是"照亮周围"的那一个（纸罩的亮靠材质自发光，
+    // 自发光不照明，见上面那段注释）。不投影 —— 罩子自己就在它上面。
+    backdrop.props.push(
+        commands
+            .spawn((
+                MenuProp,
+                PointLight {
+                    color: Color::srgb(1.0, 0.84, 0.60),
+                    // 用户 2026-11-18：外表面比内表面还亮，把罩内这盏灯翻一倍看看
+                    // 罩内那盏点光：照亮墙、吊线、周围。实测它对台呢的贡献很小
+                    // （台呢主要是头顶那盏聚光在照），所以别指望靠它提亮桌面
+                    intensity: 1800.0 * lamp_gain,
+                    range: 6.0,
+                    shadow_maps_enabled: false,
+                    ..default()
+                },
+                Transform::from_translation(lamp_at(LAMP_LIGHT_Y + 0.03)),
+            ))
+            .id(),
+    );
+
+    // ---- 电线和拉绳：**没有这两根，灯就是飘在空中的**（用户 2026-11-20）----
+    let cord_mat = materials.add(StandardMaterial {
+        // 老式编织线：近黑的褐，粗糙，不吃高光
+        base_color: Color::srgb(0.10, 0.082, 0.068),
+        perceptual_roughness: 0.95,
+        ..default()
+    });
+    // 吊线：从罩顶一直吊到画面上方
+    backdrop.props.push(
+        commands
+            .spawn((
+                MenuProp,
+                Mesh3d(meshes.add(Cylinder::new(0.0032, 2.2).mesh())),
+                MeshMaterial3d(cord_mat.clone()),
+                Transform::from_translation(lamp_at(LAMP_LIGHT_Y + 0.11 + 1.1)),
+                bevy::light::NotShadowCaster,
+            ))
+            .id(),
+    );
+    // 吊线跟罩顶之间那段**灯头**（黄铜的，灯罩就卡在它上面）
+    backdrop.props.push(
+        commands
+            .spawn((
+                MenuProp,
+                Mesh3d(meshes.add(Cylinder::new(0.0105, 0.035).mesh())),
+                MeshMaterial3d(brass.clone()),
+                Transform::from_translation(lamp_at(LAMP_LIGHT_Y + 0.128)),
+                bevy::light::NotShadowCaster,
+            ))
+            .id(),
+    );
+    // 上下两道铜箍：近看时是"这盏灯有做工"的唯一暗示
+    for (y, r) in [
+        (LAMP_LIGHT_Y - 0.02 + shade_h, 0.074),
+        (LAMP_LIGHT_Y - 0.02, 0.130),
+    ] {
+        backdrop.props.push(
+            commands
+                .spawn((
+                    MenuProp,
+                    Mesh3d(meshes.add(Cylinder::new(r, 0.008).mesh())),
+                    MeshMaterial3d(brass.clone()),
+                    Transform::from_translation(lamp_at(y)),
+                    bevy::light::NotShadowCaster,
+                ))
+                .id(),
+        );
+    }
+
+    // ---- 文字菜单 ----
+    spawn_text(&mut commands, &assets, &server, &mut backdrop);
+}
+
+/// 文字层：标题 + 四个条目 + 规矩（横排，用户定的：先横排，后面再打磨）
+fn spawn_text(
+    commands: &mut Commands,
+    assets: &MenuAssets,
+    server: &AssetServer,
+    backdrop: &mut MenuBackdrop,
+) {
+    let font: FontSource = assets.font.clone().into();
+    // 暗角：四角压下去，眼睛才会落在灯上（也顺手把画面边缘的"没做完"盖住）
+    backdrop.ui.push(
+        commands
+        .spawn((
+            MenuUi,
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(0),
+                top: px(0),
+                width: percent(100.0),
+                height: percent(100.0),
+                ..default()
+            },
+            ImageNode::new(server.load("labels/vignette.png"))
+                .with_mode(bevy::ui::widget::NodeImageMode::Stretch),
+        ))
+            .id(),
+    );
+
+    // 压暗层：壁画再好看，也不能跟字抢。整屏铺一条"左透明、右压黑"的渐变
+    let scrim = server.load("labels/scrim.png");
+    backdrop.ui.push(
+        commands
+            .spawn((
+                MenuUi,
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(0),
+                    top: px(0),
+                    width: percent(100.0),
+                    height: percent(100.0),
+                    ..default()
+                },
+                ImageNode::new(scrim).with_mode(bevy::ui::widget::NodeImageMode::Stretch),
+            ))
+            .id(),
+    );
+    // 居中的文字块：整宽一列，内容居中，落在画面下方
+    let root = commands
+        .spawn((
+            MenuUi,
+            Node {
+                position_type: PositionType::Absolute,
+                left: percent(0.0),
+                width: percent(100.0),
+                bottom: percent(26.0),
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::Center,
+                row_gap: px(6),
+                ..default()
+            },
+        ))
+        .id();
+    backdrop.ui.push(root);
+
+    // 标题 + 铜线（三页共用，不参与换页）
+    commands.entity(root).with_children(|root| {
+        root.spawn((
+            MenuTitle,
+            Text::new("麻将"),
+            TextFont {
+                font: font.clone(),
+                font_size: FontSize::Px(TITLE_PX),
+                ..default()
+            },
+            TextColor(TEXT),
+            TextLayout::new(Justify::Left, LineBreak::WordBoundary),
+        ));
+        root.spawn((
+            Node {
+                width: px(150),
+                height: px(1),
+                margin: UiRect::vertical(px(10)),
+                ..default()
+            },
+            BackgroundColor(BRASS),
+        ));
+    });
+
+    // 每一页一个子容器；条目都带 `MenuItem{page}`，换页只切显隐
+    for page in 0..4u8 {
+        let list = commands
+            .spawn((
+                MenuPageRoot(page),
+                // 换页用 `Display::None`：`Visibility::Hidden` 仍然占布局，
+                // 三个页的条目会互相顶，整块字就跑到画面顶上去了
+                Node {
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
+                    row_gap: px(4),
+                    display: if page == 0 { Display::Flex } else { Display::None },
+                    ..default()
+                },
+            ))
+            .id();
+        // 挂在 root 底下 **就够** 了：`despawn()` 是连子实体一起删的，
+        // 这里再把 `list` 记进 `backdrop.ui`，离场时就会先随 root 删掉一次、
+        // 再按记录删一次 —— 后 4 条命令轰在同一次 apply 里，就是那 4 条
+        // `Entity despawned` 警告（2026-11-19 查实）。四页正好四条。
+        commands.entity(root).add_child(list);
+        // 这一页的条目：一行一个字节点，带 `MenuItem`（换页只切显隐）
+        commands.entity(list).with_children(|list_cmd| {
+            for (label, act) in page_items(page) {
+                list_cmd.spawn((
+                    MenuItem { act, page, label },
+                    Text::new(label),
+                    TextFont {
+                        font: font.clone(),
+                        font_size: FontSize::Px(if page == 0 { ITEM_PX } else { 22.0 }),
+                        ..default()
+                    },
+                    TextColor(DIM),
+                    TextLayout::new(Justify::Center, LineBreak::WordBoundary),
+                    // **整行都是按钮**：固定宽高，文字在行里居中。
+                    // 只有文字本身当命中区的话，从"开始一将"移到"退出"时，
+                    // 光标会经过空白处、悬停状态中途丢掉（用户实测）。
+                    // **行与行之间不留缝**：留了缝，光标走到缝里就"落空"，
+                    // 选中标记会跳回上一次的位置（用户实测的"跳来跳去"）。
+                    Node {
+                        width: px(420),
+                        height: px(if page == 0 { 46 } else { 32 }),
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        ..default()
+                    },
+                ));
+            }
+        });
+    }
+
+    // 手调读数（默认隐藏）
+    let hud = commands
+        .spawn((
+            MenuUi,
+            MenuHud,
+            Visibility::Hidden,
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(16),
+                top: px(12),
+                width: px(460),
+                ..default()
+            },
+            Text::new(""),
+            TextFont {
+                font,
+                font_size: FontSize::Px(15.0),
+                ..default()
+            },
+            TextColor(Color::srgba(0.93, 0.90, 0.83, 0.55)),
+        ))
+        .id();
+    backdrop.ui.push(hud);
+}
+
+/// 离场：删掉景、删掉文字、撤掉景深，把镜头交回牌局。
+pub fn exit(
+    mut commands: Commands,
+    mut backdrop: ResMut<MenuBackdrop>,
+    rig: Res<crate::scene::CameraRig>,
+    mut camera: Query<(Entity, &mut Transform), With<crate::scene::MainCamera>>,
+    mut main_bloom: Query<&mut Bloom, With<crate::scene::MainCamera>>,
+) {
+    let props: Vec<Entity> = std::mem::take(&mut backdrop.props);
+    let ui: Vec<Entity> = std::mem::take(&mut backdrop.ui);
+    for e in props.into_iter().chain(ui) {
+        commands.entity(e).despawn();
+    }
+    if let Ok(mut bloom) = main_bloom.single_mut() {
+        bloom.intensity = 0.0;
+    }
+    if let Ok((entity, mut tf)) = camera.single_mut() {
+        // 牌局不要景深（牌面的字必须清楚）
+        commands
+            .entity(entity)
+            .remove::<DepthOfField>()
+            .remove::<Bloom>()
+            .remove::<bevy::camera::Hdr>();
+        // **镜头要交回牌局机位**：菜单把它拉到平视了，不还回去的话开局是"盯着墙打球"。
+        // `camera_control` 只在顶视过渡时写镜头，平时不写，所以这里得显式还原。
+        *tf = crate::scene::camera_transform(rig.pitch_deg, rig.height, rig.back, rig.overhead);
+    }
+}

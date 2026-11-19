@@ -1,0 +1,339 @@
+//! 从 `menu.rs` 拆出来的部分（`use super::*` 拿类型和常量）。
+
+use super::*;
+
+/// 鼠标/键盘驱动菜单：悬停、点击、上下键、回车、Esc 返回。
+///
+/// 命中判定不用 picking 插件：拿 UI 的 `ComputedNode`（尺寸）和 `UiGlobalTransform`
+/// （中心）自己算矩形，跟 3D 那套光线打平面的手感一致。
+#[allow(clippy::too_many_arguments)]
+pub fn menu_input(
+    keys: Res<ButtonInput<KeyCode>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut nav: ResMut<MenuNav>,
+    items: Query<(Entity, &ComputedNode, &UiGlobalTransform, &MenuItem, &Visibility)>,
+    mut next: ResMut<NextState<crate::AppState>>,
+    mut choice: ResMut<MenuChoice>,
+    mut exit: MessageWriter<AppExit>,
+    mut settings: ResMut<MenuSettings>,
+    mut leave: ResMut<MenuLeave>,
+    session: Option<Res<crate::play::Table>>,
+    mut saved: ResMut<crate::session::PendingResume>,
+    mut fresh: ResMut<crate::session::FreshGame>,
+) {
+    // ---- 当前页的条目，按节点在屏幕上的位置从上到下排 ----
+    let mut rows: Vec<(f32, f32, Entity, MenuAct, Vec2, Vec2)> = Vec::new();
+    for (entity, node, tf, item, vis) in &items {
+        if item.page != nav.page || *vis == Visibility::Hidden {
+            continue;
+        }
+        let scale = node.inverse_scale_factor;
+        let center = tf.translation * scale;
+        let size = node.size() * scale;
+        rows.push((center.y, center.x, entity, item.act, center, size));
+    }
+    rows.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+
+    // ---- 鼠标 ----
+    let mut clicked: Option<MenuAct> = None;
+    if let Ok(window) = windows.single()
+        && let Some(cursor) = window.cursor_position()
+    {
+        // 只在**打中**的时候改悬停，打不中（比如光标在菜单外面）就保持上一次 ——
+        // 否则标记会跳回键盘焦点那一项，看着像在乱跳。
+        for (i, (_, _, entity, act, center, size)) in rows.iter().enumerate() {
+            if (cursor - *center).abs().cmple(*size / 2.0).all() {
+                if nav.hovered != Some(*entity) {
+                    nav.hovered = Some(*entity);
+                    // 键盘焦点跟着鼠标走：接着按 ↓ 是从这一项往下
+                    nav.focus = i;
+                }
+                if mouse.just_pressed(MouseButton::Left) {
+                    clicked = Some(*act);
+                }
+                break;
+            }
+        }
+    }
+
+    // ---- 键盘 ----
+    let n = rows.len();
+    if n > 0 {
+        if keys.just_pressed(KeyCode::ArrowDown) {
+            nav.focus = (nav.focus + 1) % n;
+        }
+        if keys.just_pressed(KeyCode::ArrowUp) {
+            nav.focus = (nav.focus + n - 1) % n;
+        }
+        if keys.just_pressed(KeyCode::Enter) && clicked.is_none() {
+            clicked = Some(rows[nav.focus.min(n - 1)].3);
+        }
+    }
+    if keys.just_pressed(KeyCode::Escape) && nav.page != 0 {
+        clicked = Some(MenuAct::Back);
+    }
+
+    // ---- 执行 ----
+    if let Some(act) = clicked {
+        apply(
+            act,
+            &mut next,
+            &mut exit,
+            &mut nav,
+            &mut choice,
+            &mut settings,
+            &mut leave,
+            session.as_deref(),
+            &mut saved,
+            &mut fresh,
+        );
+    }
+}
+
+/// 把焦点/悬停画出来：目标行加「› 」并提亮，其余压暗；同时按页切显隐、刷新标题。
+#[allow(clippy::too_many_arguments)]
+pub fn sync_menu(
+    nav: Res<MenuNav>,
+    choice: Res<MenuChoice>,
+    settings: Res<MenuSettings>,
+    mut items: MenuItemQuery,
+    mut pages: Query<(&MenuPageRoot, &mut Node), Without<MenuItem>>,
+    mut title: Query<(&mut Text, &mut TextFont), With<MenuTitle>>,
+    mut title_color: Query<&mut TextColor, (With<MenuTitle>, Without<MenuItem>)>,
+    session: Option<Res<crate::play::Table>>,
+    saved: Option<Res<crate::session::PendingResume>>,
+) {
+    for (page, mut node) in &mut pages {
+        let want = if page.0 == nav.page {
+            Display::Flex
+        } else {
+            Display::None
+        };
+        if node.display != want {
+            node.display = want;
+        }
+    }
+
+    // 有会话 = 内存里这一局还在，或者磁盘上有上次的中途存档。
+    // **`saved` 是 `Option<Res<..>>`：资源一直在（`init_resource` 过了），
+    // 里面是不是有存档得看 `.0`** —— 以前写成 `saved.is_some()`，于是永远是"有局"，
+    // 一盘没打过的全新机器也显示「继续对局」。
+    let has_session = session.is_some() || saved.as_ref().is_some_and(|p| p.0.is_some());
+    // 当前页的条目按屏幕 y 排一遍：`nav.focus` 就是这条序列的下标
+    let mut rows: Vec<(f32, Entity)> = Vec::new();
+    for (entity, item, _, tf, _, _, node) in &items {
+        // 隐藏的条目（没有遗留局时的"新开一局"）不参与焦点序列
+        if item.page == nav.page && node.display != Display::None {
+            rows.push((tf.translation.y, entity));
+        }
+    }
+    rows.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    let focused_entity = match nav.hovered {
+        Some(e) => Some(e),
+        None => rows.get(nav.focus.min(rows.len().saturating_sub(1))).map(|r| r.1),
+    };
+
+    for (entity, item, _, _, mut text, mut color, mut node) in &mut items {
+        let on_page = item.page == nav.page;
+        let focused = on_page && Some(entity) == focused_entity;
+        // 设置页的字面带当前值（"牌声 85%"），其它页就是固定字面
+        let base = match (item.page, item.act) {
+            (1, act) => item_label(act, &settings, choice.rule),
+            // 首页第一项：有遗留的局就是「继续对局」
+            (0, MenuAct::Start) => {
+                if has_session {
+                    "继续对局".to_string()
+                } else {
+                    "开始一局".to_string()
+                }
+            }
+            _ => item.label.to_string(),
+        };
+        // "新开一局"只在有遗留的局时出现（用户定的规则）
+        let want_display = if item.page == 0 && item.act == MenuAct::NewGame && !has_session {
+            Display::None
+        } else {
+            Display::Flex
+        };
+        if node.display != want_display {
+            node.display = want_display;
+        }
+        let want = if focused {
+            format!("› {base} ‹")
+        } else {
+            base
+        };
+        if text.0 != want {
+            text.0 = want;
+        }
+        let base = if focused { TEXT } else { DIM };
+        let a = base.alpha() * nav.fade.clamp(0.0, 1.0);
+        let want_color = TextColor(base.with_alpha(a));
+        if color.0 != want_color.0 {
+            *color = want_color;
+        }
+    }
+
+    // 标题：首页大字「麻将」，二级/三级页是这一页的名字（小一号）
+    let (want_text, want_px) = match nav.page {
+        0 => ("麻将", TITLE_PX),
+        1 => ("设置", 40.0),
+        2 => ("关于", 40.0),
+        _ => ("规矩", 40.0),
+    };
+    let title_alpha = nav.fade.clamp(0.0, 1.0);
+    for (mut text, mut font) in &mut title {
+        if text.0 != want_text {
+            text.0 = want_text.to_string();
+        }
+        if font.font_size != FontSize::Px(want_px) {
+            font.font_size = FontSize::Px(want_px);
+        }
+    }
+    // 标题的颜色也按 fade 压（`TextColor` 不在 title 查询里，单独取一次）
+    if let Ok(mut color) = title_color.single_mut() {
+        let want = TEXT.with_alpha(TEXT.alpha() * title_alpha);
+        if color.0 != want {
+            color.0 = want;
+        }
+    }
+}
+
+/// 桌沿/名牌那些东西在主菜单里该收起来（还没开局）
+pub fn sync_sideboard(
+    state: Res<State<crate::AppState>>,
+    mut boards: Query<&mut Visibility, With<crate::sideboard::SideBoard>>,
+) {
+    let want = if *state.get() == crate::AppState::Menu {
+        Visibility::Hidden
+    } else {
+        Visibility::Inherited
+    };
+    for mut vis in &mut boards {
+        if *vis != want {
+            *vis = want;
+        }
+    }
+}
+
+/// 现场手调：焦距 / 光圈 / 弥散圆 / 辉光 / 机位，全部有按键，读数在左上角。
+///
+/// | 键 | 作用 |
+/// |---|---|
+/// | `[` `]` | 对焦距离 ∓ 2 cm |
+/// | `-` `=` | 光圈 f 值 ÷/× 1.15 |
+/// | `;` `'` | 弥散圆上限 ∓ 2 px |
+/// | `,` `.` | 辉光强度 ∓ 0.02 |
+/// | `W` `S` `A` `D` `Q` `E` | 机位（前后 / 左右 / 高低） |
+/// | `I` `K` `J` `L` | 看向哪里（前后 / 左右） |
+/// | `R` | 回到默认 | 
+/// | `P` | 把当前值打印到日志 |
+#[allow(clippy::too_many_arguments)]
+pub fn tune_keys(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut tune: ResMut<MenuTune>,
+    mut hud_state: ResMut<TuneHud>,
+    mut hud_vis: Query<&mut Visibility, With<MenuHud>>,
+    mut camera: Query<&mut Transform, With<crate::scene::MainCamera>>,
+    mut dof: Query<&mut DepthOfField, With<crate::scene::MainCamera>>,
+    mut bloom: Query<&mut Bloom, With<crate::scene::MainCamera>>,
+    mut hud: Query<&mut Text, With<MenuHud>>,
+    mut dirty: Local<bool>,
+) {
+    let step = |keys: &ButtonInput<KeyCode>, lo: KeyCode, hi: KeyCode, amount: f32| {
+        let mut d = 0.0;
+        if keys.pressed(lo) {
+            d -= amount;
+        }
+        if keys.pressed(hi) {
+            d += amount;
+        }
+        d
+    };
+    let mut changed = false;
+    let df = step(&keys, KeyCode::BracketLeft, KeyCode::BracketRight, 0.02);
+    let dn = step(&keys, KeyCode::Minus, KeyCode::Equal, 1.0);
+    let dc = step(&keys, KeyCode::Semicolon, KeyCode::Quote, 2.0);
+    let db = step(&keys, KeyCode::Comma, KeyCode::Period, 0.02);
+    if df != 0.0 {
+        tune.focal = (tune.focal + df).clamp(0.05, 4.0);
+        changed = true;
+    }
+    if dn != 0.0 {
+        tune.fstop = (tune.fstop * if dn > 0.0 { 1.15 } else { 1.0 / 1.15 }).clamp(0.5, 22.0);
+        changed = true;
+    }
+    if dc != 0.0 {
+        tune.coc = (tune.coc + dc).clamp(2.0, 80.0);
+        changed = true;
+    }
+    if db != 0.0 {
+        tune.bloom = (tune.bloom + db).clamp(0.0, 2.0);
+        changed = true;
+    }
+    // 机位
+    let mv = 0.01;
+    let dx = step(&keys, KeyCode::KeyA, KeyCode::KeyD, mv);
+    let dz = step(&keys, KeyCode::KeyW, KeyCode::KeyS, mv);
+    let dy = step(&keys, KeyCode::KeyQ, KeyCode::KeyE, mv);
+    if dx != 0.0 || dy != 0.0 || dz != 0.0 {
+        tune.eye += Vec3::new(dx, dy, dz);
+        changed = true;
+    }
+    // 看向
+    let dlx = step(&keys, KeyCode::KeyJ, KeyCode::KeyL, mv * 2.0);
+    let dlz = step(&keys, KeyCode::KeyI, KeyCode::KeyK, mv * 2.0);
+    if dlx != 0.0 || dlz != 0.0 {
+        tune.look += Vec3::new(dlx, 0.0, dlz);
+        changed = true;
+    }
+    if keys.just_pressed(KeyCode::KeyR) {
+        *tune = MenuTune::default();
+        changed = true;
+    }
+    if keys.just_pressed(KeyCode::KeyT) {
+        hud_state.shown = !hud_state.shown;
+        if let Ok(mut v) = hud_vis.single_mut() {
+            *v = if hud_state.shown {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            };
+        }
+        info!("手调读数：{}", if hud_state.shown { "显示" } else { "隐藏" });
+    }
+    if keys.just_pressed(KeyCode::KeyP) || (changed && *dirty) {
+        info!(
+            "菜单参数 eye={:?} look={:?} focal={:.3} fstop={:.2} coc={:.1} bloom={:.2}",
+            tune.eye, tune.look, tune.focal, tune.fstop, tune.coc, tune.bloom
+        );
+    }
+    *dirty = changed;
+    if changed {
+        if let Ok(mut tf) = camera.single_mut() {
+            *tf = Transform::from_translation(tune.eye).looking_at(tune.look, Vec3::Y);
+        }
+        if let Ok(mut d) = dof.single_mut() {
+            d.focal_distance = tune.focal;
+            d.aperture_f_stops = tune.fstop;
+            d.max_circle_of_confusion_diameter = tune.coc;
+        }
+        if let Ok(mut b) = bloom.single_mut() {
+            b.intensity = tune.bloom;
+        }
+    }
+    if hud_state.shown
+        && let Ok(mut text) = hud.single_mut()
+    {
+        let want = format!(
+            "对焦 {:.2}  f/{:.1}  圈 {:.0}  辉光 {:.2}\n\
+             [ ]  对焦    − =  光圈    ; '  圈    , .  辉光\n\
+             WASD/QE 机位    IJKL 看向    R 复位    P 打印    T 收起",
+            tune.focal, tune.fstop, tune.coc, tune.bloom
+        );
+        if text.0 != want {
+            text.0 = want;
+        }
+    }
+}
