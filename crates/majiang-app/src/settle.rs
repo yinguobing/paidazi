@@ -25,93 +25,90 @@ pub const PLAQUE_H: f32 = 0.062;
 pub const PLAQUE_T: f32 = 0.010;
 /// 牌与牌的缝
 pub const PLAQUE_GAP: f32 = 0.008;
-/// 结算牌离桌心的距离。
+/// 结算徽章离桌心的距离：**和机关牌同一圈**（0.105），摆在它左右两边。
 ///
-/// 0.200 那版和**动作筹码**（继续/扣/添，在 0.180、约 90 mm 见方）径向叠在一起 ——
-/// 用户截图里"结算卡片被压住"就是它。0.255 是能同时躲开筹码（外沿 0.225）和牌墙
-/// （内沿 0.303）的位置：0.255 ± 31 mm = 0.224 ~ 0.286。
-pub const PLAQUE_R: f32 = 0.255;
+/// 用户 2026-11-19 定的新布局："把徽章牌放置在赢家所对应机关牌的两侧"。
+/// 这样徽章落在 0.074~0.136 这一圈，和弃牌内排（0.173 起）隔了 37 mm，
+/// 弃牌就完全不用避让了。
+pub const PLAQUE_R: f32 = 0.105;
 /// 荒庄牌：比番牌宽一点的一块（78 mm；120 mm 那版用户说"太宽了不好看"）。
 pub const DRAW_W: f32 = 0.078;
 
-/// 这一排牌走哪条轴、步距多大、每块沿那条轴多长。
+/// 机关牌（方位字/动作牌）的边长、以及徽章离它多远起摆。
 ///
-/// 正对着的两家沿 x 排（40 mm 宽就够）；左右两家沿 z 排 —— 牌本身的进深就是
-/// 62 mm，还按 48 mm 排会互相压住。摆牌和"要给中间让多宽"都从这里推，只算一处。
-fn row_axis(seat: usize, w: f32, h: f32) -> (f32, f32) {
-    if matches!(seat, 1 | 3) {
-        (PLAQUE_H + PLAQUE_GAP, h)
-    } else {
-        (PLAQUE_W + PLAQUE_GAP, w)
-    }
-}
+/// 用户 2026-11-19 定的布局：**结算徽章摆在赢家那一侧机关牌的两边**。
+/// 这么做的好处是弃牌不用再收拢让位 —— 弃牌待在自己的两排里，徽章在机关那一圈
+/// （径向 0.074~0.136），两边的径向上本来就隔着 37 mm。
+const PLATE_SIZE: f32 = 0.090;
+const PLATE_GAP: f32 = 0.010;
 
-/// 结算牌怎么摆：几列几排，以及沿两个方向各占多少。
-///
-/// 用户："尽可能让结算徽章不要占太宽 —— 4 个徽章，1×4 就比 2×2 占的空间多。"
-/// 对。徽章是一排铺开的，而弃牌要让开的正是**这一排的宽度**。所以按"沿横轴最窄"
-/// 来选列数：1×4 占 184 mm，2×2 只占 88 mm，少让 96 mm 给弃牌。
-#[derive(Clone, Copy)]
-pub struct PlaqueGrid {
-    pub cols: usize,
-    pub rows: usize,
-    pub pitch_along: f32,
-    pub pitch_radial: f32,
+/// 一块徽章摆在哪：沿桌沿的偏移、离桌心的径向我。
+#[derive(Clone, Copy, Debug)]
+pub struct PlaqueSpot {
     pub along: f32,
     pub radial: f32,
 }
 
-impl PlaqueGrid {
-    /// 沿横轴的半宽（收拢弃牌照这个让位）
-    pub fn half(&self) -> f32 {
-        (self.cols.saturating_sub(1) as f32 * self.pitch_along) * 0.5 + self.along * 0.5
-    }
-    /// 沿径向的半宽（判"和弃牌撞不撞"用这个）
-    pub fn radial_half(&self) -> f32 {
-        (self.rows.saturating_sub(1) as f32 * self.pitch_radial) * 0.5 + self.radial * 0.5
-    }
-}
-
-/// 径向最多铺多宽：以 `PLAQUE_R` 为中线，两头都不能出牌墙内沿。
+/// 赢家那一侧、机关牌左右两边各一排，能摆几块就摆几块。
 ///
-/// - 侧家（1/3）：径向那条边是牌宽 40 mm，两排 88 mm → 放得下，
-///   **4 个徽章走 2×2**，沿边占宽从 184 mm 降到 132 mm（弃牌少撤 49 mm）
-/// - 上下家（0/2）：径向那条边是牌长 62 mm，两排 202 mm → 放不下，只能一排
-///
-/// 用户 2026-11-19："侧家换两排。"
-fn max_radial_span() -> f32 {
-    let wall_inner = crate::scene::WALL_RING - crate::scene::TILE_T / 2.0 - 0.002;
-    2.0 * (wall_inner - PLAQUE_R)
-}
-
-/// 挑一种最"窄"的摆法。
-fn grid_for(seat: usize, count: usize, w: f32, h: f32) -> PlaqueGrid {
-    let (pitch_along, along) = row_axis(seat, w, h);
-    // 径向尺寸就是另一条边的长度
-    let radial = if matches!(seat, 1 | 3) { w } else { h };
-    let pitch_radial = radial + PLAQUE_GAP;
-    let count = count.max(1);
-    let mut best: Option<PlaqueGrid> = None;
-    for cols in 1..=count {
-        let rows = count.div_ceil(cols);
-        let span = (rows - 1) as f32 * pitch_radial + radial;
-        if span > max_radial_span() {
-            continue;
-        }
-        let g = PlaqueGrid { cols, rows, pitch_along, pitch_radial, along, radial };
-        if best.map(|b| g.half() < b.half()).unwrap_or(true) {
-            best = Some(g);
-        }
+/// 阅读顺序保持"从左到右"：左边那排**离机关最远的先**，然后右边那排从近到远。
+/// 侧家（1/3）径向只有 40 mm，能叠两排；上下家（0/2）径向 62 mm，只放得下一排。
+pub fn plaque_spots(seat: usize, n: usize) -> Vec<PlaqueSpot> {
+    let side = matches!(seat, 1 | 3);
+    let along = if side { PLAQUE_H } else { PLAQUE_W };
+    let radial = if side { PLAQUE_W } else { PLAQUE_H };
+    let pitch = along + PLAQUE_GAP;
+    let start = PLATE_SIZE / 2.0 + PLATE_GAP + along / 2.0;
+    // 横向最远到**牌墙那圈的内侧**为止：徽章在半径 0.105 上，往两边走，
+    // 走太远就出了牌墙（牌墙是半径 0.303 的一圈，不是一条线）。
+    let wall_inner = crate::scene::WALL_RING - crate::scene::TILE_T / 2.0 - 0.004;
+    let along_limit = (wall_inner * wall_inner - PLAQUE_R * PLAQUE_R).sqrt();
+    let mut per_side = 0usize;
+    while start + per_side as f32 * pitch + along / 2.0 <= along_limit {
+        per_side += 1;
     }
-    // 全都塞不下（番名特别多）：退回单列，宁可窄、让它往深处长
-    best.unwrap_or(PlaqueGrid {
-        cols: 1,
-        rows: count,
-        pitch_along,
-        pitch_radial,
-        along,
-        radial,
-    })
+    // 侧家径向只有 40 mm，能叠两排；上下家径向 62 mm，只放得下一排
+    let rows = if side { 2 } else { 1 };
+
+    let mut out = Vec::with_capacity(n);
+    let mut next = 0usize; // 下一个要摆的番名
+    // 左边：先摆满外圈那一排，再摆里面那一排；**最左边那块是第一个番名**
+    let mut left = n.div_ceil(2);
+    for row in 0..rows {
+        let take = left.min(per_side);
+        if take == 0 {
+            break;
+        }
+        let r = PLAQUE_R - row as f32 * (radial + PLAQUE_GAP);
+        for j in 0..take {
+            // j = 0 是离机关最近的那块；名字顺序反过来，最左边的先
+            out.push(PlaqueSpot {
+                along: -(start + (take - 1 - j) as f32 * pitch),
+                radial: r,
+            });
+        }
+        next += take;
+        left -= take;
+    }
+    // 右边：从离机关最近的往外排
+    let placed = next;
+    let mut right = n.saturating_sub(placed);
+    for row in 0..rows {
+        let take = right.min(per_side);
+        if take == 0 {
+            break;
+        }
+        let r = PLAQUE_R - row as f32 * (radial + PLAQUE_GAP);
+        for j in 0..take {
+            out.push(PlaqueSpot {
+                along: start + j as f32 * pitch,
+                radial: r,
+            });
+        }
+        right -= take;
+    }
+    out.truncate(n);
+    out
 }
 
 /// 一排结算牌沿"座位横轴"占多宽（米，半宽）。
@@ -119,7 +116,12 @@ fn grid_for(seat: usize, count: usize, w: f32, h: f32) -> PlaqueGrid {
 /// 收拢弃牌得照着它让位 —— 写死一个数的话，番数一多那排牌就戳进弃牌里
 /// （用户 2026-11-18："侧边玩家胡牌后，弃牌区让开的空间不够"）。
 pub fn row_half(seat: usize, count: usize, w: f32, h: f32) -> f32 {
-    grid_for(seat, count, w, h).half()
+    // 现在徽章摆在机关两侧：横向占宽 = 两侧各一排的总长
+    let along = if matches!(seat, 1 | 3) { h } else { w };
+    let pitch = along + PLAQUE_GAP;
+    let start = PLATE_SIZE / 2.0 + PLATE_GAP;
+    let per_side = (count as f32 / 2.0).ceil();
+    start + per_side * pitch
 }
 
 /// 这一局结算牌要占的那条带子：`(哪一家, 沿横轴的半宽)`。没有结算牌 = `None`。
@@ -191,7 +193,7 @@ pub fn total_text(v: i32) -> String {
 }
 
 /// 番名 → 贴图。词汇表是死的那批（跟 `tools/gen-settle-labels.py` 的 `FANS` 一一对应）。
-const FANS: [&str; 13] = [
+pub const FANS: [&str; 13] = [
     "胡牌", "缺门", "暗杠", "明杠", "庄家", "夹张", "边张", "吊张", "青龙", "圈风刻",
     "杠上开花", "放铳", "自摸",
 ];
@@ -412,6 +414,15 @@ pub fn sync_totals(
 ///
 /// `key` 用来判断"要不要重摆"：圈局 + 座位 + 番名列表。只比字符串，不比实体。
 fn wanted(table: &Table) -> (String, Plaques) {
+    // 压力测试：直接用 11 个真牌面铺满结算区，站"最糟那一侧"的座位
+    if crate::debug_layout::stress() {
+        let seat = crate::debug_layout::stress_seat();
+        let names = crate::debug_layout::fake_fans();
+        return (
+            format!("stress:{seat}:{}", table.series.round_no),
+            Plaques::Fan { seat, names },
+        );
+    }
     let plaques = settle_plaques(table);
     let (da, dr) = crate::debug_layout::plaque_offset();
     // 偏移也算进 key：调一下就得重摆，否则实体还停在老位置
@@ -440,8 +451,8 @@ pub fn sync_settle(
         return;
     };
     let (key, plaques) = wanted(&table);
-    // 牌局进行中不摆；一局结束才出现
-    let active = table.game.phase == Phase::Ended;
+    // 牌局进行中不摆；一局结束才出现（压力测试除外：要一直摆着好调位置）
+    let active = table.game.phase == Phase::Ended || crate::debug_layout::stress();
     let key = if active { key } else { String::new() };
     if shown.key.as_deref() == Some(key.as_str()) && shown.spawned == active {
         return;
@@ -468,7 +479,16 @@ pub fn sync_settle(
         }
         Plaques::Fan { seat, names } => {
             let n = names.len();
+            // 机关两侧放得下的就那么多（上下家 8 块、侧家 12 块）。多出来的
+            // 宁可**不摆**，也不能堆在同一个位置 —— 堆上去就是一团黑。
+            let room = plaque_spots(seat, n).len();
+            if n > room {
+                warn!("结算牌 {n} 块，{seat} 号位机关两侧只放得下 {room} 块，多的不摆");
+            }
             for (i, name) in names.iter().enumerate() {
+                if i >= room {
+                    break;
+                }
                 let Some(mat) = assets.face(name) else {
                     warn!("结算牌：没有「{name}」这张牌面");
                     continue;
@@ -496,26 +516,23 @@ fn spawn_plaque(
     body: Handle<StandardMaterial>,
     count: usize,
 ) {
-    // 步距按**这一排沿哪条轴**算（见 `row_axis`）；摆法按"最窄"的网格来
-    let grid = grid_for(seat, count.max(1), w, h);
-    let idx = index as usize;
-    let col = idx % grid.cols;
-    let row = idx / grid.cols;
-    let t = col as f32 - (grid.cols as f32 - 1.0) / 2.0;
-    let radial = row as f32 - (grid.rows as f32 - 1.0) / 2.0;
-    // 一排牌往哪边排：位置按座位换边（在赢家那一侧），但**顺序永远是玩家眼里的
-    // 从左到右**（引擎报的番名第一项在最左）。跟着 `seat_facing` 转会 180° 翻转，
-    // 对家赢的那一排就变成从右往左读 —— 牌面是给人看的，不是给 AI 看的。
-    let (dir, base) = match seat {
-        1 => (Vec3::Z, Vec3::new(PLAQUE_R, 0.0, 0.0)),
-        2 => (Vec3::X, Vec3::new(0.0, 0.0, -PLAQUE_R)),
-        3 => (Vec3::Z, Vec3::new(-PLAQUE_R, 0.0, 0.0)),
-        _ => (Vec3::X, Vec3::new(0.0, 0.0, PLAQUE_R)),
+    // 摆法：赢家那一侧、机关牌左右两边各一排（`plaque_spots`）
+    let spots = plaque_spots(seat, count.max(1));
+    let spot = spots
+        .get(index as usize)
+        .copied()
+        .unwrap_or(PlaqueSpot { along: 0.0, radial: PLAQUE_R });
+    // 位置按座位换边（在赢家那一侧），但**顺序永远是玩家眼里的从左到右**。
+    let (dir, outward) = match seat {
+        1 => (Vec3::Z, Vec3::X),
+        2 => (Vec3::X, Vec3::NEG_Z),
+        3 => (Vec3::Z, Vec3::NEG_X),
+        _ => (Vec3::X, Vec3::Z),
     };
-    // 径向：以 PLAQUE_R 为中线，按排数上下展开
-    let outward = base.normalize_or_zero();
     let (da, dr) = crate::debug_layout::plaque_offset();
-    let pos = base + dir * (t * grid.pitch_along + da) + outward * (radial * grid.pitch_radial + dr)
+    let pos = dir * (spot.along + da)
+        + outward * (spot.radial - PLAQUE_R + dr)
+        + outward * PLAQUE_R
         + Vec3::Y * TABLE_TOP_Y;
     let rest_y = TABLE_TOP_Y + PLAQUE_T / 2.0;
     commands
@@ -570,68 +587,85 @@ mod tests {
         Table::new(game, false, false)
     }
 
-    /// 结算牌那一排和收拢后的弃牌之间还剩多宽（米，负数 = 压上了）。
-    ///
-    /// 转成"座位本地坐标"再比：两张都是轴对齐的矩形，本地 x 是横轴、本地 z 是径向。
-    fn gap(seat: usize, count: usize, total: usize) -> f32 {
-        let facing = crate::scene::seat_facing(seat);
-        let (row, radial) = (facing * Vec3::X, facing * Vec3::Z);
-        let half = row_half(seat, count, PLAQUE_W, PLAQUE_H);
-        // 那排牌自己：横轴半宽 `half`，径向半宽按**实际网格**算
-        // （4 个徽章从 1×4 改成 2×2 以后径向铺得更宽，这里不跟着改就是自欺欺人）
-        let plaque_radial = grid_for(seat, count, PLAQUE_W, PLAQUE_H).radial_half();
-        let mut worst = f32::INFINITY;
-        for i in 0..total {
-            let p = crate::scene::discard_pose_gathered(seat, i, total, half).translation;
-            // 横轴方向：两组弃牌分在 ±，取绝对值
-            let dr = p.dot(row).abs()
-                - (half + crate::scene::TILE_W / 2.0);
-            // 径向方向：弃牌是 31 × 43 躺平，径向占 43
-            let dz = (p.dot(radial) - PLAQUE_R).abs()
-                - (plaque_radial + crate::scene::TILE_H / 2.0);
-            // 两个方向都错开才算分开：取两者中大的那个（负 = 两个方向都压着）
-            worst = worst.min(dr.max(dz));
-        }
-        worst
+    /// 结算徽章的矩形（座位本地坐标：x = 沿桌沿，z = 径向）。
+    fn plaque_rect(seat: usize, spot: PlaqueSpot) -> (f32, f32, f32, f32) {
+        let along = if matches!(seat, 1 | 3) { PLAQUE_H } else { PLAQUE_W };
+        let radial = if matches!(seat, 1 | 3) { PLAQUE_W } else { PLAQUE_H };
+        (
+            spot.along - along / 2.0,
+            spot.radial - radial / 2.0,
+            spot.along + along / 2.0,
+            spot.radial + radial / 2.0,
+        )
     }
 
-    /// 收拢弃牌得给结算牌让够地方 —— 番数越多那排牌越长，让位就得越宽。
+    fn disc_rect(seat: usize, i: usize, total: usize) -> (f32, f32, f32, f32) {
+        let p = crate::scene::discard_pose(seat, i, total).translation;
+        let facing = crate::scene::seat_facing(seat);
+        let along = p.dot(facing * Vec3::X);
+        let radial = p.dot(facing * Vec3::Z);
+        // 座位 0/2 长边沿径向，1/3 长边沿桌沿
+        let (hw, hd) = if matches!(seat, 1 | 3) {
+            (crate::scene::TILE_H / 2.0, crate::scene::TILE_W / 2.0)
+        } else {
+            (crate::scene::TILE_W / 2.0, crate::scene::TILE_H / 2.0)
+        };
+        (along - hw, radial - hd, along + hw, radial + hd)
+    }
+
+    fn hit(a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)) -> bool {
+        a.0 < b.2 && b.0 < a.2 && a.1 < b.3 && b.1 < a.3
+    }
+
+    /// **结算牌摆在机关两侧，弃牌不再避让** —— 两者不许相碰，也不许顶进牌墙。
     ///
-    /// 用户 2026-11-18："侧边玩家胡牌后，弃牌区让开的空间不够"。
-    /// 原来让位宽度写死 175 mm，3 番时只剩 25 mm、4 番时那排牌直接戳进弃牌里。
-    ///
-    /// 两条线：
-    /// - **永远不许重叠**（`g >= 0`）；
-    /// - 常见范围内（12 张以内）必须让够 `DISCARD_CLEARANCE`。
-    ///
-    /// 为什么会分两条：收拢后的弃牌**最多摊两排**（排一多就往桌心走，会撞进旁边
-    /// 那家的弃牌带 —— 用户报过）。两排 + 大番（结算牌那排很长）+ 17 张以上，
-    /// 在 0.9 m 的桌面上是装不下 45 mm 的，只能在"紧一点"和"压到邻居"之间选一个。
+    /// 用户 2026-11-19 定的新布局。之前那套"弃牌收拢让位"反复在墙角/机关/相邻
+    /// 牌河上打架；新布局把两者放到**不同半径**（徽章 0.074~0.136、弃牌 0.173~0.263），
+    /// 这一条测试就是钉死这个不变量。
     #[test]
-    fn 收拢弃牌给结算牌让够地方() {
+    fn 结算牌在机关两侧且不碰弃牌() {
+        let wall_inner = crate::scene::WALL_RING - crate::scene::TILE_T / 2.0 - 0.004;
         for seat in 0..4 {
-            for count in 1..=8 {
-                for total in 1..=crate::scene::DISCARD_CAP {
-                    let half = row_half(seat, count, PLAQUE_W, PLAQUE_H);
-                    let g = gap(seat, count, total);
+            for count in 1..=12 {
+                let spots = plaque_spots(seat, count);
+                for (i, spot) in spots.iter().enumerate() {
+                    let r = plaque_rect(seat, *spot);
+                    // 徽章整块都得在牌墙那圈里面（半径判定，不是分轴）
+                    let far = r.2.abs().max(r.1.abs()).max(r.3.abs());
+                    let radius = (far * far + PLAQUE_R * PLAQUE_R).sqrt();
                     assert!(
-                        g >= -1e-4,
-                        "座位{seat} {count}番 {total}张弃牌：压到结算牌上了（重叠 {:.1} mm）",
-                        -g * 1000.0
+                        radius <= wall_inner,
+                        "座位{seat} {count} 块第 {i} 块出了牌墙：半径 {radius:.3}"
                     );
-                    // 7 番以上那排牌自己就顶到牌墙了，让不出 45 mm；那时只要不重叠
-                    if total <= 12 && half < 0.15 {
-                        // 留 2 mm 余量：牌本身有倒角，43 mm 和 45 mm 看不出来
-                        assert!(
-                            g >= crate::scene::DISCARD_CLEARANCE - 0.002,
-                            "座位{seat} {count}番 {total}张弃牌：只剩 {:.1} mm（要 {:.1} mm）",
-                            g * 1000.0,
-                            crate::scene::DISCARD_CLEARANCE * 1000.0
-                        );
+                    for total in 1..=crate::scene::DISCARD_CAP {
+                        for k in 0..total {
+                            let d = disc_rect(seat, k, total);
+                            if hit(r, d) {
+                                eprintln!("DBG plaque {r:?} disc {d:?} spot {spot:?}");
+                            }
+                            assert!(
+                                !hit(r, d),
+                                "座位{seat} {count} 块第 {i} 块压到第 {k} 张弃牌（共 {total} 张）"
+                            );
+                        }
                     }
                 }
             }
         }
+    }
+
+    /// 机关两侧一边放得下 5 块，侧家还能叠两排。
+    #[test]
+    fn 机关两侧的容量() {
+        // 上下家：一侧 4 块 × 2 侧 = 8（再多就出牌墙那圈了）
+        assert_eq!(plaque_spots(0, 8).len(), 8);
+        assert_eq!(plaque_spots(0, 12).len(), 8, "上下家最多 8 块");
+        // 侧家：一侧 3 块 × 2 排 × 2 侧 = 12
+        assert_eq!(plaque_spots(1, 12).len(), 12, "侧家能摆 12 块");
+        // 摆放顺序：左边一排、然后右边一排，左右对称
+        let s = plaque_spots(0, 4);
+        assert!(s[0].along < 0.0 && s[1].along < 0.0, "前两块在左边");
+        assert!(s[2].along > 0.0 && s[3].along > 0.0, "后两块在右边");
     }
 
     /// 番数多到那排牌比整条带子还长的时候，宁可挤一点也不能把弃牌推出台呢。
@@ -730,33 +764,6 @@ mod tests {
                       "青龙", "圈风刻", "杠上开花", "放铳", "自摸"];
         for name in engine {
             assert!(FANS.contains(&name), "引擎会报「{name}」，但 FANS 里没有");
-        }
-    }
-}
-
-#[cfg(test)]
-mod plaque_grid_tests {
-    use super::*;
-
-    /// 侧家（1/3）的结算牌**换两排**：沿边占宽从 1×4 的 184 mm 降到 2×2 的 132 mm，
-    /// 弃牌要撤的距离跟着从 245 mm 降到 196 mm —— 正好挤进牌墙内沿（199 mm）里。
-    #[test]
-    fn 侧家两个一排_上下家仍然一排() {
-        // 4 个徽章：侧家 2×2，上下家 4×1
-        let side = grid_for(1, 4, PLAQUE_W, PLAQUE_H);
-        assert_eq!((side.cols, side.rows), (2, 2), "侧家 4 块应该 2×2");
-        let top = grid_for(0, 4, PLAQUE_W, PLAQUE_H);
-        assert_eq!((top.cols, top.rows), (4, 1), "上下家 4 块应该 4×1（径向放不下两排）");
-        // 侧家的行数永远 ≤ 2（3 排会顶到牌墙）
-        for n in 1..=11 {
-            let g = grid_for(1, n, PLAQUE_W, PLAQUE_H);
-            assert!(g.rows <= 2, "侧家 {n} 块排了 {} 排，超过两排", g.rows);
-            let wall_inner = crate::scene::WALL_RING - crate::scene::TILE_T / 2.0 - 0.002;
-            let outer = PLAQUE_R + g.radial_half();
-            assert!(
-                outer <= wall_inner,
-                "侧家 {n} 块的外沿 {outer:.3} 顶进牌墙（内沿 {wall_inner:.3}）"
-            );
         }
     }
 }

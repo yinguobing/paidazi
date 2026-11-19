@@ -918,9 +918,35 @@ fn layout_discards(game: &Game, mem: &mut SceneMemory, cfg: Cfg, out: &mut Vec<P
     // 荒庄没有赢家，清玩家自己这一侧 —— 结算牌就摆在玩家面前。
     // 让多宽由**这一局要摆的结算牌**决定（`settle::band_half`）：番数越多那排牌越长，
     // 弃牌就得让得越开。写死一个数会在番数多的时候撞上（用户 2026-11-18 报的）。
-    let gathered: Option<(usize, usize, f32)> =
+    // 压力测试（`MJ3D_LAYOUT_STRESS=1`）：把弃牌区填到上限，站"最糟那一侧"的座位收拢，
+    // 目的是让人在游戏里直接调"避让后的位置"，不用等一局打到 20 张。
+    let stress = crate::debug_layout::stress();
+    let stress_seat = crate::debug_layout::stress_seat();
+    let fake: Option<Vec<Vec<Tile>>> = stress.then(|| {
+        (0..4)
+            .map(|s| crate::debug_layout::fake_discards(s, scene::DISCARD_CAP))
+            .collect()
+    });
+    // 用户 2026-11-19 定：**结算时弃牌不再避让**（结算牌改到机关牌两侧）。
+    // `MJ3D_GATHER=1` 才回到"收拢到两边"的老行为，留作对照。
+    let gather_on = std::env::var("MJ3D_GATHER").is_ok_and(|v| v != "0");
+    let gathered: Option<(usize, usize, f32)> = if stress {
+        Some((
+            stress_seat,
+            scene::DISCARD_CAP,
+            crate::settle::row_half(
+                stress_seat,
+                crate::debug_layout::fake_fans().len(),
+                crate::settle::PLAQUE_W,
+                crate::settle::PLAQUE_H,
+            ),
+        ))
+    } else if gather_on {
         crate::settle::band_half(game.result.as_ref())
-            .map(|(seat, half)| (seat, game.players[seat].discards.len(), half));
+            .map(|(seat, half)| (seat, game.players[seat].discards.len(), half))
+    } else {
+        None
+    };
     // 最后那次"打牌"在日志里的位置，就是这张弃牌的身份
     let last_discard_event = game.log.iter().rposition(|e| e.kind == EventKind::Discard);
     // 报听那家是"摸完立刻打"（引擎在同一个动作里做完）：这张弃牌不该从右手边滑出来，
@@ -953,14 +979,19 @@ fn layout_discards(game: &Game, mem: &mut SceneMemory, cfg: Cfg, out: &mut Vec<P
         (n, n + 1)
     };
     for (seat, p) in game.players.iter().enumerate() {
-        for (i, tile) in p.discards.iter().enumerate() {
+        let shown: &[Tile] = match &fake {
+            Some(f) => &f[seat],
+            None => &p.discards,
+        };
+        for (i, tile) in shown.iter().enumerate() {
             let pose = match gathered {
                 Some((s, total, half)) if s == seat => {
                     scene::discard_pose_gathered(seat, i, total, half)
                 }
-                _ => scene::discard_pose(seat, i, p.discards.len()),
+                _ => scene::discard_pose(seat, i, shown.len()),
             };
-            let is_last = i + 1 == p.discards.len()
+            let is_last = !stress
+                && i + 1 == shown.len()
                 && game.last_discard.map(|(s, t)| s == seat && t == *tile) == Some(true);
             // 最新那张靠**点亮**做标记。以前是抬 6 mm，用户看成"动画没演完、牌悬着"
             // —— 恰好那正是动画的有效状态，位置一动就误会。

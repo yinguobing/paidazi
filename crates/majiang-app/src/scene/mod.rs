@@ -1638,7 +1638,9 @@ fn discard_base_cols() -> usize {
             .ok()
             .and_then(|v| v.parse::<usize>().ok())
             .filter(|c| (4..=10).contains(c))
-            .unwrap_or(8)
+            // 用户定的：**一排 10 张**。10 列时横向外沿 165 mm，四家都满也不撞角
+            // （11 列会到 181.6 mm，压进邻家内排的 173.4 mm）。
+            .unwrap_or(10)
     })
 }
 
@@ -2752,7 +2754,7 @@ mod discard_layout_tests {
     /// 用户报的正是这个："一行 6 张，超过 12 张就开始沿着行的方向扩增，
     /// 这个动作会触发大量的牌重排。" 6 → 8 把门槛从 12 抬到 16。
     #[test]
-    fn 弃牌八列时十六张以内不重排() {
+    fn 弃牌十列时二十张以内不重排() {
         let base = discard_base_cols();
         for total in 1..=2 * base {
             let (_, _, cols) = discard_slot(0, total);
@@ -2768,8 +2770,9 @@ mod discard_layout_tests {
                 );
             }
         }
-        // 第 2*base+1 张才开始加列
-        assert_eq!(discard_slot(0, 2 * base + 1).2, base + 1);
+        // 上限就是 2*base：超出的张数被夹回上限，列数不再增长
+        assert_eq!(2 * base, DISCARD_CAP, "上限应该正好是两排");
+        assert_eq!(discard_slot(0, 2 * base + 1), discard_slot(0, 2 * base));
     }
 
     /// 8 列不能把牌摆出台面，也不能压到桌心的机关牌上。

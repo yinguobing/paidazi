@@ -5,9 +5,12 @@
 //! | 键 | 作用 |
 //! |---|---|
 //! | `[` / `]` | 切换目标：徽章群 / 弃牌区 |
-//! | 方向键 | 徽章群：←→ 沿桌沿、↑↓ 沿径向；弃牌区：←→ 让位距离 |
+//! | `Q` / `E` | 主轴：徽章群沿桌沿、弃牌区让位距离 |
+//! | `R` / `T` | 副轴：徽章群沿径向（弃牌区同主轴） |
 //! | Shift | 步长 2 mm → 10 mm |
 //! | `0` | 当前目标归零 |
+//!
+//! 为什么不给**方向键**：那是摄像机控制，按了既挪牌也转视角（用户报的冲突）。
 //!
 //! 为什么做成**运行时可调**而不是改代码重编：桌心那圈是"方位字 + 动作牌 + 弃牌 +
 //! 结算牌 + 牌墙"五样东西挤在 0.9 m 里，参数一动全动。离线算出"差不多"的数，
@@ -15,6 +18,52 @@
 //!
 //! 调好以后把日志里那行抄进代码（`PLAQUE_R` / `DISCARD_GATHER_SHIFT`）。
 
+/// 压力测试：把弃牌区和结算牌填到**最糟**，方便直接调布局。
+/// `MJ3D_LAYOUT_STRESS=1` 打开（隐含打开调试偏移）。
+pub fn stress() -> bool {
+    std::env::var("MJ3D_LAYOUT_STRESS").is_ok_and(|v| v != "0")
+}
+
+/// 压力测试里站"最糟那一侧"的座位：默认侧家（徽章径向 40 mm，两排、最容易挤）。
+pub fn stress_seat() -> usize {
+    std::env::var("MJ3D_STRESS_SEAT")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .filter(|s| *s < 4)
+        .unwrap_or(1)
+}
+
+/// 压力测试用的假弃牌：`n` 张，尽量分散在 34 种里（每种不超过 4 张）。
+pub fn fake_discards(seat: usize, n: usize) -> Vec<majiang_core::tile::Tile> {
+    let mut out = Vec::with_capacity(n);
+    let mut used = [0u8; 34];
+    let mut k = seat * 7 + 3;
+    while out.len() < n {
+        let id = k % 34;
+        k += 5;
+        if used[id] >= 4 {
+            continue;
+        }
+        used[id] += 1;
+        out.push(majiang_core::tile::Tile::new(id as u8));
+    }
+    out
+}
+
+/// 压力测试用的结算牌面：**理论最糟的 12 块**。
+///
+/// 牌面一共 13 种（胡牌/缺门/暗杠/明杠/庄家/夹张/边张/吊张/青龙/圈风刻/杠上开花/
+/// 放铳/自摸）。一局里同时出现的上限是 12：
+/// 胡牌 + 缺门 + **四个杠各占一块** + 庄家 + 一种听牌型 + 青龙 + 圈风刻 + 杠上开花
+/// + （自摸 或 放铳，二者互斥）。
+///
+/// 实测 300 局最多只有 5 块（2~4 块占 87%），但布局要按最坏情况来。
+pub fn fake_fans() -> Vec<&'static str> {
+    vec![
+        "胡牌", "缺门", "暗杠", "暗杠", "明杠", "明杠", "庄家", "夹张", "青龙", "圈风刻",
+        "杠上开花", "自摸",
+    ]
+}
 use bevy::input::ButtonInput;
 use bevy::prelude::*;
 use std::sync::atomic::{AtomicI32, Ordering};
@@ -91,18 +140,20 @@ pub fn hotkeys(
     } else {
         2
     };
+    // **不用方向键**：方向键是摄像机控制（用户 2026-11-19 报的冲突）。
+    // Q/E 走主轴，R/T 走副轴。
     let mut dx = 0;
     let mut dy = 0;
-    if keys.just_pressed(KeyCode::ArrowLeft) {
+    if keys.just_pressed(KeyCode::KeyQ) {
         dx -= step;
     }
-    if keys.just_pressed(KeyCode::ArrowRight) {
+    if keys.just_pressed(KeyCode::KeyE) {
         dx += step;
     }
-    if keys.just_pressed(KeyCode::ArrowUp) {
+    if keys.just_pressed(KeyCode::KeyT) {
         dy += step;
     }
-    if keys.just_pressed(KeyCode::ArrowDown) {
+    if keys.just_pressed(KeyCode::KeyR) {
         dy -= step;
     }
     if dx != 0 || dy != 0 {

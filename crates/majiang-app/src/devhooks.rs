@@ -264,6 +264,10 @@ fn key_of(name: &str) -> Option<KeyCode> {
         // 布局调试用（`MJ3D_LAYOUT_DEBUG=1`）：切目标、归零
         "switch" => KeyCode::BracketRight,
         "reset" => KeyCode::Digit0,
+        "q" => KeyCode::KeyQ,
+        "e" => KeyCode::KeyE,
+        "r" => KeyCode::KeyR,
+        "t" => KeyCode::KeyT,
         _ => return None,
     })
 }
