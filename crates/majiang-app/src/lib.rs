@@ -277,7 +277,7 @@ pub fn run() {
             .chain()
             .run_if(is_table)
             // 素材没到齐、`boot::boot_gate` 还没开局时，牌局相关的系统一个都不跑
-            .run_if(board_live)
+            .run_if(resource_exists::<session::Live>)
             // **只有牌局态才跑**。回主菜单时这一局还留着（`Table` 资源在），
             // 但牌局的一切都得停手：
             //   - 方向键/鼠标：菜单拿它选条目，`camera_control` 又拿它转镜头 —— 两头抢；
@@ -287,6 +287,17 @@ pub fn run() {
     );
 
     // 桌面那套"把牌摆出来"的系统：**有局就跑，菜单里也跑**。
+    //
+    // 判据是 `resource_exists::<session::Live>`，**别自己写 `Option<Res<_>> -> bool`**：
+    // 那种写法在 run condition 里等于"参数校验不过"，实测资源不在时依然判真
+    // （探针系统照样跑）—— 假阳性比不写判据更危险（2026-11-19 实测）。
+    //
+    // | | 有局（`Live` 在） | 推进牌局（`in_state(Play)`） |
+    // |---|---|---|
+    // | 启动、有存档、停在菜单 | ✅ 桌上摆着那一局 | ❌ 不动 |
+    // | 打牌 | ✅ | ✅ |
+    // | 打牌中 Esc 回菜单 | ✅ 牌面冻住 | ❌ |
+    // | 启动、没存档 | ❌ 空桌 | ❌ |
     //
     // 为什么单列一组：主菜单里桌面上已经有那一局（启动时就把存档读进来了，
     // 见 `session::preload_saved_session`），牌得摆出来才看得见；但推进牌局的那些
@@ -312,7 +323,7 @@ pub fn run() {
             .after(input::update_hover)
             .after(play::tick_deal)
             .run_if(is_table)
-            .run_if(board_live),
+            .run_if(resource_exists::<session::Live>),
     );
 
     if let Some(shot) = shot_from_env() {
@@ -344,7 +355,7 @@ pub fn run() {
             settle::sync_totals,
         )
             // 这两样要读牌局（一局结束才翻上来），开局之前这张桌子还没有 Table
-            .run_if(board_live),
+            .run_if(resource_exists::<session::Live>),
     );
     // 结算牌：一局结束后摆在赢家那一侧（荒庄摆一块宽的）
     app.add_systems(
@@ -352,7 +363,7 @@ pub fn run() {
         (settle::sync_settle, settle::animate_settle)
             .chain()
             .run_if(is_table)
-            .run_if(board_live),
+            .run_if(resource_exists::<session::Live>),
     );
 
     app.init_resource::<FpsMeter>()
@@ -426,23 +437,6 @@ impl SceneMode {
             _ => SceneMode::Table,
         }
     }
-}
-
-/// **桌面上有没有局**：`Table` 资源在不在。
-///
-/// 注意这**不是**"在不在打牌"：回主菜单时这一局故意留着（接着打），启动时也会把
-/// 磁盘上的局预载进来。所以"有没有局"和"在哪个状态"是正交的两件事：
-///
-/// | | 有局（`board_live`） | 推进牌局（`in_state(Play)`） |
-/// |---|---|---|
-/// | 启动、有存档、停在菜单 | ✅ 桌上摆着那一局 | ❌ 不动 |
-/// | 打牌 | ✅ | ✅ |
-/// | 打牌中 Esc 回菜单 | ✅ 牌面冻住 | ❌ |
-/// | 启动、没存档 | ❌ 空桌 | ❌ |
-///
-/// 这两个判据别混用 —— 2026-11-19 的"菜单里 AI 自己打牌"就是把"有局"当成了"在打牌"。
-fn board_live(table: Option<Res<play::Table>>) -> bool {
-    table.is_some()
 }
 
 fn is_table(mode: Res<SceneMode>) -> bool {

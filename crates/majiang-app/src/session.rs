@@ -44,6 +44,17 @@ pub struct CameFromPlay(pub bool);
 #[derive(Resource, Default)]
 pub struct PendingResume(pub Option<Saved>);
 
+/// "桌面上现在有局" —— 只有 `session` 能置位/清掉。
+///
+/// 以前这件事是靠"`play::Table` 资源在不在"推出来的：`Table` 既是游戏状态，
+/// 又兼职当"桌面是不是活的"。两个角色挤在一个东西上，判据就会写歪
+/// （2026-11-19：坐在菜单里 AI 还在打牌，就是把"有局"当成了"在打牌"）。
+///
+/// 现在分开：`Table` 只放"这一局的牌与交互"，`Live` 只回答"桌上有局吗"。
+/// 两者由 `install_game` 一起放进世界，由 `enter_play` 的"新开"分支一起撤掉。
+#[derive(Resource)]
+pub struct Live;
+
 /// 启动时把 `resume.json` 读进内存（不装世界，装世界要等素材到齐）。
 pub fn read_saved_at_startup(mut pending: ResMut<PendingResume>) {
     pending.0 = crate::resume::load();
@@ -89,6 +100,7 @@ pub fn install_game(
     commands.insert_resource(mix);
     commands.insert_resource(crate::driver::Prefs(prefs));
     commands.insert_resource(table);
+    commands.insert_resource(Live);
     commands.init_resource::<crate::audio::DelayedSfx>();
     commands.init_resource::<crate::audio::AudioClock>();
     commands.insert_resource(crate::driver::SettingsFile(crate::settings::path()));
@@ -218,8 +230,9 @@ pub fn enter_play(
         }
         EnterAction::Fresh => {}
     }
-    // 3）新开：先把上一局的东西收干净
+    // 3）新开：先把上一局的东西收干净（含"桌上有局"这个标记）
     fresh.0 = false;
+    commands.remove_resource::<Live>();
     let leftovers: Vec<Entity> = debris.iter().chain(ui.iter()).chain(digits.iter()).collect();
     crate::play::teardown_entities(&mut commands, &leftovers, totals.as_deref_mut(), &mut plates);
     let (Some(assets), Some(boot)) = (assets, boot) else {
@@ -384,7 +397,16 @@ mod tests {
         world.query_filtered::<Entity, With<C>>().iter(world).count()
     }
 
-    fn install_only(mut commands: Commands, server: Res<AssetServer>, boot: Res<BootAssets>) {
+    fn install_only(
+        mut commands: Commands,
+        server: Res<AssetServer>,
+        boot: Res<BootAssets>,
+        table: Option<Res<Table>>,
+    ) {
+        // 装一次就够（测试里要能"拿掉 Live"看判据，别每帧又装回去）
+        if table.is_some() {
+            return;
+        }
         crate::session::install_game(&mut commands, &server, &boot, test_table());
     }
 
@@ -399,6 +421,7 @@ mod tests {
         app.update();
         let world = app.world();
         assert!(world.get_resource::<Table>().is_some(), "缺牌局");
+        assert!(world.get_resource::<Live>().is_some(), "缺桌上有局这个标记");
         assert!(world.get_resource::<crate::audio::SoundBank>().is_some(), "缺音效库");
         assert!(
             world.get_resource::<crate::ambience::Ambience>().is_some(),
@@ -444,7 +467,7 @@ mod tests {
         assert_eq!(count::<crate::ui::UiRoot>(&mut app), 1, "UI 不该重复建");
     }
 
-    /// 没有存档时预载什么都不做；`board_live` 也就该是 false。
+    /// 没有存档时预载什么都不做；`Live` 也就不该在。
     #[test]
     fn 没存档时预载不装世界() {
         let mut app = test_app();
@@ -453,9 +476,9 @@ mod tests {
         assert!(app.world().get_resource::<Table>().is_none(), "没存档不该装世界");
     }
 
-    /// 「有局」和「在打牌」是两件事：`board_live` 只看 `Table` 在不在。
+    /// 「有局」和「在打牌」是两件事：桌面那条链只看 `session::Live` 在不在。
     ///
-    /// 这里用"挂一个探针系统 + `run_if(board_live)`"来测判据本身 ——
+    /// 这里用"挂一个探针系统 + `resource_exists::<Live>`"来测判据本身 ——
     /// 判据写错的话，菜单里那串"把牌摆出来"的系统就会该跑不跑 / 不该跑乱跑。
     #[derive(Resource, Default)]
     struct Hit(bool);
@@ -465,19 +488,24 @@ mod tests {
     }
 
     #[test]
-    fn 有局就看_table_在不在() {
+    fn 有局就看_live_在不在() {
+        use bevy::ecs::system::RunSystemOnce;
         let mut app = test_app();
         app.init_resource::<Hit>();
-        app.add_systems(Update, probe.run_if(crate::board_live));
-        app.add_systems(Update, install_only);
-        // 第一帧：装世界是命令，帧末才生效；第二帧判据才看得到 `Table`
-        app.update();
+        // 先手工装一局（一次性，绕开"每帧都装"的干扰）
+        let _ = app.world_mut().run_system_once(install_only);
+        assert!(app.world().get_resource::<Live>().is_some(), "装完该有 Live");
+        app.add_systems(Update, probe.run_if(bevy::ecs::schedule::common_conditions::resource_exists::<Live>));
         app.update();
         assert!(app.world().resource::<Hit>().0, "有局时这条链该跑");
-        // 拿掉牌局：链就不该跑
-        app.world_mut().remove_resource::<Table>();
+        // 拿掉"有局"：链就不该跑（`Table` 还在也一样 —— 判据是 `Live`）
+        app.world_mut().remove_resource::<Live>();
         app.world_mut().resource_mut::<Hit>().0 = false;
+        eprintln!("移除后 Live 在? {}", app.world().get_resource::<Live>().is_some());
+        eprintln!("更新前 Hit = {}", app.world().resource::<Hit>().0);
         app.update();
+        eprintln!("更新后 Hit = {}", app.world().resource::<Hit>().0);
+        eprintln!("更新后 Live 在? {}", app.world().get_resource::<Live>().is_some());
         assert!(!app.world().resource::<Hit>().0, "没局时这条链不该跑");
     }
 }

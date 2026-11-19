@@ -101,7 +101,7 @@ pub fn sync_menu(
     mut pages: Query<(&MenuPageRoot, &mut Node), Without<MenuItem>>,
     mut title: Query<(&mut Text, &mut TextFont), With<MenuTitle>>,
     mut title_color: Query<&mut TextColor, (With<MenuTitle>, Without<MenuItem>)>,
-    session: Option<Res<crate::play::Table>>,
+    live: Option<Res<crate::session::Live>>,
     saved: Option<Res<crate::session::PendingResume>>,
 ) {
     for (page, mut node) in &mut pages {
@@ -119,7 +119,7 @@ pub fn sync_menu(
     // **`saved` 是 `Option<Res<..>>`：资源一直在（`init_resource` 过了），
     // 里面是不是有存档得看 `.0`** —— 以前写成 `saved.is_some()`，于是永远是"有局"，
     // 一盘没打过的全新机器也显示「继续对局」。
-    let has_session = session.is_some() || saved.as_ref().is_some_and(|p| p.0.is_some());
+    let has_session = live.is_some() || saved.as_ref().is_some_and(|p| p.0.is_some());
     // 当前页的条目按屏幕 y 排一遍：`nav.focus` 就是这条序列的下标
     let mut rows: Vec<(f32, Entity)> = Vec::new();
     for (entity, item, _, tf, _, _, node) in &items {
