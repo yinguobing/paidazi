@@ -98,6 +98,21 @@ pub const MIN_SHOW_SECS: f32 = 1.8;
 pub const EXIT_SETTLE_SECS: f32 = 0.4;
 
 /// 搭这一屏：挡板 + 一张牌 + 一盏灯 + 进度文字 + 黑场
+/// 这一屏展示哪张牌：用种子在 34 种里挑一张。
+///
+/// 抽出来做纯函数是为了能测：34 个种子必须能覆盖到全部 34 种（不能只在那几张里打转）。
+pub fn loading_face(seed: u32) -> &'static str {
+    // 用 splitmix 那种"乘完再搅"的哈希：mulberry32 的**第一个**输出和种子强相关，
+    // 拿相邻种子直接喂它只会落到二十几种（测试抓到的）。这里要的是"每次启动不一样"，
+    // 不需要可复现，所以不走引擎那套 RNG。
+    let mut x = (seed as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    x ^= x >> 29;
+    x = x.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x ^= x >> 32;
+    let pick = (x % 34) as usize;
+    crate::scene::FACE_FILES[pick]
+}
+
 pub fn setup(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
@@ -153,7 +168,8 @@ pub fn setup(
 
     // ---- 一张牌：牌身 + 牌面 + 牌背 ----
     //
-    // 牌面用「發」（`32-Hatsu.png`）：单张牌里最认得出的一个，绿字在象牙底上也够亮
+    // 牌面**每次启动随机一张**（用户 2026-11-20："换成随机的，每次打开都不一样"）。
+    // 34 种里抽，不用可复现的种子 —— 这一屏就是要每次不一样。
     let zoom = Vec3::splat(TILE_SCALE * TILE_ZOOM);
     // **牌身分两段**：前面 2/3 象牙、后面 1/3 深绿 —— 和桌上那张牌同一套切法。
     // 用户 2026-11-20："loading 界面的牌，牌身不是两段的，和游戏界面的不一样。"
@@ -165,6 +181,11 @@ pub fn setup(
     let body_back = meshes.add(body_back);
     // 牌面要切线 + 法线图：这一屏的牌放大 2.6 倍、又被一盏主光和一盏轮廓光夹着打，
     // 是**唯一能看清牌面刻痕的地方**（手牌在屏幕上只有 90 px，刻槽不到 2 px）
+    let seed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| (d.as_secs() as u32) ^ d.subsec_nanos())
+        .unwrap_or(0);
+    let face_file = loading_face(seed);
     let face = meshes.add(
         crate::scene::scaled_mesh(crate::tile_mesh::face_mesh(), zoom)
             .with_generated_tangents()
@@ -189,14 +210,14 @@ pub fn setup(
         ..default()
     });
     let face_mat = materials.add(StandardMaterial {
-        base_color_texture: Some(server.load("faces/png/32-Hatsu.png")),
+        base_color_texture: Some(server.load(format!("faces/png/{face_file}"))),
         normal_map_texture: Some(
             server
                 .load_builder()
                 .with_settings(|settings: &mut bevy::image::ImageLoaderSettings| {
                     settings.is_srgb = false;
                 })
-                .load("faces/normal/32-Hatsu.png"),
+                .load(format!("faces/normal/{face_file}")),
         ),
         // 墨哑光 / 象牙抛光：这一屏是唯一看得清材质的地方，跟手牌同一套图
         metallic_roughness_texture: Some(
@@ -205,7 +226,7 @@ pub fn setup(
                 .with_settings(|settings: &mut bevy::image::ImageLoaderSettings| {
                     settings.is_srgb = false;
                 })
-                .load("faces/mr/32-Hatsu.png"),
+                .load(format!("faces/mr/{face_file}")),
         ),
         perceptual_roughness: 1.0,
         ..default()
@@ -409,5 +430,36 @@ pub fn despawn_3d(
 ) {
     for e in backdrop.iter().chain(tiles.iter()).chain(lights.iter()) {
         commands.entity(e).despawn();
+    }
+}
+
+#[cfg(test)]
+mod loading_face_tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    /// 200 个连续种子要能覆盖全部 34 种牌 —— 否则"随机"就只是在那几张里打转。
+    #[test]
+    fn 随机牌面覆盖全部三十四种() {
+        let mut seen = BTreeSet::new();
+        for seed in 0..200u32 {
+            seen.insert(loading_face(seed));
+        }
+        assert_eq!(seen.len(), 34, "只抽到 {} 种", seen.len());
+        // 而且都必须是真实存在的牌面文件
+        for file in &seen {
+            assert!(
+                crate::scene::FACE_FILES.contains(file),
+                "{file} 不在 FACE_FILES 里"
+            );
+        }
+    }
+
+    /// 不同种子得给出不同结果（哪怕是相邻的种子）。
+    #[test]
+    fn 相邻种子不总是同一张() {
+        let a = loading_face(1);
+        let b = loading_face(2);
+        assert_ne!(a, b, "相邻种子给了同一张牌");
     }
 }
