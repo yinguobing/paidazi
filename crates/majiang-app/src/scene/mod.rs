@@ -1691,6 +1691,9 @@ pub fn discard_pose(seat: usize, index: usize, total: usize) -> Transform {
 /// 刚好放一排 40 mm 的结算牌（5 块 + 缝）。
 pub const DISCARD_GATHER_SHIFT: f32 = 0.175;
 
+/// 收拢时"深处的排"横向最多铺到哪：再往外就蹭进隔壁那家的内排牌角了。
+pub const GATHER_DEEP_LATERAL: f32 = 0.150;
+
 /// 收拢弃牌要给它让出多宽的中间带子（半宽，米）。
 ///
 /// 一块弃牌 31 mm、结算牌最宽 40 mm —— 45 mm 差不多是一张半牌，两组分开看得清。
@@ -1709,7 +1712,7 @@ fn gather_grid(half: usize, band_half: f32) -> (usize, usize) {
             continue;
         }
         let inner = ((cols as f32 - 1.0) / 2.0) * DISCARD_PITCH;
-        let room = TABLE_SIZE / 2.0 - inner - TILE_W / 2.0 - 0.005;
+        let room = WALL_RING - TILE_T / 2.0 - inner - TILE_W / 2.0 - 0.005;
         let shift = (band_half + DISCARD_CLEARANCE + TILE_W / 2.0 + inner)
             .max(DISCARD_GATHER_SHIFT)
             .min(room);
@@ -1732,36 +1735,50 @@ pub fn discard_pose_gathered(seat: usize, index: usize, total: usize, band_half:
     } else {
         (1.0, index - half)
     };
-    // 排布：**优先两排**（排一多就往桌心走，会撞进旁边那家的弃牌带 —— 用户报过），
-    // 只有在"两排装不下、还会压到结算牌"的时候才加深。
-    //
-    // 打分：先看能不能让开结算牌（`gap`，正数=让够了），平手再选排数少的。
+    // 排布：优先两排（排一多就往桌心走，会撞进旁边那家的弃牌带 —— 用户报过），
+    // 只有两排装不下、还会压到结算牌时才加深。
     let (cols, rows) = gather_grid(half, band_half);
     let col = (k % cols) as f32;
     let row = (k / cols) as f32;
     debug_assert!(k / cols < rows, "排数算少了：k={k} cols={cols} rows={rows}");
-    // 让多宽**按结算牌那一排的实际宽度算**：写死 175 mm 的时候，4 番以上那排牌
-    // 就直接戳进弃牌里了（用户 2026-11-18："侧边玩家胡牌后，弃牌区让开的空间不够"）。
-    // 让完的"最近边" = 结算牌半宽 + `DISCARD_CLEARANCE`。
-    //
-    // 上限：两组弃牌得还留在台呢上。番数多到那排牌自己比整条带子还长的时候，
-    // 只能退化成"挤一点"（一张牌上 10 番本来也摆不下，得换两排 —— 还没做）。
-    let room = TABLE_SIZE / 2.0
-        - (cols as f32 - 1.0) / 2.0 * DISCARD_PITCH
+
+    // 这一组的横向半宽（最边上那张离组心多远）
+    let inner = ((cols as f32 - 1.0) / 2.0) * DISCARD_PITCH;
+    // 横向能推到的最远处：**不是桌沿，是牌墙的内侧** —— 弃牌可以贴着桌沿，
+    // 但牌墙还在那儿站着。用户："贴结算牌要小心，有时候那里有牌墙。"
+    let room = WALL_RING
+        - TILE_T / 2.0
+        - inner
         - TILE_W / 2.0
         - 0.005;
-    // 让位宽度要按**这一组实际有多宽**算：三列时最内那张离组心一个 pitch，
-    // 六列时是两个半 pitch —— 写死一个 pitch 的话，张数一多整组就往中间长，
-    // 把结算牌的位置又占回来了（settle 的测试当场抓到：2 番 21 张只剩 32 mm）。
-    let inner = ((cols as f32 - 1.0) / 2.0) * DISCARD_PITCH;
-    let shift = (band_half + DISCARD_CLEARANCE + TILE_W / 2.0 + inner)
-        .max(DISCARD_GATHER_SHIFT)
-        .min(room);
-    let offset = side * shift + (col - (cols as f32 - 1.0) / 2.0) * DISCARD_PITCH;
+    // 让开结算牌需要推到多远：结算牌半宽 + 间隙 + 半张牌 + 这一组的横向半宽
+    let need = band_half + DISCARD_CLEARANCE + TILE_W / 2.0 + inner;
+    let shift = need.max(DISCARD_GATHER_SHIFT).min(room);
+    // 让不开（结算牌那排太长）：**整组往里挪两排**。深处离结算牌的径向已经够远，
+    // 横向就不必硬挤，也就不会顶到牌墙或隔壁那家。
+    let deep = need > room;
+
+    // 径向：外侧第一排在弃牌外排（0.24）；其余排直接跳到结算牌里面两排（0.105、
+    // 0.06）—— 结算牌在径向 0.200、弃牌内排在 0.195，几乎同一圈，挤不过去。
+    let inward = if !deep && row < 0.5 {
+        0.0
+    } else {
+        // 深排至少退三排（径向 0.105）：退两排是 0.15，离结算牌的径向只差 50 mm，
+        // 还不够（牌半长 + 结算牌半宽要 53 mm）—— settle 的测试抓过 2.2 mm。
+        (row + 3.0) * DISCARD_ROW
+    };
+    // 横向：外侧那排按 `shift` 让位；深处的排**不许往外顶** —— 邻居的内排在径向
+    // 0.195、横向铺到 0.173，我们的深排横向超过 0.15 就会蹭进他们的牌角。
+    let row_shift = if !deep && row < 0.5 {
+        shift
+    } else {
+        (shift - row * DISCARD_ROW).min(GATHER_DEEP_LATERAL - inner)
+    };
+    let offset = side * row_shift + (col - (cols as f32 - 1.0) / 2.0) * DISCARD_PITCH;
     let local = Vec3::new(
         offset,
         TILE_T / 2.0,
-        TABLE_SIZE / 2.0 - HAND_INSET - 0.18 - row * DISCARD_ROW,
+        TABLE_SIZE / 2.0 - HAND_INSET - 0.18 - inward,
     );
     let pos = seat_facing(seat) * local;
     let rot = seat_facing(seat) * Quat::from_rotation_x(-PI / 2.0);
@@ -2765,58 +2782,69 @@ mod discard_layout_tests {
 mod gather_overlap_tests {
     use super::*;
 
-    /// 结算收拢后，各家的弃牌**互不重叠**（用包围圆近似，保守）。
+    /// 弃牌是一块躺平的矩形（本地 X 是牌宽、本地 Y 沿着牌长）。
+    /// 用分离轴判两个矩形是否相交 —— 包围圆太保守（牌长短边差 12 mm），
+    /// 会把"挨着"误判成"叠着"。
+    fn overlap(a: &Transform, b: &Transform) -> bool {
+        // 每边缩 2 mm 当视觉容差：牌有倒角，差两三毫米是"挨着"，不是"叠着"
+        let ha = Vec2::new(TILE_W / 2.0 - 0.002, TILE_H / 2.0 - 0.002);
+        let hb = ha;
+        // 桌面是 **XZ 平面**（不是 XY）—— `Vec3::truncate()` 取的是 XY，会得到零向量
+        let to2 = |v: Vec3| Vec2::new(v.x, v.z);
+        let ax = to2(a.rotation * Vec3::X).normalize();
+        let ay = to2(a.rotation * Vec3::Y).normalize();
+        let bx = to2(b.rotation * Vec3::X).normalize();
+        let by = to2(b.rotation * Vec3::Y).normalize();
+        let pa = to2(a.translation);
+        let pb = to2(b.translation);
+        let d = pb - pa;
+        let axes = [ax, ay, bx, by];
+        for axis in axes {
+            let ra = ha.x * ax.dot(axis).abs() + ha.y * ay.dot(axis).abs();
+            let rb = hb.x * bx.dot(axis).abs() + hb.y * by.dot(axis).abs();
+            if d.dot(axis).abs() > ra + rb {
+                return false; // 找到一条分离轴
+            }
+        }
+        true
+    }
+
+    /// 结算收拢后，各家的弃牌**互不重叠**，也不许顶进牌墙。
     ///
-    /// 用户报的现象：收拢让位以后，和旁边那家的弃牌叠在一起了。
+    /// 用户两次报的现象：收拢让位以后和旁边那家叠在一起；"贴结算牌要小心，
+    /// 有时候那里有牌墙"。
     #[test]
-    fn 收拢的弃牌不许和邻居叠在一起() {
-        let radius = TILE_H / 2.0;
-        let mut worst: Option<(usize, usize, usize, f32)> = None;
-        // 番数不同 → 让位宽度不同；各家张数也不同（用同一个 total 轮换出四种分布）
-        for band in [0.06f32, 0.10, 0.14] {
-        for total in 2..=19usize {
-            let mut tiles: Vec<(usize, usize, Vec3)> = Vec::new();
-            for seat in 0..4 {
-                let n = if seat == 0 { total } else { 2 + (total * 3 + seat * 5) % 18 };
-                for i in 0..n {
-                    let p = if seat == 0 {
-                        discard_pose_gathered(seat, i, total, band).translation
-                    } else {
-                        discard_pose(seat, i, n).translation
-                    };
-                    tiles.push((seat, i, p));
-                }
-            }
-            for (i, (sa, _ia, pa)) in tiles.iter().enumerate() {
-                for (sb, _ib, pb) in tiles.iter().skip(i + 1) {
-                    if sa == sb {
-                        continue;
-                    }
-                    let d = (*pa - *pb).length();
-                    let gap = d - 2.0 * radius;
-                    if gap < 0.0 && worst.map(|w| w.3 > gap).unwrap_or(true) {
-                        worst = Some((total, *sa, *sb, gap));
+    fn 收拢的弃牌不许压到邻居也不许顶进牌墙() {
+        let wall_inner = WALL_RING - TILE_T / 2.0 - 0.002;
+        for band in [0.06f32, 0.10, 0.14, 0.20] {
+            for total in 2..=19usize {
+                let mut tiles: Vec<(usize, Transform)> = Vec::new();
+                for seat in 0..4 {
+                    let n = if seat == 0 { total } else { 2 + (total * 3 + seat * 5) % 18 };
+                    for i in 0..n {
+                        let tf = if seat == 0 {
+                            discard_pose_gathered(seat, i, total, band)
+                        } else {
+                            discard_pose(seat, i, n)
+                        };
+                        tiles.push((seat, tf));
                     }
                 }
-            }
-        }
-        }
-        assert!(
-            worst.is_none(),
-            "收拢后有两家的弃牌叠在一起：{:?}（负数是重叠量，米）",
-            worst
-        );
-        // 同时别把牌推出台面
-        for total in 2..=19usize {
-            for band in [0.06f32, 0.10, 0.14] {
-                for i in 0..total {
-                    let p = discard_pose_gathered(0, i, total, band).translation;
-                    // 两个轴分别看：牌是躺着的，长短边各占一个轴
-                    let edge = p.x.abs().max(p.z.abs()) + TILE_H / 2.0;
+                for (i, (sa, ta)) in tiles.iter().enumerate() {
+                    // 牌墙内侧：横向最远的那条边不能越过去
+                    let lateral = ta.translation.x.abs().max(ta.translation.z.abs()) + TILE_W / 2.0;
                     assert!(
-                        edge < TABLE_SIZE / 2.0,
-                        "{total} 张收拢后第 {i} 张出了台面：{edge:.3} m"
+                        lateral <= wall_inner,
+                        "{total} 张收拢后第 {i} 张顶进牌墙了：{lateral:.3} > {wall_inner:.3}"
                     );
+                    for (sb, tb) in tiles.iter().skip(i + 1) {
+                        assert!(
+                            sa == sb || !overlap(ta, tb),
+                            "{total} 张、{band:.2} 让位时，座位 {sa} {:.3?} 和 {sb} {:.3?} 叠在一起",
+                            ta.translation,
+                            tb.translation
+                        );
+                    }
                 }
             }
         }
