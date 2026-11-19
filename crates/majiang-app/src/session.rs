@@ -29,6 +29,13 @@ use crate::resume::Saved;
 #[derive(Resource, Default)]
 pub struct FreshGame(pub bool);
 
+/// 刚离开牌局：主菜单据此演一遍**反向**的镜头过渡（从坐姿退到菜单机位）。
+///
+/// 跟 `FreshGame` / `PendingResume` 一起，这三样是菜单与牌局之间全部的状态交接 ——
+/// 但它们属于"正在换幕"这件事，不属于菜单（过渡动画在 `menu`，事实在这里）。
+#[derive(Resource, Default)]
+pub struct CameFromPlay(pub bool);
+
 /// 启动时读到的存档（有就说明上次是中途退出的，主菜单该显示"继续对局"）。
 ///
 /// 注意这是 `Option<Res<PendingResume>>` 的"里面有东西没"要看 `.0`，

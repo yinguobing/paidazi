@@ -1183,6 +1183,7 @@ pub fn setup_table_scene(
     rig: Res<CameraRig>,
     pano: Res<PanoRig>,
     windows: Query<&Window, With<PrimaryWindow>>,
+    boot_cam: Option<Res<BootCamera>>,
 ) {
     // 素材先落地：IBL 立方图、牌面/牌身、台呢与木料贴图
     let env = EnvMaps::load(&mut images);
@@ -1212,7 +1213,13 @@ pub fn setup_table_scene(
         &assets,
     );
     commands.insert_resource(plates);
-    spawn_cameras(&mut commands, &rig, window_aspect(&windows), env);
+    spawn_cameras(
+        &mut commands,
+        &rig,
+        window_aspect(&windows),
+        env,
+        boot_cam.as_deref(),
+    );
     spawn_lights(&mut commands);
 
     commands.insert_resource(assets);
@@ -1647,7 +1654,19 @@ fn spawn_table(
 }
 
 /// 两台相机：主相机（透视 + 环境光 + SSAO/接触阴影）和手牌层的正交相机。
-fn spawn_cameras(commands: &mut Commands, rig: &CameraRig, _aspect: f32, env: EnvMaps) {
+/// 开机时的相机机位。由 `menu::setup_assets` 在启动时放进世界 ——
+/// 相机本身在 `scene` 里建，但"开机先看菜单那一屏"是菜单的诉求，
+/// 所以值是菜单给的、类型是这里定的（这样 `scene` 不用反过来依赖 `menu`）。
+#[derive(Resource, Clone, Copy)]
+pub struct BootCamera(pub Transform);
+
+fn spawn_cameras(
+    commands: &mut Commands,
+    rig: &CameraRig,
+    _aspect: f32,
+    env: EnvMaps,
+    boot_cam: Option<&BootCamera>,
+) {
     // 相机：眼高 1200 mm（桌面在 720 mm，所以比桌面高 480 mm）、
     // 距近边 380 mm、FOV 58°（PLAN §3）。
     //
@@ -1657,10 +1676,11 @@ fn spawn_cameras(commands: &mut Commands, rig: &CameraRig, _aspect: f32, env: En
     // 视角只在这一处定义（camera_transform），启动与运行时调整共用
     // 开机第一帧：要进主菜单就先站在菜单机位（不然会闪一帧打牌场景再跳过去），
     // 自动开局（`MJ3D_AUTOSTART`，验收脚本用）才用牌局的坐姿机位。
-    let initial_transform = if crate::tuning::tuning().autostart {
-        camera_transform(rig.pitch_deg, rig.height, rig.back, rig.overhead)
-    } else {
-        crate::menu::boot_camera()
+    // 不开自动开局时，出生就在主菜单机位（`BootCamera` 由 `menu::setup_assets` 放进来）；
+    // 拿不到就退回牌局坐姿
+    let initial_transform = match boot_cam {
+        Some(boot) if !crate::tuning::tuning().autostart => boot.0,
+        _ => camera_transform(rig.pitch_deg, rig.height, rig.back, rig.overhead),
     };
     // PLAN 的 58° 按水平视野理解；Bevy 的 fov 是垂直的，按 16:9 换算
     let hfov = env_f32("MJ3D_HFOV", 58.0).to_radians();
@@ -1792,7 +1812,7 @@ pub fn enter_play_camera(mut commands: Commands, windows: Query<&Window, With<Pr
 pub fn leave_play_camera(
     mut commands: Commands,
     cam: Res<HandCameraEntity>,
-    mut came: ResMut<crate::menu::CameFromPlay>,
+    mut came: ResMut<crate::session::CameFromPlay>,
     table: Option<Res<crate::play::Table>>,
 ) {
     // 退出写盘：这一局的牌谱 + 系列赛的账。关掉程序再开，主菜单会显示「继续对局」。

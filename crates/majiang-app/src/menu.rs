@@ -157,14 +157,10 @@ pub struct MenuLeave {
 /// 过渡时长（秒）
 const LEAVE_SECS: f32 = 0.9;
 
-/// 牌局离场时置 true，主菜单读到它就演"退出来"那段反向过渡。
+/// 反向过渡：从牌局坐姿退到菜单机位，0.9 s，文字淡入。
 ///
-/// 用**资源里的布尔**而不是 `commands.insert_resource`：状态切换时 OnExit 里下的
-/// 命令不保证在 OnEnter 之前落地，命令式写法可能读不到。
-#[derive(Resource, Default)]
-pub struct CameFromPlay(pub bool);
-
-/// 反向过渡：从牌局坐姿退到菜单机位，0.9 s，文字淡入
+/// "是不是刚从牌局出来"记在 `session::CameFromPlay` 里 —— 用资源里的布尔而不是
+/// `commands.insert_resource`：状态切换时 OnExit 里下的命令不保证在 OnEnter 之前落地。
 #[derive(Resource, Default)]
 pub struct MenuEnter {
     pub t: f32,
@@ -238,15 +234,6 @@ pub struct MenuAssets {
     font: Handle<Font>,
 }
 
-/// 开机时的相机机位。
-///
-/// 不开 `MJ3D_AUTOSTART` 时，游戏一启动就应该是**主菜单那一屏** —— 相机出生就放在
-/// 菜单机位，否则会先闪一帧"打牌场景"再跳过去（用户报的"先显示打牌场景"）。
-pub fn boot_camera() -> Transform {
-    let tune = MenuTune::default();
-    Transform::from_translation(tune.eye).looking_at(tune.look, Vec3::Y)
-}
-
 /// 主菜单这一屏**可现场手调**的参数（用户 2026-11-20：「开放参数，我来手动调」）。
 ///
 /// 全部有按键（见 `tune_keys`），屏幕左上角实时显示读数，按 `P` 把当前值打到日志里。
@@ -295,6 +282,12 @@ impl Default for MenuTune {
 }
 
 pub fn setup_assets(mut commands: Commands, server: Res<AssetServer>) {
+    // 开机先站在菜单机位（不然会闪一帧打牌场景）。相机是 `scene` 建的，
+    // 这里只把"第一眼看哪"交过去
+    let tune = MenuTune::default();
+    commands.insert_resource(crate::scene::BootCamera(
+        Transform::from_translation(tune.eye).looking_at(tune.look, Vec3::Y),
+    ));
     commands.insert_resource(MenuAssets {
         // 朱雀仿宋（OFL 1.1，版权 JadeFoci）：只给主菜单这一层文字用
         font: server.load("fonts/ZhuqueFangsong-Regular.ttf"),
@@ -311,7 +304,7 @@ pub fn setup_assets(mut commands: Commands, server: Res<AssetServer>) {
     commands.init_resource::<MenuNav>();
     commands.init_resource::<MenuLeave>();
     commands.init_resource::<MenuEnter>();
-    commands.init_resource::<CameFromPlay>();
+    commands.init_resource::<crate::session::CameFromPlay>();
     commands.insert_resource(MenuSettings {
         inner: crate::settings::load(),
         note: String::new(),
@@ -345,7 +338,7 @@ pub fn enter(
     mut leave: ResMut<MenuLeave>,
     mut enter_anim: ResMut<MenuEnter>,
     rig: Res<crate::scene::CameraRig>,
-    mut came: ResMut<CameFromPlay>,
+    mut came: ResMut<crate::session::CameFromPlay>,
     session: Option<Res<crate::play::Table>>,
     saved: Option<Res<crate::session::PendingResume>>,
 ) {
