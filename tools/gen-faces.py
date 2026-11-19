@@ -32,8 +32,7 @@ import argparse
 import json
 import pathlib
 
-import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageDraw
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SRC = ROOT / "assets/faces/src/can-contours.json"
@@ -119,77 +118,90 @@ def inside(pt, poly) -> bool:
     return hit
 
 
-def probe(poly):
-    """轮廓内部一点：最左顶点的右邻（轮廓闭合，右邻必在内侧）。"""
-    i = min(range(len(poly)), key=lambda k: poly[k][0])
-    return poly[i][0] + 0.5, poly[i][1]
-
-
 # --- 元素：一条"线"就是一环 -------------------------------------------------
 
-def elements(contours):
-    """按 even-odd 把轮廓配成"墨区"（每条线一环），并算出嵌套层级。
+def winding_regions(contours):
+    """按 TrueType 的 nonzero 绕数把轮廓配成"墨区"（每条线一环）。
 
-    字体里的牌框（外框 + 内框，两条 bbox 恰好是整张牌和框内沿的轮廓）先剔掉：
-    牌框属于 3D 牌身，不该烘进贴图。
+    不能用"嵌套奇偶"：字体里有些笔画是**单条实心轮廓**（比如筒点心那颗 Ø47 的
+    圆点，直径比线宽 66 还小，画出来就是一坨），它套在几层环里面，奇偶会把它判成
+    "孔" —— 圆心就被挖空了。绕数是字体自己的填充规则，按它判才和原图一致：
+      · 轮廓 i 的外侧绕数 = 所有包住它的轮廓的有向面积符号之和
+      · 外侧 0 / 内侧非 0 → 墨区开始；外侧非 0 / 内侧 0 → 墨区结束（孔）
+      · 两侧都非 0 → 墨区内部的细节线，不改变墨/空
+    字体自带的牌框（两条 bbox 恰好是整张牌和框内沿的轮廓）先剔掉。
     """
-    box = BOX
-    frame = [box, (66.0, -61.0, 1295.0, 1621.0)]
+    frame_boxes = [BOX, (66.0, -61.0, 1295.0, 1621.0)]   # 整牌 / 框内沿
     polys = [flatten(c) for c in contours]
     keep = []
     for p in polys:
         b = bbox(p)
-        if any(all(abs(b[k] - f[k]) < 3 for k in range(4)) for f in frame):
-            continue                      # 牌框
+        if any(all(abs(b[k] - f[k]) < 3 for k in range(4)) for f in frame_boxes):
+            continue
         keep.append(p)
 
     probes = [probe(p) for p in keep]
-    boxes = [bbox(p) for p in keep]
-    depth = [sum(1 for j in range(len(keep)) if j != i and inside(probes[i], keep[j]))
-             for i in range(len(keep))]
+    signs = [-1 if signed_area(p) < 0 else 1 for p in keep]
+    w_out, w_in = [], []
+    for i in range(len(keep)):
+        w = sum(signs[j] for j in range(len(keep)) if j != i and inside(probes[i], keep[j]))
+        w_out.append(w)
+        w_in.append(w + signs[i])
 
-    ink = []
-    for i, p in enumerate(keep):
-        if depth[i] % 2:
-            continue                      # 奇数层是"孔"，不是墨
-        holes = [keep[j] for j in range(len(keep))
-                 if depth[j] == depth[i] + 1 and inside(probes[j], p)]
-        b = boxes[i]
-        ink.append({
-            "outer": p, "holes": holes, "box": b,
+    starts = [i for i in range(len(keep)) if w_out[i] == 0 and w_in[i] != 0]
+    ends = [i for i in range(len(keep)) if w_out[i] != 0 and w_in[i] == 0]
+
+    regions = []
+    for s in starts:
+        holes = [keep[e] for e in ends
+                 if inside(probes[e], keep[s])
+                 and not any(t != s and inside(probes[e], keep[t]) and inside(probes[t], keep[s])
+                             for t in starts)]
+        b = bbox(keep[s])
+        regions.append({
+            "outer": keep[s], "holes": holes, "box": b,
             "cx": (b[0] + b[2]) / 2, "cy": (b[1] + b[3]) / 2,
-            "w": b[2] - b[0], "h": b[3] - b[1], "probe": probes[i],
+            "w": b[2] - b[0], "h": b[3] - b[1],
         })
-
-    for e in ink:                          # parent = 包住它的最小墨区
-        parent = None
-        for o in ink:
-            if o is e or not inside(e["probe"], o["outer"]):
-                continue
-            if parent is None or area(o) < area(parent):
-                parent = o
-        e["parent"] = parent
-    for e in ink:                          # rank = 嵌套层数（筒子的第几环）
-        r, p = 0, e["parent"]
-        while p is not None:
-            r += 1
-            p = p["parent"]
-        e["rank"] = r
-    return ink
+    return regions
 
 
-def area(e):
-    b = e["box"]
-    return (b[2] - b[0]) * (b[3] - b[1])
+def signed_area(poly):
+    a = 0.0
+    for i in range(len(poly)):
+        x1, y1 = poly[i]
+        x2, y2 = poly[(i + 1) % len(poly)]
+        a += x1 * y2 - x2 * y1
+    return a / 2
 
 
-def leaves(ink):
-    """最内层的墨区 = 每颗筒的中心点。"""
-    has_child = {id(e): False for e in ink}
-    for e in ink:
-        if e["parent"] is not None:
-            has_child[id(e["parent"])] = True
-    return [e for e in ink if not has_child[id(e)]]
+def probe(poly):
+    """轮廓内部一点。取最左顶点往右挪半格——但要偏一点 y，
+    否则射线正好扫过对径的顶点，射线法会数错交点（筒心那颗点踩过这个坑）。"""
+    i = min(range(len(poly)), key=lambda k: poly[k][0])
+    vx, vy = poly[i]
+    for dx, dy in ((0.6, 0.35), (0.6, -0.35), (1.2, 0.7), (1.2, -0.7), (2.0, 1.2), (2.0, -1.2)):
+        pt = (vx + dx, vy + dy)
+        if inside(pt, poly):
+            return pt
+    return (vx + 0.6, vy + 0.35)
+
+
+def ink_mask(regions, size, scale, oy):
+    """墨迹掩码：**每个墨区单独画再 OR**。
+
+    顺序不能反：一个墨区的"孔"若在另一个墨区之后才画，会用 0 把人家已经画好的
+    墨擦掉（牌框的孔擦掉了筒心那颗点，五筒张的全空心就是这么来的）。
+    """
+    acc = Image.new("L", size, 0)
+    for r in regions:
+        one = Image.new("L", size, 0)
+        d = ImageDraw.Draw(one)
+        d.polygon(to_px(r["outer"], scale, oy), fill=255)
+        for h in r["holes"]:
+            d.polygon(to_px(h, scale, oy), fill=0)
+        acc = ImageChops.lighter(acc, one)
+    return acc
 
 
 # --- 上色规则 ---------------------------------------------------------------
@@ -215,16 +227,57 @@ def pin_palette(n: int) -> list[tuple[int, int, int]]:
     return [INK] * n
 
 
-def color_of(tid: int, e, ink) -> tuple[int, int, int]:
+def dot_centers(regions):
+    """筒子每颗点的中心：取小要素（点心/内环）的中心按邻近聚团。
+
+    七筒、八筒的外圈在字体里是连成一条轮廓的，团心会把"整圈"算成一个中心；
+    但每颗点里那枚小点心永远是独立的一条，所以拿小要素认点最稳。
+    """
+    small = [r for r in regions if r["w"] <= 200]
+    groups: list[list[dict]] = []
+    for r in small:
+        for g in groups:
+            if abs(g[0]["cx"] - r["cx"]) < 45 and abs(g[0]["cy"] - r["cy"]) < 45:
+                g.append(r)
+                break
+        else:
+            groups.append([r])
+    centers = [((sum(r["cx"] for r in g) / len(g)), (sum(r["cy"] for r in g) / len(g)))
+               for g in groups]
+    centers.sort(key=lambda c: (-c[1], c[0]))       # 行优先
+    return centers
+
+
+def color_of(tid: int, e, regions):
+    """一张牌里，这条线该用什么颜色（三色：红 / 绿 / 墨黑）。"""
     if tid < 9:                                   # 万子：数字墨黑、萬朱红
         return RED if e["cy"] < 900 else INK
+    if tid < 18:                                  # 筒子：按"最近的点点中心"归属
+        n = tid - 9 + 1
+        centers = dot_centers(regions)
+        if n == 1:                                # 一筒：外→内 墨黑 / 绿 / 红 / 绿
+            rings = sorted(regions, key=lambda r: -r["w"])
+            rank = rings.index(e) if e in rings else 0
+            return [INK, GREEN, RED, GREEN][min(rank, 3)]
+        idx = min(range(len(centers)),
+                  key=lambda i: (centers[i][0] - e["cx"]) ** 2 + (centers[i][1] - e["cy"]) ** 2)
+        colors = pin_palette(n)
+        if idx < len(colors):
+            color = colors[idx]
+        else:
+            color = colors[-1]
+        if n == 5:                                # 中心那颗红
+            mid = min(range(len(centers)),
+                      key=lambda i: (centers[i][0] - CXC) ** 2 + (centers[i][1] - CYC) ** 2)
+            if idx == mid:
+                color = RED
+        return color
     if tid < 27:                                  # 索子
         n = tid - 18 + 1
-        sticks = [x for x in ink if x["parent"] is None]
+        sticks = regions
         if n == 1:
-            # 眼睛在字体里是独立的一枚环（142×143，环心留着瞳孔的孔）。
-            # 整只鸟刷成一色，眼睛就淹进线条里 —— 单独给它红色。
-            return RED if (e["rank"] == 1 and e["w"] < 200) else GREEN
+            # 眼睛在字体里是独立的一枚环，整只鸟刷一色会把它淹掉 —— 单独给红
+            return RED if e["w"] < 200 else GREEN
         if n == 5:                                # 中心一条红
             mid = min(sticks, key=lambda x: (x["cx"] - CXC) ** 2 + (x["cy"] - CYC) ** 2)
             return RED if e is mid else GREEN
@@ -249,89 +302,37 @@ def color_of(tid: int, e, ink) -> tuple[int, int, int]:
 
 # --- 栅格化 -----------------------------------------------------------------
 
-def draw_elements(size, ink, color_of_one, scale, oy):
-    """按颜色分组，一组画一张掩码再贴上去（元素之间不重叠，直接贴就行）。"""
-    img = Image.new("RGB", size, IVORY)
-    groups: dict[tuple[int, int, int], list] = {}
-    for e in ink:
-        groups.setdefault(color_of_one(e), []).append(e)
-    for color, es in groups.items():
-        mask = Image.new("L", size, 0)
-        d = ImageDraw.Draw(mask)
-        for e in es:
-            d.polygon(to_px(e["outer"], scale, oy), fill=255)
-            for h in e["holes"]:
-                d.polygon(to_px(h, scale, oy), fill=0)
-        img.paste(Image.new("RGB", size, color), (0, 0), mask)
-    return img
-
-
 def to_px(poly, scale, oy):
     return [(x * scale, (BOX[3] - y) * scale + oy) for x, y in poly]
 
 
-def draw_pin(size, n, ink, scale, oy):
-    """筒子：线的形状不动，颜色按"就近归属"逐像素分配。
+def draw(regions, color_of_one, size, scale, oy):
+    """先算墨迹（每个墨区单独画再 OR），再按颜色分层贴。"""
+    img = Image.new("RGB", size, IVORY)
+    lay = ink_mask(regions, size, scale, oy)
+    canvas = Image.new("RGB", size, IVORY)
+    canvas.paste(Image.new("RGB", size, IVORY), (0, 0), lay)
 
-    七筒、八筒这些，外圈在字体里连成了一条轮廓——按元素上色会把整圈涂成同色。
-    所以先取每颗点的中心（最内层那枚），再把每条线按最近的点点中心认领。
-    """
-    if n == 1:                                # 一筒：外→内 墨黑 / 绿 / 红 / 绿
-        rings = sorted(ink, key=lambda e: -e["w"])
-        colors = [INK, GREEN, RED, GREEN]
-        img = Image.new("RGB", size, IVORY)
-        for i, e in enumerate(rings[:4]):
-            mask = Image.new("L", size, 0)
-            d = ImageDraw.Draw(mask)
+    groups: dict[tuple[int, int, int], list[dict]] = {}
+    for e in regions:
+        groups.setdefault(color_of_one(e), []).append(e)
+    for color, es in groups.items():
+        mask = Image.new("L", size, 0)
+        for e in es:
+            one = Image.new("L", size, 0)
+            d = ImageDraw.Draw(one)
             d.polygon(to_px(e["outer"], scale, oy), fill=255)
             for h in e["holes"]:
                 d.polygon(to_px(h, scale, oy), fill=0)
-            img.paste(Image.new("RGB", size, colors[i]), (0, 0), mask)
-        return img
-
-    dots = sorted(leaves(ink), key=lambda e: (-e["cy"], e["cx"]))
-    colors = pin_palette(n)
-    if len(colors) < len(dots):
-        colors = colors + [GREEN] * (len(dots) - len(colors))
-    colors = colors[: len(dots)]
-    if n == 5:                                # 中心那颗红
-        mid = min(range(len(dots)),
-                  key=lambda i: (dots[i]["cx"] - CXC) ** 2 + (dots[i]["cy"] - CYC) ** 2)
-        colors[mid] = RED
-
-    ink_mask = Image.new("L", size, 0)
-    d = ImageDraw.Draw(ink_mask)
-    for e in ink:
-        d.polygon(to_px(e["outer"], scale, oy), fill=255)
-        for h in e["holes"]:
-            d.polygon(to_px(h, scale, oy), fill=0)
-
-    w, h = size
-    yy, xx = np.mgrid[0:h, 0:w]
-    best = np.full((h, w), np.inf, dtype=np.float32)
-    idx = np.zeros((h, w), dtype=np.int8)
-    for i, e in enumerate(dots):
-        cx = e["cx"] * scale
-        cy = (BOX[3] - e["cy"]) * scale + oy
-        d2 = (xx - cx) ** 2 + (yy - cy) ** 2
-        closer = d2 < best
-        best[closer] = d2[closer]
-        idx[closer] = i
-
-    where = np.asarray(ink_mask) > 127
-    palette = np.array(colors, dtype=np.uint8)
-    out = np.empty((h, w, 3), dtype=np.uint8)
-    out[...] = IVORY
-    out[where] = palette[idx[where]]
-    return Image.fromarray(out)
+            mask = ImageChops.lighter(mask, one)
+        canvas.paste(Image.new("RGB", size, color), (0, 0), mask)
+    return canvas
 
 
 def bake(tile, size, scale, oy):
     tid = tile["id"]
-    ink = elements(tile["contours"])
-    if 9 <= tid < 18:
-        return draw_pin(size, tid - 8, ink, scale, oy)
-    return draw_elements(size, ink, lambda e: color_of(tid, e, ink), scale, oy)
+    regions = winding_regions(tile["contours"])
+    return draw(regions, lambda e: color_of(tid, e, regions), size, scale, oy)
 
 
 def main() -> None:
@@ -357,7 +358,7 @@ def main() -> None:
         img = bake(tile, big, scale, oy).resize((w, h), Image.LANCZOS)
         img.save(OUT / name)
         tiles.append(img)
-    print(f"写出 {OUT.relative_to(ROOT)}/{len(tiles)} 张 {w}×{h}（共 {sum(len(t['contours']) for t in data['tiles'])} 条轮廓）")
+    print(f"写出 {OUT.relative_to(ROOT)}/{len(tiles)} 张 {w}×{h}")
 
     if args.sheet:
         cols, cw, ch = 9, 128, 192
