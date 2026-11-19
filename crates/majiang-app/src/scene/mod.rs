@@ -1625,8 +1625,22 @@ pub fn meld_pose(seat: usize, leading: usize, tile_index: usize, tiles: usize) -
 }
 
 /// 弃牌：每家 6 张一行，朝各自方向；行数够了往桌心方向再开一行。
-/// 弃牌区第一排摆几张。前两排先横着摆满，再一列一对地往右边加。
-const DISCARD_BASE_COLS: usize = 6;
+/// 弃牌区第一排摆几张（`MJ3D_DISCARD_COLS` 可调，默认 8）。
+///
+/// 6 → 8 的理由：两排摆满的门槛从 12 张抬到 16 张。测试里单家一局最多 19 张弃牌，
+/// 也就是"到第 17 张才开始加列"。以前第 13 张就加列，一加列整排要重新居中 ——
+/// 十几张牌同时挪位，看着像一次重排（用户："这个动作会触发大量的牌重排"）。
+fn discard_base_cols() -> usize {
+    use std::sync::OnceLock;
+    static COLS: OnceLock<usize> = OnceLock::new();
+    *COLS.get_or_init(|| {
+        std::env::var("MJ3D_DISCARD_COLS")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .filter(|c| (4..=10).contains(c))
+            .unwrap_or(8)
+    })
+}
 
 /// 第 `index` 张弃牌落在(第几排, 第几列, 这一块一共几列)。
 ///
@@ -1640,14 +1654,15 @@ const DISCARD_BASE_COLS: usize = 6;
 /// 这样"这一张算哪一排"永远不会因为张数变了而改 —— 否则加列时会有牌从内排
 /// 跳到外排去。
 fn discard_slot(index: usize, total: usize) -> (usize, usize, usize) {
-    let extra = total.saturating_sub(2 * DISCARD_BASE_COLS);
-    let cols = DISCARD_BASE_COLS + extra.div_ceil(2);
-    if index < 2 * DISCARD_BASE_COLS {
-        (index / DISCARD_BASE_COLS, index % DISCARD_BASE_COLS, cols)
+    let base = discard_base_cols();
+    let extra = total.saturating_sub(2 * base);
+    let cols = base + extra.div_ceil(2);
+    if index < 2 * base {
+        (index / base, index % base, cols)
     } else {
         // 先补内排、再补外排，一对一对往右长
-        let k = index - 2 * DISCARD_BASE_COLS;
-        (1 - k % 2, DISCARD_BASE_COLS + k / 2, cols)
+        let k = index - 2 * base;
+        (1 - k % 2, base + k / 2, cols)
     }
 }
 
@@ -2652,6 +2667,58 @@ mod reveal_tests {
                     up.dot(Vec3::Y) > 0.9,
                     "座位 {seat} 第 {i} 张没躺平：厚度方向 {up:?}"
                 );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod discard_layout_tests {
+    use super::*;
+
+    /// 8 列（默认）时：16 张以内不换列 —— 也就是**不会因为张数变化触发整排重排**。
+    ///
+    /// 用户报的正是这个："一行 6 张，超过 12 张就开始沿着行的方向扩增，
+    /// 这个动作会触发大量的牌重排。" 6 → 8 把门槛从 12 抬到 16。
+    #[test]
+    fn 弃牌八列时十六张以内不重排() {
+        let base = discard_base_cols();
+        for total in 1..=2 * base {
+            let (_, _, cols) = discard_slot(0, total);
+            assert_eq!(cols, base, "只有 {total} 张就换列了");
+        }
+        // 而且每张牌的位置在张数变化时不动
+        for total in 1..=2 * base {
+            for i in 0..total {
+                assert_eq!(
+                    discard_slot(i, total),
+                    discard_slot(i, 2 * base),
+                    "{total} 张时第 {i} 张的位置和摆满时不一样"
+                );
+            }
+        }
+        // 第 2*base+1 张才开始加列
+        assert_eq!(discard_slot(0, 2 * base + 1).2, base + 1);
+    }
+
+    /// 8 列不能把牌摆出台面，也不能压到桌心的机关牌上。
+    ///
+    /// 台面半宽 0.45 m，弃牌行居中；8 列时最外侧那张的中心到桌心
+    /// (8-1)/2 × pitch ≈ 116 mm，加半张牌 16 mm = 132 mm —— 还有富余。
+    #[test]
+    fn 弃牌八列摆得下() {
+        let base = discard_base_cols();
+        let half = TABLE_SIZE / 2.0;
+        for total in 1..=2 * base + 4 {
+            for i in 0..total {
+                let (row, col, cols) = discard_slot(i, total);
+                let lateral = (col as f32 - (cols as f32 - 1.0) / 2.0) * DISCARD_PITCH;
+                let edge = lateral.abs() + TILE_W / 2.0;
+                assert!(
+                    edge < half - 0.02,
+                    "{total} 张时第 {i} 张横向到了 {edge:.3} m，快出台面了"
+                );
+                assert!(row < 2, "永远只摆两排（第三排会压到桌心机关）");
             }
         }
     }
