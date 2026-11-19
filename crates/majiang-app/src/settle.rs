@@ -551,6 +551,11 @@ pub fn animate_settle(time: Res<Time>, mut q: Query<(&mut Laying, &mut Transform
     }
 }
 
+/// 点哪儿算"点在弃牌带上"：赢家那一侧的本地坐标（沿桌沿 |x| ≤ 170 mm、径向 150~310 mm）。
+pub fn in_toggle_band(along: f32, radial: f32) -> bool {
+    along.abs() <= 0.17 && (0.150..=0.310).contains(&radial)
+}
+
 /// 结算视图：点赢家那侧的牌河/成就牌就切换。
 ///
 /// 用户 2026-11-19："将弃牌与成就牌做成可交互的，点击切换。" 所以不做额外的按钮 ——
@@ -560,7 +565,7 @@ pub fn click_toggle_view(
     mouse: Res<ButtonInput<MouseButton>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     cameras: Query<(&Camera, &GlobalTransform), Without<crate::boot::WarmProbeCamera>>,
-    table: Res<Table>,
+    mut table: ResMut<Table>,
     mut view: ResMut<SettleView>,
 ) {
     // 换局自动回到"看牌河"（`MJ3D_SETTLE_VIEW=plaques` 可以直接从成就牌视图看起，截图用）
@@ -603,8 +608,11 @@ pub fn click_toggle_view(
     let local = crate::scene::seat_facing(seat).inverse() * hit;
     let along = local.x.abs();
     let radial = local.z;
-    if along <= 0.17 && (0.15..=0.31).contains(&radial) {
+    if in_toggle_band(along, radial) {
         view.plaques = !view.plaques;
+        // **必须催一次重建**：弃牌是"布局脏了才重摆"，不催的话成就牌出来了、
+        // 弃牌还留在桌上（用户 2026-11-20 报的"成就牌出现时弃牌没有隐藏"）
+        table.dirty = true;
         info!(
             "结算视图：{}",
             if view.plaques { "看成就牌" } else { "看牌河" }
@@ -771,3 +779,18 @@ mod tests {
     }
 }
 
+
+#[cfg(test)]
+mod toggle_band_tests {
+    use super::*;
+
+    /// 点在弃牌带里才算切换，桌心、牌墙外、手牌区都不算。
+    #[test]
+    fn 只有弃牌带能切换() {
+        assert!(in_toggle_band(0.0, 0.235), "正中间应该算");
+        assert!(in_toggle_band(-0.14, 0.16), "左边靠内一点也算");
+        assert!(!in_toggle_band(0.0, 0.10), "桌心（机关那块）不该响应");
+        assert!(!in_toggle_band(0.0, 0.35), "牌墙那一圈不该响应");
+        assert!(!in_toggle_band(0.25, 0.235), "横向太远（邻家那侧）不该响应");
+    }
+}
