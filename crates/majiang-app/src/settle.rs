@@ -42,13 +42,71 @@ fn row_axis(seat: usize, w: f32, h: f32) -> (f32, f32) {
     }
 }
 
+/// 结算牌怎么摆：几列几排，以及沿两个方向各占多少。
+///
+/// 用户："尽可能让结算徽章不要占太宽 —— 4 个徽章，1×4 就比 2×2 占的空间多。"
+/// 对。徽章是一排铺开的，而弃牌要让开的正是**这一排的宽度**。所以按"沿横轴最窄"
+/// 来选列数：1×4 占 184 mm，2×2 只占 88 mm，少让 96 mm 给弃牌。
+#[derive(Clone, Copy)]
+pub struct PlaqueGrid {
+    pub cols: usize,
+    pub rows: usize,
+    pub pitch_along: f32,
+    pub pitch_radial: f32,
+    pub along: f32,
+    pub radial: f32,
+}
+
+impl PlaqueGrid {
+    /// 沿横轴的半宽（收拢弃牌照这个让位）
+    pub fn half(&self) -> f32 {
+        (self.cols.saturating_sub(1) as f32 * self.pitch_along) * 0.5 + self.along * 0.5
+    }
+    /// 沿径向的半宽（判"和弃牌撞不撞"用这个）
+    pub fn radial_half(&self) -> f32 {
+        (self.rows.saturating_sub(1) as f32 * self.pitch_radial) * 0.5 + self.radial * 0.5
+    }
+}
+
+/// 径向最多铺多宽：再宽就顶到牌墙或者桌心的机关牌了。
+const MAX_RADIAL_SPAN: f32 = 0.150;
+
+/// 挑一种最"窄"的摆法。
+fn grid_for(seat: usize, count: usize, w: f32, h: f32) -> PlaqueGrid {
+    let (pitch_along, along) = row_axis(seat, w, h);
+    // 径向尺寸就是另一条边的长度
+    let radial = if matches!(seat, 1 | 3) { w } else { h };
+    let pitch_radial = radial + PLAQUE_GAP;
+    let count = count.max(1);
+    let mut best: Option<PlaqueGrid> = None;
+    for cols in 1..=count {
+        let rows = count.div_ceil(cols);
+        let span = (rows - 1) as f32 * pitch_radial + radial;
+        if span > MAX_RADIAL_SPAN {
+            continue;
+        }
+        let g = PlaqueGrid { cols, rows, pitch_along, pitch_radial, along, radial };
+        if best.map(|b| g.half() < b.half()).unwrap_or(true) {
+            best = Some(g);
+        }
+    }
+    // 全都塞不下（番名特别多）：退回单列，宁可窄、让它往深处长
+    best.unwrap_or(PlaqueGrid {
+        cols: 1,
+        rows: count,
+        pitch_along,
+        pitch_radial,
+        along,
+        radial,
+    })
+}
+
 /// 一排结算牌沿"座位横轴"占多宽（米，半宽）。
 ///
 /// 收拢弃牌得照着它让位 —— 写死一个数的话，番数一多那排牌就戳进弃牌里
 /// （用户 2026-11-18："侧边玩家胡牌后，弃牌区让开的空间不够"）。
 pub fn row_half(seat: usize, count: usize, w: f32, h: f32) -> f32 {
-    let (pitch, along) = row_axis(seat, w, h);
-    count.saturating_sub(1) as f32 * pitch * 0.5 + along * 0.5
+    grid_for(seat, count, w, h).half()
 }
 
 /// 这一局结算牌要占的那条带子：`(哪一家, 沿横轴的半宽)`。没有结算牌 = `None`。
@@ -420,9 +478,13 @@ fn spawn_plaque(
     body: Handle<StandardMaterial>,
     count: usize,
 ) {
-    // 步距按**这一排沿哪条轴**算（见 `row_axis`）
-    let (pitch, _) = row_axis(seat, w, h);
-    let t = index - (count as f32 - 1.0) / 2.0;
+    // 步距按**这一排沿哪条轴**算（见 `row_axis`）；摆法按"最窄"的网格来
+    let grid = grid_for(seat, count.max(1), w, h);
+    let idx = index as usize;
+    let col = idx % grid.cols;
+    let row = idx / grid.cols;
+    let t = col as f32 - (grid.cols as f32 - 1.0) / 2.0;
+    let radial = row as f32 - (grid.rows as f32 - 1.0) / 2.0;
     // 一排牌往哪边排：位置按座位换边（在赢家那一侧），但**顺序永远是玩家眼里的
     // 从左到右**（引擎报的番名第一项在最左）。跟着 `seat_facing` 转会 180° 翻转，
     // 对家赢的那一排就变成从右往左读 —— 牌面是给人看的，不是给 AI 看的。
@@ -432,7 +494,10 @@ fn spawn_plaque(
         3 => (Vec3::Z, Vec3::new(-PLAQUE_R, 0.0, 0.0)),
         _ => (Vec3::X, Vec3::new(0.0, 0.0, PLAQUE_R)),
     };
-    let pos = base + dir * (t * pitch) + Vec3::Y * TABLE_TOP_Y;
+    // 径向：以 PLAQUE_R 为中线，按排数上下展开
+    let outward = base.normalize_or_zero();
+    let pos = base + dir * (t * grid.pitch_along) + outward * (radial * grid.pitch_radial)
+        + Vec3::Y * TABLE_TOP_Y;
     let rest_y = TABLE_TOP_Y + PLAQUE_T / 2.0;
     commands
         .spawn((
@@ -493,12 +558,9 @@ mod tests {
         let facing = crate::scene::seat_facing(seat);
         let (row, radial) = (facing * Vec3::X, facing * Vec3::Z);
         let half = row_half(seat, count, PLAQUE_W, PLAQUE_H);
-        // 那排牌自己：横轴半宽 `half`，径向半宽 = 牌的那一边
-        let plaque_radial = if matches!(seat, 1 | 3) {
-            PLAQUE_W / 2.0
-        } else {
-            PLAQUE_H / 2.0
-        };
+        // 那排牌自己：横轴半宽 `half`，径向半宽按**实际网格**算
+        // （4 个徽章从 1×4 改成 2×2 以后径向铺得更宽，这里不跟着改就是自欺欺人）
+        let plaque_radial = grid_for(seat, count, PLAQUE_W, PLAQUE_H).radial_half();
         let mut worst = f32::INFINITY;
         for i in 0..total {
             let p = crate::scene::discard_pose_gathered(seat, i, total, half).translation;
