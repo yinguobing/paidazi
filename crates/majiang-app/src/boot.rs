@@ -36,7 +36,7 @@ const PROBE_SIZE: u32 = 16;
 /// 素材齐了再缓这一下，把第一帧的着色器编译让出去
 const SETTLE_SECS: f32 = 0.35;
 /// 加载界面淡到黑用多久
-const FADE_OUT_SECS: f32 = 0.28;
+const FADE_OUT_SECS: f32 = 0.42;
 /// 黑场淡开、露出主菜单用多久
 const FADE_IN_SECS: f32 = 0.45;
 
@@ -423,16 +423,34 @@ pub fn boot_gate(
             if showing {
                 // 再缓一下，别在贴图还没传完的那几帧开局
                 let lit = *boot.lit_at.get_or_insert(now);
-                if now - lit < READY_GRACE + load_hold_secs() {
+                let hold = READY_GRACE + load_hold_secs();
+                if now - lit < hold {
                     return;
+                }
+                // **最短露多久**：用户反馈"一闪而过，牌的正面都没转过来"。
+                // 之后收尾会把牌主动转正（见 `loading::animate_tile`），
+                // 所以这里只要保证"至少看够 MIN_SHOW 的翻滚"。
+                // 验收/自播不演这一屏：最短时长也只对正常启动生效，别拖慢脚本
+                let min_show = if crate::tuning::tuning().autostart {
+                    0.0
+                } else {
+                    hold.max(crate::loading::MIN_SHOW_SECS)
+                };
+                if now - lit < min_show {
+                    return;
+                }
+                if min_show > 0.0 {
+                    info!(
+                        "加载界面露了 {:.2}s（最短 {:.2}s），开始淡出",
+                        now - since,
+                        min_show
+                    );
                 }
             } else if now - since < WARM_MAX_SECS {
                 return;
             }
             if !showing {
                 warn!("等了 {WARM_MAX_SECS} s 还没画出东西，先开局");
-            } else {
-                info!("画面出来了（{:.2} s），准备淡出加载界面", now - since);
             }
             // 探针相机就让它一直躺着不用管了：它只是一张 16x16 的图，实测对帧率没有
             // 可测影响（126 vs 125）。反倒是"删掉它"或者"关掉 is_active"这两种收尾
@@ -456,6 +474,8 @@ pub fn boot_gate(
                 info!("就绪：淡出加载界面 → 黑场里建主菜单 → 淡入");
                 boot.phase = BootPhase::Revealing;
                 boot.reveal_at = Some(now);
+                // 让牌在淡出的同时转到正面朝镜头
+                crate::loading::exit_start(&mut commands, now);
             }
         }
         BootPhase::Revealing => {

@@ -208,6 +208,7 @@ pub fn run() {
     .insert_resource(bevy::light::DirectionalLightShadowMap { size: 2048 })
     // 动作栏矩形表从启动就在（开局前没有按钮，但系统照样要能跑）
     .init_resource::<loading::FadeAlpha>()
+    .init_resource::<loading::ExitAnim>()
     .init_resource::<ui::BarLayout>()
     .init_resource::<scene::CameraRig>()
     .init_resource::<scene::PanoRig>()

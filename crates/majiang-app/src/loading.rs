@@ -60,6 +60,10 @@ pub struct LoadingFade;
 #[derive(Resource, Default)]
 pub struct FadeAlpha(pub f32);
 
+/// 收尾动画：`Some(开始时刻)` 表示"正在把牌转正"
+#[derive(Resource, Default)]
+pub struct ExitAnim(pub Option<f32>);
+
 /// 牌的尺寸放大倍数：牌本身是 31×43×24 mm，放大后 ≈ 8×11 cm，
 /// 摆在离眼睛 0.42 m 处正好占画面高度四成左右
 const TILE_ZOOM: f32 = 2.6;
@@ -67,6 +71,21 @@ const TILE_ZOOM: f32 = 2.6;
 const TILE_DIST: f32 = 0.42;
 /// 挡板离眼睛多远
 const BACKDROP_DIST: f32 = 0.9;
+
+/// 牌转一整圈要多久（秒）
+pub const TUMBLE_SECS: f32 = 2.6;
+
+/// 从"看见画面"起，至少露这么久（秒）。
+///
+/// 用户反馈"加载一闪而过，牌的正面都没转过来" —— 素材就绪只要 0.6 s，
+/// 这点时间牌才转了 80°，所以给一个下限。
+pub const MIN_SHOW_SECS: f32 = 1.8;
+
+/// 收尾那一下：约 0.4 s 内把牌**转到正面朝镜头**并停住，同时黑场淡出。
+///
+/// 与其"等牌自己转到正面"（要等到下一个整圈，运气差要等 2.6 s），
+/// 不如主动把它转正：时间可控，而且用户最后看到的一定是正面。
+pub const EXIT_SETTLE_SECS: f32 = 0.4;
 
 /// 搭这一屏：挡板 + 一张牌 + 一盏灯 + 进度文字 + 黑场
 pub fn setup(
@@ -149,10 +168,9 @@ pub fn setup(
 
     // 位置：视线前方稍偏上（下半屏留给进度）
     let tile_at = eye + forward * TILE_DIST - up * 0.02;
-    // 牌面朝相机：`looking_at` 让 -Z 指向目标，所以让 +Z 朝眼睛要把目标点放到后面
-    let base = Transform::from_translation(tile_at)
-        .looking_at(tile_at + forward * 2.0, Vec3::Y)
-        .with_rotation(Quat::from_rotation_y(std::f32::consts::PI));
+    // 牌面朝相机：`looking_at` 让 -Z 指向目标，所以目标点放在**视线前方**时，
+    // +Z（牌面法线）正好朝回相机 —— 不用再翻 180°（翻了就是把牌背给人看）
+    let base = Transform::from_translation(tile_at).looking_at(tile_at + forward, Vec3::Y);
     commands
         .spawn((
             LoadingTile { base },
@@ -256,15 +274,30 @@ pub fn setup(
 ///
 /// 用解析的绕轴旋转（不是欧拉角累加）：三个轴一起转的时候欧拉角会"扭"，牌会突然
 /// 翻一下方向；绕固定斜轴匀速转最简单、也最像"在空中翻"。
-pub fn animate_tile(time: Res<Time>, mut tiles: Query<(&LoadingTile, &mut Transform)>) {
+pub fn animate_tile(
+    time: Res<Time>,
+    exit: Res<ExitAnim>,
+    mut tiles: Query<(&LoadingTile, &mut Transform)>,
+) {
     let t = time.elapsed_secs();
     let axis = Vec3::new(0.32, 1.0, 0.12).normalize();
+    let rate = std::f32::consts::TAU / TUMBLE_SECS;
+    // 收尾进度 0..1（没在收尾就是 0）
+    let settle = exit
+        .0
+        .map(|at| ((t - at) / EXIT_SETTLE_SECS).clamp(0.0, 1.0))
+        .map(|k| k * k * (3.0 - 2.0 * k))
+        .unwrap_or(0.0);
     for (tile, mut tf) in &mut tiles {
-        let spin = Quat::from_axis_angle(axis, t * 0.85);
+        let spin = Quat::from_axis_angle(axis, t * rate);
         let bob = Quat::from_rotation_x((t * 0.7).sin() * 0.12);
+        let tumbling = spin * bob * tile.base.rotation;
+        // 收尾时插值回"正面朝镜头"（`base` 就是牌面朝向相机的姿态），同时不再浮动
+        let rotation = tumbling.slerp(tile.base.rotation, settle);
+        let bob_y = Vec3::Y * (t * 0.9).sin() * 0.012 * (1.0 - settle);
         *tf = Transform {
-            translation: tile.base.translation + Vec3::Y * (t * 0.9).sin() * 0.012,
-            rotation: spin * bob * tile.base.rotation,
+            translation: tile.base.translation + bob_y,
+            rotation,
             ..default()
         };
     }
@@ -280,6 +313,14 @@ pub fn apply_fade(alpha: Res<FadeAlpha>, mut fades: Query<&mut BackgroundColor, 
             *bg = want;
         }
     }
+}
+
+/// 开始收尾：把"从这一刻起把牌转正"记下来。
+///
+/// 用资源而不是给实体加组件：这一屏只有一个牌，而且 `boot_gate` 手里没有牌实体
+/// （只有 Transform 查询），写资源最省事。
+pub fn exit_start(commands: &mut Commands, now: f32) {
+    commands.insert_resource(ExitAnim(Some(now)));
 }
 
 /// 撤掉这一屏的 3D 部分（挡板/牌/灯）
