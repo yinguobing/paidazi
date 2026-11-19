@@ -347,7 +347,7 @@ pub fn enter(
     rig: Res<crate::scene::CameraRig>,
     mut came: ResMut<CameFromPlay>,
     session: Option<Res<crate::play::Table>>,
-    saved: Option<Res<crate::boot::PendingResume>>,
+    saved: Option<Res<crate::session::PendingResume>>,
 ) {
     let Some(assets) = assets else {
         return;
@@ -1154,8 +1154,8 @@ pub fn menu_input(
     mut settings: ResMut<MenuSettings>,
     mut leave: ResMut<MenuLeave>,
     session: Option<Res<crate::play::Table>>,
-    mut saved: ResMut<crate::boot::PendingResume>,
-    mut fresh: ResMut<crate::boot::FreshGame>,
+    mut saved: ResMut<crate::session::PendingResume>,
+    mut fresh: ResMut<crate::session::FreshGame>,
 ) {
     // ---- 当前页的条目，按节点在屏幕上的位置从上到下排 ----
     let mut rows: Vec<(f32, f32, Entity, MenuAct, Vec2, Vec2)> = Vec::new();
@@ -1311,8 +1311,8 @@ pub fn apply(
     settings: &mut MenuSettings,
     leave: &mut MenuLeave,
     session: Option<&crate::play::Table>,
-    saved: &mut crate::boot::PendingResume,
-    fresh: &mut crate::boot::FreshGame,
+    saved: &mut crate::session::PendingResume,
+    fresh: &mut crate::session::FreshGame,
 ) {
     match act {
         // 不是立刻切状态：先把镜头推过去（见 `leave_anim`）
@@ -1331,7 +1331,7 @@ pub fn apply(
         }
         MenuAct::NewGame => {
             crate::resume::clear();
-            // 磁盘删了还不够：`PendingResume` 里还攥着那一份，不清掉的话
+            // 磁盘删了还不够：`session::PendingResume` 里还攥着那一份，不清掉的话
             // `enter_play` 又会把"新开"变成"继续"
             saved.0 = None;
             fresh.0 = true;
@@ -1460,7 +1460,7 @@ pub fn sync_menu(
     mut title: Query<(&mut Text, &mut TextFont), With<MenuTitle>>,
     mut title_color: Query<&mut TextColor, (With<MenuTitle>, Without<MenuItem>)>,
     session: Option<Res<crate::play::Table>>,
-    saved: Option<Res<crate::boot::PendingResume>>,
+    saved: Option<Res<crate::session::PendingResume>>,
 ) {
     for (page, mut node) in &mut pages {
         let want = if page.0 == nav.page {
@@ -1729,8 +1729,8 @@ pub fn scripted_resume(
     mut leave: ResMut<MenuLeave>,
     mut exit: MessageWriter<AppExit>,
     session: Option<Res<crate::play::Table>>,
-    mut saved: ResMut<crate::boot::PendingResume>,
-    mut fresh: ResMut<crate::boot::FreshGame>,
+    mut saved: ResMut<crate::session::PendingResume>,
+    mut fresh: ResMut<crate::session::FreshGame>,
 ) {
     if *state.get() != crate::AppState::Menu {
         return;
@@ -1767,8 +1767,8 @@ pub fn scripted_click(
     mut exit: MessageWriter<AppExit>,
     mut leave: ResMut<MenuLeave>,
     session: Option<Res<crate::play::Table>>,
-    mut saved: ResMut<crate::boot::PendingResume>,
-    mut fresh: ResMut<crate::boot::FreshGame>,
+    mut saved: ResMut<crate::session::PendingResume>,
+    mut fresh: ResMut<crate::session::FreshGame>,
 ) {
     *frames += 1;
     if *frames != 5 {

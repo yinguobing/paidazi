@@ -17,9 +17,8 @@ use majiang_core::engine::{Action, Game, Pending, Phase, RoundResult, SeatSpec};
 use majiang_core::rules::Rules;
 use majiang_core::tile::Tile;
 
-use crate::audio::{AudioClock, DelayedSfx, SoundBank, VoiceBank};
+
 use crate::deal::DealPlan;
-use crate::driver::SettingsFile;
 use crate::motion::anim_scale;
 use crate::rounds::Series;
 use crate::scene::{self, TileAssets};
@@ -165,18 +164,9 @@ pub fn start_game(
     commands: &mut Commands,
     _assets: &TileAssets,
     asset_server: &AssetServer,
-    bank: SoundBank,
-    voice: Option<VoiceBank>,
+    boot: &crate::boot::BootAssets,
     rule_key: &str,
 ) -> DealPlan {
-    commands.insert_resource(bank);
-    // 环境声（虫鸣/风叶/溪流）不卡加载界面：一共 400 KB，撤屏之后才铺，
-    // 那时已经解码完了。句柄先在启动时就挂上，`AssetServer` 按路径去重。
-    commands.insert_resource(crate::ambience::Ambience::load(asset_server));
-    if let Some(voice) = voice {
-        commands.insert_resource(voice);
-    }
-
     // `MJ3D_REPLAY=牌谱.json`：直接把这局牌重放出来（验收牌谱 / 复现问题用）
     if let Some(path) = &tuning().replay_path {
         match crate::replay::Record::load(std::path::Path::new(path)) {
@@ -198,14 +188,8 @@ pub fn start_game(
                     );
                     let mut table = Table::new(game, tuning().autoplay, false);
                     table.record = record;
-                    let prefs = crate::settings::load();
-                    table.hint = prefs.hint.unwrap_or(tuning().hint);
-                    commands.insert_resource(table);
-                    commands.insert_resource(crate::driver::Prefs(prefs));
-                    commands.init_resource::<crate::audio::Mix>();
-                    commands.init_resource::<DelayedSfx>();
-                    commands.init_resource::<AudioClock>();
-                    commands.insert_resource(SettingsFile(crate::settings::path()));
+                    // 装世界这件事只走 `session::install_game` —— 顺手把音量设置也带上
+                    crate::session::install_game(commands, asset_server, boot, table);
                     return DealPlan { steps: Vec::new() };
                 }
                 Err(err) => warn!("重放失败，退回正常开局：{err}"),
@@ -266,30 +250,11 @@ pub fn start_game(
         table.game.phase = majiang_core::engine::Phase::Ended;
     }
     table.record = crate::replay::Record::new(seed, dealer, tuning().circle, tuning().rule.clone());
-    // 玩家在游戏里调过的设置优先于环境变量（环境变量只是默认值）
-    let prefs = crate::settings::load();
-    if let Some(ms) = prefs.ai_delay_ms {
-        table.ai_base_ms = ms.clamp(0.0, 3000.0);
-    }
-    // 环境变量是最低一档默认值，玩家存过的优先
-    table.hint = prefs.hint.unwrap_or(tuning().hint);
-    let mut mix = crate::audio::Mix::default();
-    if let Some(v) = prefs.sfx_volume {
-        mix.sfx = v.clamp(0.0, 1.5);
-    }
-    if let Some(v) = prefs.voice_volume {
-        mix.voice = v.clamp(0.0, 1.5);
-    }
-    if let Some(v) = prefs.ambience_volume {
-        mix.ambience = v.clamp(0.0, 1.5);
-    }
-    commands.insert_resource(mix);
-    commands.insert_resource(crate::driver::Prefs(prefs));
     table.shuffle_pending = true;
-    commands.insert_resource(table);
-    commands.init_resource::<DelayedSfx>();
-    commands.init_resource::<AudioClock>();
-    commands.insert_resource(SettingsFile(crate::settings::path()));
+    // 装世界只有一份清单（见 `session::install_game`）：牌局 + 音效库 + 环境声 +
+    // 念牌音 + 混音(带玩家设置) + 时钟。以前这段在这里、重放分支、
+    // 从存档继续分支各写一遍，三份还不一样
+    crate::session::install_game(commands, asset_server, boot, table);
     deal
 }
 

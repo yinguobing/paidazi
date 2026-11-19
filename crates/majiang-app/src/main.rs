@@ -33,6 +33,7 @@ mod replay;
 mod resume;
 mod rounds;
 mod scene;
+mod session;
 mod settle;
 mod settings;
 mod sideboard;
@@ -84,13 +85,6 @@ use bevy::{
         view::screenshot::{Capturing, Screenshot, ScreenshotCaptured, save_to_disk},
     },
 };
-
-fn read_resume_at_startup(mut pending: ResMut<boot::PendingResume>) {
-    pending.0 = resume::load();
-    if pending.0.is_some() {
-        info!("读到上次的中途存档，主菜单会显示「继续对局」");
-    }
-}
 
 fn main() {
     // debug 构建是 opt-level 1 + 调试断言：跑起来 CPU 高三成、帧率还低一截。
@@ -158,17 +152,17 @@ fn main() {
     .init_state::<AppState>()
     .add_systems(
         Startup,
-        (chips::load_chip_assets, menu::setup_assets, read_resume_at_startup),
+        (chips::load_chip_assets, menu::setup_assets, session::read_saved_at_startup),
     )
     .init_resource::<boot::PendingDeal>()
-    .init_resource::<boot::FreshGame>()
-    .init_resource::<boot::PendingResume>()
+    .init_resource::<session::FreshGame>()
+    .init_resource::<session::PendingResume>()
     // 主菜单：电影式标题画面（平视 + 景深 + 灯 + 文字菜单）
     .add_systems(OnEnter(AppState::Menu), menu::enter)
     .add_systems(OnExit(AppState::Menu), menu::exit)
     // 牌局页：进来建牌局、发牌；出去把这一局的东西全收掉
     // 进牌局：有遗留的局就接着打，没有（或点了「新开一局」）才建新的
-    .add_systems(OnEnter(AppState::Play), (boot::enter_play, scene::enter_play_camera))
+    .add_systems(OnEnter(AppState::Play), (session::enter_play, scene::enter_play_camera))
     // 离场**不再拆局**：桌面、牌、账都留着，回菜单再点「继续对局」还是这一局
     .add_systems(OnExit(AppState::Play), scene::leave_play_camera)
     .add_systems(
@@ -180,7 +174,7 @@ fn main() {
         (
             // 磁盘上有存档就先读进桌面：菜单里那张桌子摆的是上次的局面，
             // 而不是"点了继续才开始加载"。放在最前面 —— 同一帧里菜单就开始画了
-            boot::preload_saved_session,
+            session::preload_saved_session,
             menu::idle_sway,
             menu::scripted_click,
             menu::scripted_resume,
@@ -294,7 +288,7 @@ fn main() {
     // 桌面那套"把牌摆出来"的系统：**有局就跑，菜单里也跑**。
     //
     // 为什么单列一组：主菜单里桌面上已经有那一局（启动时就把存档读进来了，
-    // 见 `boot::preload_saved_session`），牌得摆出来才看得见；但推进牌局的那些
+    // 见 `session::preload_saved_session`），牌得摆出来才看得见；但推进牌局的那些
     // （AI、发牌、点击、镜头按键）一条都不能在菜单里跑 —— 那是上一条链的事。
     //
     // 顺序照抄原来在牌局链里的相对次序：重建 → 标记 → 入场/抬起 → 顶视滑动 → 写 Transform。
@@ -364,7 +358,7 @@ fn main() {
         .add_systems(Update, measure_fps);
     // 关窗口也要写盘：`AppExit` 的消息在这一帧最后才被处理，`OnExit(Play)` 等不到，
     // 所以挂在 `Last` 上抢先一步（用户实测："我退出游戏，然后再进入" —— 他点的是 X）
-    app.add_systems(Last, scene::save_on_exit);
+    app.add_systems(Last, session::save_on_exit);
     if tuning::tuning().fps_cap > 0 {
         app.add_systems(Last, frame_cap);
     }

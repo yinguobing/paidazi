@@ -301,6 +301,27 @@ impl Default for Mix {
     }
 }
 
+impl Mix {
+    /// 从设置文件算混音：**环境变量是最低档默认值，玩家存过的赢**。
+    ///
+    /// 装一局（`session::install_game`）必须走这个函数，不能 `init_resource::<Mix>()`。
+    /// 以前"从存档继续 / 重放牌谱"两条路用的是默认值，玩家调好的音量一继续就回到 100%
+    /// —— 症状很轻（"怎么变响了"），所以藏了很久（PLAN 2026-11-19）。
+    pub fn from_prefs(prefs: &crate::settings::Settings) -> Self {
+        let mut mix = Mix::default();
+        if let Some(v) = prefs.sfx_volume {
+            mix.sfx = v.clamp(0.0, 1.5);
+        }
+        if let Some(v) = prefs.voice_volume {
+            mix.voice = v.clamp(0.0, 1.5);
+        }
+        if let Some(v) = prefs.ambience_volume {
+            mix.ambience = v.clamp(0.0, 1.5);
+        }
+        mix
+    }
+}
+
 /// 一个引擎事件该响什么。纯函数，能直接测。
 ///
 /// 以前碰、杠、出牌共用 `tile` 一个采样，听着分不出动作；现在各自一组 take，
@@ -732,6 +753,25 @@ mod tests {
     use majiang_core::engine::{Event, Game, SeatSpec};
     use majiang_core::rules::Rules;
     use majiang_core::tile::Tile;
+
+    /// 设置文件里的音量要真的算进混音（曾经只有"新开一局"那条路算，继续/重放不算）
+    #[test]
+    fn 混音跟着设置走() {
+        let prefs = crate::settings::Settings {
+            sfx_volume: Some(0.3),
+            voice_volume: Some(0.5),
+            ambience_volume: Some(0.4),
+            ..Default::default()
+        };
+        let mix = Mix::from_prefs(&prefs);
+        assert!((mix.sfx - 0.3).abs() < 1e-6, "牌声 {}", mix.sfx);
+        assert!((mix.voice - 0.5).abs() < 1e-6, "念牌 {}", mix.voice);
+        assert!((mix.ambience - 0.4).abs() < 1e-6, "环境 {}", mix.ambience);
+        // 没存过的项沿用默认（环境变量给的出厂值）
+        let empty = crate::settings::Settings::default();
+        let d = Mix::from_prefs(&empty);
+        assert_eq!(d.sfx, tuning().sfx_volume());
+    }
 
     fn clip(seconds: f32) -> Clip {
         Clip {

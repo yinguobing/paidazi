@@ -1,0 +1,277 @@
+//! 一局的生命周期：装进世界 / 保存 / 读盘 / 预载 / 离场。
+//!
+//! 为什么单列一个模块 —— 这里以前是"三份清单各写一遍"：
+//!
+//! | 来源 | 在哪 | 装了什么 |
+//! |---|---|---|
+//! | 新开一局 | `play::start_game` | 牌局 + 音效库 + 环境声 + 念牌音 + 混音(带设置) + 时钟 |
+//! | 牌谱重放 | `play::start_game` 里的 `MJ3D_REPLAY` 分支 | 同上，但**混音是默认值** |
+//! | 从存档继续 | `boot::install_session` | 同上，但**混音是默认值** |
+//!
+//! 三份清单一旦不一致，症状就是"玩着好好的，一换条路进来就 panic / 音量变成 100%"：
+//! 2026-11-19 一天里踩了两次（缺 `SoundBank` 直接 panic；从存档继续丢音量设置）。
+//! 现在只有 `install_game` 这一份清单，三条路都走它。
+//!
+//! 另一个职责是把"菜单 / 牌局"这条缝收在一处：`preload_saved_session`（进菜单先读盘）、
+//! `enter_play`（进牌局）、`save_session` / `save_on_exit`（离场与关窗口写盘）。
+//! 这四个函数就是主菜单与牌局之间**全部**的状态交接。
+
+use bevy::prelude::*;
+
+use crate::boot::{BootAssets, PendingDeal};
+use crate::play::Table;
+use crate::resume::Saved;
+
+/// 进牌局时要不要**先拆掉旧局、重新开局**。
+///
+/// 主菜单里点「新开一局」或"没有遗留的局"时置 true；点「继续对局」保持 false，
+/// 那就不拆、直接接着打（牌局的 `Table` 和各实体都还在）。
+#[derive(Resource, Default)]
+pub struct FreshGame(pub bool);
+
+/// 启动时读到的存档（有就说明上次是中途退出的，主菜单该显示"继续对局"）。
+///
+/// 注意这是 `Option<Res<PendingResume>>` 的"里面有东西没"要看 `.0`，
+/// 资源本身从启动就一直在 —— 这里曾经把一个"永远 Some"当成"有存档"，
+/// 于是空机器也显示「继续对局」（PLAN 44.15）。
+#[derive(Resource, Default)]
+pub struct PendingResume(pub Option<Saved>);
+
+/// 启动时把 `resume.json` 读进内存（不装世界，装世界要等素材到齐）。
+pub fn read_saved_at_startup(mut pending: ResMut<PendingResume>) {
+    pending.0 = crate::resume::load();
+    if pending.0.is_some() {
+        info!("读到上次的中途存档，主菜单会显示「继续对局」");
+    }
+}
+
+/// **本模块的核心**：把一局装进世界 —— 游戏状态加上它带的那一整套资源。
+///
+/// 三条来路（新开 / 重放 / 继续）都经过这里，所以"牌局需要什么资源"只有一份答案：
+///
+/// | 资源 | 谁用 | 缺了会怎样 |
+/// |---|---|---|
+/// | `Table` | 几乎所有牌局系统 | 什么都不跑 |
+/// | `SoundBank` | `audio::*` | 没声音（`Option` 挡住，不 panic） |
+/// | `Ambience` | `ambience::*` | **panic**（不是 `Option`） |
+/// | `VoiceBank` | `audio::*` | 没念牌音 |
+/// | `Mix` | 全部音量 | 音量回到默认（曾经从存档继续就丢设置） |
+/// | `DelayedSfx` / `AudioClock` | 声音排队与节奏 | panic |
+/// | `Prefs` / `SettingsFile` | 改设置要写盘 | panic |
+pub fn install_game(
+    commands: &mut Commands,
+    server: &AssetServer,
+    boot: &BootAssets,
+    mut table: Table,
+) {
+    // 玩家在游戏里调过的设置优先于环境变量（环境变量只是默认值）
+    let prefs = crate::settings::load();
+    if let Some(ms) = prefs.ai_delay_ms {
+        table.ai_base_ms = ms.clamp(0.0, 3000.0);
+    }
+    table.hint = prefs.hint.unwrap_or(crate::tuning::tuning().hint);
+    // 混音只认设置文件，**不要**在这里 `init_resource::<Mix>()` 了：
+    // 那样从存档继续 / 重放牌谱会拿默认值，玩家调好的音量白调
+    let mix = crate::audio::Mix::from_prefs(&prefs);
+    info!(
+        "混音：牌声 {:.0}% · 念牌 {:.0}% · 环境声 {:.0}%",
+        mix.sfx * 100.0,
+        mix.voice * 100.0,
+        mix.ambience * 100.0
+    );
+    commands.insert_resource(mix);
+    commands.insert_resource(crate::driver::Prefs(prefs));
+    commands.insert_resource(table);
+    commands.init_resource::<crate::audio::DelayedSfx>();
+    commands.init_resource::<crate::audio::AudioClock>();
+    commands.insert_resource(crate::driver::SettingsFile(crate::settings::path()));
+    // 声音那几样：以前只在 `start_game` 里挂，从存档继续那条路漏了（一进牌局就 panic）
+    commands.insert_resource(boot.sounds());
+    commands.insert_resource(crate::ambience::Ambience::load(server));
+    if let Some(voice) = boot.voice() {
+        commands.insert_resource(voice);
+    }
+}
+
+/// 牌局那一屏的 UI（动作栏、状态牌、听牌提示）。
+///
+/// 单独一个函数是因为**菜单里不该有它**：启动预载的局只装世界不装 UI，
+/// 真正进牌局（`enter_play`）时再补。以前预载和进牌局混在一处，结果菜单里
+/// 会浮着「碰/杠/胡/过」。
+pub fn install_ui(commands: &mut Commands, boot: &BootAssets) {
+    crate::ui::spawn_ui(commands, boot.font());
+}
+
+/// 把存档重放成 `Table`（不含资源）。
+pub fn table_from_saved(saved: &Saved) -> Option<Table> {
+    let game = match saved.record.replay() {
+        Ok(game) => game,
+        Err(err) => {
+            warn!("存档重放失败：{err}");
+            return None;
+        }
+    };
+    // 指纹对不上说明引擎行为变过（存档是旧版本写的）：不拦，但要喊出来 ——
+    // 不然用户看到的是"继续了，但手牌跟离开时不一样"
+    if !saved.record.hash.is_empty() && game.state_hash() != saved.record.hash {
+        warn!(
+            "存档指纹不一致：记录 {} / 现在 {}（继续出来的牌可能跟离开时不同）",
+            saved.record.hash,
+            game.state_hash()
+        );
+    }
+    info!(
+        "从存档继续：{} 手，第 {} 局，种子 {}",
+        saved.record.steps.len(),
+        saved.round_no + 1,
+        saved.record.seed
+    );
+    let mut table = Table::new(game, crate::tuning::tuning().autoplay, false);
+    table.record = saved.record.clone();
+    table.series.round_no = saved.round_no;
+    table.series.zhuang_done = saved.zhuang_done;
+    table.series.match_over = saved.match_over;
+    table.series.carry = saved.carry;
+    Some(table)
+}
+
+/// 进牌局：有旧局就继续，没有（或点了新开）就建新的。
+///
+/// 三个分支，**每个分支只做自己该做的**：
+/// 1. 内存里已经有局（回菜单再继续）：什么都不建，只在 UI 缺了时补上；
+/// 2. 磁盘上有存档（刚启动）：重放 → 装世界 → 装 UI；
+/// 3. 其余（新开一局）：先拆干净上一局，再开局。
+///
+/// `teardown` 只在第 3 种跑 —— 回菜单再点继续，桌面、牌、账都还留着。
+#[allow(clippy::too_many_arguments)]
+pub fn enter_play(
+    mut fresh: ResMut<FreshGame>,
+    table: Option<Res<Table>>,
+    mut commands: Commands,
+    server: Res<AssetServer>,
+    assets: Option<Res<crate::scene::TileAssets>>,
+    boot: Option<Res<BootAssets>>,
+    choice: Res<crate::menu::MenuChoice>,
+    mut pending: ResMut<PendingDeal>,
+    debris: Query<Entity, Or<crate::play::RoundDebris>>,
+    ui: Query<Entity, With<crate::ui::UiRoot>>,
+    digits: Query<Entity, With<crate::settle::TotalDigit>>,
+    mut totals: Option<ResMut<crate::settle::TotalsShown>>,
+    mut plates: Query<&mut crate::mechanism::Plate>,
+    mut resume: ResMut<PendingResume>,
+) {
+    // 1）继续：旧局还在（可能是启动时预载的），什么都不用建（镜头由 `enter_play_camera` 摆）
+    if table.is_some() && !fresh.0 {
+        fresh.0 = false;
+        if ui.is_empty()
+            && let Some(boot) = boot.as_deref()
+        {
+            install_ui(&mut commands, boot);
+        }
+        return;
+    }
+    // 2）从磁盘继续
+    if !fresh.0
+        && let Some(saved) = resume.0.take()
+        && let Some(boot) = boot.as_deref()
+        && let Some(table) = table_from_saved(&saved)
+    {
+        install_game(&mut commands, &server, boot, table);
+        install_ui(&mut commands, boot);
+        return;
+    }
+    // 3）新开：先把上一局的东西收干净
+    fresh.0 = false;
+    let leftovers: Vec<Entity> = debris.iter().chain(ui.iter()).chain(digits.iter()).collect();
+    crate::play::teardown_entities(&mut commands, &leftovers, totals.as_deref_mut(), &mut plates);
+    let (Some(assets), Some(boot)) = (assets, boot) else {
+        return;
+    };
+    let plan = crate::play::start_game(&mut commands, &assets, &server, &boot, choice.rule_key());
+    pending.store(plan);
+    install_ui(&mut commands, &boot);
+}
+
+/// 启动进主菜单时，磁盘上那一局**先读进桌面**。
+///
+/// 以前是"点「继续对局」才加载"：桌上是空的，镜头推过去才开始摆牌，
+/// 用户看到的是"点了继续才开始读盘"。现在读盘发生在菜单建好的第一帧，
+/// 菜单里那张桌子已经摆着上次的局面（`main.rs` 里那条"桌面画面"链负责摆）。
+///
+/// 失败（重放不认 / 素材没到）就把存档塞回去，`enter_play` 那条路还会再试一次。
+pub fn preload_saved_session(
+    mut commands: Commands,
+    resume: Option<ResMut<PendingResume>>,
+    table: Option<Res<Table>>,
+    server: Res<AssetServer>,
+    boot: Option<Res<BootAssets>>,
+) {
+    let Some(mut resume) = resume else {
+        return;
+    };
+    if table.is_some() {
+        return;
+    }
+    let Some(saved) = resume.0.clone() else {
+        return;
+    };
+    resume.0 = None;
+    let installed = boot
+        .as_deref()
+        .and_then(|boot| table_from_saved(&saved).map(|table| (boot, table)))
+        .map(|(boot, table)| install_game(&mut commands, &server, boot, table))
+        .is_some();
+    if !installed {
+        resume.0 = Some(saved);
+    }
+}
+
+/// 把这一局写到磁盘（`resume.json`）。两条路都走它：
+///
+/// - `OnExit(Play)`：回主菜单（用户按 Esc 或者去点「退出」）；
+/// - `AppExit`：直接关窗口 —— 这条路以前**不写盘**，用户"关掉窗口再开"就白打了。
+///
+/// 一将打完就不存，顺手把旧存档删掉：否则下次启动主菜单会冒出「继续对局」，
+/// 点进去是一个已经打完的局。
+pub fn save_session(table: Option<&Table>) {
+    if table.is_some_and(|t| t.series.match_over) {
+        crate::resume::clear();
+        info!("一将打完，清掉中途存档");
+        return;
+    }
+    let Some(table) = table.filter(|t| crate::resume::should_save(&t.game)) else {
+        return;
+    };
+    let mut record = table.record.clone();
+    record.hash = table.game.state_hash();
+    let saved = Saved {
+        record,
+        round_no: table.series.round_no,
+        zhuang_done: table.series.zhuang_done,
+        carry: table.series.carry,
+        match_over: table.series.match_over,
+    };
+    match crate::resume::save(&saved) {
+        Some(path) => info!(
+            "退出写盘：{}（{} 手）",
+            path.display(),
+            saved.record.steps.len()
+        ),
+        None => warn!("退出写盘失败（配置目录写不进去？）"),
+    }
+}
+
+/// `AppExit` 一来就写盘。
+///
+/// 为什么不能只靠 `OnExit(Play)`：关窗口的时候状态机不跑 —— `AppExit` 是一帧里
+/// 最后才被处理的，`OnExit` 永远等不到。用户实测："我退出游戏，然后再进入" ——
+/// 他是点窗口的 X，那条路上以前一个字节都没写。
+pub fn save_on_exit(mut exits: MessageReader<AppExit>, table: Option<Res<Table>>) {
+    if !exits.read().any(|e| *e == AppExit::Success) {
+        return;
+    }
+    if table.is_some() {
+        info!("关程序：先把这一局写到磁盘");
+    }
+    save_session(table.as_deref());
+}
