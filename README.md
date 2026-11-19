@@ -93,6 +93,7 @@ cargo run -p majiang-ai --example stats -- 400 # 四 AI 自播 400 局的牌力�
 | `MJ3D_MENU_CLICK` | — | 进菜单第 5 帧替玩家点一下：`start` / `settings` / `quit` / `rule<N>` / `vol±` / `pace±` |
 | `MJ3D_MENU_BACK` | — | 进牌局第 N 帧自动回主菜单（验"回菜单以后桌子是空的"） |
 | `MJ3D_MENU_RESUME` | — | 进主菜单第 N 帧替玩家点「开始 / 继续对局」（跟 `MJ3D_MENU_BACK` 拼成闭环） |
+| `MJ3D_QUIT_AT` | — | 牌局第 N 帧直接退出程序（等于点窗口的 X，验"关程序也写盘"） |
 | `MJ3D_SCRIPT_KEY` | — | 替玩家按键：`菜单:60-160:down`（状态:帧号或起-止:键）。Wayland 下 `xdotool` 注不进去，验收靠它 |
 | `MJ3D_DRAW_PAUSE_MS` | 430 | 摸牌前先停多久（毫秒）：上家的牌落地 → 停一下 → 下家才摸。`0` = 立刻摸 |
 | `MJ3D_AI_DELAY_MS` | 1000 | AI 出牌的**基准**思考时长（毫秒）。实际每手按动作类型 × 性格手速 × 抖动 × 偶尔长考变化；`0` = 瞬发（验收用）。游戏里按 `[` `]`（或 `-` `=`）能现场调，调完记住 |

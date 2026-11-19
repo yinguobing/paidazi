@@ -503,6 +503,15 @@ pub fn enter_play(
                     saved.round_no + 1,
                     saved.record.seed
                 );
+                // 指纹对不上说明引擎行为变过（存档是旧版本写的）：不拦，但要喊出来 ——
+                // 不然用户看到的是"继续了，但手牌跟离开时不一样"
+                if !saved.record.hash.is_empty() && game.state_hash() != saved.record.hash {
+                    warn!(
+                        "存档指纹不一致：记录 {} / 现在 {}（继续出来的牌可能跟离开时不同）",
+                        saved.record.hash,
+                        game.state_hash()
+                    );
+                }
                 let mut t = play::Table::new(game, crate::tuning::tuning().autoplay, false);
                 t.record = saved.record;
                 t.series.round_no = saved.round_no;
@@ -517,6 +526,20 @@ pub fn enter_play(
                 commands.init_resource::<crate::audio::DelayedSfx>();
                 commands.init_resource::<crate::audio::AudioClock>();
                 commands.insert_resource(crate::driver::SettingsFile(crate::settings::path()));
+                // **这一局没有走 `start_game`，所以它顺手做的那些事得在这里补上**：
+                // 音效库（`SoundBank`）、环境声、念牌音、还有那一屏 UI。
+                // 少了它们，牌局系统里的 `Res<..>` 参数校验不过 —— 一进牌局就 panic
+                // （实测："Parameter failed validation: Resource does not exist"）。
+                let Some(boot) = boot.as_deref() else {
+                    warn!("从存档继续：素材还没就位，退回新开一局");
+                    return;
+                };
+                commands.insert_resource(boot.sounds.clone());
+                commands.insert_resource(crate::ambience::Ambience::load(&server));
+                if let Some(voice) = boot.voice.clone() {
+                    commands.insert_resource(voice);
+                }
+                ui::spawn_ui(&mut commands, boot.font.clone());
                 return;
             }
             Err(err) => warn!("存档重放失败，改成新开一局：{err}"),

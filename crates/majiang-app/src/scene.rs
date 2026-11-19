@@ -1802,30 +1802,56 @@ pub fn leave_play_camera(
         table.as_deref().map(|t| t.game.log.len()).unwrap_or(0),
         table.as_deref().map(|t| t.game.phase),
     );
-    // 一将打完了就别存 —— 否则下次启动会冒出"继续"一个已经打完的局
-    if table.as_deref().is_some_and(|t| t.series.match_over) {
-        crate::resume::clear();
-        info!("一将打完，清掉中途存档");
-    } else if let Some(table) = table.as_deref()
-        && crate::resume::should_save(&table.game)
-    {
-        let mut record = table.record.clone();
-        record.hash = table.game.state_hash();
-        let saved = crate::resume::Saved {
-            record,
-            round_no: table.series.round_no,
-            zhuang_done: table.series.zhuang_done,
-            carry: table.series.carry,
-            match_over: table.series.match_over,
-        };
-        match crate::resume::save(&saved) {
-            Some(path) => info!("退出写盘：{}（{} 手）", path.display(), saved.record.steps.len()),
-            None => warn!("退出写盘失败（配置目录写不进去？）"),
-        }
-    }
+    save_session(table.as_deref());
     despawn_hand_camera(&mut commands, cam.0);
     // 记一笔"刚从牌局出来"：主菜单据此把**反向过渡**演一遍（从坐姿退出来）
     came.0 = true;
+}
+
+/// 把这一局写到磁盘（`resume.json`）。两条路都走它：
+///
+/// - `OnExit(Play)`：回主菜单（用户按 Esc 或者去点「退出」）；
+/// - `AppExit`：直接关窗口 —— 这条路以前**不写盘**，用户"关掉窗口再开"就白打了。
+///
+/// 一将打完就不存，顺手把旧存档删掉：否则下次启动主菜单会冒出「继续对局」，
+/// 点进去是一个已经打完的局。
+pub fn save_session(table: Option<&crate::play::Table>) {
+    if table.is_some_and(|t| t.series.match_over) {
+        crate::resume::clear();
+        info!("一将打完，清掉中途存档");
+        return;
+    }
+    let Some(table) = table.filter(|t| crate::resume::should_save(&t.game)) else {
+        return;
+    };
+    let mut record = table.record.clone();
+    record.hash = table.game.state_hash();
+    let saved = crate::resume::Saved {
+        record,
+        round_no: table.series.round_no,
+        zhuang_done: table.series.zhuang_done,
+        carry: table.series.carry,
+        match_over: table.series.match_over,
+    };
+    match crate::resume::save(&saved) {
+        Some(path) => info!("退出写盘：{}（{} 手）", path.display(), saved.record.steps.len()),
+        None => warn!("退出写盘失败（配置目录写不进去？）"),
+    }
+}
+
+/// `AppExit` 一来就写盘。
+///
+/// 为什么不能只靠 `OnExit(Play)`：关窗口的时候状态机不跑 —— `AppExit` 是一帧里
+/// 最后才被处理的，`OnExit` 永远等不到。用户实测："我退出游戏，然后再进入" ——
+/// 他是点窗口的 X，那条路上以前一个字节都没写。
+pub fn save_on_exit(mut exits: MessageReader<AppExit>, table: Option<Res<crate::play::Table>>) {
+    if !exits.read().any(|e| *e == AppExit::Success) {
+        return;
+    }
+    if table.is_some() {
+        info!("关程序：先把这一局写到磁盘");
+    }
+    save_session(table.as_deref());
 }
 
 /// 删掉手牌层相机（离场时）

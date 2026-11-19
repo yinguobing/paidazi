@@ -96,6 +96,11 @@ pub struct Tuning {
     /// 跟 `MJ3D_MENU_BACK` 拼起来就是"进去 → 退回菜单 → 再接着打"的闭环验收，
     /// 而且验的正是这条最要紧的路径：**回菜单之后这一局停住了，回来还接着是它**。
     pub menu_resume: Option<u32>,
+    /// `MJ3D_QUIT_AT=60`：牌局第 N 帧直接退出程序（相当于点窗口的 X）。
+    ///
+    /// 验收"关掉再开还能继续"用：只有真走 `AppExit` 这条路，才验得到
+    /// `save_on_exit`（`OnExit(Play)` 在关窗口时不跑）。
+    pub quit_at: Option<u32>,
     /// `MJ3D_SCRIPT_KEY=菜单:60-160:down`：替玩家按键（`菜单` / `牌局` + 帧号 + 键）。
     ///
     /// 为什么不是 `xdotool`：这台机器跑原生 Wayland，注入不进去。这里直接写
@@ -209,6 +214,7 @@ impl Default for Tuning {
             menu_click: None,
             menu_back: None,
             menu_resume: None,
+            quit_at: None,
             script_key: None,
             peek_after: None,
             fast: false,
@@ -287,6 +293,9 @@ impl Tuning {
                 .ok()
                 .and_then(|v| v.trim().parse::<u32>().ok()),
             menu_resume: std::env::var("MJ3D_MENU_RESUME")
+                .ok()
+                .and_then(|v| v.trim().parse::<u32>().ok()),
+            quit_at: std::env::var("MJ3D_QUIT_AT")
                 .ok()
                 .and_then(|v| v.trim().parse::<u32>().ok()),
             script_key: std::env::var("MJ3D_SCRIPT_KEY").ok(),

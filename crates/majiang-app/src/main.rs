@@ -196,7 +196,7 @@ fn main() {
     // 菜单翻条读的是 `just_pressed`，晚一帧就什么都不发生
     .add_systems(Update, menu::scripted_keys.before(menu::menu_input))
     // 下沉动画要跨状态跑（点「开始」的那一瞬间菜单就开始沉，牌也开始发）
-    .add_systems(Update, (menu::sync_sideboard, menu::auto_back))
+    .add_systems(Update, (menu::sync_sideboard, menu::auto_back, menu::scripted_quit))
     .insert_resource(SceneMode::from_env())
     // 聚光灯的影子用的是这张贴图（Bevy 走的是点光影子贴图数组），
     // 1024 对 2 cm 的牌来说 texel 太粗，配合小偏置会出锯齿；给到 2048
@@ -338,6 +338,9 @@ fn main() {
 
     app.init_resource::<FpsMeter>()
         .add_systems(Update, measure_fps);
+    // 关窗口也要写盘：`AppExit` 的消息在这一帧最后才被处理，`OnExit(Play)` 等不到，
+    // 所以挂在 `Last` 上抢先一步（用户实测："我退出游戏，然后再进入" —— 他点的是 X）
+    app.add_systems(Last, scene::save_on_exit);
     if tuning::tuning().fps_cap > 0 {
         app.add_systems(Last, frame_cap);
     }

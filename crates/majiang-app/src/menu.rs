@@ -347,6 +347,7 @@ pub fn enter(
     rig: Res<crate::scene::CameraRig>,
     mut came: ResMut<CameFromPlay>,
     session: Option<Res<crate::play::Table>>,
+    saved: Option<Res<crate::boot::PendingResume>>,
 ) {
     let Some(assets) = assets else {
         return;
@@ -363,12 +364,15 @@ pub fn enter(
     let came_from_play = came.0;
     came.0 = false;
     bevy::log::info!(
-        "主菜单：从牌局回来 = {came_from_play}，遗留的局 = {}（{}）",
+        "主菜单：从牌局回来 = {came_from_play}，内存里有局 = {}（{}），磁盘上有存档 = {}",
         session.is_some(),
         session
             .as_ref()
             .map(|t| format!("第 {} 局", t.series.round_no + 1))
-            .unwrap_or_default()
+            .unwrap_or_default(),
+        // 这一条以前只在日志里看 `session`，于是"关掉程序再进"时写着"没有局"，
+        // 主菜单却显示「继续对局」—— 两个判据不一致，正是这次的 bug
+        saved.as_ref().is_some_and(|p| p.0.is_some()),
     );
     if came_from_play {
         *tf = crate::scene::camera_transform(rig.pitch_deg, rig.height, rig.back, rig.overhead);
@@ -1150,6 +1154,7 @@ pub fn menu_input(
     mut settings: ResMut<MenuSettings>,
     mut leave: ResMut<MenuLeave>,
     session: Option<Res<crate::play::Table>>,
+    mut saved: ResMut<crate::boot::PendingResume>,
     mut fresh: ResMut<crate::boot::FreshGame>,
 ) {
     // ---- 当前页的条目，按节点在屏幕上的位置从上到下排 ----
@@ -1206,7 +1211,18 @@ pub fn menu_input(
 
     // ---- 执行 ----
     if let Some(act) = clicked {
-        apply(act, &mut next, &mut exit, &mut nav, &mut choice, &mut settings, &mut leave, session.as_deref(), &mut fresh);
+        apply(
+            act,
+            &mut next,
+            &mut exit,
+            &mut nav,
+            &mut choice,
+            &mut settings,
+            &mut leave,
+            session.as_deref(),
+            &mut saved,
+            &mut fresh,
+        );
     }
 }
 
@@ -1295,14 +1311,17 @@ pub fn apply(
     settings: &mut MenuSettings,
     leave: &mut MenuLeave,
     session: Option<&crate::play::Table>,
+    saved: &mut crate::boot::PendingResume,
     fresh: &mut crate::boot::FreshGame,
 ) {
     match act {
         // 不是立刻切状态：先把镜头推过去（见 `leave_anim`）
         MenuAct::Start => {
-            // 没有遗留的局 → 就是要开新的一局
-            // 没有遗留的局 → 这一下就是在开新局
-            if session.is_none() {
+            // **内存里没有、磁盘上也没有**，这一下才是"开新的一局"。
+            // 只看 `session` 是不够的：关掉程序再进来，这一局在 `resume.json` 里，
+            // `Table` 资源还不存在 —— 以前这里就把「继续对局」当成了「新开」，
+            // 于是菜单写着继续、点进去是一副新牌（用户实测）。
+            if session.is_none() && saved.0.is_none() {
                 fresh.0 = true;
             }
             if !leave.active {
@@ -1312,6 +1331,9 @@ pub fn apply(
         }
         MenuAct::NewGame => {
             crate::resume::clear();
+            // 磁盘删了还不够：`PendingResume` 里还攥着那一份，不清掉的话
+            // `enter_play` 又会把"新开"变成"继续"
+            saved.0 = None;
             fresh.0 = true;
             if !leave.active {
                 leave.active = true;
@@ -1451,8 +1473,11 @@ pub fn sync_menu(
         }
     }
 
-    // 有会话 = 内存里这一局还在，或者磁盘上有上次的中途存档
-    let has_session = session.is_some() || saved.is_some();
+    // 有会话 = 内存里这一局还在，或者磁盘上有上次的中途存档。
+    // **`saved` 是 `Option<Res<..>>`：资源一直在（`init_resource` 过了），
+    // 里面是不是有存档得看 `.0`** —— 以前写成 `saved.is_some()`，于是永远是"有局"，
+    // 一盘没打过的全新机器也显示「继续对局」。
+    let has_session = session.is_some() || saved.as_ref().is_some_and(|p| p.0.is_some());
     // 当前页的条目按屏幕 y 排一遍：`nav.focus` 就是这条序列的下标
     let mut rows: Vec<(f32, Entity)> = Vec::new();
     for (entity, item, _, tf, _, _, node) in &items {
@@ -1670,6 +1695,25 @@ pub fn auto_back(
     }
 }
 
+/// `MJ3D_QUIT_AT=60`：牌局第 N 帧直接退出程序（等于点窗口右上角的 X）。
+///
+/// 跟 `MJ3D_MENU_BACK` 的区别：那条是"回菜单"（走 `OnExit(Play)` 写盘），
+/// 这条是**关程序**（走 `AppExit` + `save_on_exit`）。两条路都要写盘，各验一次。
+pub fn scripted_quit(
+    state: Res<State<crate::AppState>>,
+    mut frames: Local<u32>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    if *state.get() != crate::AppState::Play {
+        return;
+    }
+    *frames += 1;
+    if tuning().quit_at == Some(*frames) {
+        info!("自动退出（牌局第 {} 帧，模拟点窗口的 X）", *frames);
+        exit.write(AppExit::Success);
+    }
+}
+
 /// `MJ3D_MENU_RESUME=帧号`：进主菜单第 N 帧替玩家点「开始 / 继续对局」（验收用）。
 ///
 /// 跟 `MJ3D_MENU_BACK` 拼起来验的是这条闭环：牌局 → Esc 回菜单 → 点「继续对局」。
@@ -1685,6 +1729,7 @@ pub fn scripted_resume(
     mut leave: ResMut<MenuLeave>,
     mut exit: MessageWriter<AppExit>,
     session: Option<Res<crate::play::Table>>,
+    mut saved: ResMut<crate::boot::PendingResume>,
     mut fresh: ResMut<crate::boot::FreshGame>,
 ) {
     if *state.get() != crate::AppState::Menu {
@@ -1704,6 +1749,7 @@ pub fn scripted_resume(
         &mut settings,
         &mut leave,
         session.as_deref(),
+        &mut saved,
         &mut fresh,
     );
 }
@@ -1721,6 +1767,7 @@ pub fn scripted_click(
     mut exit: MessageWriter<AppExit>,
     mut leave: ResMut<MenuLeave>,
     session: Option<Res<crate::play::Table>>,
+    mut saved: ResMut<crate::boot::PendingResume>,
     mut fresh: ResMut<crate::boot::FreshGame>,
 ) {
     *frames += 1;
@@ -1757,7 +1804,18 @@ pub fn scripted_click(
             }
         };
         info!("菜单脚本：{step}");
-        apply(act, &mut next, &mut exit, &mut nav, &mut choice, &mut settings, &mut leave, session.as_deref(), &mut fresh);
+        apply(
+            act,
+            &mut next,
+            &mut exit,
+            &mut nav,
+            &mut choice,
+            &mut settings,
+            &mut leave,
+            session.as_deref(),
+            &mut saved,
+            &mut fresh,
+        );
     }
 }
 
