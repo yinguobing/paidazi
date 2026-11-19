@@ -142,7 +142,7 @@ pub fn setup(
             cull_mode: None,
             ..default()
         })),
-        Transform::from_translation(eye + forward * (TILE_DIST + 0.22) - up * 0.02)
+        Transform::from_translation(eye + forward * (TILE_DIST + 0.22))
             .looking_at(eye, Vec3::Y)
             .with_rotation(
                 Quat::from_rotation_z(std::f32::consts::PI)
@@ -176,8 +176,12 @@ pub fn setup(
         ..default()
     });
 
-    // 位置：视线前方稍偏上（下半屏留给进度）
-    let tile_at = eye + forward * TILE_DIST - up * 0.02;
+    // 位置：**正对视线中心**（屏幕正中）。
+    //
+    // 以前这里减了 `up * 0.02`（想给下面的进度字让地方），在 0.42 m 处那等于把牌
+    // 压低画面高度的 3.8%（1440p 下 55 px）—— 用户一眼看出"牌偏下"。
+    // 进度字本来就在下方 16%，牌居中才是对的。
+    let tile_at = eye + forward * TILE_DIST;
     // 牌面朝相机：`looking_at` 让 -Z 指向目标，所以目标点放在**视线前方**时，
     // +Z（牌面法线）正好朝回相机 —— 不用再翻 180°（翻了就是把牌背给人看）
     let base = Transform::from_translation(tile_at).looking_at(tile_at + forward, Vec3::Y);
