@@ -17,6 +17,7 @@ pub mod audio;
 pub mod audio_durations;
 pub mod boot;
 pub mod chips;
+pub mod closeup;
 pub mod deal;
 pub mod devhooks;
 pub mod driver;
@@ -149,6 +150,7 @@ pub fn run() {
         ..default()
     })
     .init_resource::<chips::ChipFocus>()
+    .init_resource::<closeup::CloseUp>()
     .init_resource::<mechanism::PlateFocus>()
     // 主菜单：加载 → 菜单 → 牌局。`Boot` 是默认，`boot_gate` 把素材等齐了才切出来
     .init_state::<AppState>()
@@ -279,6 +281,10 @@ pub fn run() {
                 play::log_result,
                 scene::animate_fireflies,
                 scene::camera_control,
+                // 近景：跟着 `camera_control` 之后写镜头，它写的是"基础机位"，
+                // 我们在它上面叠推入的权重
+                closeup::drive_closeup,
+                closeup::trigger_closeups,
                 scene::pano_control,
                 scene::sync_hand_camera,
             )
