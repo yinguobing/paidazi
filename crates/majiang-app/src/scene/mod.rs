@@ -2850,3 +2850,33 @@ mod gather_overlap_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod plate_overlap_tests {
+    use super::*;
+
+    /// 弃牌不许压到桌心的机关牌（方位字 / 动作按钮）。
+    ///
+    /// 用户报过两次：结算时"左边玩家的弃牌压住结算卡片"，以及更早的"台呢分数牌与
+    /// 弃牌穿模"。机关牌在 `WIND_TEXT_RADIUS`，弃牌内排在 0.195 —— 只差 23 mm，
+    /// 中间还要塞一块 90 mm 的板子，两边都是圆的，很容易蹭上。
+    #[test]
+    fn 弃牌不压机关牌() {
+        let plate_r = crate::mechanism::PLATE / 2.0;
+        for seat in 0..4 {
+            let centre = crate::mechanism::plate_pos(seat).truncate();
+            for total in 1..=20usize {
+                for i in 0..total {
+                    let p = discard_pose(seat, i, total).translation;
+                    let d = Vec2::new(p.x - centre.x, p.z - centre.y);
+                    // 弃牌是 31 × 43 的躺牌，按最长边当半径（保守）
+                    let gap = d.length() - (plate_r + TILE_H / 2.0);
+                    assert!(
+                        gap > 0.0,
+                        "座位 {seat} 第 {i} 张弃牌压到机关牌上了（{gap:.3} m）"
+                    );
+                }
+            }
+        }
+    }
+}
