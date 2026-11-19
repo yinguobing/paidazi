@@ -91,6 +91,18 @@ pub struct Tuning {
     ///
     /// 验收用：不这么写就没法在没有人操作窗口的情况下验"回菜单以后桌子真的空了"。
     pub menu_back: Option<u32>,
+    /// `MJ3D_MENU_RESUME=120`：进主菜单第 N 帧替玩家点「开始 / 继续对局」。
+    ///
+    /// 跟 `MJ3D_MENU_BACK` 拼起来就是"进去 → 退回菜单 → 再接着打"的闭环验收，
+    /// 而且验的正是这条最要紧的路径：**回菜单之后这一局停住了，回来还接着是它**。
+    pub menu_resume: Option<u32>,
+    /// `MJ3D_SCRIPT_KEY=菜单:60-160:down`：替玩家按键（`菜单` / `牌局` + 帧号 + 键）。
+    ///
+    /// 为什么不是 `xdotool`：这台机器跑原生 Wayland，注入不进去。这里直接写
+    /// `ButtonInput<KeyCode>`（菜单和牌局读的是同一份）—— 要验"方向键到底是菜单
+    /// 吃了，还是相机也偷吃了一口"，只有这样能在无人操作的情况下量出来。
+    /// 键名：`up / down / left / right / enter / esc`。
+    pub script_key: Option<String>,
     /// `MJ3D_PEEK_AT=0.42`：把顶视进度**钉死**在这个值上（0~1）。
     ///
     /// 过渡的每一帧都长得不一样，等不到、也截不准 —— 钉住它才能一张张验收
@@ -196,6 +208,8 @@ impl Default for Tuning {
             menu_rule: None,
             menu_click: None,
             menu_back: None,
+            menu_resume: None,
+            script_key: None,
             peek_after: None,
             fast: false,
             autoplay: false,
@@ -272,6 +286,10 @@ impl Tuning {
             menu_back: std::env::var("MJ3D_MENU_BACK")
                 .ok()
                 .and_then(|v| v.trim().parse::<u32>().ok()),
+            menu_resume: std::env::var("MJ3D_MENU_RESUME")
+                .ok()
+                .and_then(|v| v.trim().parse::<u32>().ok()),
+            script_key: std::env::var("MJ3D_SCRIPT_KEY").ok(),
             peek_at: num("MJ3D_PEEK_AT").map(|v| v.clamp(0.0, 1.0)),
             peek_after: std::env::var("MJ3D_PEEK_AFTER")
                 .ok()

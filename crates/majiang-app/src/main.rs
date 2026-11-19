@@ -180,6 +180,7 @@ fn main() {
         (
             menu::idle_sway,
             menu::scripted_click,
+            menu::scripted_resume,
             menu::tune_keys,
             // 鼠标/键盘 → 菜单；然后把焦点和页码画出来
             menu::menu_input,
@@ -190,6 +191,10 @@ fn main() {
             .chain()
             .run_if(in_state(AppState::Menu)),
     )
+    // 按键脚本：验收时替玩家按键。它要**跨状态**跑（菜单里验"方向键会不会偷动镜头"，
+    // 牌局里验"镜头按键还灵不灵"），而且必须排在菜单读键之前 ——
+    // 菜单翻条读的是 `just_pressed`，晚一帧就什么都不发生
+    .add_systems(Update, menu::scripted_keys.before(menu::menu_input))
     // 下沉动画要跨状态跑（点「开始」的那一瞬间菜单就开始沉，牌也开始发）
     .add_systems(Update, (menu::sync_sideboard, menu::auto_back))
     .insert_resource(SceneMode::from_env())
@@ -282,7 +287,13 @@ fn main() {
             .chain()
             .run_if(is_table)
             // 素材没到齐、`boot::boot_gate` 还没开局时，牌局相关的系统一个都不跑
-            .run_if(resource_exists::<play::Table>),
+            .run_if(resource_exists::<play::Table>)
+            // **只有牌局态才跑**。回主菜单时这一局还留着（`Table` 资源在），
+            // 但牌局的一切都得停手：
+            //   - 方向键/鼠标：菜单拿它选条目，`camera_control` 又拿它转镜头 —— 两头抢；
+            //   - 更要紧的是 `ai_driver` 不看状态：坐在菜单里它会自己把这一局打完
+            //     （实测：Esc 回菜单后 3 秒内 AI 走了 75 手、还打完了一局）。
+            .run_if(in_state(AppState::Play)),
     );
 
     if let Some(shot) = shot_from_env() {
@@ -347,7 +358,14 @@ fn main() {
     app.insert_resource(scene::LightTuner::from_env())
         .add_systems(Update, scene::apply_light_tune);
     if scene::LightTuner::enabled() {
-        app.add_systems(Update, (scene::light_hotkeys, ui::sync_lamp_hud).chain());
+        // 调灯的按键跟牌局一样只在牌局态生效：主菜单里 `1..5`、`/`、`,`/`.`、方向键
+        // 都可能被菜单占用（方向键选条目），两套别抢同一个键
+        app.add_systems(
+            Update,
+            (scene::light_hotkeys, ui::sync_lamp_hud)
+                .chain()
+                .run_if(in_state(AppState::Play)),
+        );
     }
 
     app.run();
