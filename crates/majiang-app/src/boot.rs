@@ -81,6 +81,8 @@ pub struct BootAssets {
     menu_textures: Vec<Handle<Image>>,
     /// 素材齐了的时刻，用来倒计时 `SETTLE_SECS`
     ready_at: Option<f32>,
+    /// 加载界面自己淡入的开始时刻（黑场 1 → 0）
+    fade_in_at: Option<f32>,
     /// 淡出开始时刻（`Revealing` 用）
     reveal_at: Option<f32>,
     /// 黑场到顶的那一帧有没有切过状态（切一次就够）
@@ -136,6 +138,7 @@ impl BootAssets {
                 .map(|p| server.load((*p).to_string()))
                 .collect(),
             ready_at: None,
+            fade_in_at: None,
             reveal_at: None,
             revealed: false,
             phase: BootPhase::Assets,
@@ -423,6 +426,14 @@ pub fn boot_gate(
             if showing {
                 // 再缓一下，别在贴图还没传完的那几帧开局
                 let lit = *boot.lit_at.get_or_insert(now);
+                // **加载界面自己淡入**：黑场从 1 收到 0。
+                // `fade_in_at` 记的是"3D 真的画出东西"的那一刻 —— 早了等于给黑屏淡入，
+                // 晚了则第一帧就已经是完整的加载屏（那就白淡了）
+                if !crate::tuning::tuning().autostart {
+                    let at = *boot.fade_in_at.get_or_insert(now);
+                    let k = ((now - at) / FADE_IN_SECS).clamp(0.0, 1.0);
+                    fade.0 = 1.0 - k;
+                }
                 let hold = READY_GRACE + load_hold_secs();
                 if now - lit < hold {
                     return;
@@ -459,6 +470,7 @@ pub fn boot_gate(
             let _ = (&probe_cameras, &assets);
             if crate::tuning::tuning().autostart {
                 // 验收/自播：不演淡入淡出，撤了就开局（脚本要的是帧号可预期）
+                fade.0 = 0.0;
                 for entity in &screen {
                     commands.entity(entity).despawn();
                 }

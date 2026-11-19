@@ -56,9 +56,19 @@ pub struct LoadingLight;
 #[derive(Component)]
 pub struct LoadingFade;
 
-/// 黑场当前透明度（0 = 透明，1 = 全黑）
-#[derive(Resource, Default)]
+/// 黑场当前透明度（0 = 透明，1 = 全黑）。
+///
+/// **初始是 1**：窗口一出来是一块黑，等 3D 真的画出东西了再把加载界面淡进来 ——
+/// 用户 2026-11-19 提醒："loading 界面的出现也需要时间，所以 loading 本身也要淡入"。
+/// 否则第一帧就是"啪"地出现一块完整的加载屏。
+#[derive(Resource)]
 pub struct FadeAlpha(pub f32);
+
+impl Default for FadeAlpha {
+    fn default() -> Self {
+        FadeAlpha(1.0)
+    }
+}
 
 /// 收尾动画：`Some(开始时刻)` 表示"正在把牌转正"
 #[derive(Resource, Default)]
