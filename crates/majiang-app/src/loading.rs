@@ -1,0 +1,295 @@
+//! 加载界面：一颗 3D 麻将牌在空中翻滚，下面是进度，最后淡出/淡入到主菜单。
+//!
+//! 为什么要有这一屏、以及为什么要"准备好了再露"：
+//!
+//! 以前加载界面只等 `BootAssets` 那几样（字体/牌面/音效），而主菜单那间屋子的贴图
+//! （壁画、木纹、纸、暗角）是 `menu::enter` 里当场 `load` 的。于是加载层一撤，
+//! 头几帧菜单只有"一间空屋 + 一张桌子"，壁画随后才"啪"地出现 —— 用户看到的就是
+//! "壁画突然闪出""桌面场景一闪而过"。
+//!
+//! 现在两层保险：
+//! 1. 菜单贴图也进了 `BootAssets` 的等待清单（`MENU_TEXTURES`），撤加载层时它们已经解码完；
+//! 2. 就绪之后不直接撤，而是**先淡到黑**（这一屏还在 Boot 态，所以 3D 牌是清楚的，
+//!    没有主菜单的景深/辉光干扰）→ 黑的那一刻切状态、建菜单 → 再把黑淡掉露出菜单。
+//!
+//! 3D 部分故意只用**主相机**：之前踩过"主相机开着 HDR + 第二台相机同时写一个窗口"
+//! 的坑（整帧冻住），而主菜单会给主相机挂 HDR/景深/辉光。所以牌和挡板都摆在主相机
+//! 前面、挂在同一台相机下，不多开相机。
+//!
+//! 验收开关：`MJ3D_LOAD_HOLD=3` 把这一屏按住 3 秒（截图用）；`MJ3D_FAST`/`MJ3D_SHOT`
+//! 这类自动开局路径**整段跳过**（不改变验收脚本的时机）。
+
+use bevy::prelude::*;
+
+use crate::scene::{TILE_SCALE, TILE_T};
+
+/// 加载层（UI）的根：文字 + 进度条
+#[derive(Component)]
+pub struct LoadingScreen;
+
+/// 加载层上的字。现在只有一行进度（3D 牌是主角，标题就省了）
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+pub enum LoadingText {
+    Progress,
+}
+
+/// 进度条里那根绿条
+#[derive(Component)]
+pub struct LoadingBar;
+
+/// 挡板：把主菜单/牌局的场景整个挡住，只看得到牌
+#[derive(Component)]
+pub struct LoadingBackdrop;
+
+/// 空中翻滚的那张牌（根实体，子实体是牌身/牌面/牌背）
+#[derive(Component)]
+pub struct LoadingTile {
+    /// 初始朝向（牌面朝向相机）
+    pub base: Transform,
+}
+
+/// 打在牌上的那盏灯（跟挡板一起删）
+#[derive(Component)]
+pub struct LoadingLight;
+
+/// 全屏黑场。`FadeAlpha` 一张 0..1 的透明度，写进它的底色
+#[derive(Component)]
+pub struct LoadingFade;
+
+/// 黑场当前透明度（0 = 透明，1 = 全黑）
+#[derive(Resource, Default)]
+pub struct FadeAlpha(pub f32);
+
+/// 牌的尺寸放大倍数：牌本身是 31×43×24 mm，放大后 ≈ 8×11 cm，
+/// 摆在离眼睛 0.42 m 处正好占画面高度四成左右
+const TILE_ZOOM: f32 = 2.6;
+/// 牌离眼睛多远（米）
+const TILE_DIST: f32 = 0.42;
+/// 挡板离眼睛多远
+const BACKDROP_DIST: f32 = 0.9;
+
+/// 搭这一屏：挡板 + 一张牌 + 一盏灯 + 进度文字 + 黑场
+pub fn setup(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    server: &AssetServer,
+    eye: Vec3,
+    look: Vec3,
+) {
+    let forward = (look - eye).normalize();
+    let right = forward.cross(Vec3::Y).normalize();
+    let up = right.cross(forward).normalize();
+
+    // ---- 挡板：一块"黑板"，把后面的屋子挡住 ----
+    //
+    // 用长方体而不是平面：平面有朝向，长方体怎么转都行，unlit 的深色跟加载界面
+    // 原来的底色一致（0.035, 0.04, 0.045），看不出边界
+    commands.spawn((
+        LoadingBackdrop,
+        Mesh3d(meshes.add(Cuboid::new(4.0, 3.0, 0.02))),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color: Color::srgb(0.035, 0.04, 0.045),
+            unlit: true,
+            ..default()
+        })),
+        Transform::from_translation(eye + forward * BACKDROP_DIST)
+            .looking_at(eye, Vec3::Y),
+        bevy::light::NotShadowCaster,
+    ));
+
+    // ---- 牌后面一点暖光：纯黑底上有个"光晕"，牌才不像是贴在黑纸上的贴纸 ----
+    //
+    // 用现成的萤火虫光斑贴图（径向衰减），大尺寸 + 低透明度：看不出是张图，
+    // 只觉得牌后面有盏灯
+    commands.spawn((
+        LoadingBackdrop,
+        Mesh3d(meshes.add(Plane3d::default().mesh().size(3.0, 3.0))),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color_texture: Some(server.load("textures/firefly_glow.png")),
+            base_color: Color::srgba(1.0, 0.86, 0.62, 0.12),
+            alpha_mode: AlphaMode::Blend,
+            unlit: true,
+            cull_mode: None,
+            ..default()
+        })),
+        Transform::from_translation(eye + forward * (TILE_DIST + 0.22) - up * 0.02)
+            .looking_at(eye, Vec3::Y)
+            .with_rotation(
+                Quat::from_rotation_z(std::f32::consts::PI)
+                    * Quat::from_rotation_x(std::f32::consts::PI / 2.0),
+            ),
+        bevy::light::NotShadowCaster,
+    ));
+
+    // ---- 一张牌：牌身 + 牌面 + 牌背 ----
+    //
+    // 牌面用「發」（`32-Hatsu.png`）：单张牌里最认得出的一个，绿字在象牙底上也够亮
+    let zoom = Vec3::splat(TILE_SCALE * TILE_ZOOM);
+    let body = meshes.add(crate::scene::scaled_mesh(crate::tile_mesh::body_mesh(), zoom));
+    let face = meshes.add(crate::scene::scaled_mesh(crate::tile_mesh::face_mesh(), zoom));
+    let back = meshes.add(crate::scene::scaled_mesh(crate::tile_mesh::back_mesh(), zoom));
+    let _ = TILE_T;
+
+    let ivory = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.93, 0.90, 0.83),
+        perceptual_roughness: 0.38,
+        ..default()
+    });
+    let green = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.08, 0.26, 0.17),
+        perceptual_roughness: 0.62,
+        ..default()
+    });
+    let face_mat = materials.add(StandardMaterial {
+        base_color_texture: Some(server.load("faces/png/32-Hatsu.png")),
+        perceptual_roughness: 0.42,
+        ..default()
+    });
+
+    // 位置：视线前方稍偏上（下半屏留给进度）
+    let tile_at = eye + forward * TILE_DIST - up * 0.02;
+    // 牌面朝相机：`looking_at` 让 -Z 指向目标，所以让 +Z 朝眼睛要把目标点放到后面
+    let base = Transform::from_translation(tile_at)
+        .looking_at(tile_at + forward * 2.0, Vec3::Y)
+        .with_rotation(Quat::from_rotation_y(std::f32::consts::PI));
+    commands
+        .spawn((
+            LoadingTile { base },
+            base,
+            Visibility::default(),
+            bevy::light::NotShadowCaster,
+        ))
+        .with_children(|tile| {
+            tile.spawn((
+                Mesh3d(body),
+                MeshMaterial3d(ivory),
+                bevy::light::NotShadowCaster,
+            ));
+            tile.spawn((
+                Mesh3d(face),
+                MeshMaterial3d(face_mat),
+                bevy::light::NotShadowCaster,
+            ));
+            tile.spawn((
+                Mesh3d(back),
+                MeshMaterial3d(green),
+                bevy::light::NotShadowCaster,
+            ));
+        });
+
+    // ---- 灯：打在牌上的一盏点光 ----
+    commands.spawn((
+        LoadingLight,
+        PointLight {
+            intensity: 9_000.0,
+            range: 2.5,
+            color: Color::srgb(1.0, 0.95, 0.86),
+            shadow_maps_enabled: false,
+            ..default()
+        },
+        Transform::from_translation(eye + forward * 0.55 + up * 0.35 + right * 0.22),
+    ));
+
+    // ---- 进度文字（下半屏）----
+    commands.spawn((
+        LoadingScreen,
+        GlobalZIndex(100),
+        Node {
+            position_type: PositionType::Absolute,
+            left: px(0),
+            bottom: percent(16.0),
+            width: percent(100),
+            flex_direction: FlexDirection::Column,
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            row_gap: px(14),
+            ..default()
+        },
+        children![
+            (
+                LoadingText::Progress,
+                Text::new("正在准备素材"),
+                TextFont {
+                    font_size: FontSize::Px(22.0),
+                    ..default()
+                },
+                TextColor(Color::srgba(0.90, 0.86, 0.74, 0.92)),
+            ),
+            (
+                Node {
+                    width: px(320),
+                    height: px(3),
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(0.12, 0.13, 0.14, 0.9)),
+                children![(
+                    LoadingBar,
+                    Node {
+                        width: percent(0),
+                        height: percent(100),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(0.62, 0.54, 0.28, 0.95)),
+                )],
+            ),
+        ],
+    ));
+
+    // ---- 黑场（默认透明，就绪后才拉起来）----
+    commands.spawn((
+        LoadingFade,
+        GlobalZIndex(150),
+        Node {
+            position_type: PositionType::Absolute,
+            left: px(0),
+            top: px(0),
+            width: percent(100),
+            height: percent(100),
+            ..default()
+        },
+        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.0)),
+    ));
+}
+
+/// 牌在空中翻滚：绕一条斜轴慢慢转，再叠一点上下浮动。
+///
+/// 用解析的绕轴旋转（不是欧拉角累加）：三个轴一起转的时候欧拉角会"扭"，牌会突然
+/// 翻一下方向；绕固定斜轴匀速转最简单、也最像"在空中翻"。
+pub fn animate_tile(time: Res<Time>, mut tiles: Query<(&LoadingTile, &mut Transform)>) {
+    let t = time.elapsed_secs();
+    let axis = Vec3::new(0.32, 1.0, 0.12).normalize();
+    for (tile, mut tf) in &mut tiles {
+        let spin = Quat::from_axis_angle(axis, t * 0.85);
+        let bob = Quat::from_rotation_x((t * 0.7).sin() * 0.12);
+        *tf = Transform {
+            translation: tile.base.translation + Vec3::Y * (t * 0.9).sin() * 0.012,
+            rotation: spin * bob * tile.base.rotation,
+            ..default()
+        };
+    }
+}
+
+/// 把 `FadeAlpha` 写进黑场的底色
+pub fn apply_fade(alpha: Res<FadeAlpha>, mut fades: Query<&mut BackgroundColor, With<LoadingFade>>) {
+    let a = alpha.0.clamp(0.0, 1.0);
+    let want = BackgroundColor(Color::srgba(0.0, 0.0, 0.0, a));
+    for mut bg in &mut fades {
+        let same = matches!(bg.0, Color::Srgba(c) if (c.alpha - a).abs() < 1e-4);
+        if !same {
+            *bg = want;
+        }
+    }
+}
+
+/// 撤掉这一屏的 3D 部分（挡板/牌/灯）
+pub fn despawn_3d(
+    commands: &mut Commands,
+    backdrop: &Query<Entity, With<LoadingBackdrop>>,
+    tiles: &Query<Entity, With<LoadingTile>>,
+    lights: &Query<Entity, With<LoadingLight>>,
+) {
+    for e in backdrop.iter().chain(tiles.iter()).chain(lights.iter()) {
+        commands.entity(e).despawn();
+    }
+}

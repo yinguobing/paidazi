@@ -14,9 +14,10 @@ use bevy::image::Image;
 use bevy::prelude::*;
 use bevy::render::gpu_readback::{ReadbackComplete, ReadbackOnce};
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages};
-use bevy::text::{FontSize, FontSource};
+use bevy::text::FontSource;
 
 use crate::audio::{SoundBank, VoiceBank};
+use crate::loading::{LoadingBar, LoadingScreen, LoadingText};
 use crate::play;
 use crate::scene::{FACE_FILES, TileAssets};
 use crate::ui;
@@ -34,27 +35,16 @@ const PROBE_EVERY: u32 = 4;
 const PROBE_SIZE: u32 = 16;
 /// 素材齐了再缓这一下，把第一帧的着色器编译让出去
 const SETTLE_SECS: f32 = 0.35;
+/// 加载界面淡到黑用多久
+const FADE_OUT_SECS: f32 = 0.28;
+/// 黑场淡开、露出主菜单用多久
+const FADE_IN_SECS: f32 = 0.45;
 
 /// 出图之后再额外按住加载界面多久。`MJ3D_LOAD_HOLD=5` 能把它按在屏幕上，
 /// 好让截图验收看见这个界面本身（平时是 0）。
 fn load_hold_secs() -> f32 {
     crate::tuning::tuning().load_hold
 }
-
-/// 盖住整个窗口的加载层，素材齐了就整体删掉
-#[derive(Component)]
-pub struct LoadingScreen;
-
-/// 加载层上的字
-#[derive(Component, Clone, Copy, PartialEq, Eq)]
-pub enum LoadingText {
-    Title,
-    Progress,
-}
-
-/// 进度条里那根绿条
-#[derive(Component)]
-pub struct LoadingBar;
 
 /// 开局要等的东西。
 ///
@@ -91,6 +81,10 @@ pub struct BootAssets {
     menu_textures: Vec<Handle<Image>>,
     /// 素材齐了的时刻，用来倒计时 `SETTLE_SECS`
     ready_at: Option<f32>,
+    /// 淡出开始时刻（`Revealing` 用）
+    reveal_at: Option<f32>,
+    /// 黑场到顶的那一帧有没有切过状态（切一次就够）
+    revealed: bool,
     /// 走到哪一步了
     phase: BootPhase,
     /// 牌局建好了、还扣着加载界面等 3D 出图的时刻
@@ -142,6 +136,8 @@ impl BootAssets {
                 .map(|p| server.load((*p).to_string()))
                 .collect(),
             ready_at: None,
+            reveal_at: None,
+            revealed: false,
             phase: BootPhase::Assets,
             woke_at: None,
             lit_at: None,
@@ -195,6 +191,8 @@ enum BootPhase {
     Assets,
     /// 素材齐了、牌局也建好了，但 3D 还没画出来 —— 加载界面还扣着
     Waking,
+    /// 素材齐了、画面也出来了：先淡到黑，黑场里切状态，再把黑淡掉（见 `loading.rs`）
+    Revealing,
     /// 已经开局，加载界面撤了
     Running,
 }
@@ -231,68 +229,24 @@ pub fn setup_loading(
     mut commands: Commands,
     server: Res<AssetServer>,
     mut images: ResMut<Assets<Image>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    boot_cam: Option<Res<crate::scene::BootCamera>>,
 ) {
     let boot = BootAssets::load(&server);
     let (_, total) = boot.progress(&server);
     info!("开局前要等 {total} 件素材");
     commands.insert_resource(boot);
-    // 加载界面本身只用**内嵌字体 + ASCII**：中文要等 Noto 到手才显示得出来，
-    // 而 Noto 正是我们要等的东西之一（见 boot_gate 里的换字体）
-    commands.spawn((
-        LoadingScreen,
-        GlobalZIndex(100),
-        Node {
-            position_type: PositionType::Absolute,
-            left: px(0),
-            top: px(0),
-            width: percent(100),
-            height: percent(100),
-            flex_direction: FlexDirection::Column,
-            justify_content: JustifyContent::Center,
-            align_items: AlignItems::Center,
-            row_gap: px(24),
-            ..default()
-        },
-        BackgroundColor(Color::srgb(0.035, 0.04, 0.045)),
-        children![
-            (
-                LoadingText::Title,
-                Text::new("MAHJONG 3D"),
-                TextFont {
-                    font_size: FontSize::Px(52.0),
-                    ..default()
-                },
-                TextColor(Color::srgb(0.90, 0.86, 0.74)),
-            ),
-            (
-                LoadingText::Progress,
-                Text::new("loading"),
-                TextFont {
-                    font_size: FontSize::Px(22.0),
-                    ..default()
-                },
-                TextColor(Color::srgb(0.56, 0.60, 0.62)),
-            ),
-            (
-                Node {
-                    width: px(360),
-                    height: px(6),
-                    ..default()
-                },
-                BackgroundColor(Color::srgb(0.11, 0.12, 0.13)),
-                children![(
-                    LoadingBar,
-                    Node {
-                        width: percent(0),
-                        height: percent(100),
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgb(0.09, 0.40, 0.26)),
-                )],
-            ),
-        ],
-    ));
-
+    // 加载那一屏：挡板 + 翻滚的麻将牌 + 进度字（见 `loading.rs`）
+    let pose = boot_cam.map(|b| b.0).unwrap_or_default();
+    crate::loading::setup(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        &server,
+        pose.translation,
+        pose.translation - pose.local_z() * 3.0,
+    );
     // 探针：一张 16x16 的小图 + 一台跟主相机同视角的相机，用来问"3D 到底画出来没有"
     let mut image = Image::new_fill(
         Extent3d {
@@ -382,6 +336,11 @@ pub fn boot_gate(
     mut texts: Query<(&LoadingText, &mut Text, &mut TextFont)>,
     mut bars: Query<&mut Node, With<LoadingBar>>,
     screen: Query<Entity, With<LoadingScreen>>,
+    fades: Query<Entity, With<crate::loading::LoadingFade>>,
+    backdrop: Query<Entity, With<crate::loading::LoadingBackdrop>>,
+    tiles: Query<Entity, With<crate::loading::LoadingTile>>,
+    lights: Query<Entity, With<crate::loading::LoadingLight>>,
+    mut fade: ResMut<crate::loading::FadeAlpha>,
     probe_cameras: Query<&Camera, With<WarmProbeCamera>>,
 ) {
     if boot.phase == BootPhase::Running {
@@ -395,8 +354,6 @@ pub fn boot_gate(
     let warming = boot.phase == BootPhase::Waking;
     for (kind, mut text, mut font) in &mut texts {
         let want = match (kind, font_ok, warming) {
-            (LoadingText::Title, true, _) => "麻将 3D".to_string(),
-            (LoadingText::Title, false, _) => "MAHJONG 3D".to_string(),
             // 素材齐了还在等 3D 出图：这时候不能说 100%，人看到的是黑屏
             (LoadingText::Progress, true, true) => "正在铺桌面…".to_string(),
             (LoadingText::Progress, false, true) => "warming up".to_string(),
@@ -475,27 +432,57 @@ pub fn boot_gate(
             if !showing {
                 warn!("等了 {WARM_MAX_SECS} s 还没画出东西，先开局");
             } else {
-                info!("画面出来了（{:.2} s），撤加载界面并开始发牌", now - since);
+                info!("画面出来了（{:.2} s），准备淡出加载界面", now - since);
             }
-            // 撤加载界面。
-            //
             // 探针相机就让它一直躺着不用管了：它只是一张 16x16 的图，实测对帧率没有
             // 可测影响（126 vs 125）。反倒是"删掉它"或者"关掉 is_active"这两种收尾
             // 都会让退出时崩 —— 渲染世界还拿着那张图，或者正在拆这个 view（实测 SIGSEGV）。
             // 不动它最省心。
-            for entity in &screen {
-                commands.entity(entity).despawn();
-            }
-            let _ = &probe_cameras;
-            boot.phase = BootPhase::Running;
-            // 加载界面撤了 → 进主菜单。开局由菜单上的「开始」触发（见 `start_play`），
-            // 洗牌声也跟着那一步走 —— 不在黑屏里响。
-            next_state.set(if crate::tuning::tuning().autostart {
-                // 验收/自播：跳过菜单，直接开局
-                crate::AppState::Play
+            let _ = (&probe_cameras, &assets);
+            if crate::tuning::tuning().autostart {
+                // 验收/自播：不演淡入淡出，撤了就开局（脚本要的是帧号可预期）
+                for entity in &screen {
+                    commands.entity(entity).despawn();
+                }
+                crate::loading::despawn_3d(&mut commands, &backdrop, &tiles, &lights);
+                for entity in &fades {
+                    commands.entity(entity).despawn();
+                }
+                boot.phase = BootPhase::Running;
+                next_state.set(crate::AppState::Play);
             } else {
-                crate::AppState::Menu
-            });
+                // 正常开局：先淡到黑（这一屏还在 Boot 态，没有景深/辉光，牌是清楚的），
+                // 黑场里切状态让主菜单在背后建好，再把黑淡掉 —— 用户只会看到菜单淡入
+                info!("就绪：淡出加载界面 → 黑场里建主菜单 → 淡入");
+                boot.phase = BootPhase::Revealing;
+                boot.reveal_at = Some(now);
+            }
+        }
+        BootPhase::Revealing => {
+            let since = *boot.reveal_at.get_or_insert(now);
+            let t = now - since;
+            if !boot.revealed {
+                fade.0 = (t / FADE_OUT_SECS).clamp(0.0, 1.0);
+                if t >= FADE_OUT_SECS {
+                    // 黑场到顶：撤掉加载那一屏（3D + 文字），切状态建主菜单
+                    fade.0 = 1.0;
+                    boot.revealed = true;
+                    for entity in &screen {
+                        commands.entity(entity).despawn();
+                    }
+                    crate::loading::despawn_3d(&mut commands, &backdrop, &tiles, &lights);
+                    next_state.set(crate::AppState::Menu);
+                }
+            } else {
+                let k = ((t - FADE_OUT_SECS) / FADE_IN_SECS).clamp(0.0, 1.0);
+                fade.0 = 1.0 - k;
+                if k >= 1.0 {
+                    for entity in &fades {
+                        commands.entity(entity).despawn();
+                    }
+                    boot.phase = BootPhase::Running;
+                }
+            }
         }
         BootPhase::Running => {}
     }

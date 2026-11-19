@@ -24,6 +24,7 @@ pub mod face_offsets;
 pub mod hint;
 pub mod input;
 pub mod layout;
+pub mod loading;
 pub mod mechanism;
 pub mod menu;
 pub mod motion;
@@ -189,6 +190,8 @@ pub fn run() {
             .chain()
             .run_if(in_state(AppState::Menu)),
     )
+    // 加载界面：空中翻滚的牌 + 黑场淡入淡出
+    .add_systems(Update, (loading::animate_tile, loading::apply_fade))
     // 按键脚本：验收时替玩家按键。它要**跨状态**跑（菜单里验"方向键会不会偷动镜头"，
     // 牌局里验"镜头按键还灵不灵"），而且必须排在菜单读键之前 ——
     // 菜单翻条读的是 `just_pressed`，晚一帧就什么都不发生
@@ -204,6 +207,7 @@ pub fn run() {
     // 方向光的影子也吃分辨率：牌的接触阴影全靠它
     .insert_resource(bevy::light::DirectionalLightShadowMap { size: 2048 })
     // 动作栏矩形表从启动就在（开局前没有按钮，但系统照样要能跑）
+    .init_resource::<loading::FadeAlpha>()
     .init_resource::<ui::BarLayout>()
     .init_resource::<scene::CameraRig>()
     .init_resource::<scene::PanoRig>()
