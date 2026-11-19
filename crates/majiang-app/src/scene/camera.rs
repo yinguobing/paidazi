@@ -18,7 +18,8 @@ pub(crate) fn spawn_cameras(
     // 视角只在这一处定义（camera_transform），启动与运行时调整共用
     // 开机第一帧：要进主菜单就先站在菜单机位（不然会闪一帧打牌场景再跳过去），
     // 自动开局（`MJ3D_AUTOSTART`，验收脚本用）才用牌局的坐姿机位。
-    // 不开自动开局时，出生就在主菜单机位（`BootCamera` 由 `menu::setup_assets` 放进来）；
+    // 不开自动开局时，出生就在主菜单机位（`scene::BootCamera` 由 `lib.rs` 在 App
+    // 构建时放进世界 —— **不能**在 Startup 里用 Commands 塞，那样建相机时读不到）；
     // 拿不到就退回牌局坐姿
     let initial_transform = match boot_cam {
         Some(boot) if !crate::tuning::tuning().autostart => boot.0,

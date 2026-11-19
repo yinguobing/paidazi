@@ -60,6 +60,16 @@ pub struct LoadingBar;
 ///
 /// 句柄在启动时就全部挂上：`AssetServer` 按路径去重，所以这里 load 出来的
 /// 跟场景、牌面材质里那几次 load 是同一份，不会重复下载。
+/// 主菜单那一屏要用的贴图（跟 `menu::enter` 里的路径一一对应）
+const MENU_TEXTURES: [&str; 6] = [
+    "textures/mural_shanxi.jpg",
+    "textures/floor_planks.jpg",
+    "textures/paper.jpg",
+    "textures/paper_normal.jpg",
+    "labels/vignette.png",
+    "labels/scrim.png",
+];
+
 #[derive(Resource)]
 pub struct BootAssets {
     /// 界面字体（10 MB，是最大的单件）
@@ -72,6 +82,13 @@ pub struct BootAssets {
     sounds: SoundBank,
     /// 念牌音（`MJ3D_NO_VOICE` 时没有）
     voice: Option<VoiceBank>,
+    /// 主菜单那间屋子用的贴图（壁画/木纹/纸/暗角）。
+    ///
+    /// 为什么放进"开局前要等"的清单：这些贴图是 `menu::enter` 里 `server.load` 的，
+    /// 而 `enter` 在加载界面撤掉的那一帧就跑 —— 贴图还没解码完，菜单会先渲染成
+    /// "一间空屋子 + 一张桌子"，用户看到的就是"桌面场景一闪而过"再出壁画。
+    /// 等它们落地，加载界面就能一直盖到菜单真的摆好为止。
+    menu_textures: Vec<Handle<Image>>,
     /// 素材齐了的时刻，用来倒计时 `SETTLE_SECS`
     ready_at: Option<f32>,
     /// 走到哪一步了
@@ -120,6 +137,10 @@ impl BootAssets {
             } else {
                 Some(VoiceBank::load(server))
             },
+            menu_textures: MENU_TEXTURES
+                .iter()
+                .map(|p| server.load((*p).to_string()))
+                .collect(),
             ready_at: None,
             phase: BootPhase::Assets,
             woke_at: None,
@@ -153,6 +174,12 @@ impl BootAssets {
             done += d;
             total += t;
         }
+        total += self.menu_textures.len();
+        done += self
+            .menu_textures
+            .iter()
+            .filter(|h| server.is_loaded_with_dependencies(*h))
+            .count();
         (done, total)
     }
 

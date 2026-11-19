@@ -196,6 +196,8 @@ pub fn run() {
     // 下沉动画要跨状态跑（点「开始」的那一瞬间菜单就开始沉，牌也开始发）
     .add_systems(Update, (menu::sync_sideboard, devhooks::auto_back, devhooks::scripted_quit))
     .insert_resource(SceneMode::from_env())
+    // 开机机位要在相机出生前就位（见 `menu::boot_camera` 的注释）
+    .insert_resource(scene::BootCamera(menu::boot_camera()))
     // 聚光灯的影子用的是这张贴图（Bevy 走的是点光影子贴图数组），
     // 1024 对 2 cm 的牌来说 texel 太粗，配合小偏置会出锯齿；给到 2048
     .insert_resource(bevy::light::PointLightShadowMap { size: 2048 })

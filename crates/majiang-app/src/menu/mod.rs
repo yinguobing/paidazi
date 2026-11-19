@@ -255,13 +255,18 @@ impl Default for MenuTune {
     }
 }
 
-pub fn setup_assets(mut commands: Commands, server: Res<AssetServer>) {
-    // 开机先站在菜单机位（不然会闪一帧打牌场景）。相机是 `scene` 建的，
-    // 这里只把"第一眼看哪"交过去
+/// 开机时的相机机位（主菜单那一屏）。
+///
+/// 必须是**纯函数、在 App 构建时就能算**：相机是 `Startup` 里建的，而 Startup 里
+/// 用 `Commands` 塞资源要等这条 schedule 结束才落地 —— 那样建相机时还读不到，
+/// 于是第一帧站在打牌机位（用户看到的"桌面场景一闪而过"）。所以由 `lib.rs`
+/// 在 `App` 上直接 `insert_resource`。
+pub fn boot_camera() -> Transform {
     let tune = MenuTune::default();
-    commands.insert_resource(crate::scene::BootCamera(
-        Transform::from_translation(tune.eye).looking_at(tune.look, Vec3::Y),
-    ));
+    Transform::from_translation(tune.eye).looking_at(tune.look, Vec3::Y)
+}
+
+pub fn setup_assets(mut commands: Commands, server: Res<AssetServer>) {
     commands.insert_resource(MenuAssets {
         // 朱雀仿宋（OFL 1.1，版权 JadeFoci）：只给主菜单这一层文字用
         font: server.load("fonts/ZhuqueFangsong-Regular.ttf"),
