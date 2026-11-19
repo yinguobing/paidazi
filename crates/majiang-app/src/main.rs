@@ -18,6 +18,7 @@ mod audio_durations;
 mod boot;
 mod chips;
 mod deal;
+mod devhooks;
 mod driver;
 mod face_offsets;
 mod hint;
@@ -176,8 +177,8 @@ fn main() {
             // 而不是"点了继续才开始加载"。放在最前面 —— 同一帧里菜单就开始画了
             session::preload_saved_session,
             menu::idle_sway,
-            menu::scripted_click,
-            menu::scripted_resume,
+            devhooks::scripted_click,
+            devhooks::scripted_resume,
             menu::tune_keys,
             // 鼠标/键盘 → 菜单；然后把焦点和页码画出来
             menu::menu_input,
@@ -191,9 +192,9 @@ fn main() {
     // 按键脚本：验收时替玩家按键。它要**跨状态**跑（菜单里验"方向键会不会偷动镜头"，
     // 牌局里验"镜头按键还灵不灵"），而且必须排在菜单读键之前 ——
     // 菜单翻条读的是 `just_pressed`，晚一帧就什么都不发生
-    .add_systems(Update, menu::scripted_keys.before(menu::menu_input))
+    .add_systems(Update, devhooks::scripted_keys.before(menu::menu_input))
     // 下沉动画要跨状态跑（点「开始」的那一瞬间菜单就开始沉，牌也开始发）
-    .add_systems(Update, (menu::sync_sideboard, menu::auto_back, menu::scripted_quit))
+    .add_systems(Update, (menu::sync_sideboard, devhooks::auto_back, devhooks::scripted_quit))
     .insert_resource(SceneMode::from_env())
     // 聚光灯的影子用的是这张贴图（Bevy 走的是点光影子贴图数组），
     // 1024 对 2 cm 的牌来说 texel 太粗，配合小偏置会出锯齿；给到 2048
