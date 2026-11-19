@@ -382,11 +382,27 @@ pub fn play_event_sounds(
     mut delayed: ResMut<DelayedSfx>,
     // (日志游标, take 序号)。放一个 Local 里，省得系统参数多到 clippy 抱怨
     mut progress: Local<(usize, u32)>,
+    // 这条系统在这个进程里跑过没有：用来处理"一上来日志里就已经有一堆事件"
+    mut seeded: Local<bool>,
 ) {
     let Some(bank) = bank else {
         return;
     };
     let log = &table.game.log;
+    // **从存档继续 / 牌谱重放**：第一帧日志里已经有几十条旧事件，它们不是"刚发生的"，
+    // 不能从 0 开始念 —— 用户实测："再次打开继续游戏，会从第一张牌开始报牌"
+    // （实测：34 手的存档一进来连报 44 句念牌，一句 0.5 s，报半分钟）。
+    // 判据用 `record.steps` 非空：正常开局是空的，从 0 开始照常报。
+    if !*seeded {
+        *seeded = true;
+        if !table.record.steps.is_empty() {
+            progress.0 = log.len();
+            info!(
+                "从存档/牌谱接上：日志里已有 {} 条事件，跳过不重播",
+                log.len()
+            );
+        }
+    }
     // 换局时日志从头开始
     if log.len() < progress.0 {
         progress.0 = 0;
