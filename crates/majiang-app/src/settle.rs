@@ -72,13 +72,17 @@ impl PlaqueGrid {
     }
 }
 
-/// 径向最多铺多宽。
+/// 径向最多铺多宽：以 `PLAQUE_R` 为中线，两头都不能出牌墙内沿。
 ///
-/// 结算牌是 40 × 62，**62 mm 那条边是径向的** —— 两排就是 132 mm，而 0.255 外面
-/// 到牌墙只剩 48 mm、里面到动作筹码只剩 30 mm。所以只能一排：4 个徽章就是 1×4。
-/// 用户提的 2×2 在"牌墙 + 动作筹码"这圈里放不下（横向是省了 96 mm，径向多占 70 mm，
-/// 那 70 mm 正好是筹码的位置）。
-const MAX_RADIAL_SPAN: f32 = 0.070;
+/// - 侧家（1/3）：径向那条边是牌宽 40 mm，两排 88 mm → 放得下，
+///   **4 个徽章走 2×2**，沿边占宽从 184 mm 降到 132 mm（弃牌少撤 49 mm）
+/// - 上下家（0/2）：径向那条边是牌长 62 mm，两排 202 mm → 放不下，只能一排
+///
+/// 用户 2026-11-19："侧家换两排。"
+fn max_radial_span() -> f32 {
+    let wall_inner = crate::scene::WALL_RING - crate::scene::TILE_T / 2.0 - 0.002;
+    2.0 * (wall_inner - PLAQUE_R)
+}
 
 /// 挑一种最"窄"的摆法。
 fn grid_for(seat: usize, count: usize, w: f32, h: f32) -> PlaqueGrid {
@@ -91,7 +95,7 @@ fn grid_for(seat: usize, count: usize, w: f32, h: f32) -> PlaqueGrid {
     for cols in 1..=count {
         let rows = count.div_ceil(cols);
         let span = (rows - 1) as f32 * pitch_radial + radial;
-        if span > MAX_RADIAL_SPAN {
+        if span > max_radial_span() {
             continue;
         }
         let g = PlaqueGrid { cols, rows, pitch_along, pitch_radial, along, radial };
@@ -720,6 +724,33 @@ mod tests {
                       "青龙", "圈风刻", "杠上开花", "放铳", "自摸"];
         for name in engine {
             assert!(FANS.contains(&name), "引擎会报「{name}」，但 FANS 里没有");
+        }
+    }
+}
+
+#[cfg(test)]
+mod plaque_grid_tests {
+    use super::*;
+
+    /// 侧家（1/3）的结算牌**换两排**：沿边占宽从 1×4 的 184 mm 降到 2×2 的 132 mm，
+    /// 弃牌要撤的距离跟着从 245 mm 降到 196 mm —— 正好挤进牌墙内沿（199 mm）里。
+    #[test]
+    fn 侧家两个一排_上下家仍然一排() {
+        // 4 个徽章：侧家 2×2，上下家 4×1
+        let side = grid_for(1, 4, PLAQUE_W, PLAQUE_H);
+        assert_eq!((side.cols, side.rows), (2, 2), "侧家 4 块应该 2×2");
+        let top = grid_for(0, 4, PLAQUE_W, PLAQUE_H);
+        assert_eq!((top.cols, top.rows), (4, 1), "上下家 4 块应该 4×1（径向放不下两排）");
+        // 侧家的行数永远 ≤ 2（3 排会顶到牌墙）
+        for n in 1..=11 {
+            let g = grid_for(1, n, PLAQUE_W, PLAQUE_H);
+            assert!(g.rows <= 2, "侧家 {n} 块排了 {} 排，超过两排", g.rows);
+            let wall_inner = crate::scene::WALL_RING - crate::scene::TILE_T / 2.0 - 0.002;
+            let outer = PLAQUE_R + g.radial_half();
+            assert!(
+                outer <= wall_inner,
+                "侧家 {n} 块的外沿 {outer:.3} 顶进牌墙（内沿 {wall_inner:.3}）"
+            );
         }
     }
 }

@@ -228,14 +228,35 @@ function tilesMeld(seat, groups=P.meldGroups, per=P.meldTiles){
   }
   return out;
 }
-function tilesPlaque(seat, n=P.plaqueCount){
-  const out=[];
+/* 结算牌的摆法：沿边尽量窄 —— 侧家（径向 40 mm）能排两排，上下家（径向 62 mm）只能一排。
+   和游戏里的 `grid_for` 是同一套规则。 */
+function plaqueGrid(seat, n){
   const w = (seat===1||seat===3) ? P.plaqueH : P.plaqueW;
   const d = (seat===1||seat===3) ? P.plaqueW : P.plaqueH;
   const pitch = (seat===1||seat===3) ? P.plaqueH+8 : P.plaqueW+8;
+  const pr = d + 8;
+  const wallInner = P.wallRing - P.tileT/2 - 2;
+  const maxSpan = 2*(wallInner - P.plaqueRing);
+  let best = {cols:1, rows:n, pitch, pr, w, d, half: (n-1)*pitch/2 + w/2};
+  let bestHalf = Infinity;
+  for(let cols=1; cols<=n; cols++){
+    const rows = Math.ceil(n/cols);
+    const span = (rows-1)*pr + d;
+    if(span > maxSpan) continue;
+    const half = (cols-1)*pitch/2 + w/2;
+    if(half < bestHalf){ bestHalf = half; best = {cols, rows, pitch, pr, w, d, half}; }
+  }
+  return best;
+}
+function tilesPlaque(seat, n=P.plaqueCount){
+  const g = plaqueGrid(seat, n);
+  const out=[];
   for(let i=0;i<n;i++){
-    const along = (i-(n-1)/2)*pitch;
-    out.push({...rectCorners(seat, along, P.plaqueRing, w, d), tag:`结算${i}`});
+    const col = (i % g.cols) - (g.cols-1)/2;
+    const row = Math.floor(i / g.cols) - (g.rows-1)/2;
+    const along = col*g.pitch;
+    const radial = P.plaqueRing + row*g.pr;
+    out.push({...rectCorners(seat, along, radial, g.w, g.d), tag:`结算${i}`});
   }
   return out;
 }
