@@ -183,6 +183,9 @@ pub struct TileAssets {
     pub spark_materials: Vec<Handle<StandardMaterial>>,
     /// 最新弃牌那支箭头（unlit 白色：跟烟花同一套管线，不多编译一次）
     pub marker: Handle<StandardMaterial>,
+    /// 牌底接触阴影的四边形（见 `sync_tile_shadows`）
+    pub shadow_mesh: Handle<Mesh>,
+    pub shadow_material: Handle<StandardMaterial>,
     pub body_front_mesh: Handle<Mesh>,
     pub body_back_mesh: Handle<Mesh>,
     pub face_mesh: Handle<Mesh>,
@@ -222,6 +225,21 @@ impl TileAssets {
         // 所以分界在 z = -T/6。
         let cut = -TILE_T / 6.0;
         let (body_front, body_back) = split_body_z(&body_scaled, cut);
+        // 牌底接触阴影：灯在桌心正上方，牌底的投影几乎全被牌自己挡住，
+        // 阴影图/SSAO/接触阴影都量不出效果（见 PLAN §50）。所以每张牌底下摊一张
+        // 软阴影，跟着牌走 —— 这是"牌坐在台呢上"最直接的表达。
+        let shadow_mesh = meshes.add(Plane3d::default().mesh().size(
+            TILE_W * 1.5,
+            TILE_H * 1.3,
+        ));
+        let shadow_material = materials.add(StandardMaterial {
+            // 0.32：牌墙有两层，同一位置会叠两张影子，单张 0.32、叠起来约 0.54
+            base_color: Color::srgba(0.02, 0.03, 0.02, 0.32),
+            base_color_texture: Some(asset_server.load("textures/tile_shadow.png")),
+            alpha_mode: AlphaMode::Blend,
+            unlit: true,
+            ..default()
+        });
         let body_front_mesh = meshes.add(body_front);
         let body_back_mesh = meshes.add(body_back);
         let raw_face = crate::tile_mesh::face_mesh();
@@ -451,6 +469,8 @@ impl TileAssets {
             spark_mesh,
             spark_materials,
             marker,
+            shadow_mesh,
+            shadow_material,
             body_front_mesh,
             body_back_mesh,
             face_mesh,
@@ -719,6 +739,73 @@ pub fn spawn_discard_marker(
 
 /// 画在"屏幕下方那一层"（手牌层）上的牌。
 ///
+/// 牌底的那张接触阴影（桌面上所有牌都有；手牌层浮在空中，不需要）。
+#[derive(Component)]
+pub struct TileShadow {
+    pub owner: Entity,
+}
+
+/// 还没配脚底阴影的桌面牌（由 `ensure_tile_shadows` 消费掉）。
+#[derive(Component)]
+pub struct NeedsShadow;
+
+/// 给桌面牌补脚底阴影；牌没了就把阴影一起删掉。
+pub fn ensure_tile_shadows(
+    mut commands: Commands,
+    assets: Res<TileAssets>,
+    pending: Query<(Entity, &Transform), With<NeedsShadow>>,
+    shadows: Query<(Entity, &TileShadow)>,
+    existing: Query<(), With<TileView>>,
+) {
+    if std::env::var("MJ3D_TILE_SHADOW").is_ok_and(|v| v == "0") {
+        return;
+    }
+    for (entity, tf) in &pending {
+        let (_, yaw, _) = tf.rotation.to_euler(EulerRot::YXZ);
+        commands.spawn((
+            Mesh3d(assets.shadow_mesh.clone()),
+            MeshMaterial3d(assets.shadow_material.clone()),
+            Transform::from_xyz(tf.translation.x, TABLE_TOP_Y + 0.0006, tf.translation.z)
+                .with_rotation(Quat::from_rotation_y(yaw)),
+            TileShadow { owner: entity },
+            NotShadowCaster,
+        ));
+        commands.entity(entity).remove::<NeedsShadow>();
+    }
+    for (decal, shadow) in &shadows {
+        if existing.get(shadow.owner).is_err() {
+            commands.entity(decal).despawn();
+        }
+    }
+}
+
+/// 每帧把牌底阴影摆到牌的脚下：只取世界坐标的 xz + 偏航角，永远平贴在台呢上。
+///
+/// 不挂成子实体是因为牌的朝向可能是"立着（牌墙）"或"躺着（弃牌）"，
+/// 局部坐标系的"下"不是同一个方向；统一投影到桌面最省事，也最稳。
+pub fn sync_tile_shadows(
+    tiles: Query<&Transform, Without<TileShadow>>,
+    mut shadows: Query<(&TileShadow, &mut Transform), Without<TileView>>,
+) {
+    for (shadow, mut tf) in &mut shadows {
+        let Ok(owner) = tiles.get(shadow.owner) else {
+            continue;
+        };
+        let (_, yaw, _) = owner.rotation.to_euler(EulerRot::YXZ);
+        // 影子往**背离灯的方向**偏一点：灯在桌心正上方，所以偏的方向就是"从桌心往外"。
+        // 偏移量 ≈ 牌高 × (r / 灯高)：牌越靠桌边，影子拖得越远。
+        let outward = Vec3::new(owner.translation.x, 0.0, owner.translation.z)
+            .normalize_or_zero();
+        let lean = outward * (TILE_H * 0.45);
+        tf.translation = Vec3::new(
+            owner.translation.x + lean.x,
+            TABLE_TOP_Y + 0.0006,
+            owner.translation.z + lean.z,
+        );
+        tf.rotation = Quat::from_rotation_y(yaw);
+    }
+}
+
 /// 只有玩家自己那手牌会挂它。顶视过渡要把整排滑出画面（见 `peek_hand_exit`），
 /// 得能一眼把这一层挑出来 —— 按 `base.y > 1.0` 那种魔法判据迟早会错。
 #[derive(Component)]
@@ -752,6 +839,9 @@ pub fn spawn_tile(
     ));
     if spec.layer == Layer::HandOverlay {
         entity.insert(HandOverlayTile);
+    } else {
+        // 桌面牌：等 `ensure_tile_shadows` 来补一张脚底阴影
+        entity.insert(NeedsShadow);
     }
     // 手牌层浮在桌面上方 1.6 m，正好在灯和桌子之间 —— 不排除的话，主光会把整排
     // 手牌的影子投到台呢正中（画面里一块莫名其妙的暗矩形）。这一层只给正交相机看，
@@ -814,6 +904,8 @@ pub fn spawn_tile(
             face.insert(NotShadowCaster);
         }
     });
+    // 桌面牌的脚底阴影由 `ensure_tile_shadows` 后补（这里 spawn 会和 `entity` 的
+    // 可变借用打架，而且投影位置在牌移动时可能变）
     entity.id()
 }
 

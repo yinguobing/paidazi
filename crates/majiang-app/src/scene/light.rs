@@ -365,6 +365,12 @@ pub(crate) fn spawn_lights(commands: &mut Commands) {
             shadow_maps_enabled: std::env::var("MJ3D_LAMP_SHADOW")
                 .map(|v| v != "0")
                 .unwrap_or(true),
+            // 接触阴影：这是"牌坐在台呢上"的那一层。`SpotLight` 的
+            // `contact_shadows_enabled` 默认是 **false** —— 相机上挂了 `ContactShadows`
+            // 也没用，灯不参与就一个像素都不出（之前牌根一直是浮着的）
+            contact_shadows_enabled: std::env::var("MJ3D_LAMP_CONTACT")
+                .map(|v| v != "0")
+                .unwrap_or(true),
             shadow_depth_bias: t.lamp_bias,
             shadow_normal_bias: t.lamp_normal,
             ..default()
