@@ -46,6 +46,8 @@
     <div id="base"></div>
     <h2>各区（径向 = 离桌心）</h2>
     <div id="regions"></div>
+    <h2>容量（按当前几何实算）</h2>
+    <div class="readout" id="capacity">—</div>
     <h2>重叠检查</h2>
     <div class="readout" id="overlap">—</div>
     <h2>导出</h2>
@@ -74,7 +76,7 @@ const DEFAULTS = {
   discardOuter: 240,     // 弃牌外排中线半径
   discardRowGap: 45,     // 两排之间
   discardPitch: 33.2,    // 列距
-  discardCols: 8,        // 每排几张
+  discardCols: 8,        // 每排几张（= 游戏的 discard_base_cols）
   discardCount: 12,      // 每家摆几张（改这个看极端情况）
 
   handRing: 396,         // 手牌中线半径
@@ -176,11 +178,11 @@ function shade(hex, k){
 }
 
 /* ---------- 生成各区的牌块 ---------- */
-function tilesWall(seat){
+function tilesWall(seat, per=P.wallPerSide){
   const out=[];
   const pitch = P.wallPitch;
-  for(let i=0;i<P.wallPerSide;i++){
-    const along = -(P.wallPerSide-1)/2*pitch + i*pitch;
+  for(let i=0;i<per;i++){
+    const along = -(per-1)/2*pitch + i*pitch;
     // 一墩两张是**上下叠**的，不是沿径向排；footprint 只画一块，
     // 用一点内缩 + 深色表示"这是两层"
     const c = rectCorners(seat, along, P.wallRing, pitch-1.2, P.wallDepth);
@@ -188,45 +190,51 @@ function tilesWall(seat){
   }
   return out;
 }
-function tilesDiscard(seat){
+/* 弃牌的摆法必须和游戏里 **一模一样**（`discard_slot`）：
+   先铺两排各 base 列；张数超过 2*base 之后，一对一对往右长。 */
+function discardSlot(i, total, base){
+  const extra = Math.max(0, total - 2*base);
+  const cols = base + (extra ? Math.ceil(extra/2) : 0);
+  if(i < 2*base) return [Math.floor(i/base), i%base, cols];
+  const k = i - 2*base;
+  return [1 - (k%2), base + Math.floor(k/2), cols];
+}
+function tilesDiscard(seat, n=P.discardCount, base=P.discardCols){
   const out=[];
-  const n = Math.min(P.discardCount, P.discardCols*2);
   for(let i=0;i<n;i++){
-    const row = Math.floor(i/P.discardCols);
-    const col = i%P.discardCols;
-    const cols = Math.min(P.discardCols, n - row*P.discardCols) || P.discardCols;
+    const [row,col,cols] = discardSlot(i,n,base);
     const along = (col-(cols-1)/2)*P.discardPitch;
     const radial = P.discardOuter - row*P.discardRowGap;
     out.push({...rectCorners(seat, along, radial, P.tileW, P.tileH), tag:`河${i}`});
   }
   return out;
 }
-function tilesHand(seat){
+function tilesHand(seat, n=P.handCount){
   const out=[];
-  for(let i=0;i<P.handCount;i++){
-    const along = -(P.handCount-1)/2*P.handPitch + i*P.handPitch;
+  for(let i=0;i<n;i++){
+    const along = -(n-1)/2*P.handPitch + i*P.handPitch;
     out.push({...rectCorners(seat, along, P.handRing, P.tileW, P.tileH*0.75), tag:`手${i}`});
   }
   return out;
 }
-function tilesMeld(seat){
+function tilesMeld(seat, groups=P.meldGroups, per=P.meldTiles){
   const out=[];
   let along = P.meldStart;
-  for(let g=0; g<P.meldGroups; g++){
-    for(let k=0;k<P.meldTiles;k++){
+  for(let g=0; g<groups; g++){
+    for(let k=0;k<per;k++){
       out.push({...rectCorners(seat, along + k*P.meldPitch, P.meldRing, P.tileW, P.tileH), tag:`露${g}-${k}`});
     }
-    along += (P.meldTiles+1)*P.meldPitch;
+    along += (per+1)*P.meldPitch;
   }
   return out;
 }
-function tilesPlaque(seat){
+function tilesPlaque(seat, n=P.plaqueCount){
   const out=[];
   const w = (seat===1||seat===3) ? P.plaqueH : P.plaqueW;
   const d = (seat===1||seat===3) ? P.plaqueW : P.plaqueH;
   const pitch = (seat===1||seat===3) ? P.plaqueH+8 : P.plaqueW+8;
-  for(let i=0;i<P.plaqueCount;i++){
-    const along = (i-(P.plaqueCount-1)/2)*pitch;
+  for(let i=0;i<n;i++){
+    const along = (i-(n-1)/2)*pitch;
     out.push({...rectCorners(seat, along, P.plaqueRing, w, d), tag:`结算${i}`});
   }
   return out;
@@ -240,6 +248,40 @@ function tilesWind(){
   out.push({...rectCorners(3, 0, P.windRing, s, s), tag:"风-左"});
   out.push({...rectCorners(0, 0, 0, P.centerSize, P.centerSize), tag:"桌心"});
   return out;
+}
+
+/* ---------- 容量：按当前几何实算"最多能放几张" ----------
+   判定：不出桌面 + 本家不叠 + 不压邻家 + 不压牌墙。
+   邻家按同样张数对称摆 —— 现实里四家张数不同，但上限要按最坏情况算。 */
+function regionTiles(kind, seat, n){
+  if(kind==="牌墙") return tilesWall(seat, n);
+  const own = {
+    "弃牌": ()=>tilesDiscard(seat, n),
+    "手牌": ()=>tilesHand(seat, n),
+    "副露": ()=>tilesMeld(seat, n, P.meldTiles),
+    "结算": ()=>tilesPlaque(seat, n),
+  }[kind]();
+  return own.concat(tilesWall(seat));
+}
+const hit = (a,b)=> a.x0<b.x1 && b.x0<a.x1 && a.y0<b.y1 && b.y0<a.y1;
+function regionFits(kind, n){
+  const half = P.table/2 - 2;
+  const per = [];
+  for(let seat=0; seat<4; seat++) per.push(regionTiles(kind, seat, n));
+  for(let seat=0; seat<4; seat++){
+    const ts = per[seat];
+    for(const t of ts) if(Math.abs(t.x0)>half||Math.abs(t.x1)>half||Math.abs(t.y0)>half||Math.abs(t.y1)>half) return false;
+    for(let i=0;i<ts.length;i++){
+      for(let j=i+1;j<ts.length;j++) if(hit(ts[i],ts[j])) return false;
+      for(let s2=seat+1;s2<4;s2++) for(const b of per[s2]) if(hit(ts[i],b)) return false;
+    }
+  }
+  return true;
+}
+function capacity(kind, hi=60){
+  let best = 0;
+  for(let n=1;n<=hi;n++){ if(regionFits(kind,n)) best=n; else break; }
+  return best;
 }
 
 /* ---------- 主体绘制 ---------- */
@@ -286,6 +328,7 @@ function render(){
 
   drawDimensions();
   report(bad);
+  reportCapacity();
   document.getElementById("json").value = JSON.stringify(P,null,2);
 }
 
@@ -321,7 +364,7 @@ const ROWS = [
     ["wallRing","中心半径"],["wallPitch","墩距"],["wallPerSide","每边墩数"],["wallDepth","进深"]]},
   {group:"弃牌", fields:[
     ["discardOuter","外排半径"],["discardRowGap","排距"],["discardPitch","列距"],
-    ["discardCols","每排张数"],["discardCount","每家张数"]]},
+    ["discardCols","基准列数"],["discardCount","每家张数"]]},
   {group:"副露", fields:[
     ["meldRing","半径"],["meldStart","起点（沿边）"],["meldPitch","牌距"],
     ["meldGroups","组数"],["meldTiles","每组张数"]]},
@@ -361,6 +404,22 @@ function buildPanel(){
 
 function refreshInputs(){
   document.querySelectorAll("input[data-k]").forEach(inp=>{inp.value = P[inp.dataset.k];});
+}
+
+const RULES = {"手牌":"规则 14", "副露":"规则 4 组", "牌墙":"规则 17 墩"};
+function reportCapacity(){
+  const caps = {};
+  for(const k of ["弃牌","手牌","副露","结算","牌墙"]) caps[k] = capacity(k);
+  const cur = {"弃牌":P.discardCount, "手牌":P.handCount,
+                "副露":P.meldGroups, "结算":P.plaqueCount, "牌墙":P.wallPerSide};
+  const lines = ["区域        当前   几何上限   规则"];
+  for(const k of ["弃牌","手牌","副露","结算","牌墙"]){
+    const over = cur[k] > caps[k];
+    lines.push(`${k.padEnd(6)} ${String(cur[k]).padStart(4)}  ${String(caps[k]).padStart(6)}     ${RULES[k]||"—"}${over?"   ← 超了":""}`);
+  }
+  const el = document.getElementById("capacity");
+  el.className = "readout" + (Object.keys(caps).some(k=>cur[k]>caps[k]) ? " warn" : " ok");
+  el.textContent = lines.join("\n");
 }
 
 function report(bad){

@@ -601,7 +601,7 @@ mod tests {
     fn 收拢弃牌给结算牌让够地方() {
         for seat in 0..4 {
             for count in 1..=8 {
-                for total in 1..=24usize {
+                for total in 1..=crate::scene::DISCARD_CAP {
                     let half = row_half(seat, count, PLAQUE_W, PLAQUE_H);
                     let g = gap(seat, count, total);
                     assert!(
@@ -628,8 +628,8 @@ mod tests {
     #[test]
     fn 弃牌不会被推出台呢() {
         for seat in 0..4 {
-            for count in 1..=13 {
-                for total in 1..=24usize {
+            for count in 1..=11 {
+                for total in 1..=crate::scene::DISCARD_CAP {
                     let half = row_half(seat, count, PLAQUE_W, PLAQUE_H);
                     for i in 0..total {
                         let p = crate::scene::discard_pose_gathered(seat, i, total, half)

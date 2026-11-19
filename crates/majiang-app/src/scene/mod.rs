@@ -1653,7 +1653,20 @@ fn discard_base_cols() -> usize {
 /// 前 12 张的摆法跟以前一模一样（横着摆满两排），多的那几张一列一对补在右边，
 /// 这样"这一张算哪一排"永远不会因为张数变了而改 —— 否则加列时会有牌从内排
 /// 跳到外排去。
+/// 弃牌区的几何上限：**每家 20 张**。
+///
+/// 摆法是"两排各 `base` 列，再一对一对往右长"。base=8 时 20 张正好是 10 列
+/// （横向 10 × 33.2 = 332 mm），第 21 张要 11 列、左右各多出半格，
+/// 外沿就压到隔壁那家的牌河上（`table-layout.html` 和工作台实算都是这个数）。
+/// 真实对局里一家最多打十几张，20 够用；超了就是代码 bug，不是布局问题。
+pub const DISCARD_CAP: usize = 20;
+
 fn discard_slot(index: usize, total: usize) -> (usize, usize, usize) {
+    discard_slot_raw(index, total.min(DISCARD_CAP))
+}
+
+/// 不设上限的摆位公式 —— 只在测试里用来证明"上限之外确实放不下"。
+fn discard_slot_raw(index: usize, total: usize) -> (usize, usize, usize) {
     let base = discard_base_cols();
     let extra = total.saturating_sub(2 * base);
     let cols = base + extra.div_ceil(2);
@@ -2878,5 +2891,83 @@ mod plate_overlap_tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod capacity_tests {
+    use super::*;
+
+    /// 桌面上所有躺倒的牌都是 90° 倍数旋转 → 全是轴对齐矩形，直接 AABB。
+    fn rect(seat: usize, p: Vec3) -> (f32, f32, f32, f32) {
+        let (hx, hz) = if matches!(seat, 1 | 3) {
+            (TILE_H / 2.0, TILE_W / 2.0)
+        } else {
+            (TILE_W / 2.0, TILE_H / 2.0)
+        };
+        (p.x - hx, p.z - hz, p.x + hx, p.z + hz)
+    }
+    fn hit(a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)) -> bool {
+        a.0 < b.2 && b.0 < a.2 && a.1 < b.3 && b.1 < a.3
+    }
+
+    fn pose_raw(seat: usize, index: usize, total: usize) -> Vec3 {
+        let (row, col, cols) = discard_slot_raw(index, total);
+        let offset = (col as f32 - (cols as f32 - 1.0) / 2.0) * DISCARD_PITCH;
+        let local = Vec3::new(
+            offset,
+            TILE_T / 2.0,
+            TABLE_SIZE / 2.0 - HAND_INSET - 0.18 - row as f32 * DISCARD_ROW,
+        );
+        seat_facing(seat) * local + Vec3::Y * TABLE_TOP_Y
+    }
+
+    /// 每家摆 n 张弃牌时（**不设上限**），四家 + 牌墙有没有冲突。
+    fn fits(n: usize) -> bool {
+        let mut per: Vec<Vec<(f32, f32, f32, f32)>> = Vec::new();
+        for seat in 0..4 {
+            let mut v = Vec::new();
+            for i in 0..n {
+                v.push(rect(seat, pose_raw(seat, i, n)));
+            }
+            // 牌墙每边 17 墩（`WALL_SIDE_TILES` 是 34 = 17 墩 × 两层）
+            for i in 0..(WALL_SIDE_TILES / 2) {
+                v.push(rect(seat, wall_pose(seat, i, WALL_SIDE_TILES / 2, 0).translation));
+            }
+            per.push(v);
+        }
+        let lim = TABLE_SIZE / 2.0 - 0.002;
+        for (seat, ts) in per.iter().enumerate() {
+            for r in ts {
+                if r.0.abs() > lim || r.2.abs() > lim || r.1.abs() > lim || r.3.abs() > lim {
+                    return false;
+                }
+            }
+            for i in 0..ts.len() {
+                for j in i + 1..ts.len() {
+                    if hit(ts[i], ts[j]) {
+                        return false;
+                    }
+                }
+                for other in per.iter().skip(seat + 1) {
+                    for b in other {
+                        if hit(ts[i], *b) {
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
+        true
+    }
+
+    /// 弃牌上限二十张：20 放得下，21 开始和邻家叠。
+    #[test]
+    fn 弃牌几何上限是二十张() {
+        assert!(fits(DISCARD_CAP), "{DISCARD_CAP} 张应该放得下");
+        assert!(!fits(DISCARD_CAP + 1), "{} 张不该放得下（上限算错了）", DISCARD_CAP + 1);
+        // 传进来的张数超过上限时，摆位要按上限算，不能把牌推出台面
+        let p = discard_pose(0, 25, 99).translation;
+        assert!(p.x.abs() < TABLE_SIZE / 2.0, "超上限的张数被摆到台面外了");
     }
 }
