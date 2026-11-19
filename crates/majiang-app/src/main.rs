@@ -178,6 +178,9 @@ fn main() {
     .add_systems(
         Update,
         (
+            // 磁盘上有存档就先读进桌面：菜单里那张桌子摆的是上次的局面，
+            // 而不是"点了继续才开始加载"。放在最前面 —— 同一帧里菜单就开始画了
+            boot::preload_saved_session,
             menu::idle_sway,
             menu::scripted_click,
             menu::scripted_resume,
@@ -234,9 +237,6 @@ fn main() {
                 audio::play_event_sounds,
                 audio::play_delayed_sfx,
                 audio::play_shuffle,
-                motion::sync_scene,
-                // 标记跟着"牌落地"露出来：紧跟在重建后面，看的是那张牌的入场动画
-                motion::sync_marker_visibility,
                 play::tick_deal,
                 motion::tick_wall_taken,
                 motion::celebrate,
@@ -270,11 +270,6 @@ fn main() {
                 driver::adjust_pace,
                 driver::adjust_mix,
                 driver::toggle_pause,
-                motion::animate_entry,
-                motion::animate_lift,
-                // 顶视过渡里手牌往外滑：得赶在 `apply_pose` 之前把 `Pose.shift` 写进去
-                scene::peek_hand_exit,
-                motion::apply_pose,
                 ui::sync_hud,
                 play::log_result,
                 scene::animate_fireflies,
@@ -294,6 +289,35 @@ fn main() {
             //   - 更要紧的是 `ai_driver` 不看状态：坐在菜单里它会自己把这一局打完
             //     （实测：Esc 回菜单后 3 秒内 AI 走了 75 手、还打完了一局）。
             .run_if(in_state(AppState::Play)),
+    );
+
+    // 桌面那套"把牌摆出来"的系统：**有局就跑，菜单里也跑**。
+    //
+    // 为什么单列一组：主菜单里桌面上已经有那一局（启动时就把存档读进来了，
+    // 见 `boot::preload_saved_session`），牌得摆出来才看得见；但推进牌局的那些
+    // （AI、发牌、点击、镜头按键）一条都不能在菜单里跑 —— 那是上一条链的事。
+    //
+    // 顺序照抄原来在牌局链里的相对次序：重建 → 标记 → 入场/抬起 → 顶视滑动 → 写 Transform。
+    // 额外钉两条："声音先起"（重建要用这一帧的 `AudioClock`）、"输入先落"
+    // （`animate_lift` 读的是这一帧的悬停状态）。
+    app.add_systems(
+        Update,
+        (
+            motion::sync_scene,
+            // 标记跟着"牌落地"露出来：紧跟在重建后面，看的是那张牌的入场动画
+            motion::sync_marker_visibility,
+            motion::animate_entry,
+            motion::animate_lift,
+            // 顶视过渡里手牌往外滑：得赶在 `apply_pose` 之前把 `Pose.shift` 写进去
+            scene::peek_hand_exit,
+            motion::apply_pose,
+        )
+            .chain()
+            .after(audio::play_event_sounds)
+            .after(input::update_hover)
+            .after(play::tick_deal)
+            .run_if(is_table)
+            .run_if(resource_exists::<play::Table>),
     );
 
     if let Some(shot) = shot_from_env() {

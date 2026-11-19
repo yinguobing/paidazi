@@ -488,62 +488,27 @@ pub fn enter_play(
     mut plates: Query<&mut crate::mechanism::Plate>,
     mut resume: ResMut<PendingResume>,
 ) {
-    // 继续：旧局还在，什么都不用建（镜头由 `enter_play_camera` 摆）
+    // 继续：旧局还在，什么都不用建（镜头由 `enter_play_camera` 摆）。
+    // 唯一的例外是 UI：启动时预载的局（`preload_saved_session`）不建 UI ——
+    // 主菜单里不该有「碰/杠/胡/过」那排按钮。进牌局时补上。
     if table.is_some() && !fresh.0 {
         fresh.0 = false;
+        if ui.is_empty()
+            && let Some(boot) = boot.as_deref()
+        {
+            ui::spawn_ui(&mut commands, boot.font.clone());
+        }
         return;
     }
     // 从磁盘继续：上次是中途退出的，重放那一局并把系列赛的账接回来
-    if !fresh.0 && let Some(saved) = resume.0.take() {
-        match saved.record.replay() {
-            Ok(game) => {
-                info!(
-                    "从存档继续：{} 手，第 {} 局，种子 {}",
-                    saved.record.steps.len(),
-                    saved.round_no + 1,
-                    saved.record.seed
-                );
-                // 指纹对不上说明引擎行为变过（存档是旧版本写的）：不拦，但要喊出来 ——
-                // 不然用户看到的是"继续了，但手牌跟离开时不一样"
-                if !saved.record.hash.is_empty() && game.state_hash() != saved.record.hash {
-                    warn!(
-                        "存档指纹不一致：记录 {} / 现在 {}（继续出来的牌可能跟离开时不同）",
-                        saved.record.hash,
-                        game.state_hash()
-                    );
-                }
-                let mut t = play::Table::new(game, crate::tuning::tuning().autoplay, false);
-                t.record = saved.record;
-                t.series.round_no = saved.round_no;
-                t.series.zhuang_done = saved.zhuang_done;
-                t.series.match_over = saved.match_over;
-                t.series.carry = saved.carry;
-                let prefs = crate::settings::load();
-                t.hint = prefs.hint.unwrap_or(crate::tuning::tuning().hint);
-                commands.insert_resource(t);
-                commands.insert_resource(crate::driver::Prefs(prefs));
-                commands.init_resource::<crate::audio::Mix>();
-                commands.init_resource::<crate::audio::DelayedSfx>();
-                commands.init_resource::<crate::audio::AudioClock>();
-                commands.insert_resource(crate::driver::SettingsFile(crate::settings::path()));
-                // **这一局没有走 `start_game`，所以它顺手做的那些事得在这里补上**：
-                // 音效库（`SoundBank`）、环境声、念牌音、还有那一屏 UI。
-                // 少了它们，牌局系统里的 `Res<..>` 参数校验不过 —— 一进牌局就 panic
-                // （实测："Parameter failed validation: Resource does not exist"）。
-                let Some(boot) = boot.as_deref() else {
-                    warn!("从存档继续：素材还没就位，退回新开一局");
-                    return;
-                };
-                commands.insert_resource(boot.sounds.clone());
-                commands.insert_resource(crate::ambience::Ambience::load(&server));
-                if let Some(voice) = boot.voice.clone() {
-                    commands.insert_resource(voice);
-                }
-                ui::spawn_ui(&mut commands, boot.font.clone());
-                return;
-            }
-            Err(err) => warn!("存档重放失败，改成新开一局：{err}"),
+    if !fresh.0
+        && let Some(saved) = resume.0.take()
+        && install_session(&mut commands, &server, boot.as_deref(), &saved)
+    {
+        if let Some(boot) = boot.as_deref() {
+            ui::spawn_ui(&mut commands, boot.font.clone());
         }
+        return;
     }
     fresh.0 = false;
     // 新开：先把上一局的东西收干净
@@ -562,6 +527,100 @@ pub fn enter_play(
     );
     pending.0 = Some(plan);
     ui::spawn_ui(&mut commands, boot.font.clone());
+}
+
+/// 把磁盘上那一局放进世界：重放牌谱、建 `Table`、补齐 `start_game` 顺手建的那几样资源。
+///
+/// 两处调用，逻辑只能有一份：
+/// - `enter_play`：点「继续对局」进牌局（`MJ3D_AUTOSTART` 直开也走这条）；
+/// - `preload_saved_session`：启动进主菜单时就把牌局读进桌面。
+///
+/// **UI 不在这里建**（主菜单里不该有动作栏），由调用方决定什么时候 `ui::spawn_ui`。
+fn install_session(
+    commands: &mut Commands,
+    server: &AssetServer,
+    boot: Option<&BootAssets>,
+    saved: &crate::resume::Saved,
+) -> bool {
+    let game = match saved.record.replay() {
+        Ok(game) => game,
+        Err(err) => {
+            warn!("存档重放失败，改成新开一局：{err}");
+            return false;
+        }
+    };
+    info!(
+        "从存档继续：{} 手，第 {} 局，种子 {}",
+        saved.record.steps.len(),
+        saved.round_no + 1,
+        saved.record.seed
+    );
+    // 指纹对不上说明引擎行为变过（存档是旧版本写的）：不拦，但要喊出来 ——
+    // 不然用户看到的是"继续了，但手牌跟离开时不一样"
+    if !saved.record.hash.is_empty() && game.state_hash() != saved.record.hash {
+        warn!(
+            "存档指纹不一致：记录 {} / 现在 {}（继续出来的牌可能跟离开时不同）",
+            saved.record.hash,
+            game.state_hash()
+        );
+    }
+    let Some(boot) = boot else {
+        warn!("从存档继续：素材还没就位，退回新开一局");
+        return false;
+    };
+    let mut t = play::Table::new(game, crate::tuning::tuning().autoplay, false);
+    t.record = saved.record.clone();
+    t.series.round_no = saved.round_no;
+    t.series.zhuang_done = saved.zhuang_done;
+    t.series.match_over = saved.match_over;
+    t.series.carry = saved.carry;
+    let prefs = crate::settings::load();
+    t.hint = prefs.hint.unwrap_or(crate::tuning::tuning().hint);
+    commands.insert_resource(t);
+    commands.insert_resource(crate::driver::Prefs(prefs));
+    commands.init_resource::<crate::audio::Mix>();
+    commands.init_resource::<crate::audio::DelayedSfx>();
+    commands.init_resource::<crate::audio::AudioClock>();
+    commands.insert_resource(crate::driver::SettingsFile(crate::settings::path()));
+    // **这一局没有走 `start_game`，所以它顺手做的那些事得在这里补上**：
+    // 音效库（`SoundBank`）、环境声、念牌音。
+    // 少了它们，牌局系统里的 `Res<..>` 参数校验不过 —— 一进牌局就 panic
+    // （实测："Parameter failed validation: Resource does not exist"）。
+    commands.insert_resource(boot.sounds.clone());
+    commands.insert_resource(crate::ambience::Ambience::load(server));
+    if let Some(voice) = boot.voice.clone() {
+        commands.insert_resource(voice);
+    }
+    true
+}
+
+/// 启动进主菜单时，磁盘上那一局**先读进桌面**。
+///
+/// 以前是"点「继续对局」才加载"：桌上是空的，镜头推过去才开始发/摆牌，
+/// 用户看到的是"点了继续才开始读盘"。现在读盘发生在菜单建好的第一帧，
+/// 菜单里那张桌子已经摆着上次的局面（`main.rs` 里那条"桌面画面"链负责摆）。
+///
+/// 失败（重放不认 / 素材没到）就把存档塞回去，`enter_play` 那条路还会再试一次。
+pub fn preload_saved_session(
+    mut commands: Commands,
+    resume: Option<ResMut<PendingResume>>,
+    table: Option<Res<play::Table>>,
+    server: Res<AssetServer>,
+    boot: Option<Res<BootAssets>>,
+) {
+    let Some(mut resume) = resume else {
+        return;
+    };
+    if table.is_some() {
+        return;
+    }
+    let Some(saved) = resume.0.clone() else {
+        return;
+    };
+    resume.0 = None;
+    if !install_session(&mut commands, &server, boot.as_deref(), &saved) {
+        resume.0 = Some(saved);
+    }
 }
 
 /// 建牌局之后的发牌计划，等 `Table` 真的进了世界再放（同一个系统里拿不到它）。
