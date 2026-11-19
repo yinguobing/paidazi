@@ -187,8 +187,10 @@ pub struct SceneMemory {
     declare_shown: Option<usize>,
     /// 上一手是哪一局：换局时上一局的格子位置全部作废
     round_no: Option<u32>,
-    /// 桌面代次（`Table::scene`）：新开一局也算"新"，用来挂牌墙入场
+    /// 桌面代次（`Table::scene`）：新开一局也算"新"
     scene: Option<u32>,
+    /// 这一代的牌墙是从哪一帧开始长的（发牌那一帧）；重演要防
+    wall_intro: Option<u32>,
     /// 上一手每张手牌摆在哪、摆在第几格（挪位置的起点；格子号用来判断有没有插队）
     hand_pos: HashMap<PlaceKey, (Vec3, usize)>,
     /// 上一次重建时手牌放在哪一层（`Cfg.hand_layer`）。
@@ -233,6 +235,10 @@ pub struct Cfg {
     pub draw_pause: f32,
     /// 结算时"这一家的弃牌暂时不显示"（换成成就牌视图时传赢家座位）。
     pub hide_discards: Option<usize>,
+    /// 桌上摆不摆牌。菜单**离场那 0.9 s** 先清空：新开一局时整桌牌（墙、手牌、
+    /// 弃牌）都要等玩家入席才摆出来 —— 在镜头推进里摆的话，人坐定时墙已经长了一半，
+    /// 手牌还会先出现、再"飞回去"重发一遍（用户 2026-11-20 报的）。
+    pub show_pieces: bool,
 }
 
 impl Default for Cfg {
@@ -243,6 +249,7 @@ impl Default for Cfg {
             now: 0.0,
             draw_pause: 0.0,
             hide_discards: None,
+            show_pieces: true,
         }
     }
 }
@@ -326,13 +333,27 @@ pub fn layout(
         mem.hand_layer = Some(cfg.hand_layer);
         mem.hand_pos.clear();
     }
+    if !cfg.show_pieces {
+        // 菜单离场：桌子先空着。位置记忆一并清掉 —— 入席后第一帧该是"全新摆一遍"，
+        // 不能拿菜单里那批位置当滑动起点。
+        mem.hand_pos.clear();
+        mem.discard_pos.clear();
+        mem.seen_log = game.log.len();
+        return Vec::new();
+    }
     let deal_active = deal.is_some();
+    // 牌墙入场挂在**发牌开始的那一帧**：发牌只有在入席后才有 DealPlan（`session::enter_play`）。
+    // 挂在 `new_round` 上的话，菜单里那 0.9 s 镜头推进时墙就已经开始长了。
+    let wall_intro = deal_active && mem.wall_intro != Some(scene);
+    if wall_intro {
+        mem.wall_intro = Some(scene);
+    }
 
     let mut out = Vec::new();
     layout_hands(game, deal, mem, cfg, new_round, deal_active, &mut out);
     layout_melds(game, round_no, &mut mem.meld, &mut out);
     layout_discards(game, mem, cfg, &mut out);
-    layout_wall(game, new_round, &mut out);
+    layout_wall(game, wall_intro, &mut out);
     layout_wall_keep(game, cfg, mem, &mut out);
     if let Some(deal) = deal {
         layout_deal_overlay(game, deal, &mut out);
@@ -2432,9 +2453,10 @@ mod tests {
     #[test]
     fn 牌墙按顺序依次长出来() {
         let mut game = Game::new(Rules::shanxi(), 7, crate::play::seats(), 0);
+        let plan = DealPlan::for_game(&game);
         game.start();
         let mut mem = SceneMemory::default();
-        let ps = layout(&game, 0, 1, None, &mut mem, Cfg::default());
+        let ps = layout(&game, 0, 1, Some(&plan), &mut mem, Cfg::default());
         let mut delays: Vec<f32> = ps
             .iter()
             .filter(|p| p.role == Role::Wall)
@@ -2469,6 +2491,7 @@ mod tests {
     #[test]
     fn 新开一局牌墙也要重新长出来() {
         let mut game = Game::new(Rules::shanxi(), 7, crate::play::seats(), 0);
+        let plan = DealPlan::for_game(&game);
         game.start();
         let wall_rise = |ps: &[Placement]| {
             ps.iter()
@@ -2477,14 +2500,20 @@ mod tests {
                 .count()
         };
         let mut mem = SceneMemory::default();
-        let first = layout(&game, 0, 1, None, &mut mem, Cfg::default());
-        assert!(wall_rise(&first) > 60, "第一次摆牌墙要长出来");
-        // 同一局号、换代次 = 点了"新开一局"
-        let restart = layout(&game, 0, 2, None, &mut mem, Cfg::default());
-        assert!(wall_rise(&restart) > 60, "新开一局也要长出来");
+        // 没有发牌（菜单期）时墙不摆，更不会长
+        let menu = layout(&game, 0, 1, None, &mut mem, Cfg {
+            show_pieces: false,
+            ..Cfg::default()
+        });
+        assert!(menu.is_empty(), "菜单离场时整桌牌都不摆");
+        let first = layout(&game, 0, 1, Some(&plan), &mut mem, Cfg::default());
+        assert!(wall_rise(&first) > 60, "入席发牌那一刻墙要长出来");
         // 同一代次再摆一次：不许重演
-        let again = layout(&game, 0, 2, None, &mut mem, Cfg::default());
+        let again = layout(&game, 0, 1, Some(&plan), &mut mem, Cfg::default());
         assert_eq!(wall_rise(&again), 0, "同一次重建不该再长一遍");
+        // 换代次（点了"新开一局"）且发牌开始：要重新长
+        let restart = layout(&game, 0, 2, Some(&plan), &mut mem, Cfg::default());
+        assert!(wall_rise(&restart) > 60, "新开一局也要长出来");
     }
 
     /// 打出一张：剩下的牌整排重排（要滑），这张进弃牌区（要飞过去）。
@@ -2494,20 +2523,12 @@ mod tests {
         game.start();
         let mut mem = SceneMemory::default();
         let before = layout(&game, 0, 1, None, &mut mem, Cfg::default());
-        // 第一次摆牌：手牌/弃牌都没有上一手，不该有"挪位置"的滑动；
-        // 只有**牌墙**例外 —— 它从台呢下面长出来（`WALL_RISE_FROM`），也是一段 Slide。
-        assert!(
-            before.iter().all(|p| p.role == Role::Wall
-                || !p.anims.iter().any(|a| matches!(a, Anim::Slide { .. }))),
-            "第一次摆牌只有牌墙该有入场滑动"
-        );
-        // 而且牌墙确实挂了（不是被顺手删掉）
+        // 第一次摆牌没有上一手，谁也不该滑（牌墙这时还没开始长：它挂在发牌那一帧）
         assert!(
             before
                 .iter()
-                .filter(|p| p.role == Role::Wall)
-                .all(|p| p.anims.iter().any(|a| matches!(a, Anim::Slide { .. }))),
-            "新一局的牌墙应当从下面长上来"
+                .all(|p| !p.anims.iter().any(|a| matches!(a, Anim::Slide { .. }))),
+            "第一次摆牌不该有滑动"
         );
 
         let drawn = game.players[0].last_drawn.expect("庄家起手多摸一张");

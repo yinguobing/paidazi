@@ -115,6 +115,7 @@ pub fn scripted_click(
     for step in name.split(',').map(str::trim) {
         let act = match step {
             "start" => MenuAct::Start,
+            "new" => MenuAct::NewGame,
             "settings" => MenuAct::Settings,
             "about" => MenuAct::About,
             "quit" => MenuAct::Quit,

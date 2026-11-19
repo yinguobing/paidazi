@@ -82,6 +82,8 @@ fn slide_with_dur(from: Vec3, to: Vec3, arc: f32, delay: f32, dur: Option<f32>) 
 #[allow(clippy::too_many_arguments)] // Bevy 系统参数多几个很正常
 pub fn sync_scene(
     mut commands: Commands,
+    state: Option<Res<State<crate::AppState>>>,
+    leave: Option<Res<crate::menu::MenuLeave>>,
     view: Option<Res<crate::settle::SettleView>>,
     mut table: ResMut<Table>,
     time: Res<Time>,
@@ -162,6 +164,10 @@ pub fn sync_scene(
         // 另外要等**声音落定**：念牌还没念完，下一家不该摸牌（用户："我牌还没念完他就动了"）
         draw_pause: draw_wait(&clock, time.elapsed_secs()),
         // 结算视图：看成就牌的时候，赢家那侧的弃牌让位（用户 2026-11-19 定的切换）
+        // 菜单**离场那 0.9 s** 先把牌墙收起来：入席（Play）那一刻它再从台呢下面
+        // 长出来。菜单静置时照常显示（那时桌上摆的是存档那一局，不该空着）。
+        show_pieces: !(state.as_ref().is_some_and(|s| *s.get() == crate::AppState::Menu)
+            && leave.as_ref().is_some_and(|l| l.active)),
         hide_discards: {
             let view = view.as_ref();
             let ended = table.game.phase == majiang_core::engine::Phase::Ended;
