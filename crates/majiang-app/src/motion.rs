@@ -186,6 +186,7 @@ pub fn sync_scene(
     let placements = layout::layout(
         &table.game,
         table.series.round_no,
+        table.scene,
         deal.as_ref(),
         &mut mem,
         cfg,

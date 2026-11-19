@@ -181,6 +181,8 @@ pub struct SceneMemory {
     declare_shown: Option<usize>,
     /// 上一手是哪一局：换局时上一局的格子位置全部作废
     round_no: Option<u32>,
+    /// 桌面代次（`Table::scene`）：新开一局也算"新"，用来挂牌墙入场
+    scene: Option<u32>,
     /// 上一手每张手牌摆在哪、摆在第几格（挪位置的起点；格子号用来判断有没有插队）
     hand_pos: HashMap<PlaceKey, (Vec3, usize)>,
     /// 上一次重建时手牌放在哪一层（`Cfg.hand_layer`）。
@@ -288,12 +290,15 @@ fn draw_source_slot(game: &Game) -> Option<usize> {
 pub fn layout(
     game: &Game,
     round_no: u32,
+    scene: u32,
     deal: Option<&DealPlan>,
     mem: &mut SceneMemory,
     cfg: Cfg,
 ) -> Vec<Placement> {
-    let new_round = mem.round_no != Some(round_no);
+    // "桌面重来"= 换局**或**换了代次（新开一局时代次变、局号可能没变）
+    let new_round = mem.round_no != Some(round_no) || mem.scene != Some(scene);
     mem.round_no = Some(round_no);
+    mem.scene = Some(scene);
     if new_round {
         // 换局：上一局的格子位置全部作废，别拿它硬滑。
         // 其它"演过没有"的记忆也要清 —— 它们记的是**日志下标**，
@@ -1249,7 +1254,7 @@ mod tests {
         let mut game = Game::new(Rules::shanxi(), 7, crate::play::seats(), 0);
         game.start();
         let mut mem = SceneMemory::default();
-        let ps = layout(&game, 0, None, &mut mem, Cfg::default());
+        let ps = layout(&game, 0, 1, None, &mut mem, Cfg::default());
 
         let hands = ps.iter().filter(|p| p.role == Role::Hand).count();
         assert_eq!(hands, 14 + 13 * 3, "庄家 14 张、其余各 13 张");
@@ -1268,7 +1273,7 @@ mod tests {
     fn 摸进来的那张排在最右() {
         let game = 玩家刚摸牌的局面();
         let mut mem = SceneMemory::default();
-        let ps = layout(&game, 0, None, &mut mem, Cfg::default());
+        let ps = layout(&game, 0, 1, None, &mut mem, Cfg::default());
         let hands: Vec<&Placement> = ps
             .iter()
             .filter(|p| p.role == Role::Hand && p.spec.seat == Some(0))
@@ -1318,7 +1323,7 @@ mod tests {
 
         let mut game = 玩家刚摸牌的局面();
         let mut mem = SceneMemory::default();
-        let first = layout(&game, 0, None, &mut mem, cfg(100.0));
+        let first = layout(&game, 0, 1, None, &mut mem, cfg(100.0));
         assert_eq!(
             flight(&first),
             Some((0.43, 0.0, false)),
@@ -1342,7 +1347,7 @@ mod tests {
         game.act(0, Action::discard(other)).expect("打出去");
 
         let now = launch + 0.17;
-        let again = layout(&game, 0, None, &mut mem, cfg(now));
+        let again = layout(&game, 0, 1, None, &mut mem, cfg(now));
         let (lead, since, resumed) = flight(&again).expect("被打断的那张必须接着演，不能跳过");
         assert!(resumed, "第二次重建是接续，不是又飞一遍");
         assert_eq!(lead, 0.0, "已经起飞了，不该再等");
@@ -1365,7 +1370,7 @@ mod tests {
         );
 
         // 演完以后就不再记着了：按普通手牌摆
-        let _ = layout(&game, 0, None, &mut mem, cfg(now + 3.0));
+        let _ = layout(&game, 0, 1, None, &mut mem, cfg(now + 3.0));
         assert!(mem.flying.is_empty(), "演完了就该清掉");
     }
 
@@ -1379,6 +1384,7 @@ mod tests {
         let ps = layout(
             &game,
             0,
+            1,
             None,
             &mut mem,
             Cfg {
@@ -1426,7 +1432,7 @@ mod tests {
         let mut game = Game::new(Rules::shanxi(), 7, crate::play::seats(), 0);
         game.start();
         let mut mem = SceneMemory::default();
-        let ps = layout(&game, 0, None, &mut mem, Cfg::default());
+        let ps = layout(&game, 0, 1, None, &mut mem, Cfg::default());
         let hands: Vec<&Placement> = ps
             .iter()
             .filter(|p| p.role == Role::Hand && p.spec.seat == Some(0))
@@ -1456,7 +1462,7 @@ mod tests {
         let plan = DealPlan::for_game(&game);
         game.start();
         let mut mem = SceneMemory::default();
-        let ps = layout(&game, 0, Some(&plan), &mut mem, Cfg::default());
+        let ps = layout(&game, 0, 1, Some(&plan), &mut mem, Cfg::default());
         let overlay: Vec<&Placement> = ps.iter().filter(|p| p.role == Role::DealOverlay).collect();
         assert_eq!(overlay.len(), 53, "发出去的 53 张要留在墙上等自己那一手");
         for p in overlay {
@@ -1514,7 +1520,7 @@ mod tests {
         let mut game = Game::new(Rules::shanxi(), 7, crate::play::seats(), 0);
         game.start();
         let mut mem = SceneMemory::default();
-        layout(&game, 0, None, &mut mem, Cfg::default());
+        layout(&game, 0, 1, None, &mut mem, Cfg::default());
 
         let drawn = game.players[0].last_drawn.expect("庄家起手多摸一张");
         let mut others: Vec<Tile> = from_counts(&game.players[0].hand)
@@ -1529,9 +1535,9 @@ mod tests {
             let mut game = Game::new(Rules::shanxi(), 7, crate::play::seats(), 0);
             game.start();
             let mut mem = SceneMemory::default();
-            layout(&game, 0, None, &mut mem, Cfg::default());
+            layout(&game, 0, 1, None, &mut mem, Cfg::default());
             game.act(0, Action::discard(discard)).expect("打到手里");
-            let after = layout(&game, 0, None, &mut mem, Cfg::default());
+            let after = layout(&game, 0, 1, None, &mut mem, Cfg::default());
             check_hops(&after);
         }
     }
@@ -1570,14 +1576,14 @@ mod tests {
                 .collect()
         };
 
-        let first = layout(&game, 0, None, &mut mem, overlay);
+        let first = layout(&game, 0, 1, None, &mut mem, overlay);
         let before = hands(&first);
         assert!(!before.is_empty(), "开局玩家手里得是十三四张");
         let high = before.iter().map(|(p, _)| p.y).fold(0.0f32, f32::max);
         assert!(high > 1.0, "手牌层那排应当在半空（实测最高 {high:.2} m）");
 
         // 切到桌面那一排：牌落到台呢高度，而且一张都不许滑
-        let after = layout(&game, 0, None, &mut mem, table);
+        let after = layout(&game, 0, 1, None, &mut mem, table);
         let rows = hands(&after);
         assert_eq!(rows.len(), before.len(), "换层不该多出/少掉牌");
         let high = rows.iter().map(|(p, _)| p.y).fold(0.0f32, f32::max);
@@ -1685,7 +1691,7 @@ mod tests {
                 draw_pause: pause,
                 ..Cfg::default()
             };
-            let ps = layout(&game, 0, None, &mut mem, cfg);
+            let ps = layout(&game, 0, 1, None, &mut mem, cfg);
             let p = ps
                 .iter()
                 .find(|p| {
@@ -1725,7 +1731,7 @@ mod tests {
                 game.start();
                 let mut mem = SceneMemory::default();
                 // 先摆一次：记住各家手牌这一帧摆在哪，下一手才有"从哪儿滑过来"
-                layout(&game, 0, None, &mut mem, Cfg::default());
+                layout(&game, 0, 1, None, &mut mem, Cfg::default());
                 if game.players[0].hand[id as usize] == 0 {
                     continue;
                 }
@@ -1743,7 +1749,7 @@ mod tests {
             draw_pause: pause,
             ..Cfg::default()
         };
-        let after = layout(&game, 0, None, &mut mem, cfg);
+        let after = layout(&game, 0, 1, None, &mut mem, cfg);
 
         let slide_delays = |seat: usize| -> Vec<f32> {
             after
@@ -1788,14 +1794,14 @@ mod tests {
         let drawn = game.players[0].last_drawn.expect("庄家起手多一张");
         game.act(0, Action::discard(drawn)).expect("打出去");
         let mut mem = SceneMemory::default();
-        let _ = layout(&game, 0, None, &mut mem, Cfg::default());
+        let _ = layout(&game, 0, 1, None, &mut mem, Cfg::default());
 
         // 同一份记忆，换到"下一局"：上一局的日志下标不该挡住这一局的动画
         let mut next = Game::new(Rules::shanxi(), 9, crate::play::seats(), 0);
         next.start();
         let drawn = next.players[0].last_drawn.expect("庄家起手多一张");
         next.act(0, Action::discard(drawn)).expect("打出去");
-        let ps = layout(&next, 1, None, &mut mem, Cfg::default());
+        let ps = layout(&next, 1, 1, None, &mut mem, Cfg::default());
         let entry = ps.iter().filter(|p| {
             p.role == Role::Hand
                 && p.anims
@@ -1825,18 +1831,18 @@ mod tests {
         game.act(0, Action::discard(drawn)).expect("打出去");
 
         let mut mem = SceneMemory::default();
-        let ps = layout(&game, 0, None, &mut mem, Cfg::default());
+        let ps = layout(&game, 0, 1, None, &mut mem, Cfg::default());
         assert_eq!(drops(&ps), 1, "刚打出的那张要落一下");
 
         // 同一局面再摆一遍（同一次重建被触发两次）——不该再演
-        let ps = layout(&game, 0, None, &mut mem, Cfg::default());
+        let ps = layout(&game, 0, 1, None, &mut mem, Cfg::default());
         assert_eq!(drops(&ps), 0, "同一局面重建两次，落下动画不该重播");
 
         // 有人能碰/杠："过"一声也会重建 —— 旧的那张更不该再落
         while matches!(game.pending, Some(Pending::Claim { .. })) {
             let seat = game.pending.as_ref().unwrap().acting_seat();
             game.act(seat, Action::Pass).expect("过");
-            let ps = layout(&game, 0, None, &mut mem, Cfg::default());
+            let ps = layout(&game, 0, 1, None, &mut mem, Cfg::default());
             assert_eq!(drops(&ps), 0, "点「过」之后旧弃牌不该重新落下");
         }
     }
@@ -1852,7 +1858,7 @@ mod tests {
         let first = game.players[0].last_drawn.expect("庄家起手多一张");
         game.act(0, Action::discard(first)).expect("打出去");
         let mut mem = SceneMemory::default();
-        let ps = layout(&game, 0, None, &mut mem, Cfg::default());
+        let ps = layout(&game, 0, 1, None, &mut mem, Cfg::default());
 
         let discards: Vec<&Placement> = ps.iter().filter(|p| p.role == Role::Discard).collect();
         assert_eq!(discards.len(), 1);
@@ -1879,7 +1885,7 @@ mod tests {
             .expect("手里有牌");
         game.act(seat, Action::discard(next)).expect("下家打一张");
 
-        let ps = layout(&game, 0, None, &mut mem, Cfg::default());
+        let ps = layout(&game, 0, 1, None, &mut mem, Cfg::default());
         let marked: Vec<&Placement> = ps.iter().filter(|p| p.spec.marked).collect();
         assert_eq!(marked.len(), 1, "带标记的那张只能有一张");
         assert_eq!(
@@ -2070,6 +2076,7 @@ mod tests {
         layout(
             &game,
             0,
+            1,
             None,
             &mut mem,
             Cfg {
@@ -2089,6 +2096,7 @@ mod tests {
         let ps = layout(
             &game,
             0,
+            1,
             None,
             &mut mem,
             Cfg {
@@ -2128,6 +2136,7 @@ mod tests {
         let ps = layout(
             &game,
             0,
+            1,
             None,
             &mut SceneMemory::default(),
             Cfg {
@@ -2213,7 +2222,7 @@ mod tests {
         game.phase = Phase::Ended;
         game.result = Some(RoundResult::Draw);
 
-        let ps = layout(&game, 0, None, &mut SceneMemory::default(), Cfg::default());
+        let ps = layout(&game, 0, 1, None, &mut SceneMemory::default(), Cfg::default());
         let hand: Vec<&Placement> = ps
             .iter()
             .filter(|p| p.role == Role::Hand && p.spec.seat == Some(1))
@@ -2279,7 +2288,7 @@ mod tests {
                 .count()
         };
         let mut mem = SceneMemory::default();
-        let ps = layout(&game, 0, None, &mut mem, Cfg::default());
+        let ps = layout(&game, 0, 1, None, &mut mem, Cfg::default());
 
         // 上家那手：躺平、背朝上，而且有扣倒动画
         let theirs: Vec<&Placement> = ps
@@ -2307,7 +2316,7 @@ mod tests {
         }
 
         // 同一局面重建：不再演，但还是扣着
-        let ps = layout(&game, 0, None, &mut mem, Cfg::default());
+        let ps = layout(&game, 0, 1, None, &mut mem, Cfg::default());
         assert_eq!(declares(&ps), 0, "扣倒只演一次");
         assert!(
             ps.iter()
@@ -2334,7 +2343,7 @@ mod tests {
             reason: None,
         });
         let mut mem = SceneMemory::default();
-        let ps = layout(&game, 0, None, &mut mem, Cfg::default());
+        let ps = layout(&game, 0, 1, None, &mut mem, Cfg::default());
         let own: Vec<&Placement> = ps
             .iter()
             .filter(|p| p.role == Role::Hand && p.spec.seat == Some(0))
@@ -2357,6 +2366,7 @@ mod tests {
         let ps = layout(
             &game,
             0,
+            1,
             None,
             &mut mem,
             Cfg {
@@ -2398,6 +2408,7 @@ mod tests {
         let ps = layout(
             &game,
             0,
+            1,
             None,
             &mut mem,
             Cfg {
@@ -2415,7 +2426,7 @@ mod tests {
         let mut game = Game::new(Rules::shanxi(), 7, crate::play::seats(), 0);
         game.start();
         let mut mem = SceneMemory::default();
-        let ps = layout(&game, 0, None, &mut mem, Cfg::default());
+        let ps = layout(&game, 0, 1, None, &mut mem, Cfg::default());
         let mut delays: Vec<f32> = ps
             .iter()
             .filter(|p| p.role == Role::Wall)
@@ -2445,13 +2456,36 @@ mod tests {
         );
     }
 
+    /// 点"新开一局"时**局号会回到 0**，和上一局开头撞号 —— 牌墙入场不能靠局号判断。
+    /// 现在靠 `Table::scene`（单调递增的代次）：换代次就重演，同一代次不重演。
+    #[test]
+    fn 新开一局牌墙也要重新长出来() {
+        let mut game = Game::new(Rules::shanxi(), 7, crate::play::seats(), 0);
+        game.start();
+        let wall_rise = |ps: &[Placement]| {
+            ps.iter()
+                .filter(|p| p.role == Role::Wall)
+                .filter(|p| p.anims.iter().any(|a| matches!(a, Anim::Slide { .. })))
+                .count()
+        };
+        let mut mem = SceneMemory::default();
+        let first = layout(&game, 0, 1, None, &mut mem, Cfg::default());
+        assert!(wall_rise(&first) > 60, "第一次摆牌墙要长出来");
+        // 同一局号、换代次 = 点了"新开一局"
+        let restart = layout(&game, 0, 2, None, &mut mem, Cfg::default());
+        assert!(wall_rise(&restart) > 60, "新开一局也要长出来");
+        // 同一代次再摆一次：不许重演
+        let again = layout(&game, 0, 2, None, &mut mem, Cfg::default());
+        assert_eq!(wall_rise(&again), 0, "同一次重建不该再长一遍");
+    }
+
     /// 打出一张：剩下的牌整排重排（要滑），这张进弃牌区（要飞过去）。
     #[test]
     fn 打一张以后整排重排() {
         let mut game = Game::new(Rules::shanxi(), 7, crate::play::seats(), 0);
         game.start();
         let mut mem = SceneMemory::default();
-        let before = layout(&game, 0, None, &mut mem, Cfg::default());
+        let before = layout(&game, 0, 1, None, &mut mem, Cfg::default());
         // 第一次摆牌：手牌/弃牌都没有上一手，不该有"挪位置"的滑动；
         // 只有**牌墙**例外 —— 它从台呢下面长出来（`WALL_RISE_FROM`），也是一段 Slide。
         assert!(
@@ -2471,7 +2505,7 @@ mod tests {
         let drawn = game.players[0].last_drawn.expect("庄家起手多摸一张");
         game.act(0, Action::discard(drawn)).expect("打到手里");
 
-        let after = layout(&game, 0, None, &mut mem, Cfg::default());
+        let after = layout(&game, 0, 1, None, &mut mem, Cfg::default());
         let slides = after
             .iter()
             .filter(|p| {

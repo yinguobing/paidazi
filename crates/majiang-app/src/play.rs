@@ -71,9 +71,22 @@ pub fn seats() -> Vec<SeatSpec> {
     SEAT_NAMES.iter().map(|name| SeatSpec::new(*name)).collect()
 }
 
+/// 场景代次：**每次"桌面重来"都换一个号**（新一局、新的一将、点"新开一局"）。
+///
+/// 为什么不用 `round_no`：`round_no` 在新开一局时会回到 0，和上一局开头撞号 ——
+/// 于是"牌墙从下面长出来"这套入场动画在新开一局时不演（用户 2026-11-20 报的）。
+/// 代次是单调递增的，撞不上。
+static SCENE_ID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+pub fn next_scene_id() -> u32 {
+    SCENE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 /// 整个牌局 + 交互状态。
 #[derive(Resource)]
 pub struct Table {
+    /// 这张桌子现在是第几"代"（见 `next_scene_id`）
+    pub scene: u32,
     pub game: Game,
     /// 鼠标悬停的牌（实体）
     pub hover: Option<Entity>,
@@ -129,6 +142,7 @@ impl Table {
             hint: crate::hint::Hint::default(),
             declare_mode: false,
             series: Series::default(),
+            scene: next_scene_id(),
             dirty: true,
             ai_timer: Timer::from_seconds(0.0, TimerMode::Once),
             pace_key: None,
@@ -415,6 +429,7 @@ pub fn next_round(table: &mut Table) {
     if table.series.match_over {
         return;
     }
+    table.scene = next_scene_id();
     let scores: [i32; 4] = std::array::from_fn(|i| table.game.players[i].score);
     let next = table.series.finish_round(
         table.game.result.as_ref(),
