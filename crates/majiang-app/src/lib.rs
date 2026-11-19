@@ -336,17 +336,6 @@ pub fn run() {
             .run_if(resource_exists::<session::Live>),
     );
 
-    // 牌底接触阴影：先补（新建的牌可能还没配），再摆（跟着牌走）。
-    // 必须排在 `motion::apply_pose` 之后 —— 牌这一帧的最终位置在那里才定下来。
-    app.add_systems(
-        Update,
-        (scene::ensure_tile_shadows, scene::sync_tile_shadows)
-            .chain()
-            .after(motion::apply_pose)
-            .run_if(is_table)
-            .run_if(resource_exists::<session::Live>),
-    );
-
     if let Some(shot) = shot_from_env() {
         app.insert_resource(shot)
             .init_resource::<ShotState>()
