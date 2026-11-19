@@ -186,6 +186,8 @@ pub struct Tuning {
     pub amb_vol: Option<f32>,
     /// 加载界面多停几秒（截加载界面用）
     pub load_hold: f32,
+    /// `MJ3D_LOAD_STILL=1`：加载牌不翻滚，停在正面（对比法线/刻痕的验收用）
+    pub load_still: bool,
     /// 摸牌前先停多久（毫秒）：上家的牌落地 → 停一下 → 下家才摸。`None` = 430。
     pub draw_pause_ms: Option<f32>,
     /// AI 的出牌基准思考时长（毫秒）；`None` = 1000。
@@ -246,6 +248,7 @@ impl Default for Tuning {
             sfx_vol: None,
             amb_vol: None,
             load_hold: 0.0,
+            load_still: false,
             ai_delay_ms: None,
             draw_pause_ms: None,
         }
@@ -338,6 +341,7 @@ impl Tuning {
             sfx_vol: num("MJ3D_SFX_VOL").filter(|v| *v >= 0.0),
             amb_vol: num("MJ3D_AMB_VOL").filter(|v| *v >= 0.0),
             load_hold: num("MJ3D_LOAD_HOLD").unwrap_or(0.0),
+            load_still: std::env::var("MJ3D_LOAD_STILL").is_ok_and(|v| v != "0"),
             ai_delay_ms: num("MJ3D_AI_DELAY_MS"),
             draw_pause_ms: num("MJ3D_DRAW_PAUSE_MS"),
             fast: flag("MJ3D_FAST"),

@@ -51,9 +51,9 @@ INK = (0x23, 0x20, 0x1A)
 IVORY = (0xF6, 0xF1, 0xE3)
 
 # 刻痕参数（相对牌宽）。墨水凹槽深 0.35 mm 对应 26 mm 牌宽 ≈ 1.3%，这里按贴图像素给
-GROOVE_DEPTH = 0.16     # 高度场里凹槽的深度（1.0 = 象牙面）
-BEVEL_SIGMA = 1.4       # 倒角宽度（像素，@512 宽）
-NORMAL_STRENGTH = 3.2   # 法线坡度放大倍数
+GROOVE_DEPTH = 0.35     # 高度场里凹槽的深度（1.0 = 象牙面）
+BEVEL_SIGMA = 1.2       # 倒角宽度（像素，@512 宽）
+NORMAL_STRENGTH = 10.0  # 法线坡度放大倍数（3.2 在加载屏上都看不出来）
 
 SUPERSAMPLE = 4
 NAMES = (

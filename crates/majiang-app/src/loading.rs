@@ -156,7 +156,13 @@ pub fn setup(
     // 牌面用「發」（`32-Hatsu.png`）：单张牌里最认得出的一个，绿字在象牙底上也够亮
     let zoom = Vec3::splat(TILE_SCALE * TILE_ZOOM);
     let body = meshes.add(crate::scene::scaled_mesh(crate::tile_mesh::body_mesh(), zoom));
-    let face = meshes.add(crate::scene::scaled_mesh(crate::tile_mesh::face_mesh(), zoom));
+    // 牌面要切线 + 法线图：这一屏的牌放大 2.6 倍、又被一盏主光和一盏轮廓光夹着打，
+    // 是**唯一能看清牌面刻痕的地方**（手牌在屏幕上只有 90 px，刻槽不到 2 px）
+    let face = meshes.add(
+        crate::scene::scaled_mesh(crate::tile_mesh::face_mesh(), zoom)
+            .with_generated_tangents()
+            .expect("加载牌的牌面网格生成切线失败"),
+    );
     let back = meshes.add(crate::scene::scaled_mesh(crate::tile_mesh::back_mesh(), zoom));
     let _ = TILE_T;
 
@@ -172,6 +178,14 @@ pub fn setup(
     });
     let face_mat = materials.add(StandardMaterial {
         base_color_texture: Some(server.load("faces/png/32-Hatsu.png")),
+        normal_map_texture: Some(
+            server
+                .load_builder()
+                .with_settings(|settings: &mut bevy::image::ImageLoaderSettings| {
+                    settings.is_srgb = false;
+                })
+                .load("faces/normal/32-Hatsu.png"),
+        ),
         perceptual_roughness: 0.42,
         ..default()
     });
@@ -318,7 +332,14 @@ pub fn animate_tile(
         .map(|at| ((t - at) / EXIT_SETTLE_SECS).clamp(0.0, 1.0))
         .map(|k| k * k * (3.0 - 2.0 * k))
         .unwrap_or(0.0);
+    let still = crate::tuning::tuning().load_still;
     for (tile, mut tf) in &mut tiles {
+        if still {
+            // 验收：定格在正面，两版法线才有可比性（翻滚角度每次跑都不一样）
+            *tf = Transform::from_translation(tile.base.translation)
+                .with_rotation(tile.base.rotation);
+            continue;
+        }
         let spin = Quat::from_axis_angle(axis, t * rate);
         let bob = Quat::from_rotation_x((t * 0.7).sin() * 0.12);
         let tumbling = spin * bob * tile.base.rotation;
