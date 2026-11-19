@@ -196,17 +196,33 @@ pub fn setup(
             ));
         });
 
-    // ---- 灯：打在牌上的一盏点光 ----
+    // ---- 灯：一盏正面主光 + 一盏背后轮廓光 ----
+    //
+    // **主光必须在相机与牌之间**（`forward` 距离比牌的 0.42 m 小）：以前这盏放在
+    // 0.55 m，等于从牌背后打 —— 牌面是背光面，所以"牌面有点暗"（用户 2026-11-19）。
+    // 现在贴在相机这一侧、左上方，牌面被照亮；背后那盏弱一些、偏冷，
+    // 只负责勾出一圈轮廓，把牌从黑底上"揭"出来。
     commands.spawn((
         LoadingLight,
         PointLight {
-            intensity: 9_000.0,
-            range: 2.5,
+            intensity: 5_400.0,
+            range: 2.0,
             color: Color::srgb(1.0, 0.95, 0.86),
             shadow_maps_enabled: false,
             ..default()
         },
-        Transform::from_translation(eye + forward * 0.55 + up * 0.35 + right * 0.22),
+        Transform::from_translation(eye + forward * 0.16 + up * 0.20 + right * -0.20),
+    ));
+    commands.spawn((
+        LoadingLight,
+        PointLight {
+            intensity: 2_600.0,
+            range: 2.0,
+            color: Color::srgb(0.72, 0.82, 1.0),
+            shadow_maps_enabled: false,
+            ..default()
+        },
+        Transform::from_translation(eye + forward * 0.80 + up * 0.32 + right * 0.26),
     ));
 
     // ---- 进度文字（下半屏）----
