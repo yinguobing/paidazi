@@ -1,13 +1,25 @@
 # 第三方素材来源与授权
 
-## 牌面（34 张）
+## 牌面（34 张，现行）
+
+- 骨架来源：https://github.com/SyaoranHinata/I.Mahjong ——「一點麻雀」**字体**，取 `I.MahjongCAN.otf`
+  （广东牌变体，作者内木一郎，基于 Gutenberg Labo 的 GL-MahjongTile 改作）
+- 授权：**M+ 字型授权**（免费、可改、可商用、可再分发，按"现状"提供、无担保）。
+  原文与全文见 `assets/fonts/LICENSE-IMahjong.txt`
+- 本机保存：`assets/fonts/I.MahjongCAN.otf`（90 KB）；拆出的轮廓在
+  `assets/faces/src/can-contours.json`（曲线原样，可重新生成）
+- 处理：剔除字体自带的牌框 → 按 even-odd 把每条线配成"墨区" → 按中式（粤/港）规律
+  逐条线上色（只用红、绿、墨黑）→ 烘成 `assets/faces/png/*.png`
+- 生成脚本：`tools/extract-imahjong.py`（拆轮廓）+ `tools/gen-faces.py`（上色烘焙）
+
+**几何没有改动**：与字体原字形逐像素比对，IoU ≥ 0.990；改的只有颜色。
+
+## 旧牌面（已停用）
 
 - 来源：https://github.com/FluffyStuff/riichi-mahjong-tiles （`Regular/` 目录）
 - 授权：**CC0 1.0 公共领域**（仓库 README 原文："All assets are in the public domain."）
-- 下载日期：2026-11-15
-- 用途：作为 3D 牌的正面贴图来源
-
-CC0 不要求署名，但来源记在这里，方便以后追溯和替换。
+- 下载日期：2026-11-15；2026-11-19 换成 I.Mahjong-CAN 上色版
+- 素材本体仍留在 `assets/faces/svg/`，`tools/bake-faces.mjs` 也留着做对照
 
 ## 备选（未使用）
 
