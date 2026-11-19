@@ -222,6 +222,42 @@ def score_face() -> Image.Image:
     return img
 
 
+def draw_face() -> Image.Image:
+    """荒庄面：跟记分面同一块黑漆 + 铜边，只是中间写「荒庄 / 连庄」。
+
+    用户 2026-11-20："荒庄是没有记分牌的，正好把荒庄提示放在风向牌背面，
+    复用记分牌的翻转动画。" 所以它必须是 **90 × 90 的方脸**，直接贴到机关背面。
+    """
+    import numpy as np
+
+    n = int(SCORE_MM * SCORE_PPM)
+    rng = np.random.default_rng(9)
+    ys = np.arange(n)[:, None].astype(float)
+    xs = np.arange(n)[None, :].astype(float)
+    base = np.full((n, n, 3), (14, 10, 8), dtype=float)
+    puff = 0.5 * np.sin(ys / 11.0) + 0.5 * np.sin((xs + ys) / 23.0)
+    base += puff[:, :, None] * 3.0
+    base += rng.normal(0, 0.8, (n, n, 1))
+    img = Image.fromarray(np.clip(base, 0, 255).astype("uint8"), "RGB").convert("RGBA")
+    d = ImageDraw.Draw(img)
+    edge = int(1.6 * SCORE_PPM)
+    d.rectangle((edge, edge, n - 1 - edge, n - 1 - edge), outline=BRASS_INK,
+                width=max(2, int(0.7 * SCORE_PPM)))
+    d.rectangle((edge * 2, edge * 2, n - 1 - edge * 2, n - 1 - edge * 2),
+                outline=(58, 42, 24, 255), width=max(1, n // 480))
+
+    # 大字「荒庄」，下面小字「连庄」—— 和原来那块匾一个读法
+    f = ImageFont.truetype(str(FONT), int(SCORE_MM * 0.30 * SCORE_PPM))
+    text = "荒庄"
+    l, t, r, b = d.textbbox((0, 0), text, font=f)
+    d.text((n // 2 - (r - l) / 2 - l, int(n * 0.44) - (b - t) / 2 - t), text, font=f, fill=IVORY)
+    f2 = ImageFont.truetype(str(FONT), int(SCORE_MM * 0.11 * SCORE_PPM))
+    l2, t2, r2, b2 = d.textbbox((0, 0), "连庄", font=f2)
+    d.text((n // 2 - (r2 - l2) / 2 - l2, int(n * 0.74) - (b2 - t2) / 2 - t2),
+           "连庄", font=f2, fill=BRASS_INK)
+    return img
+
+
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     for name in FANS:
@@ -246,6 +282,9 @@ def main() -> None:
     p = OUT / "plaque_draw.png"
     draw_plaque().save(p)
     print(f"{p.relative_to(ROOT)}  荒庄")
+    p = OUT / "plate_draw.png"
+    draw_face().save(p)
+    print(f"{p.relative_to(ROOT)}  荒庄面（贴机关背面，90×90）")
 
 
 if __name__ == "__main__":

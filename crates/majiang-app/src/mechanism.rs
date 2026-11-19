@@ -180,6 +180,9 @@ pub struct PlateAssets {
     score_face: Handle<StandardMaterial>,
     /// 记分面用的钮身：黑漆（只露侧边）
     lacquer_body: Handle<StandardMaterial>,
+    /// **荒庄面**：同样黑漆 + 铜边，中间写「荒庄 / 连庄」。
+    /// 荒庄没有记分牌可翻，正好翻赢家……不，翻玩家这块，把结果告诉他。
+    draw_face: Handle<StandardMaterial>,
     /// 字模：0..9、`+`、`-`、`×`，白色字形，靠材质 `base_color` 染成刻痕色
     digits: Vec<Handle<StandardMaterial>>,
     digit_quad: Handle<Mesh>,
@@ -399,6 +402,19 @@ pub fn setup(
         uv_transform: uv_mirror,
         ..default()
     });
+    // 荒庄面：和记分面同一块漆，只是印了字（用户 2026-11-20 定的位置）
+    let draw_tex: Handle<Image> = server.load("textures/labels/plate_draw.png");
+    let draw_face = materials.add(StandardMaterial {
+        base_color_texture: Some(draw_tex),
+        base_color: Color::WHITE,
+        metallic: 0.0,
+        perceptual_roughness: 0.42,
+        clearcoat: 0.25,
+        clearcoat_perceptual_roughness: 0.18,
+        cull_mode: None,
+        uv_transform: uv_mirror,
+        ..default()
+    });
     // 钮身：跟面板同一块黑漆（翻上来看到的侧边也该是漆的）
     let lacquer_body = materials.add(StandardMaterial {
         base_color: Color::srgb(0.06, 0.045, 0.035),
@@ -451,6 +467,7 @@ pub fn setup(
         back_default,
         hole_material,
         score_face,
+        draw_face,
         lacquer_body,
         digits,
         digit_quad: digit_mesh,
@@ -606,15 +623,19 @@ pub fn sync_plates(
     let wanted = crate::ui::buttons_for(&table);
     // 一局结束：**四块风位翻上来显示这把的账**（用户："翻机关吧，符合玩家的已有认知"）。
     // 桌心那块不动 —— 它还挂着「继续 / 重开一将」。
-    let show_score = table.game.phase == Phase::Ended;
     // 这一手是 0 分的那家**不翻**（用户："如果分数为0，则该玩家记分牌不显示"）。
     // 荒庄时四家都是 0 —— 于是四块板都不动，桌上只有那块「荒庄」牌，干净。
     let (now, _) = crate::play::scores(&table);
-    let score_of: [bool; 4] = std::array::from_fn(|i| now[i] != 0);
+    // 荒庄：四家都是 0 分，没有记分牌可翻 —— 改翻**玩家自己那块**，背面印「荒庄」。
+    // 用户 2026-11-20："荒庄提示放在风向牌背面，复用记分牌的翻转动画。"
+
     // 每块板这一手挂的是哪个动作（后面钮身/背面都按它选材质）
     let mut action_of = [None; 5];
+    let mut face_of = [PlateFace::Wind; 5];
     for mut plate in &mut plates {
-        let scoring = show_score && plate.slot < 4 && score_of[plate.slot];
+        let face = plate_face(&table, plate.slot, &now);
+        face_of[plate.slot] = face;
+        let scoring = face != PlateFace::Wind;
         let action = if scoring {
             None
         } else {
@@ -634,16 +655,18 @@ pub fn sync_plates(
     // 「胡」是唯一一颗反色的：朱红钮身 + 红底象牙字（用户 2026-11-17 定）。
     for (back, mut handle) in &mut backs {
         // 记分面优先：一局结束时那四块翻上来的应该是账，不是动作
-        let want = if show_score && back.0 < 4 && score_of[back.0] {
-            Some(assets.score_face.clone())
-        } else {
-            action_of[back.0].and_then(|action| {
-                assets
-                    .backs
-                    .iter()
-                    .find(|(a, _)| *a == action)
-                    .map(|(_, m)| m.clone())
-            })
+        let want = match face_of[back.0] {
+            PlateFace::Draw => Some(assets.draw_face.clone()),
+            PlateFace::Score => Some(assets.score_face.clone()),
+            PlateFace::Wind => {
+                action_of[back.0].and_then(|action| {
+                    assets
+                        .backs
+                        .iter()
+                        .find(|(a, _)| *a == action)
+                        .map(|(_, m)| m.clone())
+                })
+            }
         };
         if let Some(mat) = want
             && handle.0 != mat
@@ -652,7 +675,7 @@ pub fn sync_plates(
         }
     }
     for (body, mut handle) in &mut bodies {
-        let want = if show_score && body.0 < 4 && score_of[body.0] {
+        let want = if face_of[body.0] != PlateFace::Wind {
             assets.lacquer_body.clone()
         } else {
             match action_of[body.0] {
@@ -663,6 +686,35 @@ pub fn sync_plates(
         if handle.0 != want {
             handle.0 = want;
         }
+    }
+}
+
+/// 一局结束时这块机关背面该露什么。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlateFace {
+    /// 这一家本局有分：翻记分面（黄铜底板 + 字模拼的数）
+    Score,
+    /// 荒庄：四家都是 0 分，翻**玩家自己那块**，背面印「荒庄 / 连庄」
+    Draw,
+    /// 不翻，保持方位字
+    Wind,
+}
+
+/// 这块板在结算时露哪一面。抽成纯函数，好在测试里把每种结果都走一遍。
+pub fn plate_face(table: &crate::play::Table, slot: usize, now: &[i32; 4]) -> PlateFace {
+    if table.game.phase != Phase::Ended {
+        return PlateFace::Wind;
+    }
+    if matches!(
+        table.game.result,
+        Some(majiang_core::engine::RoundResult::Draw)
+    ) {
+        return if slot == 0 { PlateFace::Draw } else { PlateFace::Wind };
+    }
+    if slot < 4 && now[slot] != 0 {
+        PlateFace::Score
+    } else {
+        PlateFace::Wind
     }
 }
 
@@ -1073,6 +1125,63 @@ mod slot_tests {
                     "座位{seat} 第{total}张：加宽到 {max_lateral:.3}，隔壁那家的角从 {min_inner:.3} 起，碰上了"
                 );
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod plate_face_tests {
+    use super::*;
+
+    fn table_with(result: Option<majiang_core::engine::RoundResult>) -> crate::play::Table {
+        let seats = crate::play::seats();
+        let mut game =
+            majiang_core::engine::Game::new(majiang_core::rules::Rules::shanxi(), 7, seats, 0);
+        game.result = result;
+        let mut t = crate::play::Table::new(game, false, false);
+        t.game.phase = Phase::Ended;
+        t
+    }
+
+    /// 荒庄：只有玩家那块（0 号）翻「荒庄 / 连庄」，其余三块保持方位字。
+    #[test]
+    fn 荒庄翻玩家那块() {
+        let t = table_with(Some(majiang_core::engine::RoundResult::Draw));
+        let now = [0; 4];
+        assert_eq!(plate_face(&t, 0, &now), PlateFace::Draw);
+        for slot in 1..4 {
+            assert_eq!(plate_face(&t, slot, &now), PlateFace::Wind);
+        }
+        // 桌心那块也不动（它还挂着「继续」）
+        assert_eq!(plate_face(&t, 4, &now), PlateFace::Wind);
+    }
+
+    /// 有人赢：有分的那几家翻记分面，0 分的不翻。
+    #[test]
+    fn 赢家翻记分面() {
+        let t = table_with(Some(majiang_core::engine::RoundResult::Draw));
+        // result 是 Draw，但换成分数口径：phase Ended + now 里有非零
+        let now = [5, 0, -5, 0];
+        // 荒庄分支优先：这块还是 Draw —— 先验"荒庄时不按分数翻"
+        assert_eq!(plate_face(&t, 0, &now), PlateFace::Draw);
+
+        let mut t2 = table_with(None);
+        t2.game.result = None;
+        // 没有 result 时 Ended 仍然按分数翻（正常结算里 result 一定在，这里只验函数分支）
+        assert_eq!(plate_face(&t2, 0, &now), PlateFace::Score);
+        assert_eq!(plate_face(&t2, 1, &now), PlateFace::Wind);
+    }
+
+    /// 牌局进行中一律不翻。
+    #[test]
+    fn 打牌时不翻() {
+        let seats = crate::play::seats();
+        let game =
+            majiang_core::engine::Game::new(majiang_core::rules::Rules::shanxi(), 7, seats, 0);
+        let t = crate::play::Table::new(game, false, false);
+        let now = [5, -5, 0, 0];
+        for slot in 0..5 {
+            assert_eq!(plate_face(&t, slot, &now), PlateFace::Wind);
         }
     }
 }

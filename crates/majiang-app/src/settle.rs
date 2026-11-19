@@ -186,7 +186,6 @@ pub struct SettleAssets {
     body: Handle<StandardMaterial>,
     /// 每种牌面一份材质（贴图不同，不能共用）
     mats: Vec<(&'static str, Handle<StandardMaterial>)>,
-    draw_mat: Handle<StandardMaterial>,
 }
 
 impl SettleAssets {
@@ -257,17 +256,9 @@ pub fn spawn(commands: &mut Commands, server: &AssetServer, materials: &mut Asse
             }),
         ));
     }
-    let draw = server.load("textures/labels/plaque_draw.png");
-    let draw_mat = materials.add(StandardMaterial {
-        base_color_texture: Some(draw),
-        base_color: Color::WHITE,
-        perceptual_roughness: 0.35,
-        ..default()
-    });
     commands.insert_resource(SettleAssets {
         body,
         mats,
-        draw_mat,
     });
     commands.init_resource::<SettleShown>();
     commands.init_resource::<TotalsShown>();
@@ -466,12 +457,8 @@ pub fn sync_settle(
     match plaques {
         Plaques::None => {}
         Plaques::Draw => {
-            // `count` 必须是 1：整排居中的公式是 `index - (count-1)/2`，
-            // 传 0 就等于把这一块推出去**半格**（用户报的"没有居中"就是这个）。
-            spawn_plaque(
-                &mut commands, &mut meshes, &assets, 0, 0.0, DRAW_W, PLAQUE_H,
-                assets.draw_mat.clone(), assets.body.clone(), 1,
-            );
+            // 荒庄不再往桌上摆匾：改成翻**玩家那块机关**，背面印「荒庄 / 连庄」
+            // （`mechanism::sync_plates`）。用户 2026-11-20 定的。
         }
         Plaques::Fan { seat, names } => {
             let n = names.len();
@@ -775,9 +762,9 @@ mod tests {
         }
     }
 
-    /// 荒庄只摆一块。
+    /// 荒庄不再摆匾：结果写在玩家那块机关的背面（`mechanism` 里翻）。
     #[test]
-    fn 荒庄只摆一块() {
+    fn 荒庄不摆匾() {
         let mut t = table();
         t.game.result = Some(majiang_core::engine::RoundResult::Draw);
         assert!(matches!(settle_plaques(&t), Plaques::Draw));
