@@ -121,16 +121,20 @@ pub fn light_hotkeys(
     if keys.just_pressed(KeyCode::KeyP) {
         // 一次打全：灯 + 相机 + 全景。三者是耦合的 —— 俯角一变，
         // 画面里地面/牌墙/手牌的比例全变，分开调等于盲调。
+        // 五盏灯全打（以前只打前四盏 —— 手牌灯正好是第 5 盏，调完按 P 抄不到它的
+        // 强度/色温，只能靠环境变量猜）
         info!(
-            "灯 —— 倍率 [{:.2}, {:.2}, {:.2}, {:.2}] · 色温 [{:.0}, {:.0}, {:.0}, {:.0}] · 开关 {:?}",
+            "灯 —— 倍率 [{:.2}, {:.2}, {:.2}, {:.2}, {:.2}] · 色温 [{:.0}, {:.0}, {:.0}, {:.0}, {:.0}] · 开关 {:?}",
             t.scale[0],
             t.scale[1],
             t.scale[2],
             t.scale[3],
+            t.scale[4],
             t.kelvin[0],
             t.kelvin[1],
             t.kelvin[2],
             t.kelvin[3],
+            t.kelvin[4],
             t.on
         );
         for (i, name) in LAMP_NAMES.iter().enumerate() {
@@ -260,7 +264,8 @@ impl Default for LightsTune {
     fn default() -> Self {
         LightsTune {
             hand_light: 900.0,
-            hand_pos: Vec3::new(-0.9, crate::scene::HAND_OVERLAY_Y + 0.7, 1.6),
+            // 2026-11-19 用户定版（跟 `LightTuner` 里的缺省值保持一致）
+            hand_pos: Vec3::new(-0.15, 3.2, 1.1),
             lantern: 95_000.0,
             lantern_kelvin: 4000.0,
             lantern_range: 3.2,
