@@ -28,12 +28,18 @@ pub fn path() -> Option<std::path::PathBuf> {
     Some(base.join("majiang-3d").join("resume.json"))
 }
 
-/// 当前局面要不要存：**一将打完就不存**（没什么可继续的）。
+/// 当前局面要不要存。
 ///
-/// 不拿"日志条数"当判据 —— 刚开一局时日志就是 0 条，但牌已经发了，
-/// 继续这一局完全合理（重放 0 步也还是同一副牌）。
-pub fn should_save(game: &Game) -> bool {
-    !matches!(game.phase, majiang_core::engine::Phase::Ended)
+/// **一局打完也要存**（一将打完另说，那个由 `save_session` 直接清档）。
+///
+/// 之前这里是"打完就不存"，于是出现一个死循环：结算画面上退出 → 不写盘 →
+/// 磁盘上留着**这一局中途**的旧存档 → 下次「继续对局」把你扔回同一局的中途 →
+/// 打完再退出 → 又是那一份旧存档。用户："每次开局继续，都卡在同一局。"
+///
+/// 现在的语义是：磁盘上永远记着"打到哪儿了"。牌谱重放出来是 `Ended` 的话，
+/// `table_from_saved` 会直接开下一局（见那里的说明）。
+pub fn should_save(_game: &Game) -> bool {
+    true
 }
 
 /// 把这一局写进磁盘。失败就算了（只读目录之类），游戏照常。
@@ -121,8 +127,11 @@ mod tests {
         assert!(should_save(&started()), "刚发完牌的局应该能存");
     }
 
+    /// 打完的一局**要**存：不存就是"结算画面退出 → 磁盘上留着这一局中途的旧档 →
+    /// 下次继续又回到同一局"的死循环。是否"该继续"由 `table_from_saved` 判断
+    /// （打完就直接开下一局）。
     #[test]
-    fn 打完的局不存盘() {
+    fn 打完的局也要存() {
         let mut game = started();
         game.phase = majiang_core::engine::Phase::Ended;
         let ev = majiang_core::engine::Event {
@@ -137,6 +146,6 @@ mod tests {
         };
         game.log.push(ev.clone());
         game.log.push(ev);
-        assert!(!should_save(&game), "一将打完就不该再让人继续了");
+        assert!(should_save(&game), "打完的一局必须还能存 —— 否则继续会回到旧档");
     }
 }

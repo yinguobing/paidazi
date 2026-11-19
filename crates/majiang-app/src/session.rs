@@ -151,6 +151,17 @@ pub fn table_from_saved(saved: &Saved) -> Option<Table> {
     table.series.zhuang_done = saved.zhuang_done;
     table.series.match_over = saved.match_over;
     table.series.carry = saved.carry;
+    // 存档里那一局**已经打完**（结算画面上退出的）：继续时直接开下一局。
+    //
+    // 不这么做的话，玩家会在结算画面上被"继续"回同一局的结算，再退出、再继续 ——
+    // 一直是同一局。一将打完（`match_over`）不走这条，那种情况 `save_session`
+    // 直接把档清掉了。
+    if !table.series.match_over
+        && matches!(table.game.phase, majiang_core::engine::Phase::Ended)
+    {
+        info!("存档的那一局已经打完，继续时直接开下一局");
+        crate::play::next_round(&mut table);
+    }
     Some(table)
 }
 
@@ -332,6 +343,68 @@ mod tests {
     use super::*;
 
     use crate::boot::BootAssets;
+    /// 自播一整局，把动作记成牌谱（跟 `replay` 的测试同一套打法）。
+    fn 打完一局的牌谱(seed: u32) -> crate::replay::Record {
+        use majiang_ai::{Difficulty, Persona, choose_claim, choose_turn_action};
+        use majiang_core::engine::{Game, Pending, SeatSpec};
+        use majiang_core::rules::Rules;
+        let seats: Vec<SeatSpec> = crate::play::SEAT_NAMES
+            .iter()
+            .map(|n| SeatSpec::new(*n))
+            .collect();
+        let mut game = Game::new(Rules::shanxi(), seed, seats, 0);
+        game.start();
+        let mut record = crate::replay::Record::new(seed, 0, 0, "shanxi");
+        let mut guard = 0;
+        while let Some(pending) = game.pending.clone() {
+            guard += 1;
+            assert!(guard < 6000, "打不完");
+            let seat = pending.acting_seat();
+            let action = match pending {
+                Pending::Turn { .. } => choose_turn_action(&game, seat, Persona::Laochen, Difficulty::Normal),
+                Pending::Claim { .. } => choose_claim(&game, seat, Persona::Laochen),
+            };
+            let forced = game.pending.as_ref().and_then(|p| p.forced()).is_some();
+            game.act(seat, action).expect("动作合法");
+            if !forced {
+                record.push(seat, action);
+            }
+        }
+        assert!(matches!(game.phase, majiang_core::engine::Phase::Ended), "这一局该打完了");
+        record.hash = game.state_hash();
+        record
+    }
+
+    /// 打完的那一局也要存档 —— 不存的话，结算画面上退出，磁盘上留着**这一局中途**的
+    /// 旧档，下次"继续"把你扔回同一局的中途，打完再退，还是那一份旧档。
+    /// 用户："每次开局继续，都卡在同一局。"
+    #[test]
+    fn 打完的一局也要存() {
+        let record = 打完一局的牌谱(2024);
+        let game = record.replay().expect("重放");
+        assert!(matches!(game.phase, majiang_core::engine::Phase::Ended));
+        assert!(crate::resume::should_save(&game), "打完的一局必须还能存");
+    }
+
+    /// 从"已经打完"的存档继续：直接开下一局，不能把玩家扔回结算画面。
+    #[test]
+    fn 打完的存档继续时直接开下一局() {
+        let saved = Saved {
+            record: 打完一局的牌谱(2024),
+            round_no: 1,
+            zhuang_done: 0,
+            carry: [0; 4],
+            match_over: false,
+        };
+        let table = table_from_saved(&saved).expect("应该能继续");
+        assert!(
+            !matches!(table.game.phase, majiang_core::engine::Phase::Ended),
+            "继续出来还在结算画面 —— 又卡回同一局了"
+        );
+        assert_eq!(table.series.round_no, 2, "局数该往前推一局");
+        assert!(table.record.steps.is_empty(), "新的一局是从空牌谱开始的");
+    }
+
     /// 三种来路的判断：8 种组合全钉住。
     ///
     /// 其中这一条是 2026-11-19 的真事故：关掉程序再进来时 `Table` 还没有、
