@@ -277,7 +277,7 @@ fn main() {
             .chain()
             .run_if(is_table)
             // 素材没到齐、`boot::boot_gate` 还没开局时，牌局相关的系统一个都不跑
-            .run_if(resource_exists::<play::Table>)
+            .run_if(board_live)
             // **只有牌局态才跑**。回主菜单时这一局还留着（`Table` 资源在），
             // 但牌局的一切都得停手：
             //   - 方向键/鼠标：菜单拿它选条目，`camera_control` 又拿它转镜头 —— 两头抢；
@@ -312,7 +312,7 @@ fn main() {
             .after(input::update_hover)
             .after(play::tick_deal)
             .run_if(is_table)
-            .run_if(resource_exists::<play::Table>),
+            .run_if(board_live),
     );
 
     if let Some(shot) = shot_from_env() {
@@ -344,7 +344,7 @@ fn main() {
             settle::sync_totals,
         )
             // 这两样要读牌局（一局结束才翻上来），开局之前这张桌子还没有 Table
-            .run_if(resource_exists::<play::Table>),
+            .run_if(board_live),
     );
     // 结算牌：一局结束后摆在赢家那一侧（荒庄摆一块宽的）
     app.add_systems(
@@ -352,7 +352,7 @@ fn main() {
         (settle::sync_settle, settle::animate_settle)
             .chain()
             .run_if(is_table)
-            .run_if(resource_exists::<play::Table>),
+            .run_if(board_live),
     );
 
     app.init_resource::<FpsMeter>()
@@ -426,6 +426,23 @@ impl SceneMode {
             _ => SceneMode::Table,
         }
     }
+}
+
+/// **桌面上有没有局**：`Table` 资源在不在。
+///
+/// 注意这**不是**"在不在打牌"：回主菜单时这一局故意留着（接着打），启动时也会把
+/// 磁盘上的局预载进来。所以"有没有局"和"在哪个状态"是正交的两件事：
+///
+/// | | 有局（`board_live`） | 推进牌局（`in_state(Play)`） |
+/// |---|---|---|
+/// | 启动、有存档、停在菜单 | ✅ 桌上摆着那一局 | ❌ 不动 |
+/// | 打牌 | ✅ | ✅ |
+/// | 打牌中 Esc 回菜单 | ✅ 牌面冻住 | ❌ |
+/// | 启动、没存档 | ❌ 空桌 | ❌ |
+///
+/// 这两个判据别混用 —— 2026-11-19 的"菜单里 AI 自己打牌"就是把"有局"当成了"在打牌"。
+fn board_live(table: Option<Res<play::Table>>) -> bool {
+    table.is_some()
 }
 
 fn is_table(mode: Res<SceneMode>) -> bool {
