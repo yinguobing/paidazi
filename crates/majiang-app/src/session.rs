@@ -311,6 +311,7 @@ pub fn save_on_exit(mut exits: MessageReader<AppExit>, table: Option<Res<Table>>
 mod tests {
     use super::*;
 
+    use crate::boot::BootAssets;
     /// 三种来路的判断：8 种组合全钉住。
     ///
     /// 其中这一条是 2026-11-19 的真事故：关掉程序再进来时 `Table` 还没有、
@@ -336,5 +337,140 @@ mod tests {
                 "Table={has_table} fresh={fresh} 存档={has_saved}"
             );
         }
+    }
+
+
+    /// 无头 App：够跑"装一局"和"进/离牌局"这几步 —— 不要窗口、不要渲染。
+    ///
+    /// 这类测试以前一个都没有，于是"从存档继续缺资源直接 panic""预载后进牌局
+    /// 不建 UI"这种错只能靠手跑截图发现（见 `docs/REVIEW-2026-11-19.md`）。
+    fn test_app() -> App {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()));
+        // 只挂了 AssetPlugin 的话，这些类型的句柄分配不出来（会 panic）。
+        // 我们要的只是"资源装齐了没有"，不需要真的把素材加载完
+        app.init_asset::<bevy::text::Font>();
+        app.init_asset::<bevy::image::Image>();
+        app.init_asset::<bevy::audio::AudioSource>();
+        app.init_resource::<PendingResume>();
+        app.init_resource::<FreshGame>();
+        app.init_resource::<crate::menu::MenuChoice>();
+        app.init_resource::<PendingDeal>();
+        let boot = BootAssets::load(&app.world().resource::<AssetServer>().clone());
+        app.insert_resource(boot);
+        app
+    }
+
+    fn test_table() -> Table {
+        let mut game = majiang_core::engine::Game::new(
+            majiang_core::rules::Rules::shanxi(),
+            1,
+            crate::play::seats(),
+            0,
+        );
+        game.start();
+        Table::new(game, false, false)
+    }
+
+    fn count<C: Component>(app: &mut App) -> usize {
+        let world = app.world_mut();
+        world.query_filtered::<Entity, With<C>>().iter(world).count()
+    }
+
+    fn install_only(mut commands: Commands, server: Res<AssetServer>, boot: Res<BootAssets>) {
+        crate::session::install_game(&mut commands, &server, &boot, test_table());
+    }
+
+    /// 装一局的清单：少一样运行时就会 panic 或者静悄悄地不对。
+    ///
+    /// 这条测试盯的是 2026-11-19 那两次事故：从存档继续缺 `SoundBank`/`Ambience`
+    /// 一进牌局就 panic；重放/继续用 `init_resource::<Mix>()` 把玩家音量丢了。
+    #[test]
+    fn 装一局要带上全部资源() {
+        let mut app = test_app();
+        app.add_systems(Update, install_only);
+        app.update();
+        let world = app.world();
+        assert!(world.get_resource::<Table>().is_some(), "缺牌局");
+        assert!(world.get_resource::<crate::audio::SoundBank>().is_some(), "缺音效库");
+        assert!(
+            world.get_resource::<crate::ambience::Ambience>().is_some(),
+            "缺环境声（这个不是 Option，缺了直接 panic）"
+        );
+        assert!(world.get_resource::<crate::audio::Mix>().is_some(), "缺混音");
+        assert!(world.get_resource::<crate::driver::Prefs>().is_some(), "缺玩家设置");
+        assert!(world.get_resource::<crate::audio::AudioClock>().is_some(), "缺音频时钟");
+        assert!(
+            world.get_resource::<crate::audio::DelayedSfx>().is_some(),
+            "缺延迟音效队列"
+        );
+        assert!(
+            world.get_resource::<crate::driver::SettingsFile>().is_some(),
+            "缺设置文件路径（改设置写不回去）"
+        );
+        // 装世界**不该**顺手建 UI：菜单里不该出现动作栏
+        assert_eq!(count::<crate::ui::UiRoot>(&mut app), 0, "装世界时不该建 UI");
+    }
+
+    /// 预载 → 进牌局：世界只装一次、UI 在进牌局时补一次，重复进不叠加。
+    #[test]
+    fn 预载不建界面_进牌局才补界面() {
+        let mut app = test_app();
+        app.world_mut()
+            .resource_mut::<PendingResume>()
+            .0 = Some(crate::resume::Saved {
+            record: crate::replay::Record::new(1, 0, 0, "shanxi"),
+            round_no: 0,
+            zhuang_done: 0,
+            carry: [0; 4],
+            match_over: false,
+        });
+        app.add_systems(Update, (preload_saved_session, enter_play).chain());
+        app.update();
+        assert!(
+            app.world().get_resource::<Table>().is_some(),
+            "有存档时预载就该把这一局装进世界"
+        );
+        assert_eq!(count::<crate::ui::UiRoot>(&mut app), 1, "进牌局要补上 UI");
+        // 再来一次（回菜单再点继续）：世界和 UI 都不该长第二份
+        app.update();
+        assert_eq!(count::<crate::ui::UiRoot>(&mut app), 1, "UI 不该重复建");
+    }
+
+    /// 没有存档时预载什么都不做；`board_live` 也就该是 false。
+    #[test]
+    fn 没存档时预载不装世界() {
+        let mut app = test_app();
+        app.add_systems(Update, preload_saved_session);
+        app.update();
+        assert!(app.world().get_resource::<Table>().is_none(), "没存档不该装世界");
+    }
+
+    /// 「有局」和「在打牌」是两件事：`board_live` 只看 `Table` 在不在。
+    ///
+    /// 这里用"挂一个探针系统 + `run_if(board_live)`"来测判据本身 ——
+    /// 判据写错的话，菜单里那串"把牌摆出来"的系统就会该跑不跑 / 不该跑乱跑。
+    #[derive(Resource, Default)]
+    struct Hit(bool);
+
+    fn probe(mut hit: ResMut<Hit>) {
+        hit.0 = true;
+    }
+
+    #[test]
+    fn 有局就看_table_在不在() {
+        let mut app = test_app();
+        app.init_resource::<Hit>();
+        app.add_systems(Update, probe.run_if(crate::board_live));
+        app.add_systems(Update, install_only);
+        // 第一帧：装世界是命令，帧末才生效；第二帧判据才看得到 `Table`
+        app.update();
+        app.update();
+        assert!(app.world().resource::<Hit>().0, "有局时这条链该跑");
+        // 拿掉牌局：链就不该跑
+        app.world_mut().remove_resource::<Table>();
+        app.world_mut().resource_mut::<Hit>().0 = false;
+        app.update();
+        assert!(!app.world().resource::<Hit>().0, "没局时这条链不该跑");
     }
 }

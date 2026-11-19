@@ -82,7 +82,7 @@ impl Clip {
 }
 
 #[derive(Resource, Clone)]
-pub(crate) struct SoundBank {
+pub struct SoundBank {
     tile: Vec<Clip>,
     draw: Vec<Clip>,
     pong: Vec<Clip>,
@@ -147,7 +147,7 @@ impl SoundBank {
 
 /// 念牌音：每个座位一个音色（JS 版是服务端 TTS，这里用离线烘好的 39 条音频）。
 #[derive(Resource, Clone)]
-pub(crate) struct VoiceBank {
+pub struct VoiceBank {
     seats: Vec<SeatVoice>,
     /// 每个座位用的音色 id（trace 里打出来，改错了才看得见）
     ids: Vec<&'static str>,
