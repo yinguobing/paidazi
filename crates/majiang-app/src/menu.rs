@@ -897,8 +897,11 @@ fn spawn_text(
                 },
             ))
             .id();
+        // 挂在 root 底下 **就够** 了：`despawn()` 是连子实体一起删的，
+        // 这里再把 `list` 记进 `backdrop.ui`，离场时就会先随 root 删掉一次、
+        // 再按记录删一次 —— 后 4 条命令轰在同一次 apply 里，就是那 4 条
+        // `Entity despawned` 警告（2026-11-19 查实）。四页正好四条。
         commands.entity(root).add_child(list);
-        backdrop.ui.push(list);
         // 这一页的条目：一行一个字节点，带 `MenuItem`（换页只切显隐）
         commands.entity(list).with_children(|list_cmd| {
             for (label, act) in page_items(page) {
