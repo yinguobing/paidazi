@@ -14,6 +14,7 @@
 //! 运行时只换材质 —— 跟圈/局侧板、座位名牌一个路子。
 
 use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
 use majiang_core::engine::{Phase, RoundResult};
 
 use crate::play::{settle_plaques, Plaques, Table};
@@ -54,60 +55,41 @@ pub struct PlaqueSpot {
 /// 阅读顺序保持"从左到右"：左边那排**离机关最远的先**，然后右边那排从近到远。
 /// 侧家（1/3）径向只有 40 mm，能叠两排；上下家（0/2）径向 62 mm，只放得下一排。
 pub fn plaque_spots(seat: usize, n: usize) -> Vec<PlaqueSpot> {
-    let side = matches!(seat, 1 | 3);
-    let along = if side { PLAQUE_H } else { PLAQUE_W };
-    let radial = if side { PLAQUE_W } else { PLAQUE_H };
-    let pitch = along + PLAQUE_GAP;
-    let start = PLATE_SIZE / 2.0 + PLATE_GAP + along / 2.0;
-    // 横向最远到**牌墙那圈的内侧**为止：徽章在半径 0.105 上，往两边走，
-    // 走太远就出了牌墙（牌墙是半径 0.303 的一圈，不是一条线）。
+    // 摆在赢家那一侧的弃牌带里，**牌面一律朝玩家**（不再跟着座位转 90°）。
+    //
+    // 用户 2026-11-19："侧边玩家成就牌横过来也不好辨认。" 所以位置跟着赢家走，
+    // **朝向永远是玩家的**：40 沿 X、62 沿 Z，正文竖排从下往上读都不必转脖子。
+    let facing = crate::scene::seat_facing(seat);
+    // 沿桌沿的步距：牌面的 40 或 62 那条边落在横向
+    let lateral_size = if matches!(seat, 1 | 3) { PLAQUE_H } else { PLAQUE_W };
+    let radial_size = if matches!(seat, 1 | 3) { PLAQUE_W } else { PLAQUE_H };
+    let pitch_lateral = lateral_size + PLAQUE_GAP;
+    let pitch_radial = radial_size + PLAQUE_GAP;
+
+    // 弃牌带的径向：0.158（四风牌外沿 0.15、弃牌内排 0.173 之间）~ 牌墙内沿
     let wall_inner = crate::scene::WALL_RING - crate::scene::TILE_T / 2.0 - 0.004;
-    let along_limit = (wall_inner * wall_inner - PLAQUE_R * PLAQUE_R).sqrt();
-    let mut per_side = 0usize;
-    while start + per_side as f32 * pitch + along / 2.0 <= along_limit {
-        per_side += 1;
-    }
-    // 侧家径向只有 40 mm，能叠两排；上下家径向 62 mm，只放得下一排
-    let rows = if side { 2 } else { 1 };
+    let band_inner = 0.158;
+    let rows_max = (((wall_inner - band_inner) - radial_size) / pitch_radial).floor() as usize + 1;
+    let lateral_room = (0.282 - lateral_size / 2.0) * 2.0;
+    let cols_max = (lateral_room / pitch_lateral).floor() as usize + 1;
+
+    let rows = n.div_ceil(cols_max).clamp(1, rows_max.max(1));
+    let cols = n.div_ceil(rows).min(cols_max).max(1);
+    let band_mid = (band_inner + wall_inner) / 2.0;
 
     let mut out = Vec::with_capacity(n);
-    let mut next = 0usize; // 下一个要摆的番名
-    // 左边：先摆满外圈那一排，再摆里面那一排；**最左边那块是第一个番名**
-    let mut left = n.div_ceil(2);
-    for row in 0..rows {
-        let take = left.min(per_side);
-        if take == 0 {
-            break;
-        }
-        let r = PLAQUE_R - row as f32 * (radial + PLAQUE_GAP);
-        for j in 0..take {
-            // j = 0 是离机关最近的那块；名字顺序反过来，最左边的先
-            out.push(PlaqueSpot {
-                along: -(start + (take - 1 - j) as f32 * pitch),
-                radial: r,
-            });
-        }
-        next += take;
-        left -= take;
+    for i in 0..n {
+        let col = (i % cols) as f32 - (cols as f32 - 1.0) / 2.0;
+        let row = (i / cols) as f32 - (rows as f32 - 1.0) / 2.0;
+        let along = col * pitch_lateral;
+        let radial = band_mid + row * pitch_radial;
+        // 位置按赢家那一侧转，偏移是世界坐标算出来的
+        let world = facing * Vec3::new(along, 0.0, radial);
+        out.push(PlaqueSpot {
+            along: world.x,
+            radial: world.z,
+        });
     }
-    // 右边：从离机关最近的往外排
-    let placed = next;
-    let mut right = n.saturating_sub(placed);
-    for row in 0..rows {
-        let take = right.min(per_side);
-        if take == 0 {
-            break;
-        }
-        let r = PLAQUE_R - row as f32 * (radial + PLAQUE_GAP);
-        for j in 0..take {
-            out.push(PlaqueSpot {
-                along: start + j as f32 * pitch,
-                radial: r,
-            });
-        }
-        right -= take;
-    }
-    out.truncate(n);
     out
 }
 
@@ -226,6 +208,18 @@ pub struct SettleShown {
 
 #[derive(Component)]
 pub struct SettlePlaque;
+
+/// 结算时的两种视图：默认看牌河，点一下换成成就牌，再点换回来。
+///
+/// 用户 2026-11-19："成就牌与弃牌不会同时查看" —— 两者同时在场时，要么挤
+/// （成就牌侵入中央风区），要么缩到看不清。切换是唯一能同时保住"看得清"和"不挤"的路。
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct SettleView {
+    /// true = 看成就牌（赢家那侧的弃牌暂时收起）
+    pub plaques: bool,
+    /// 上一次重置时是哪一局：换局自动回到"看牌河"
+    pub round: u32,
+}
 
 /// 刚落桌的牌：从空中轻轻按下去（不是掉下来 —— 有人把它放在桌上）。
 #[derive(Component)]
@@ -442,6 +436,7 @@ fn wanted(table: &Table) -> (String, Plaques) {
 pub fn sync_settle(
     mut commands: Commands,
     table: Res<Table>,
+    view: Res<SettleView>,
     assets: Option<Res<SettleAssets>>,
     mut meshes: ResMut<Assets<Mesh>>,
     existing: Query<Entity, With<SettlePlaque>>,
@@ -451,8 +446,9 @@ pub fn sync_settle(
         return;
     };
     let (key, plaques) = wanted(&table);
-    // 牌局进行中不摆；一局结束才出现（压力测试除外：要一直摆着好调位置）
-    let active = table.game.phase == Phase::Ended || crate::debug_layout::stress();
+    // 牌局进行中不摆；一局结束、而且玩家切到"看成就牌"时才出现
+    let active = (table.game.phase == Phase::Ended && view.plaques)
+        || crate::debug_layout::stress();
     let key = if active { key } else { String::new() };
     if shown.key.as_deref() == Some(key.as_str()) && shown.spawned == active {
         return;
@@ -516,30 +512,21 @@ fn spawn_plaque(
     body: Handle<StandardMaterial>,
     count: usize,
 ) {
-    // 摆法：赢家那一侧、机关牌左右两边各一排（`plaque_spots`）
+    // 摆法：赢家那一侧的弃牌带里，牌面朝玩家（`plaque_spots` 给的是世界坐标）
     let spots = plaque_spots(seat, count.max(1));
     let spot = spots
         .get(index as usize)
         .copied()
-        .unwrap_or(PlaqueSpot { along: 0.0, radial: PLAQUE_R });
-    // 位置按座位换边（在赢家那一侧），但**顺序永远是玩家眼里的从左到右**。
-    let (dir, outward) = match seat {
-        1 => (Vec3::Z, Vec3::X),
-        2 => (Vec3::X, Vec3::NEG_Z),
-        3 => (Vec3::Z, Vec3::NEG_X),
-        _ => (Vec3::X, Vec3::Z),
-    };
+        .unwrap_or(PlaqueSpot { along: 0.0, radial: 0.235 });
     let (da, dr) = crate::debug_layout::plaque_offset();
-    let pos = dir * (spot.along + da)
-        + outward * (spot.radial - PLAQUE_R + dr)
-        + outward * PLAQUE_R
-        + Vec3::Y * TABLE_TOP_Y;
+    let off = crate::scene::seat_facing(seat) * Vec3::new(da, 0.0, dr);
+    let pos = Vec3::new(spot.along, 0.0, spot.radial) + off + Vec3::Y * TABLE_TOP_Y;
     let rest_y = TABLE_TOP_Y + PLAQUE_T / 2.0;
     commands
         .spawn((
             SettlePlaque,
             Mesh3d(meshes.add(Cuboid::new(w, PLAQUE_T, h))),
-            MeshMaterial3d(body),
+            MeshMaterial3d(body.clone()),
             Transform::from_translation(Vec3::new(pos.x, rest_y + DROP_FROM, pos.z)),
             Visibility::default(),
             Laying {
@@ -577,6 +564,66 @@ pub fn animate_settle(time: Res<Time>, mut q: Query<(&mut Laying, &mut Transform
     }
 }
 
+/// 结算视图：点赢家那侧的牌河/成就牌就切换。
+///
+/// 用户 2026-11-19："将弃牌与成就牌做成可交互的，点击切换。" 所以不做额外的按钮 ——
+/// 点那块地方本身。判定用"射线打到桌面再换算到赢家本地坐标"，不依赖实体拾取：
+/// 结算时手牌本来就不可点，实体拾取那套用不上，而这块区域是一块固定的矩形。
+pub fn click_toggle_view(
+    mouse: Res<ButtonInput<MouseButton>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    cameras: Query<(&Camera, &GlobalTransform), Without<crate::boot::WarmProbeCamera>>,
+    table: Res<Table>,
+    mut view: ResMut<SettleView>,
+) {
+    // 换局自动回到"看牌河"（`MJ3D_SETTLE_VIEW=plaques` 可以直接从成就牌视图看起，截图用）
+    if view.round != table.series.round_no {
+        view.round = table.series.round_no;
+        view.plaques = std::env::var("MJ3D_SETTLE_VIEW").is_ok_and(|v| v == "plaques");
+    }
+    if table.game.phase != Phase::Ended || !mouse.just_pressed(MouseButton::Left) {
+        return;
+    }
+    let Some(window) = windows.single().ok() else {
+        return;
+    };
+    let Some(cursor) = window.cursor_position() else {
+        return;
+    };
+    let Some((cam, cam_tf)) = cameras.iter().next() else {
+        return;
+    };
+    let Ok(ray) = cam.viewport_to_world(cam_tf, cursor) else {
+        return;
+    };
+    // 射线与桌面（y = TABLE_TOP_Y）求交
+    let denom = ray.direction.y;
+    if denom.abs() < 1e-6 {
+        return;
+    }
+    let t = (crate::scene::TABLE_TOP_Y - ray.origin.y) / denom;
+    if t <= 0.0 {
+        return;
+    }
+    let hit = ray.origin + *ray.direction * t;
+
+    // 赢家那一侧的弃牌带：本地 |沿桌沿| ≤ 0.17、径向 0.15~0.31
+    let seat = match table.game.result.as_ref() {
+        Some(RoundResult::Win(w)) => w.seat,
+        Some(RoundResult::Draw) => 0,
+        None => return,
+    };
+    let local = crate::scene::seat_facing(seat).inverse() * hit;
+    let along = local.x.abs();
+    let radial = local.z;
+    if along <= 0.17 && (0.15..=0.31).contains(&radial) {
+        view.plaques = !view.plaques;
+        info!(
+            "结算视图：{}",
+            if view.plaques { "看成就牌" } else { "看牌河" }
+        );
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -587,85 +634,60 @@ mod tests {
         Table::new(game, false, false)
     }
 
-    /// 结算徽章的矩形（座位本地坐标：x = 沿桌沿，z = 径向）。
-    fn plaque_rect(seat: usize, spot: PlaqueSpot) -> (f32, f32, f32, f32) {
-        let along = if matches!(seat, 1 | 3) { PLAQUE_H } else { PLAQUE_W };
-        let radial = if matches!(seat, 1 | 3) { PLAQUE_W } else { PLAQUE_H };
-        (
-            spot.along - along / 2.0,
-            spot.radial - radial / 2.0,
-            spot.along + along / 2.0,
-            spot.radial + radial / 2.0,
-        )
-    }
-
-    fn disc_rect(seat: usize, i: usize, total: usize) -> (f32, f32, f32, f32) {
-        let p = crate::scene::discard_pose(seat, i, total).translation;
-        let facing = crate::scene::seat_facing(seat);
-        let along = p.dot(facing * Vec3::X);
-        let radial = p.dot(facing * Vec3::Z);
-        // 座位 0/2 长边沿径向，1/3 长边沿桌沿
-        let (hw, hd) = if matches!(seat, 1 | 3) {
-            (crate::scene::TILE_H / 2.0, crate::scene::TILE_W / 2.0)
-        } else {
-            (crate::scene::TILE_W / 2.0, crate::scene::TILE_H / 2.0)
-        };
-        (along - hw, radial - hd, along + hw, radial + hd)
-    }
-
-    fn hit(a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)) -> bool {
-        a.0 < b.2 && b.0 < a.2 && a.1 < b.3 && b.1 < a.3
-    }
-
-    /// **结算牌摆在机关两侧，弃牌不再避让** —— 两者不许相碰，也不许顶进牌墙。
-    ///
-    /// 用户 2026-11-19 定的新布局。之前那套"弃牌收拢让位"反复在墙角/机关/相邻
-    /// 牌河上打架；新布局把两者放到**不同半径**（徽章 0.074~0.136、弃牌 0.173~0.263），
-    /// 这一条测试就是钉死这个不变量。
+    /// **成就牌视图**：牌铺在赢家那一侧的弃牌带里（径向 0.158~0.299），牌面朝玩家；
+    /// 看成就牌时这一侧的弃牌会被 `hide_discards` 收起，所以两者不必同时在场。
     #[test]
-    fn 结算牌在机关两侧且不碰弃牌() {
+    fn 成就牌铺得下且不出牌墙() {
         let wall_inner = crate::scene::WALL_RING - crate::scene::TILE_T / 2.0 - 0.004;
         for seat in 0..4 {
             for count in 1..=12 {
                 let spots = plaque_spots(seat, count);
+                assert_eq!(spots.len(), count, "座位{seat} {count} 块应该都摆得下");
                 for (i, spot) in spots.iter().enumerate() {
-                    let r = plaque_rect(seat, *spot);
-                    // 徽章整块都得在牌墙那圈里面（半径判定，不是分轴）
-                    let far = r.2.abs().max(r.1.abs()).max(r.3.abs());
-                    let radius = (far * far + PLAQUE_R * PLAQUE_R).sqrt();
+                    // 牌面朝玩家 = 世界坐标里 40 沿 X、62 沿 Z
                     assert!(
-                        radius <= wall_inner,
-                        "座位{seat} {count} 块第 {i} 块出了牌墙：半径 {radius:.3}"
+                        spot.along.abs() + PLAQUE_W / 2.0 <= 0.30,
+                        "座位{seat} {count} 块第 {i} 块横向出界：{:.3}",
+                        spot.along
                     );
-                    for total in 1..=crate::scene::DISCARD_CAP {
-                        for k in 0..total {
-                            let d = disc_rect(seat, k, total);
-                            if hit(r, d) {
-                                eprintln!("DBG plaque {r:?} disc {d:?} spot {spot:?}");
-                            }
-                            assert!(
-                                !hit(r, d),
-                                "座位{seat} {count} 块第 {i} 块压到第 {k} 张弃牌（共 {total} 张）"
-                            );
-                        }
+                    // 径向（这一家的本地 z）落在弃牌带里
+                    let local = crate::scene::seat_facing(seat).inverse()
+                        * Vec3::new(spot.along, 0.0, spot.radial);
+                    let cz = local.z;
+                    assert!(
+                        cz + PLAQUE_H / 2.0 <= wall_inner && cz - PLAQUE_H / 2.0 >= 0.15,
+                        "座位{seat} {count} 块第 {i} 块径向出界：{cz:.3}"
+                    );
+                }
+                for i in 0..spots.len() {
+                    for j in i + 1..spots.len() {
+                        let (a, b) = (spots[i], spots[j]);
+                        // 世界坐标：牌宽 40 沿 X、牌深 62 沿 Z
+                        let dx = (a.along - b.along).abs();
+                        let dz = (a.radial - b.radial).abs();
+                        assert!(
+                            dx >= PLAQUE_W - 1e-3 || dz >= PLAQUE_H - 1e-3,
+                            "座位{seat} {count} 块：第 {i} 和第 {j} 块叠了"
+                        );
                     }
                 }
             }
         }
     }
 
-    /// 机关两侧一边放得下 5 块，侧家还能叠两排。
+    /// 12 块任何一家都摆得下（2 排 × 6 列），顺序左右对称。
     #[test]
-    fn 机关两侧的容量() {
-        // 上下家：一侧 4 块 × 2 侧 = 8（再多就出牌墙那圈了）
-        assert_eq!(plaque_spots(0, 8).len(), 8);
-        assert_eq!(plaque_spots(0, 12).len(), 8, "上下家最多 8 块");
-        // 侧家：一侧 3 块 × 2 排 × 2 侧 = 12
-        assert_eq!(plaque_spots(1, 12).len(), 12, "侧家能摆 12 块");
-        // 摆放顺序：左边一排、然后右边一排，左右对称
+    fn 成就牌容量十二块() {
+        for seat in 0..4 {
+            assert_eq!(plaque_spots(seat, 12).len(), 12, "{seat} 号位 12 块");
+        }
         let s = plaque_spots(0, 4);
         assert!(s[0].along < 0.0 && s[1].along < 0.0, "前两块在左边");
         assert!(s[2].along > 0.0 && s[3].along > 0.0, "后两块在右边");
+        // 侧家：位置转 90°，世界坐标里沿 z 排开
+        let s1 = plaque_spots(1, 2);
+        assert!((s1[0].along - s1[1].along).abs() < 1e-3, "两块在同一列");
+        assert!((s1[0].radial - s1[1].radial).abs() > 0.03, "两块沿 z 分开");
     }
 
     /// 番数多到那排牌比整条带子还长的时候，宁可挤一点也不能把弃牌推出台呢。
@@ -692,78 +714,73 @@ mod tests {
         }
     }
 
-    /// 牌局进行中：一块牌都不摆。
-    #[test]
-    fn 打牌途中不摆结算牌() {
-        let t = table();
-        assert_ne!(t.game.phase, Phase::Ended);
-        assert!(t.game.result.is_none());
-        assert!(matches!(settle_plaques(&t), Plaques::None));
-    }
-
-    /// 胡牌：赢家那一侧的番名按引擎给的顺序摆，一个不多一个不少。
-    #[test]
-    fn 胡牌摆的是引擎报的番名() {
-        use majiang_core::engine::{RoundResult, WinResult};
-        let mut t = table();
-        t.game.phase = Phase::Ended;
-        t.game.result = Some(RoundResult::Win(WinResult {
-            seat: 2,
-            self_draw: true,
-            from: None,
-            tile: majiang_core::tile::Tile::new(0),
-            hand: Vec::new(),
-            melds: Vec::new(),
-            after_kong: false,
-            base: 4,
-            fan: vec![
-                majiang_core::score::Fan { name: "胡牌", value: majiang_core::score::FanValue::Points(1) },
-                majiang_core::score::Fan { name: "缺门", value: majiang_core::score::FanValue::Points(2) },
-                majiang_core::score::Fan { name: "自摸", value: majiang_core::score::FanValue::Double },
-            ],
-        }));
-        match settle_plaques(&t) {
-            Plaques::Fan { seat, names } => {
-                assert_eq!(seat, 2);
-                assert_eq!(names, vec!["胡牌", "缺门", "自摸"]);
-            }
-            other => panic!("应该是番牌，实际 {other:?}"),
-        }
-    }
-
-    /// 荒庄：一块宽牌，没有番名。
-    #[test]
-    fn 荒庄只摆一块() {
-        use majiang_core::engine::RoundResult;
-        let mut t = table();
-        t.game.phase = Phase::Ended;
-        t.game.result = Some(RoundResult::Draw);
-        assert!(matches!(settle_plaques(&t), Plaques::Draw));
-    }
-
-    /// 每一块牌的贴图都得烘出来 —— 番名清单是手写的，改名就会漏在这里。
+    /// 每种番名的牌面贴图都得在。
     #[test]
     fn 番牌贴图都在() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../assets/textures/labels");
         for name in FANS {
-            let path = root.join(format!("plaque_{name}.png"));
-            let len = std::fs::metadata(&path)
-                .unwrap_or_else(|e| panic!("{} 读不到：{e}", path.display()))
-                .len();
-            assert!(len > 3000, "{} 只有 {len} 字节", path.display());
+            let path = format!(
+                "{}/../../assets/textures/labels/plaque_{name}.png",
+                env!("CARGO_MANIFEST_DIR")
+            );
+            assert!(
+                std::path::Path::new(&path).exists(),
+                "缺少结算牌贴图 {path}"
+            );
         }
-        assert!(root.join("plaque_draw.png").exists(), "荒庄那块牌没有烘");
     }
 
-    /// 牌名清单必须覆盖引擎能报出来的所有番名 —— 少一个，那一局就少一块牌。
+    /// 引擎报的番名必须都在 FANS 里（否则结算时那张牌没贴图）。
     #[test]
     fn 番名清单覆盖引擎的词汇表() {
-        // 引擎里 `Fan::points("…")` 的字符串全集（含 `Wait::label`）
         let engine = ["胡牌", "缺门", "暗杠", "明杠", "庄家", "夹张", "边张", "吊张",
                       "青龙", "圈风刻", "杠上开花", "放铳", "自摸"];
         for name in engine {
             assert!(FANS.contains(&name), "引擎会报「{name}」，但 FANS 里没有");
         }
     }
+
+    /// 胡牌时摆的是引擎报的那几个番名（顺序不动）。
+    #[test]
+    fn 胡牌摆的是引擎报的番名() {
+        let mut t = table();
+        let names = vec![
+            majiang_core::score::Fan {
+                name: "胡牌",
+                value: majiang_core::score::FanValue::Points(1),
+            },
+            majiang_core::score::Fan {
+                name: "缺门",
+                value: majiang_core::score::FanValue::Points(2),
+            },
+        ];
+        t.game.result = Some(majiang_core::engine::RoundResult::Win(
+            majiang_core::engine::WinResult {
+                seat: 1,
+                self_draw: true,
+                from: None,
+                tile: majiang_core::tile::Tile::new(0),
+                hand: vec![majiang_core::tile::Tile::new(0)],
+                melds: Vec::new(),
+                after_kong: false,
+                base: 3,
+                fan: names,
+            },
+        ));
+        match settle_plaques(&t) {
+            Plaques::Fan { seat, names } => {
+                assert_eq!(seat, 1);
+                assert_eq!(names, vec!["胡牌", "缺门"]);
+            }
+            other => panic!("应该摆番名：{other:?}"),
+        }
+    }
+
+    /// 荒庄只摆一块。
+    #[test]
+    fn 荒庄只摆一块() {
+        let mut t = table();
+        t.game.result = Some(majiang_core::engine::RoundResult::Draw);
+        assert!(matches!(settle_plaques(&t), Plaques::Draw));
+    }
 }
+

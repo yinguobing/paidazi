@@ -81,6 +81,7 @@ fn slide_to(from: Vec3, to: Vec3, arc: f32, delay: f32) -> Option<Slide> {
 #[allow(clippy::too_many_arguments)] // Bevy 系统参数多几个很正常
 pub fn sync_scene(
     mut commands: Commands,
+    view: Option<Res<crate::settle::SettleView>>,
     mut table: ResMut<Table>,
     time: Res<Time>,
     clock: Res<AudioClock>,
@@ -159,6 +160,22 @@ pub fn sync_scene(
         // 传**没缩放**的秒：`apply_anim` 会统一乘动画倍率。
         // 另外要等**声音落定**：念牌还没念完，下一家不该摸牌（用户："我牌还没念完他就动了"）
         draw_pause: draw_wait(&clock, time.elapsed_secs()),
+        // 结算视图：看成就牌的时候，赢家那侧的弃牌让位（用户 2026-11-19 定的切换）
+        hide_discards: {
+            let view = view.as_ref();
+            let ended = table.game.phase == majiang_core::engine::Phase::Ended;
+            match (ended, view) {
+                (true, Some(v)) if v.plaques => table
+                    .game
+                    .result
+                    .as_ref()
+                    .map(|r| match r {
+                        majiang_core::engine::RoundResult::Win(w) => w.seat,
+                        majiang_core::engine::RoundResult::Draw => 0,
+                    }),
+                _ => None,
+            }
+        },
     };
     // 顶视过渡里手牌层整排正在往外滑：这一帧重建出来的牌得**出生就在滑到的位置**，
     // 不然它会闪一帧原位（`scene::peek_hand_exit` 下一帧才补上）。

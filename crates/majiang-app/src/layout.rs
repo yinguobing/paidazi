@@ -223,6 +223,8 @@ pub struct Cfg {
     /// 下家整排手牌的**让位**也用这个数（见 `layout_hands` 里的 `slide_delay`）：
     /// 摸牌和让位是同一个动作的两半，各有各的延迟就成了"手先动、牌后到"。
     pub draw_pause: f32,
+    /// 结算时"这一家的弃牌暂时不显示"（换成成就牌视图时传赢家座位）。
+    pub hide_discards: Option<usize>,
 }
 
 impl Default for Cfg {
@@ -232,6 +234,7 @@ impl Default for Cfg {
             fast_forward: false,
             now: 0.0,
             draw_pause: 0.0,
+            hide_discards: None,
         }
     }
 }
@@ -979,6 +982,10 @@ fn layout_discards(game: &Game, mem: &mut SceneMemory, cfg: Cfg, out: &mut Vec<P
         (n, n + 1)
     };
     for (seat, p) in game.players.iter().enumerate() {
+        // 成就牌视图：赢家那侧的弃牌暂时收起来，把地方让给成就牌
+        if cfg.hide_discards == Some(seat) {
+            continue;
+        }
         let shown: &[Tile] = match &fake {
             Some(f) => &f[seat],
             None => &p.discards,
@@ -2379,6 +2386,7 @@ mod tests {
             &mut mem,
             Cfg {
                 draw_pause: 0.0,
+            hide_discards: None,
                 ..Cfg::default()
             },
         );
