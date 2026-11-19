@@ -135,6 +135,31 @@ pub fn table_from_saved(saved: &Saved) -> Option<Table> {
     Some(table)
 }
 
+/// 进牌局这一步该做什么 —— 三种来路的判断本身是个纯函数，好测。
+///
+/// 这张表值得单独存在，因为它错过一次：`apply(Start)` 只看"内存里有没有 `Table`"，
+/// 于是"关掉程序再进来、存档在磁盘上"被当成新开一局（PLAN 44.15）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EnterAction {
+    /// 内存里这一局还在（回菜单再继续）：什么都不建
+    ResumeInMemory,
+    /// 磁盘上有存档（刚启动 / 启动预载没跑成）：重放
+    ResumeFromDisk,
+    /// 新开一局
+    Fresh,
+}
+
+/// 三个输入就是三个事实：`Table` 在不在、是不是点了「新开一局」、磁盘上有没有存档。
+pub fn plan_enter(has_table: bool, fresh: bool, has_saved: bool) -> EnterAction {
+    if has_table && !fresh {
+        EnterAction::ResumeInMemory
+    } else if !fresh && has_saved {
+        EnterAction::ResumeFromDisk
+    } else {
+        EnterAction::Fresh
+    }
+}
+
 /// 进牌局：有旧局就继续，没有（或点了新开）就建新的。
 ///
 /// 三个分支，**每个分支只做自己该做的**：
@@ -160,25 +185,31 @@ pub fn enter_play(
     mut plates: Query<&mut crate::mechanism::Plate>,
     mut resume: ResMut<PendingResume>,
 ) {
-    // 1）继续：旧局还在（可能是启动时预载的），什么都不用建（镜头由 `enter_play_camera` 摆）
-    if table.is_some() && !fresh.0 {
-        fresh.0 = false;
-        if ui.is_empty()
-            && let Some(boot) = boot.as_deref()
-        {
-            install_ui(&mut commands, boot);
+    match plan_enter(table.is_some(), fresh.0, resume.0.is_some()) {
+        // 1）继续：旧局还在（可能是启动时预载的），什么都不用建（镜头由 `enter_play_camera` 摆）
+        EnterAction::ResumeInMemory => {
+            fresh.0 = false;
+            if ui.is_empty()
+                && let Some(boot) = boot.as_deref()
+            {
+                install_ui(&mut commands, boot);
+            }
+            return;
         }
-        return;
-    }
-    // 2）从磁盘继续
-    if !fresh.0
-        && let Some(saved) = resume.0.take()
-        && let Some(boot) = boot.as_deref()
-        && let Some(table) = table_from_saved(&saved)
-    {
-        install_game(&mut commands, &server, boot, table);
-        install_ui(&mut commands, boot);
-        return;
+        // 2）从磁盘继续
+        EnterAction::ResumeFromDisk => {
+            fresh.0 = false;
+            if let Some(saved) = resume.0.take()
+                && let Some(boot) = boot.as_deref()
+                && let Some(table) = table_from_saved(&saved)
+            {
+                install_game(&mut commands, &server, boot, table);
+                install_ui(&mut commands, boot);
+                return;
+            }
+            // 存档读不出来：往下掉成新开一局（`Fresh` 分支会把桌面上剩下的一起收掉）
+        }
+        EnterAction::Fresh => {}
     }
     // 3）新开：先把上一局的东西收干净
     fresh.0 = false;
@@ -274,4 +305,36 @@ pub fn save_on_exit(mut exits: MessageReader<AppExit>, table: Option<Res<Table>>
         info!("关程序：先把这一局写到磁盘");
     }
     save_session(table.as_deref());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 三种来路的判断：8 种组合全钉住。
+    ///
+    /// 其中这一条是 2026-11-19 的真事故：关掉程序再进来时 `Table` 还没有、
+    /// 磁盘上有存档 —— 必须"从磁盘继续"，不是"新开"。
+    #[test]
+    fn 进牌局该怎么走() {
+        use EnterAction::*;
+        // (有 Table, fresh, 有存档) -> 动作
+        let table = [
+            ((true, false, false), ResumeInMemory),
+            ((true, false, true), ResumeInMemory),
+            ((true, true, true), Fresh),   // 点「新开一局」：拆掉重开
+            ((true, true, false), Fresh),
+            ((false, false, true), ResumeFromDisk), // ← 关程序再进来
+            ((false, false, false), Fresh),         // 全新机器
+            ((false, true, true), Fresh),           // 点「新开一局」但内存里本来没有
+            ((false, true, false), Fresh),
+        ];
+        for ((has_table, fresh, has_saved), want) in table {
+            assert_eq!(
+                plan_enter(has_table, fresh, has_saved),
+                want,
+                "Table={has_table} fresh={fresh} 存档={has_saved}"
+            );
+        }
+    }
 }
