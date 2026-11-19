@@ -58,6 +58,11 @@ impl CloseUp {
     }
 }
 
+/// 离开牌局：把状态机清掉（否则回菜单再进来会接着演上一次没演完的镜头）。
+pub fn reset(mut close: ResMut<CloseUp>) {
+    *close = CloseUp::default();
+}
+
 /// 触发：日志里新出现一个「杠」。
 ///
 /// 目标是那组副露的中心 —— 用 `scene::meld_pose` 重新算一遍，不依赖实体查询
@@ -168,24 +173,38 @@ pub fn drive_closeup(
     t += dt;
     close.elapsed = Some(t);
 
+    let total = pin + hold + pout;
+    // **收尾必须先做，再做镜头**：以前这段写在"w > 0 才走到"的后面，
+    // 而 w 一归零就 `return` 了 —— 于是 `close.elapsed` 永远清不掉、手牌层相机
+    // 永远停在 `is_active = false`。用户："对家杠了，镜头推过去又回来，我的手牌消失了。"
+    let finished = t > total;
+    if finished {
+        close.elapsed = None;
+        close.shot = None;
+        close.stage = "done";
+        if let Ok(mut cam) = hand_cam.single_mut() {
+            cam.is_active = true;
+        }
+        if let Ok(mut tf) = camera.single_mut() {
+            *tf = match rig.as_deref() {
+                Some(rig) => {
+                    scene::camera_transform(rig.pitch_deg, rig.height, rig.back, rig.overhead)
+                }
+                None => *tf,
+            };
+        }
+        return;
+    }
+
     let w = push_weight(t, pin, hold, pout);
     if let Ok(mut tf) = camera.single_mut() {
         // **基准机位每帧从 rig 重新算**，不是在当前 transform 上累加：
-        // 碰可以连着来（一局好几碰），累加会让镜头一步一步往前爬，
-        // 而且 `camera_control` 只在"用户动了"时才写回，没人把它拉回去。
+        // 碰可以连着来，累加会让镜头一步一步往前爬，而 `camera_control` 只在
+        // "用户动了"时才写回，没人把它拉回去。
         let base = match rig.as_deref() {
             Some(rig) => scene::camera_transform(rig.pitch_deg, rig.height, rig.back, rig.overhead),
             None => *tf,
         };
-        if w <= 0.0 {
-            // 收完了：把机位**明确写回** rig 的基准位。
-            // `camera_control` 只在"用户动了"的时候才写，不还原的话镜头会停在上一次
-            // 混出来的位置（推入的最后几帧只剩千分之几，肉眼看不出来，但那不是基准位）
-            if t > pin + hold + pout {
-                *tf = base;
-            }
-            return;
-        }
         match shot {
             Shot::Kong => {
                 let target = close.target;
@@ -203,22 +222,11 @@ pub fn drive_closeup(
     }
 
     // 近景期间关掉手牌层：那一层是"屏幕下方的一排牌"，会挡在近景前面
-    if shot == Shot::Kong {
-        let hide = w > 0.0;
-        if let Ok(mut cam) = hand_cam.single_mut()
-            && cam.is_active == hide
-        {
-            cam.is_active = !hide;
-        }
-    }
-
-    if t > pin + hold + pout {
-        close.elapsed = None;
-        close.shot = None;
-        close.stage = "done";
-        if let Ok(mut cam) = hand_cam.single_mut() {
-            cam.is_active = true;
-        }
+    if shot == Shot::Kong
+        && let Ok(mut cam) = hand_cam.single_mut()
+        && cam.is_active
+    {
+        cam.is_active = false;
     }
 }
 
@@ -238,4 +246,56 @@ fn push_weight(t: f32, pin: f32, hold: f32, pout: f32) -> f32 {
 fn smooth(x: f32) -> f32 {
     let x = x.clamp(0.0, 1.0);
     x * x * (3.0 - 2.0 * x)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::ecs::system::RunSystemOnce;
+    use std::time::Duration;
+
+    /// 近景演完必须把**手牌层相机**还回来，状态机也要复位。
+    ///
+    /// 这条盯的是用户报的那个 bug："对家杠了，镜头推过去又回来，我的手牌消失了。"
+    /// 原因是"收尾"那段写在了 `w > 0` 的分支后面，w 一归零就 `return` ——
+    /// 手牌层相机永远停在 `is_active = false`。
+    #[test]
+    fn 近景结束要把手牌层还回来() {
+        let mut app = App::new();
+        app.init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .insert_resource(Time::<()>::default())
+            .init_resource::<CloseUp>();
+        app.world_mut()
+            .spawn((MainCamera, Transform::from_xyz(0.0, 1.2, 2.0)));
+        let hand = app
+            .world_mut()
+            .spawn((
+                crate::scene::HandCamera,
+                Camera {
+                    is_active: true,
+                    ..default()
+                },
+            ))
+            .id();
+        {
+            let mut close = app.world_mut().resource_mut::<CloseUp>();
+            close.elapsed = Some(0.0);
+            close.shot = Some(Shot::Kong);
+            close.target = Vec3::new(0.3, 0.0, -0.2);
+        }
+        // 16 ms 一帧，跑满 3 秒（推入 0.45 + 停 0.8 + 回位 0.5）
+        for _ in 0..190 {
+            app.world_mut()
+                .resource_mut::<Time<()>>()
+                .advance_by(Duration::from_millis(16));
+            let _ = app.world_mut().run_system_once(drive_closeup);
+        }
+        let cam = app.world().get::<Camera>(hand).expect("手牌相机还在");
+        assert!(cam.is_active, "近景结束后手牌层相机必须恢复（否则手牌从屏幕上消失）");
+        assert!(
+            app.world().resource::<CloseUp>().elapsed.is_none(),
+            "状态机没有复位：会一直停在收尾那一帧"
+        );
+    }
 }

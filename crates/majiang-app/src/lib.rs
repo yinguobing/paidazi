@@ -168,7 +168,7 @@ pub fn run() {
     // 进牌局：有遗留的局就接着打，没有（或点了「新开一局」）才建新的
     .add_systems(OnEnter(AppState::Play), (session::enter_play, scene::enter_play_camera))
     // 离场**不再拆局**：桌面、牌、账都留着，回菜单再点「继续对局」还是这一局
-    .add_systems(OnExit(AppState::Play), scene::leave_play_camera)
+    .add_systems(OnExit(AppState::Play), (scene::leave_play_camera, closeup::reset))
     .add_systems(
         Update,
         boot::begin_play.run_if(in_state(AppState::Play)),
