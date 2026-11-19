@@ -106,7 +106,13 @@ pub enum Anim {
     /// 给新摸的牌 —— 但那张牌还在上家弃牌的动画里飞着，让位必须跟它一起发生。
     /// 以前让位是零延迟：上家的牌刚出手，下一家的整排手牌就自己先滑开了，
     /// 看着像"手在动但牌还没来"（用户报的动画顺序瑕疵）。
-    Slide { from: Vec3, arc: f32, delay: f32 },
+    Slide {
+        from: Vec3,
+        arc: f32,
+        delay: f32,
+        /// 覆盖默认滑动时长（手牌挪位用默认；牌墙入场要慢一些）
+        dur: Option<f32>,
+    },
     /// 摊牌：从"立着"的那个位姿**插值**到布局给的"躺平"位姿。
     ///
     /// 以前是从 `base_rot` 里反解出朝向再算俯仰 —— 左右两家（面朝 ±90°）算出来的
@@ -649,6 +655,7 @@ fn layout_hands(
                         from: from_pos,
                         arc: hop,
                         delay: slide_delay,
+                        dur: None,
                     });
                 }
             }
@@ -1074,6 +1081,7 @@ fn layout_discards(game: &Game, mem: &mut SceneMemory, cfg: Cfg, out: &mut Vec<P
                     from,
                     arc: 0.0,
                     delay: 0.045 * i as f32,
+                    dur: None,
                 });
             }
             out.push(placement);
@@ -1088,7 +1096,6 @@ fn layout_discards(game: &Game, mem: &mut SceneMemory, cfg: Cfg, out: &mut Vec<P
 /// 用户 2026-11-20："牌墙现在是'闪现'在桌面上的，太突然。" 发牌被推迟 `WALL_RISE`
 /// （见 `deal::round_delay`），所以不会出现"牌从还没浮出来的格子里飞走"。
 const WALL_RISE_FROM: f32 = 0.060;
-const WALL_RISE_STAGGER: f32 = 0.004;
 
 fn layout_wall(game: &Game, new_round: bool, out: &mut Vec<Placement>) {
     let (front, back) = wall_eaten(game);
@@ -1111,7 +1118,8 @@ fn layout_wall(game: &Game, new_round: bool, out: &mut Vec<Placement>) {
             placement.anims.push(Anim::Slide {
                 from: pose.translation - Vec3::Y * WALL_RISE_FROM,
                 arc: 0.0,
-                delay: idx as f32 * WALL_RISE_STAGGER,
+                delay: idx as f32 * crate::deal::WALL_RISE_STAGGER,
+                dur: Some(crate::deal::WALL_RISE_DUR),
             });
         }
         out.push(placement);
@@ -2451,8 +2459,8 @@ mod tests {
         }
         let last = *delays.last().unwrap();
         assert!(
-            (0.25..0.45).contains(&last),
-            "最后一张的延迟 {last:.3}s 不在合理范围"
+            (0.45..0.55).contains(&last),
+            "最后一张的延迟 {last:.3}s 不在合理范围（放慢之后 82 × 6 ms ≈ 0.49）"
         );
     }
 

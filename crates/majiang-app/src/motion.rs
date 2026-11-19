@@ -63,12 +63,13 @@ pub fn slide_pos(from: Vec3, to: Vec3, k: f32, arc: f32) -> Vec3 {
 /// 手牌挪位置：从 `from` 滑回静止位（目标就是 `TileView::base`）。
 ///
 /// 位置没变就不挂 —— 否则每次重建整排都会"动一下"。
-fn slide_to(from: Vec3, to: Vec3, arc: f32, delay: f32) -> Option<Slide> {
+/// `dur` 有值就覆盖默认滑动时长（牌墙入场要慢）。
+fn slide_with_dur(from: Vec3, to: Vec3, arc: f32, delay: f32, dur: Option<f32>) -> Option<Slide> {
     ((from - to).length() > 1e-4).then(|| Slide {
         from,
         arc,
         delay,
-        dur: tuning().slide_dur(),
+        dur: dur.unwrap_or_else(|| tuning().slide_dur()),
         elapsed: 0.0,
     })
 }
@@ -404,8 +405,14 @@ fn apply_anim(
                     elapsed: *elapsed,
                 });
             }
-            layout::Anim::Slide { from, arc, delay } => {
-                if let Some(slide) = slide_to(*from, p.pose.translation, *arc, *delay * scale) {
+            layout::Anim::Slide { from, arc, delay, dur } => {
+                if let Some(slide) = slide_with_dur(
+                    *from,
+                    p.pose.translation,
+                    *arc,
+                    *delay * scale,
+                    dur.map(|d| d * scale),
+                ) {
                     if let Some(seat) = p.spec.seat {
                         stats.slides[seat] += 1;
                     }

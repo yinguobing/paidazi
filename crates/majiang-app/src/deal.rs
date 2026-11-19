@@ -13,11 +13,11 @@ use majiang_core::tile::Tile;
 /// 一把抓几张。真实牌桌上四张。
 const GROUP_SIZE: usize = 4;
 /// 同一把里前一张和后一张的间隔
-const TILE_STAGGER: f32 = 0.03;
+const TILE_STAGGER: f32 = 0.045;
 /// 从上家换到下家的间隔
-const SEAT_SLOT: f32 = 0.06;
+const SEAT_SLOT: f32 = 0.085;
 /// 一把抓完再等一口
-const GROUP_PAUSE: f32 = 0.09;
+const GROUP_PAUSE: f32 = 0.14;
 /// 一手牌抓完到下一手开始（四家各一把）
 const GROUP_LEN: f32 = SEAT_SLOT * GROUP_SIZE as f32 + GROUP_PAUSE;
 /// 一张牌从牌墙飞到手牌的**基准**时长（秒）。排程和音频等待用它当"一手有多长"，
@@ -129,16 +129,26 @@ pub fn deal_steps(wall_front: &[Tile], deal_count: usize, dealer: usize) -> Vec<
     steps
 }
 
-/// 开局时牌墙要"长出来"用多久 —— 发牌得等它长完，不然牌从还没浮出来的格子里飞走。
+/// 牌墙升起：每张牌上升的时长，以及相邻两张的错开量。
 ///
-/// 用户 2026-11-20："牌墙现在是'闪现'在桌面上的，太突然。"
-pub const WALL_RISE: f32 = 0.45;
+/// 用户 2026-11-20："能不能适当放缓牌墙升起和发牌的时间，顺便在升起和发牌中间
+/// 适当停顿一下？这个游戏的节奏不需要那么快。"
+pub const WALL_RISE_DUR: f32 = 0.36;
+pub const WALL_RISE_STAGGER: f32 = 0.006;
+/// 一局最多 83 张墙牌，最后一张的开始时刻 + 它自己的上升时长 = 整墙长完的时刻。
+pub const WALL_RISE: f32 = WALL_RISE_STAGGER * 82.0 + WALL_RISE_DUR;
+/// 墙长完到第一张发牌之间**停一下**：让人看清"墙摆好了"，再开始发。
+pub const DEAL_GAP: f32 = 0.28;
 
 /// 第 `round` 轮里第 `k` 家的出发时刻（`k` = 4 表示这一轮发完之后）。
 pub fn round_delay(round: usize, k: usize) -> f32 {
     let group = round / GROUP_SIZE;
     let within = round % GROUP_SIZE;
-    WALL_RISE + group as f32 * GROUP_LEN + k as f32 * SEAT_SLOT + within as f32 * TILE_STAGGER
+    WALL_RISE
+        + DEAL_GAP
+        + group as f32 * GROUP_LEN
+        + k as f32 * SEAT_SLOT
+        + within as f32 * TILE_STAGGER
 }
 
 #[cfg(test)]
@@ -296,16 +306,19 @@ mod tests {
         );
 
         let total = plan.total();
+        // 用户 2026-11-20 要求放慢：墙升起 0.85 + 停顿 0.28 + 发牌 ~1.8 + 飞行 0.2 ≈ 3.1s
         assert!(
-            (1.2..2.5).contains(&total),
-            "整场发牌应当一秒多，实际 {total:.2}s"
+            (2.5..3.6).contains(&total),
+            "整场（墙升+发牌）应当三秒上下，实际 {total:.2}s"
         );
-        // 第一张不是立刻出发：先让牌墙长出来（`WALL_RISE`），再发牌
+        // 第一张不是立刻出发：先让牌墙长出来，**再停一下**（`DEAL_GAP`），然后才发牌
         let first = plan.steps.iter().map(|s| s.delay).fold(f32::MAX, f32::min);
+        let want = WALL_RISE + DEAL_GAP;
         assert!(
-            (first - WALL_RISE).abs() < 1e-6,
-            "第一张应当在牌墙长完之后出发（{first:.3}s，期望 {WALL_RISE:.3}s）"
+            (first - want).abs() < 1e-6,
+            "第一张应当在墙长完+停顿之后出发（{first:.3}s，期望 {want:.3}s）"
         );
+
 
         // 每家自己那一把是连着来的：第一组四张在一张牌飞行的时间里全出发
         let first_group: Vec<f32> = plan
