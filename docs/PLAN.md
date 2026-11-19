@@ -3865,3 +3865,20 @@ review 见 `docs/REVIEW-2026-11-19.md`（规模/函数长度/双向依赖/问题
 
 还没做（写进 review 的待办）：App 级集成测试、拆 `Table` 的两个角色、
 拆 `menu.rs`/`scene.rs`、场景参数进 tuning、过渡状态统一、打掉双向依赖。
+
+### 46. 第二轮：把 review 的待办做完（2026-11-19 上午）
+
+用户："都做"。review 的六条待办里做完五条（详情见 `docs/REVIEW-2026-11-19.md` 第六节）：
+
+1. `majiang-app` 变库（`lib.rs`）+ 无头 App 测试 4 条（装局资源清单、预载不建 UI、
+   没存档不装、Live 判据）；248 测试。
+2. `session::Live`：`Table` 不再兼职"桌上有局"。
+3. `menu.rs` 1765 → `menu/{mod,room,anim,ui}`；`scene.rs` 3897 → `scene/{mod,mesh,camera,light}`。
+4. 灯参数收成 `LightsTune` 一张表；改前改后的像素差在噪声范围内（0.112% vs 0.088%）。
+5. `CameFromPlay` 归 session、开机机位改资源传递 → `scene` 不再依赖 `menu`。
+
+**坑**：run condition 写成 `fn f(x: Option<Res<T>>) -> bool`，资源不在时依然判真；
+必须用 `resource_exists::<T>`。这条写进代码注释和 review 了。
+
+没做：把 18 对双向依赖继续打散（等于重新分层）、三个过渡标志合成枚举、
+剩下的单次诊断型 env 开关（有意留在调用处）。
