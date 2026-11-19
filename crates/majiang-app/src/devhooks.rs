@@ -175,10 +175,13 @@ pub fn scripted_keys(
     let now_state = *state.get();
     let switched = *last_state != Some(now_state);
     if switched {
-        // 换页了：上一页按住的全松开，帧号从 1 重新数
+        // 换页了：上一页按住的全松开，帧号从 1 重新数 ——
+        // 不然"第二次进菜单"要接着上次的帧号写，脚本没法读。
         for k in held.drain(..) {
             keys.release(k);
         }
+        *menu_frames = 0;
+        *play_frames = 0;
         *last_state = Some(now_state);
     }
     let (label, now) = match now_state {

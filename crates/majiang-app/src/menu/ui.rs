@@ -47,7 +47,13 @@ pub fn menu_input(
         // **光标真的动了，悬停才接管焦点**。用户报的"上下键没反应"就是这么来的：
         // 光标恰好停在某一项上，`focused_entity` 优先用 `hovered`，
         // 方向键改的 `focus` 永远显示不出来。
-        let moved = nav.last_cursor != Some(cursor);
+        //
+        // 进菜单的第一帧（`last_cursor = None`）不算"动了"：光标可能是在牌局里
+        // 拖过牌、位置没变，不该一开菜单就把记住的焦点抢走。
+        let moved = match nav.last_cursor {
+            Some(prev) => prev != cursor,
+            None => false,
+        };
         nav.last_cursor = Some(cursor);
         // 只在**打中**的时候改悬停，打不中（比如光标在菜单外面）就保持上一次 ——
         // 否则标记会跳回键盘焦点那一项，看着像在乱跳。
@@ -68,6 +74,11 @@ pub fn menu_input(
 
     // ---- 键盘 ----
     let n = rows.len();
+    // 焦点是跨次记忆的（Esc 回牌局再开菜单还在原来那一项），但条目会变
+    // （没局时「新开一局」不出现）：越界就夹回当前页最后一条
+    if n > 0 && nav.focus >= n {
+        nav.focus = n - 1;
+    }
     if n > 0 {
         let down = keys.just_pressed(KeyCode::ArrowDown);
         let up = keys.just_pressed(KeyCode::ArrowUp);

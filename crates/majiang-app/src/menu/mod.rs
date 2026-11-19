@@ -148,8 +148,11 @@ pub struct MenuNav {
     pub focus: usize,
     /// 鼠标悬停的条目
     pub hovered: Option<Entity>,
-    /// 从哪一页进来的（返回时弹回去，三级菜单就靠它）
-    pub history: Vec<u8>,
+    /// 从哪一页、哪一项进来的（返回时都弹回去）。
+    ///
+    /// 存 `(页, 焦点下标)`：从「设置」进二级页再 Esc 回来，光标应该还停在「设置」上 ——
+    /// 只存页号的话回来会跳回第一项，用户得多按几下。
+    pub history: Vec<(u8, usize)>,
     /// 退场动画的文字透明度（1 = 正常，0 = 全透明）
     pub fade: f32,
     /// 上一帧光标在哪。**只有光标真的动了才让悬停接管焦点** ——
@@ -453,23 +456,24 @@ pub fn apply(
             exit.write(AppExit::Success);
         }
         MenuAct::Settings => {
-            nav.history.push(nav.page);
+            nav.history.push((nav.page, nav.focus));
             nav.page = 1;
             nav.focus = 0;
         }
         MenuAct::About => {
-            nav.history.push(nav.page);
+            nav.history.push((nav.page, nav.focus));
             nav.page = 2;
             nav.focus = 0;
         }
         MenuAct::Rules => {
-            nav.history.push(nav.page);
+            nav.history.push((nav.page, nav.focus));
             nav.page = 3;
             nav.focus = choice.rule;
         }
         MenuAct::Back => {
-            nav.page = nav.history.pop().unwrap_or(0);
-            nav.focus = 0;
+            let (page, focus) = nav.history.pop().unwrap_or((0, 0));
+            nav.page = page;
+            nav.focus = focus;
         }
         MenuAct::Rule(i) => {
             choice.rule = i.min(RULES.len() - 1);

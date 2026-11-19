@@ -66,12 +66,17 @@ pub fn enter(
         return;
     };
     nav.history.clear();
+    // **不重置 `focus` / `page`**：Esc 回牌局、再 Esc 开菜单，光标应该还在原来那一项
+    // （用户 2026-11-19 定："下次开菜单光标还停在「设置」上，不用每次从第一条按"）。
+    // 但把光标记忆清掉：进菜单的第一帧不让"悬停"抢焦点（见 `menu_input`）。
+    nav.last_cursor = None;
     leave.active = false;
     leave.t = 0.0;
 
     // 从牌局回来：**反向过渡** —— 镜头先停在坐姿，再退到菜单机位，文字同时淡入
     let came_from_play = came.0;
     came.0 = false;
+    bevy::log::info!("主菜单：光标在第 {} 项（页 {}）", nav.focus, nav.page);
     bevy::log::info!(
         "主菜单：从牌局回来 = {came_from_play}，内存里有局 = {}（{}），磁盘上有存档 = {}",
         session.is_some(),
