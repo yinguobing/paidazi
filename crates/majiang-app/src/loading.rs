@@ -155,7 +155,14 @@ pub fn setup(
     //
     // 牌面用「發」（`32-Hatsu.png`）：单张牌里最认得出的一个，绿字在象牙底上也够亮
     let zoom = Vec3::splat(TILE_SCALE * TILE_ZOOM);
-    let body = meshes.add(crate::scene::scaled_mesh(crate::tile_mesh::body_mesh(), zoom));
+    // **牌身分两段**：前面 2/3 象牙、后面 1/3 深绿 —— 和桌上那张牌同一套切法。
+    // 用户 2026-11-20："loading 界面的牌，牌身不是两段的，和游戏界面的不一样。"
+    let body_scaled = crate::scene::scaled_mesh(crate::tile_mesh::body_mesh(), zoom);
+    let thick = crate::scene::TILE_T / TILE_SCALE * zoom.x; // 放大后的牌厚
+    let (body_front, body_back) =
+        crate::scene::split_body_z(&body_scaled, -thick / 6.0);
+    let body_front = meshes.add(body_front);
+    let body_back = meshes.add(body_back);
     // 牌面要切线 + 法线图：这一屏的牌放大 2.6 倍、又被一盏主光和一盏轮廓光夹着打，
     // 是**唯一能看清牌面刻痕的地方**（手牌在屏幕上只有 90 px，刻槽不到 2 px）
     let face = meshes.add(
@@ -171,9 +178,14 @@ pub fn setup(
         perceptual_roughness: 0.38,
         ..default()
     });
+    // 跟桌面上那张牌**同一支绿**（`scene` 里的 `green_color`），否则加载界面
+    // 和牌局里的牌背不像同一副牌
+    let green_color = Color::srgb(0.090, 0.280, 0.200);
     let green = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.08, 0.26, 0.17),
-        perceptual_roughness: 0.62,
+        base_color: green_color,
+        emissive: LinearRgba::from(green_color) * 0.05,
+        perceptual_roughness: 0.34,
+        clearcoat: 0.12,
         ..default()
     });
     let face_mat = materials.add(StandardMaterial {
@@ -217,8 +229,13 @@ pub fn setup(
         ))
         .with_children(|tile| {
             tile.spawn((
-                Mesh3d(body),
-                MeshMaterial3d(ivory),
+                Mesh3d(body_front),
+                MeshMaterial3d(ivory.clone()),
+                bevy::light::NotShadowCaster,
+            ));
+            tile.spawn((
+                Mesh3d(body_back),
+                MeshMaterial3d(green.clone()),
                 bevy::light::NotShadowCaster,
             ));
             tile.spawn((
