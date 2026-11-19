@@ -1658,7 +1658,8 @@ fn discard_base_cols() -> usize {
 /// 摆法是"两排各 `base` 列，再一对一对往右长"。base=8 时 20 张正好是 10 列
 /// （横向 10 × 33.2 = 332 mm），第 21 张要 11 列、左右各多出半格，
 /// 外沿就压到隔壁那家的牌河上（`table-layout.html` 和工作台实算都是这个数）。
-/// 真实对局里一家最多打十几张，20 够用；超了就是代码 bug，不是布局问题。
+/// 牌堆那边给的上限是 21（发完牌后牌墙 83 张，一家最多摸 ⌈83/4⌉ 次左右），
+/// 所以**真正卡住的是几何**：20。真实对局里一家最多打十几张，够用。
 pub const DISCARD_CAP: usize = 20;
 
 fn discard_slot(index: usize, total: usize) -> (usize, usize, usize) {

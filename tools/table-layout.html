@@ -406,16 +406,22 @@ function refreshInputs(){
   document.querySelectorAll("input[data-k]").forEach(inp=>{inp.value = P[inp.dataset.k];});
 }
 
-const RULES = {"手牌":"规则 14", "副露":"规则 4 组", "牌墙":"规则 17 墩"};
+/* 牌堆/规则给的上限：整副 136 张（34 种 × 4）。
+   发完 4×13 张、庄家再摸一张 → 牌墙剩 83 张（不是 84，庄家已经摸过一手）。
+   弃牌：一共 83 次摸牌，一家最多摸到 ⌈83/4⌉ 次左右 → 21 张。
+   结算牌：番名最多 11 个（引擎里 fan.push 一共 11 处）。 */
+const DECK = {"弃牌":21, "手牌":14, "副露":4, "结算":11, "牌墙":17, "风位":5};
 function reportCapacity(){
   const caps = {};
   for(const k of ["弃牌","手牌","副露","结算","牌墙"]) caps[k] = capacity(k);
   const cur = {"弃牌":P.discardCount, "手牌":P.handCount,
                 "副露":P.meldGroups, "结算":P.plaqueCount, "牌墙":P.wallPerSide};
-  const lines = ["区域        当前   几何上限   规则"];
+  const lines = ["区域      当前   几何   牌堆/规则   采用"];
   for(const k of ["弃牌","手牌","副露","结算","牌墙"]){
-    const over = cur[k] > caps[k];
-    lines.push(`${k.padEnd(6)} ${String(cur[k]).padStart(4)}  ${String(caps[k]).padStart(6)}     ${RULES[k]||"—"}${over?"   ← 超了":""}`);
+    const deck = DECK[k];
+    const use = Math.min(caps[k], deck);
+    const over = cur[k] > use;
+    lines.push(`${k.padEnd(5)} ${String(cur[k]).padStart(4)} ${String(caps[k]).padStart(6)}   ${String(deck).padStart(6)}   ${String(use).padStart(5)}${over?"  ← 超了":""}`);
   }
   const el = document.getElementById("capacity");
   el.className = "readout" + (Object.keys(caps).some(k=>cur[k]>caps[k]) ? " warn" : " ok");
