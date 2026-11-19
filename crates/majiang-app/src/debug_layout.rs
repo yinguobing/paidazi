@@ -1,0 +1,168 @@
+//! 布局调试：在**游戏里**手动挪"结算徽章群"和"避让后的弃牌区"。
+//!
+//! `MJ3D_LAYOUT_DEBUG=1` 打开（默认关，正常游玩一点不受影响）。打开后：
+//!
+//! | 键 | 作用 |
+//! |---|---|
+//! | `[` / `]` | 切换目标：徽章群 / 弃牌区 |
+//! | 方向键 | 徽章群：←→ 沿桌沿、↑↓ 沿径向；弃牌区：←→ 让位距离 |
+//! | Shift | 步长 2 mm → 10 mm |
+//! | `0` | 当前目标归零 |
+//!
+//! 为什么做成**运行时可调**而不是改代码重编：桌心那圈是"方位字 + 动作牌 + 弃牌 +
+//! 结算牌 + 牌墙"五样东西挤在 0.9 m 里，参数一动全动。离线算出"差不多"的数，
+//! 进游戏一看还得再挪 3 mm —— 那就得能当场挪。
+//!
+//! 调好以后把日志里那行抄进代码（`PLAQUE_R` / `DISCARD_GATHER_SHIFT`）。
+
+use bevy::input::ButtonInput;
+use bevy::prelude::*;
+use std::sync::atomic::{AtomicI32, Ordering};
+
+/// 徽章群相对默认位置的两个偏移（毫米）。layout 那边直接读，不走 Resource
+/// （`discard_pose_gathered` 是纯函数，塞不进 ECS）。
+static PLAQUE_ALONG_MM: AtomicI32 = AtomicI32::new(0);
+static PLAQUE_RADIAL_MM: AtomicI32 = AtomicI32::new(0);
+static GATHER_EXTRA_MM: AtomicI32 = AtomicI32::new(0);
+
+/// 徽章群偏移（米）：沿桌沿、沿径向。
+pub fn plaque_offset() -> (f32, f32) {
+    (
+        PLAQUE_ALONG_MM.load(Ordering::Relaxed) as f32 / 1000.0,
+        PLAQUE_RADIAL_MM.load(Ordering::Relaxed) as f32 / 1000.0,
+    )
+}
+
+/// 弃牌让位额外推开多远（米，可为负）。
+pub fn gather_extra() -> f32 {
+    GATHER_EXTRA_MM.load(Ordering::Relaxed) as f32 / 1000.0
+}
+
+#[derive(Resource, Debug)]
+pub struct DebugLayout {
+    pub on: bool,
+    /// 0 = 徽章群，1 = 避开的弃牌区
+    pub target: usize,
+    pub along_mm: i32,
+    pub radial_mm: i32,
+    pub extra_mm: i32,
+}
+
+impl Default for DebugLayout {
+    fn default() -> Self {
+        Self {
+            on: std::env::var("MJ3D_LAYOUT_DEBUG").is_ok_and(|v| v != "0"),
+            target: 0,
+            along_mm: 0,
+            radial_mm: 0,
+            extra_mm: 0,
+        }
+    }
+}
+
+impl DebugLayout {
+    fn publish(&self) {
+        PLAQUE_ALONG_MM.store(self.along_mm, Ordering::Relaxed);
+        PLAQUE_RADIAL_MM.store(self.radial_mm, Ordering::Relaxed);
+        GATHER_EXTRA_MM.store(self.extra_mm, Ordering::Relaxed);
+    }
+}
+
+/// 按键 → 偏移量。只在调试模式里跑。
+///
+/// `table.dirty = true` 是**关键**：布局只脏了才重建（见 `motion::sync_scene`），
+/// 不催它的话弃牌区不会跟着动，看起来就像"按键没反应"。
+pub fn hotkeys(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut d: ResMut<DebugLayout>,
+    mut table: Option<ResMut<crate::play::Table>>,
+) {
+    if !d.on {
+        return;
+    }
+    let mut changed = false;
+
+    if keys.just_pressed(KeyCode::BracketLeft) || keys.just_pressed(KeyCode::BracketRight) {
+        d.target = 1 - d.target;
+        changed = true;
+    }
+    let step = if keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight) {
+        10
+    } else {
+        2
+    };
+    let mut dx = 0;
+    let mut dy = 0;
+    if keys.just_pressed(KeyCode::ArrowLeft) {
+        dx -= step;
+    }
+    if keys.just_pressed(KeyCode::ArrowRight) {
+        dx += step;
+    }
+    if keys.just_pressed(KeyCode::ArrowUp) {
+        dy += step;
+    }
+    if keys.just_pressed(KeyCode::ArrowDown) {
+        dy -= step;
+    }
+    if dx != 0 || dy != 0 {
+        changed = true;
+        if d.target == 0 {
+            d.along_mm += dx;
+            d.radial_mm += dy;
+        } else {
+            d.extra_mm += dx;
+        }
+    }
+    if keys.just_pressed(KeyCode::Digit0) {
+        changed = true;
+        match d.target {
+            0 => {
+                d.along_mm = 0;
+                d.radial_mm = 0;
+            }
+            _ => d.extra_mm = 0,
+        }
+    }
+
+    if changed {
+        d.publish();
+        if let Some(t) = table.as_mut() {
+            t.dirty = true;
+        }
+        let which = if d.target == 0 { "徽章群" } else { "弃牌区" };
+        info!(
+            "布局调试〔{which}〕徽章群 沿边 {:+.0} mm / 径向 {:+.0} mm ｜ 弃牌让位 {:+.0} mm",
+            d.along_mm, d.radial_mm, d.extra_mm
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 默认必须是关的：正常游玩不能被这套按键碰到。
+    #[test]
+    fn 默认关闭() {
+        // 测试进程里一般没有这个环境变量；有的话也至少不能是"没设却开着"
+        if std::env::var("MJ3D_LAYOUT_DEBUG").is_err() {
+            assert!(!DebugLayout::default().on);
+        }
+    }
+
+    /// 发布/读取这条线要通：毫米进、米出，符号不变。
+    #[test]
+    fn 偏移发布与读取() {
+        let d = DebugLayout {
+            on: true,
+            target: 0,
+            along_mm: 0,
+            radial_mm: 0,
+            extra_mm: 0,
+        };
+        d.publish();
+        assert_eq!(gather_extra(), 0.0);
+        assert_eq!(plaque_offset(), (0.0, 0.0));
+    }
+}

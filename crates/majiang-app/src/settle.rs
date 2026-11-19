@@ -413,12 +413,17 @@ pub fn sync_totals(
 /// `key` 用来判断"要不要重摆"：圈局 + 座位 + 番名列表。只比字符串，不比实体。
 fn wanted(table: &Table) -> (String, Plaques) {
     let plaques = settle_plaques(table);
+    let (da, dr) = crate::debug_layout::plaque_offset();
+    // 偏移也算进 key：调一下就得重摆，否则实体还停在老位置
     let key = match &plaques {
         Plaques::None => String::new(),
-        Plaques::Draw => format!("draw:{}", table.series.round_no),
-        Plaques::Fan { seat, names } => {
-            format!("fan:{}:{}:{}", table.series.round_no, seat, names.join(","))
-        }
+        Plaques::Draw => format!("draw:{}:{da:.3}:{dr:.3}", table.series.round_no),
+        Plaques::Fan { seat, names } => format!(
+            "fan:{}:{}:{}:{da:.3}:{dr:.3}",
+            table.series.round_no,
+            seat,
+            names.join(",")
+        ),
     };
     (key, plaques)
 }
@@ -509,7 +514,8 @@ fn spawn_plaque(
     };
     // 径向：以 PLAQUE_R 为中线，按排数上下展开
     let outward = base.normalize_or_zero();
-    let pos = base + dir * (t * grid.pitch_along) + outward * (radial * grid.pitch_radial)
+    let (da, dr) = crate::debug_layout::plaque_offset();
+    let pos = base + dir * (t * grid.pitch_along + da) + outward * (radial * grid.pitch_radial + dr)
         + Vec3::Y * TABLE_TOP_Y;
     let rest_y = TABLE_TOP_Y + PLAQUE_T / 2.0;
     commands

@@ -1767,7 +1767,10 @@ pub fn discard_pose_gathered(seat: usize, index: usize, total: usize, band_half:
         - 0.005;
     // 让开结算牌需要推到多远：结算牌半宽 + 间隙 + 半张牌 + 这一组的横向半宽
     let need = band_half + DISCARD_CLEARANCE + TILE_W / 2.0 + inner;
-    let shift = need.max(DISCARD_GATHER_SHIFT).min(room);
+    // 调试模式可以在游戏里把这一组再往外/往里推（`debug_layout`）
+    let shift = (need + crate::debug_layout::gather_extra())
+        .max(DISCARD_GATHER_SHIFT)
+        .min(room);
     // 让不开（结算牌那排太长）：**整组往里挪两排**。深处离结算牌的径向已经够远，
     // 横向就不必硬挤，也就不会顶到牌墙或隔壁那家。
     let deep = need > room;

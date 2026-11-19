@@ -18,6 +18,7 @@ pub mod audio_durations;
 pub mod boot;
 pub mod chips;
 pub mod closeup;
+pub mod debug_layout;
 pub mod deal;
 pub mod devhooks;
 pub mod driver;
@@ -151,6 +152,7 @@ pub fn run() {
     })
     .init_resource::<chips::ChipFocus>()
     .init_resource::<closeup::CloseUp>()
+    .init_resource::<debug_layout::DebugLayout>()
     .init_resource::<mechanism::PlateFocus>()
     // 主菜单：加载 → 菜单 → 牌局。`Boot` 是默认，`boot_gate` 把素材等齐了才切出来
     .init_state::<AppState>()
@@ -325,6 +327,8 @@ pub fn run() {
     app.add_systems(
         Update,
         (
+            // 调试布局按键要在重建之前落下来（它只改静态偏移 + 催 dirty）
+            debug_layout::hotkeys,
             motion::sync_scene,
             // 标记跟着"牌落地"露出来：紧跟在重建后面，看的是那张牌的入场动画
             motion::sync_marker_visibility,

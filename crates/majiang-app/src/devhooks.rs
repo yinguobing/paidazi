@@ -261,6 +261,9 @@ fn key_of(name: &str) -> Option<KeyCode> {
         "right" => KeyCode::ArrowRight,
         "enter" => KeyCode::Enter,
         "esc" => KeyCode::Escape,
+        // 布局调试用（`MJ3D_LAYOUT_DEBUG=1`）：切目标、归零
+        "switch" => KeyCode::BracketRight,
+        "reset" => KeyCode::Digit0,
         _ => return None,
     })
 }
