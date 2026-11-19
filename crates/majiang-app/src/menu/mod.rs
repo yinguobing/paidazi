@@ -383,7 +383,10 @@ pub fn page_items(page: u8) -> Vec<(&'static str, MenuAct)> {
         ],
         // 二级：关于
         2 => vec![
+            ("牌搭子 · Paidazi", MenuAct::Noop),
+            ("山西规则", MenuAct::Noop),
             ("版本 0.2.0", MenuAct::Noop),
+            ("作者 尹国冰", MenuAct::Noop),
             ("字体 朱雀仿宋（OFL 1.1）", MenuAct::Noop),
             ("壁画 永乐宫《朝元图》（公有领域）", MenuAct::Noop),
             ("返回", MenuAct::Back),

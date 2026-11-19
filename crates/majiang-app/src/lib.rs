@@ -130,7 +130,10 @@ pub fn run() {
             })
             .set(WindowPlugin {
                 primary_window: Some(Window {
-                    title: "麻将 3D".into(),
+                    // 正式名：**牌搭子**（Paidazi）。窗口标题只用 ASCII ——
+                    // 中文在部分窗口环境（X11/WSLg 转发的标题栏）会挑不到字形，
+                    // 显示成两个方框（用户 2026-11-20 报的）。
+                    title: "Paidazi".into(),
                     resolution: (1920u32, 1080u32).into(),
                     ..default()
                 }),

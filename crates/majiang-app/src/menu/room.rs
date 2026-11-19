@@ -579,7 +579,7 @@ fn spawn_text(
     commands.entity(root).with_children(|root| {
         root.spawn((
             MenuTitle,
-            Text::new("麻将"),
+            Text::new("牌搭子"),
             TextFont {
                 font: font.clone(),
                 font_size: FontSize::Px(TITLE_PX),
