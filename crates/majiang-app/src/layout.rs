@@ -321,7 +321,7 @@ pub fn layout(
     layout_hands(game, deal, mem, cfg, new_round, deal_active, &mut out);
     layout_melds(game, round_no, &mut mem.meld, &mut out);
     layout_discards(game, mem, cfg, &mut out);
-    layout_wall(game, &mut out);
+    layout_wall(game, new_round, &mut out);
     layout_wall_keep(game, cfg, mem, &mut out);
     if let Some(deal) = deal {
         layout_deal_overlay(game, deal, &mut out);
@@ -1077,7 +1077,15 @@ fn layout_discards(game: &Game, mem: &mut SceneMemory, cfg: Cfg, out: &mut Vec<P
 }
 
 /// 牌墙：两张一墩围一圈。位置只跟"整副牌里第几张"有关，取走的格子就空着。
-fn layout_wall(game: &Game, out: &mut Vec<Placement>) {
+/// 新一局的第一帧：牌墙从台呢下面**长出来**（每张从下方 60 mm 升到自己的格子），
+/// 按发牌顺序错开 4 ms 一张 —— 一圈看下来像有人把墙"推"了出来。
+///
+/// 用户 2026-11-20："牌墙现在是'闪现'在桌面上的，太突然。" 发牌被推迟 `WALL_RISE`
+/// （见 `deal::round_delay`），所以不会出现"牌从还没浮出来的格子里飞走"。
+const WALL_RISE_FROM: f32 = 0.060;
+const WALL_RISE_STAGGER: f32 = 0.004;
+
+fn layout_wall(game: &Game, new_round: bool, out: &mut Vec<Placement>) {
     let (front, back) = wall_eaten(game);
     let slots = scene::wall_survivors(front, back);
     for (idx, tile) in game.wall.iter().enumerate() {
@@ -1087,13 +1095,21 @@ fn layout_wall(game: &Game, out: &mut Vec<Placement>) {
         let Some(pose) = scene::wall_slot(slot, game.dealer) else {
             continue;
         };
-        out.push(Placement::new(
+        let mut placement = Placement::new(
             PlaceKey::Wall { slot },
             *tile,
             pose,
             TileSpec::wall(),
             Role::Wall,
-        ));
+        );
+        if new_round {
+            placement.anims.push(Anim::Slide {
+                from: pose.translation - Vec3::Y * WALL_RISE_FROM,
+                arc: 0.0,
+                delay: idx as f32 * WALL_RISE_STAGGER,
+            });
+        }
+        out.push(placement);
     }
 }
 
@@ -2393,6 +2409,42 @@ mod tests {
         assert!(ps.iter().all(|p| p.role != Role::WallKeep));
     }
 
+    /// 牌墙的入场：按发牌顺序**依次**从台呢下面升上来（延迟递增），不是一起冒出来。
+    #[test]
+    fn 牌墙按顺序依次长出来() {
+        let mut game = Game::new(Rules::shanxi(), 7, crate::play::seats(), 0);
+        game.start();
+        let mut mem = SceneMemory::default();
+        let ps = layout(&game, 0, None, &mut mem, Cfg::default());
+        let mut delays: Vec<f32> = ps
+            .iter()
+            .filter(|p| p.role == Role::Wall)
+            .filter_map(|p| {
+                p.anims.iter().find_map(|a| match a {
+                    Anim::Slide { delay, from, .. } => {
+                        // 起步应当在台呢下面（比落点低一个 WALL_RISE_FROM）
+                        assert!(
+                            (p.pose.translation.y - from.y - WALL_RISE_FROM).abs() < 1e-5,
+                            "牌墙不是从台呢下面升上来的"
+                        );
+                        Some(*delay)
+                    }
+                    _ => None,
+                })
+            })
+            .collect();
+        delays.sort_by(f32::total_cmp);
+        assert!(delays.len() > 60, "牌墙该有几十张在长：{}", delays.len());
+        for w in delays.windows(2) {
+            assert!(w[1] >= w[0], "延迟应当递增：{w:?}");
+        }
+        let last = *delays.last().unwrap();
+        assert!(
+            (0.25..0.45).contains(&last),
+            "最后一张的延迟 {last:.3}s 不在合理范围"
+        );
+    }
+
     /// 打出一张：剩下的牌整排重排（要滑），这张进弃牌区（要飞过去）。
     #[test]
     fn 打一张以后整排重排() {
@@ -2400,11 +2452,20 @@ mod tests {
         game.start();
         let mut mem = SceneMemory::default();
         let before = layout(&game, 0, None, &mut mem, Cfg::default());
+        // 第一次摆牌：手牌/弃牌都没有上一手，不该有"挪位置"的滑动；
+        // 只有**牌墙**例外 —— 它从台呢下面长出来（`WALL_RISE_FROM`），也是一段 Slide。
+        assert!(
+            before.iter().all(|p| p.role == Role::Wall
+                || !p.anims.iter().any(|a| matches!(a, Anim::Slide { .. }))),
+            "第一次摆牌只有牌墙该有入场滑动"
+        );
+        // 而且牌墙确实挂了（不是被顺手删掉）
         assert!(
             before
                 .iter()
-                .all(|p| !p.anims.iter().any(|a| matches!(a, Anim::Slide { .. }))),
-            "第一次摆牌没有上一手，不该有滑动"
+                .filter(|p| p.role == Role::Wall)
+                .all(|p| p.anims.iter().any(|a| matches!(a, Anim::Slide { .. }))),
+            "新一局的牌墙应当从下面长上来"
         );
 
         let drawn = game.players[0].last_drawn.expect("庄家起手多摸一张");

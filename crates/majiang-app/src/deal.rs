@@ -129,11 +129,16 @@ pub fn deal_steps(wall_front: &[Tile], deal_count: usize, dealer: usize) -> Vec<
     steps
 }
 
+/// 开局时牌墙要"长出来"用多久 —— 发牌得等它长完，不然牌从还没浮出来的格子里飞走。
+///
+/// 用户 2026-11-20："牌墙现在是'闪现'在桌面上的，太突然。"
+pub const WALL_RISE: f32 = 0.45;
+
 /// 第 `round` 轮里第 `k` 家的出发时刻（`k` = 4 表示这一轮发完之后）。
 pub fn round_delay(round: usize, k: usize) -> f32 {
     let group = round / GROUP_SIZE;
     let within = round % GROUP_SIZE;
-    group as f32 * GROUP_LEN + k as f32 * SEAT_SLOT + within as f32 * TILE_STAGGER
+    WALL_RISE + group as f32 * GROUP_LEN + k as f32 * SEAT_SLOT + within as f32 * TILE_STAGGER
 }
 
 #[cfg(test)]
@@ -295,8 +300,12 @@ mod tests {
             (1.2..2.5).contains(&total),
             "整场发牌应当一秒多，实际 {total:.2}s"
         );
-        // 第一张立刻出发（不能等着）
-        assert!(plan.steps.iter().map(|s| s.delay).fold(f32::MAX, f32::min) < 0.01);
+        // 第一张不是立刻出发：先让牌墙长出来（`WALL_RISE`），再发牌
+        let first = plan.steps.iter().map(|s| s.delay).fold(f32::MAX, f32::min);
+        assert!(
+            (first - WALL_RISE).abs() < 1e-6,
+            "第一张应当在牌墙长完之后出发（{first:.3}s，期望 {WALL_RISE:.3}s）"
+        );
 
         // 每家自己那一把是连着来的：第一组四张在一张牌飞行的时间里全出发
         let first_group: Vec<f32> = plan
