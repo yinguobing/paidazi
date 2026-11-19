@@ -191,10 +191,10 @@ pub struct TileAssets {
     pub green: Handle<StandardMaterial>,
     /// 手牌层用的发光版牌背
     pub green_overlay: Handle<StandardMaterial>,
+    /// 34 张牌面的材质。手牌层和桌面牌**共用这一套**（都是受光的）。
     pub faces: Vec<Handle<StandardMaterial>>,
-    /// 手牌层用的自发光版本（正交层不跟场景灯打交道，省得靠灯猜亮度）
+    /// 手牌层牌身用的象牙色（比桌面牌略亮一档，正交层离灯更远）
     pub ivory_overlay: Handle<StandardMaterial>,
-    pub faces_overlay: Vec<Handle<StandardMaterial>>,
     /// 卡通描边：牌身放大一圈的黑壳（正面剔除，只留轮廓）。
     /// 现在走写实路线不挂它，切卡通时在 `spawn_tile` 里打开那段注释即可。
     #[allow(dead_code)]
@@ -227,7 +227,12 @@ impl TileAssets {
         let raw_face = crate::tile_mesh::face_mesh();
         // 牌面网格保持整张脸的大小，比例交给 uv_transform（见该函数说明）
         let face_uv = face_uv_transform(&raw_face);
-        let face_mesh = meshes.add(scaled_mesh(raw_face, Vec3::splat(TILE_SCALE)));
+        // 法线贴图要切线：牌面是平的，mikktspace 一次就够
+        let face_mesh = meshes.add(
+            scaled_mesh(raw_face, Vec3::splat(TILE_SCALE))
+                .with_generated_tangents()
+                .expect("牌面网格生成切线失败"),
+        );
         let back_mesh = meshes.add(scaled_mesh(
             crate::tile_mesh::back_mesh(),
             Vec3::splat(TILE_SCALE),
@@ -277,8 +282,18 @@ impl TileAssets {
             .iter()
             .enumerate()
             .map(|(id, file)| {
+                // 法线图是**线性**数据：必须关掉 sRGB 解码，否则法线会被 gamma 掰弯，
+                // 刻痕的亮暗方向全部错掉（看着像每个笔画都被"压扁"）
+                let normal: Handle<Image> = asset_server
+                    .load_builder()
+                    .with_settings(|settings: &mut bevy::image::ImageLoaderSettings| {
+                        settings.is_srgb = false;
+                    })
+                    .load(format!("faces/normal/{file}"));
                 materials.add(StandardMaterial {
                     base_color_texture: Some(asset_server.load(format!("faces/png/{file}"))),
+                    // 刻痕：图案是刻进象牙再填墨的，法线来自高度梯度（tools/gen-faces.py）
+                    normal_map_texture: Some(normal),
                     // 留一圈象牙边：UV 往四周多采一点点，ClampToEdge 会把图像边缘那
                     // 圈象牙色延拓出去 —— 图案四周就多出一条边，像真牌的留白
                     uv_transform: face_shift(id) * face_inset() * face_uv,
@@ -307,42 +322,13 @@ impl TileAssets {
             perceptual_roughness: 0.3,
             ..default()
         });
-        let faces_overlay = FACE_FILES
-            .iter()
-            .enumerate()
-            .map(|(id, file)| {
-                let tex: Handle<Image> = asset_server.load(format!("faces/png/{file}"));
-                materials.add(StandardMaterial {
-                    base_color_texture: Some(tex.clone()),
-                    uv_transform: face_shift(id) * face_inset() * face_uv,
-                    // 自发光用同一张图调制，亮度**跟牌身对齐**：
-                    // 比牌身亮的话，牌面贴图那块矩形会显成一圈亮边（看着像两条竖线）
-
-                    // 牌面直接当"印刷层"处理：unlit + 原图。
-                    //
-                    // **2026-11-17 用户拍板：保持 unlit。** 手牌是拿来"看牌"的，
-                    // 受光会把最暗的笔画抬灰、清晰度掉下去；要沉浸感也认这个代价。
-                    // 所以"给手牌单独打光"实际只影响牌身/倒角（`ivory_overlay` + 手牌灯），
-                    // 牌面亮度只能通过 `MJ3D_FACE_TINT` 乘贴图来调。
-                    //
-                    // 为什么不用光照：手牌层是一块"拟真的 UI 面板"，正对着光，
-                    // 任何漫反射/高光都会把墨迹往上抬（实测最暗的笔画从 0 被抬到 63），
-                    // 图案立刻发灰。自发光也一样 —— 线性 0.18 就相当于糊了层中灰。
-                    unlit: true,
-                    // unlit 出原图，但亮度要跟牌身的象牙对齐，否则牌面比边框暗，
-                    // 看着像"一块灰底贴在白框里"。墨迹是纯黑，乘系数仍是 0。
-                    // 提亮倍数里带上主光的色温（5000K → 1.0/0.894/0.808），
-                    // 不然 unlit 的牌面是中性的白，跟被暖光照着的桌面/牌身对不上
-                    base_color: {
-                        let tint = env_f32("MJ3D_FACE_TINT", 0.85);
-                        let k = key_color().to_linear();
-                        Color::linear_rgb(tint * k.red, tint * k.green, tint * k.blue)
-                    },
-                    ..default()
-                })
-            })
-            .collect();
-
+        // 手牌牌面 = 桌面牌牌面（**同一套材质**）。
+        //
+        // 2026-11-19 用户拍板翻掉 unlit：牌在手里和在桌上应该是同一种东西，
+        // 不能一块受光一块不受光。代价实测过：墨被抬亮 11~21 级、对比度 153 → 143，
+        // 换来牌面/牌身色温一致，而且法线、视差、金属图从此对所有牌生效
+        // （unlit 贴法线是不会有反应的，雕刻也就无从谈起）。
+        // 以前那条 unlit + `MJ3D_FACE_TINT` 的补丁一并删掉。
         // 烟花：小方块 + 几种纯色 unlit 材质（unlit 的管线跟全景/牌面同一套，
         // 不会在庆祝那一刻才临时编译出新管线）
         let spark_mesh = meshes.add(Cuboid::new(1.0, 1.0, 1.0));
@@ -437,7 +423,6 @@ impl TileAssets {
             green_overlay,
             faces,
             ivory_overlay,
-            faces_overlay,
         }
     }
 }
@@ -768,11 +753,7 @@ pub fn spawn_tile(
         let mut face = if spec.face_up && !tuning().no_face {
             p.spawn((
                 Mesh3d(assets.face_mesh.clone()),
-                MeshMaterial3d(if spec.layer == Layer::HandOverlay {
-                    assets.faces_overlay[tile.id()].clone()
-                } else {
-                    assets.faces[tile.id()].clone()
-                }),
+                MeshMaterial3d(assets.faces[tile.id()].clone()),
                 layers.clone(),
             ))
         } else {

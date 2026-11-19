@@ -18,10 +18,15 @@
 颜色写在"元素"这一级（牌 → 第几条线 → 颜色），不是按像素涂：想改哪条线改哪一行。
 将来要出高度图/法线/金属图，也是从同一份元素表派生。
 
+同时烘一张**法线图**（`assets/faces/normal/*.png`）：图案是刻进象牙、再填墨的，
+所以墨是凹槽。高度场由墨迹掩码糊一个倒角得到，法线取高度梯度 —— 这样手牌和桌面牌
+都能吃到真实的雕刻感（`unlit` 贴法线是不会有反应的，这也是 2026-11-19 翻掉 unlit 的原因）。
+
 用法：
-    python3 tools/gen-faces.py                    # 覆盖 assets/faces/png/*.png
+    python3 tools/gen-faces.py                    # 覆盖 assets/faces/png/*.png + normal/
     python3 tools/gen-faces.py --sheet /tmp/a.png # 另存一张 34 张总览
     python3 tools/gen-faces.py --size 1024x1536   # 换分辨率
+    python3 tools/gen-faces.py --no-normal        # 只出颜色（调试用）
 
 几何数据来自 `assets/faces/src/can-contours.json`
 （由 `tools/extract-imahjong.py` 从字体里拆出来，换字体时才需要重跑）。
@@ -32,7 +37,7 @@ import argparse
 import json
 import pathlib
 
-from PIL import Image, ImageChops, ImageDraw
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SRC = ROOT / "assets/faces/src/can-contours.json"
@@ -44,6 +49,11 @@ RED = (0x9A, 0x2B, 0x24)
 GREEN = (0x1F, 0x4E, 0x2F)
 INK = (0x23, 0x20, 0x1A)
 IVORY = (0xF6, 0xF1, 0xE3)
+
+# 刻痕参数（相对牌宽）。墨水凹槽深 0.35 mm 对应 26 mm 牌宽 ≈ 1.3%，这里按贴图像素给
+GROOVE_DEPTH = 0.16     # 高度场里凹槽的深度（1.0 = 象牙面）
+BEVEL_SIGMA = 1.4       # 倒角宽度（像素，@512 宽）
+NORMAL_STRENGTH = 3.2   # 法线坡度放大倍数
 
 SUPERSAMPLE = 4
 NAMES = (
@@ -335,28 +345,62 @@ def bake(tile, size, scale, oy):
     return draw(regions, lambda e: color_of(tid, e, regions), size, scale, oy)
 
 
+def bake_normal(img, w, h):
+    """由成品颜色图反推高度场，再出法线图（OpenGL / glTF 约定：G 朝上）。
+
+    墨 = 刻进去的凹槽。掩码糊一遍得到倒角，法线是高度梯度；
+    法线图必须按**线性**贴图加载（Rust 侧 `is_srgb=false`），否则会被 gamma 解码。
+    """
+    import numpy as np
+    a = np.asarray(img, dtype=np.float32) / 255.0
+    ivory = np.array(IVORY, dtype=np.float32) / 255.0
+    ink = np.abs(a - ivory).sum(axis=2) > 0.10
+    blurred = Image.fromarray((ink.astype(np.float32) * 255).astype(np.uint8))
+    blurred = blurred.filter(ImageFilter.GaussianBlur(BEVEL_SIGMA))
+    m = np.asarray(blurred, dtype=np.float32) / 255.0
+
+    height = 1.0 - GROOVE_DEPTH * m
+    gy, gx = np.gradient(height)                  # 图像坐标：y 向下
+    nx = -gx * NORMAL_STRENGTH * w / 512.0
+    ny = gy * NORMAL_STRENGTH * h / 768.0         # 转成 glTF 的 +Y 朝上
+    nz = np.ones_like(nx)
+    ln = np.sqrt(nx * nx + ny * ny + nz * nz)
+    nx, ny, nz = nx / ln, ny / ln, nz / ln
+    rgb = np.stack([nx * 0.5 + 0.5, ny * 0.5 + 0.5, nz * 0.5 + 0.5], axis=2)
+    return Image.fromarray((np.clip(rgb, 0, 1) * 255).astype(np.uint8))
+
+
 def main() -> None:
+    global BOX, CXC, CYC, GROOVE_DEPTH, BEVEL_SIGMA, NORMAL_STRENGTH
     ap = argparse.ArgumentParser()
     ap.add_argument("--size", default="512x768", help="输出尺寸，默认 512x768")
     ap.add_argument("--sheet", help="另存一张 34 张总览")
+    ap.add_argument("--no-normal", action="store_true", help="只出颜色，不烘法线")
+    ap.add_argument("--groove", type=float, default=GROOVE_DEPTH, help="凹槽深度（高度场）")
+    ap.add_argument("--bevel", type=float, default=BEVEL_SIGMA, help="倒角宽（像素 @512 宽）")
+    ap.add_argument("--normal-strength", type=float, default=NORMAL_STRENGTH, help="法线坡度倍数")
     args = ap.parse_args()
 
-    global BOX, CXC, CYC
     data = json.loads(SRC.read_text())
     BOX = tuple(float(v) for v in data["box"])
     CXC = (BOX[0] + BOX[2]) / 2
     CYC = (BOX[1] + BOX[3]) / 2
 
+    GROOVE_DEPTH, BEVEL_SIGMA, NORMAL_STRENGTH = args.groove, args.bevel, args.normal_strength
     w, h = (int(v) for v in args.size.lower().split("x"))
     big = (w * SUPERSAMPLE, h * SUPERSAMPLE)
     scale = big[0] / (BOX[2] - BOX[0])
     oy = (big[1] - (BOX[3] - BOX[1]) * scale) / 2
 
     OUT.mkdir(parents=True, exist_ok=True)
+    (ROOT / "assets/faces/normal").mkdir(parents=True, exist_ok=True)
     tiles = []
     for tile, name in zip(data["tiles"], FILES):
         img = bake(tile, big, scale, oy).resize((w, h), Image.LANCZOS)
         img.save(OUT / name)
+        if not args.no_normal:
+            normal = bake_normal(img, w, h)
+            normal.save(ROOT / "assets/faces/normal" / name)
         tiles.append(img)
     print(f"写出 {OUT.relative_to(ROOT)}/{len(tiles)} 张 {w}×{h}")
 
