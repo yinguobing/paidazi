@@ -55,6 +55,23 @@ pub fn waits_after(game: &Game, seat: usize, discard: Tile) -> Vec<(Tile, usize)
 }
 
 /// "3 筒 / 6 筒（余 5 张）"。
+/// 这家人**现在这副手牌**在等什么（手牌已经锁死成 13 张时用）。
+///
+/// 为什么要它：`waits_after` 是"打掉某张之后听什么"，只在轮到自己出牌那一瞬有用。
+/// 报听以后是**别人在打、你在等** —— 那段时间才是玩家最想看提示的时候，所以要有
+/// 一个"就着现在的手牌算"的入口（用户 2026-11-20："听牌提示我好像从没见过"）。
+pub fn waits_of(game: &Game, seat: usize) -> Vec<(Tile, usize)> {
+    let p = &game.players[seat];
+    let seen = game.seen_by();
+    winning_tiles(&p.hand, p.melds.len(), game.win_opts(), Some(&seen))
+        .into_iter()
+        .map(|t| {
+            let gone = seen[t.id()] as usize + p.hand[t.id()] as usize;
+            (t, 4usize.saturating_sub(gone))
+        })
+        .collect()
+}
+
 pub fn describe(waits: &[(Tile, usize)]) -> String {
     if waits.is_empty() {
         return String::new();

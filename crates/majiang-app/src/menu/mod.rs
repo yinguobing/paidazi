@@ -469,15 +469,8 @@ pub fn setting_value(act: MenuAct, settings: &MenuSettings, rule: usize) -> Stri
         }
         // 工程单位换成玩家语言，毫秒留在括号里
         MenuAct::Pace(_) => {
-            let ms = settings.inner.ai_delay_ms.unwrap_or(700.0);
-            let word = if ms < 450.0 {
-                "快"
-            } else if ms < 900.0 {
-                "中"
-            } else {
-                "慢"
-            };
-            format!("{word} · {ms:.0} ms")
+            // 只给"快/中/慢"：毫秒是工程单位，玩家看不出 700 和 850 的区别
+            pace_name(settings.inner.ai_delay_ms.unwrap_or(700.0)).to_string()
         }
         MenuAct::HintCycle => {
             hint_name(settings.inner.hint.unwrap_or(crate::hint::Hint::Off)).to_string()
@@ -580,13 +573,13 @@ pub fn page_items(page: u8) -> Vec<(&'static str, MenuAct)> {
         // 二级：设置。**一项一行**，值在行内改（←/→ 或 Enter 循环），
         // 不再是一项拆成 "- 牌声" / "+ 牌声" 两行（用户 2026-11-20："设置页像调试列表"）
         1 => vec![
-            ("牌声", MenuAct::Volume(1)),
-            ("念牌", MenuAct::Volume(2)),
+            ("洗牌声", MenuAct::Volume(1)),
+            ("玩家人声", MenuAct::Volume(2)),
             ("环境声", MenuAct::Volume(3)),
-            ("节奏", MenuAct::Pace(0)),
+            ("出牌速度", MenuAct::Pace(0)),
             ("听牌提示", MenuAct::HintCycle),
             ("帧率上限", MenuAct::FpsCycle),
-            ("还原出厂", MenuAct::ResetAll),
+            ("恢复默认设置", MenuAct::ResetAll),
             ("返回", MenuAct::Back),
         ],
         // 二级：关于。**只放四件事**：版本、规则、作者、素材 —— 具体内容都收在三级，
@@ -777,7 +770,7 @@ impl MenuSettings {
         let now = self.inner.ai_delay_ms.unwrap_or(700.0);
         let want = (now + 150.0 * dir.signum() as f32).clamp(0.0, 3000.0);
         self.inner.ai_delay_ms = Some(want);
-        self.note = format!("节奏 {:.0} ms", want);
+        self.note = format!("出牌速度 {}", pace_name(want));
         self.saved();
     }
     fn cycle_hint_dir(&mut self, dir: i8) {
@@ -809,7 +802,7 @@ impl MenuSettings {
 
     fn reset(&mut self) {
         self.inner = crate::settings::Settings::default();
-        self.note = "已还原出厂".to_string();
+        self.note = "已恢复默认设置".to_string();
         self.saved();
     }
 }
@@ -824,6 +817,34 @@ fn fps_name(fps: f32) -> String {
         "不限制".to_string()
     } else {
         format!("{fps:.0}")
+    }
+}
+
+/// 出牌速度的三档名字（跟读数、提示、设置页共用一个判据）。
+fn pace_name(ms: f32) -> &'static str {
+    if ms < 450.0 {
+        "快"
+    } else if ms < 900.0 {
+        "中"
+    } else {
+        "慢"
+    }
+}
+
+/// 设置页每一行的**一句话说明**：光标停在哪一项，页脚就解释哪一项。
+///
+/// 用户 2026-11-20："节奏是什么？听牌提示在哪里，我好像从没见过。" —— 光有名字不够，
+/// 玩家得知道这一项动的是什么、默认是什么。
+pub fn setting_explain(act: MenuAct) -> &'static str {
+    match act {
+        MenuAct::Volume(1) => "牌落桌、摸牌、碰、杠、洗牌，全在这条",
+        MenuAct::Volume(2) => "四家念牌的声音，谁出牌谁出声",
+        MenuAct::Volume(3) => "屋外的虫鸣与风，垫在最底层",
+        MenuAct::Pace(_) => "电脑想多久再出牌；快 = 不磨蹭，慢 = 像人在想",
+        MenuAct::HintCycle => "报听之后在等哪张牌；默认关，开了才看得见",
+        MenuAct::FpsCycle => "封住帧率降温；120 更顺滑，也更费电",
+        MenuAct::ResetAll => "把上面这些恢复成出厂值",
+        _ => "↑↓ 选择 · ←→ 调值 · Enter 确认 · Esc 返回",
     }
 }
 

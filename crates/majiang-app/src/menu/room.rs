@@ -718,7 +718,9 @@ fn spawn_text(
                                 TextColor(DIM),
                                 TextLayout::new(Justify::Left, LineBreak::WordBoundary),
                                 Node {
-                                    width: px(120),
+                                    // 六个字的行也要放得下（"恢复默认设置"），
+                                    // 否则会折成两行、把整页撑歪
+                                    width: px(150),
                                     ..default()
                                 },
                             ));
@@ -726,7 +728,7 @@ fn spawn_text(
                             row.spawn((
                                 MenuTrack { page, row: idx },
                                 Node {
-                                    width: px(210),
+                                    width: px(190),
                                     height: px(6),
                                     ..default()
                                 },

@@ -483,7 +483,18 @@ pub fn sync_menu(
     // 两条脚注：底部操作提示 / 规矩页的"Esc 返回"
     let footer_want = match nav.page {
         0 => "↑↓ 选择 · Enter 确认 · Esc 入座继续",
-        1 => "↑↓ 选择 · ←→ 调值 · Enter 确认 · Esc 返回",
+        // 设置页：页脚解释**光标停的那一项**（"节奏是什么""听牌提示在哪"这类问题
+        // 光靠名字回答不了）。没有可解释的（比如停在「返回」）才退回按键提示。
+        1 => {
+            let acts: Vec<crate::menu::MenuAct> = crate::menu::page_items(1)
+                .into_iter()
+                .map(|(_, a)| a)
+                .collect();
+            match acts.get(nav.focus).copied() {
+                Some(act) => crate::menu::setting_explain(act),
+                None => "↑↓ 选择 · ←→ 调值 · Esc 返回",
+            }
+        }
         _ => "↑↓ 选择 · Enter 确认 · Esc 返回",
     };
     for (mut text, mut color) in &mut notes {

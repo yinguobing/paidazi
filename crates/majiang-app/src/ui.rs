@@ -772,6 +772,16 @@ fn hint_suffix(table: &Table, level: crate::hint::Hint) -> Option<String> {
     if !level.at_least_tenpai() {
         return None;
     }
+    // 报听了、手牌已经锁成 13 张：**不管轮不轮到我**都在等牌 —— 这才是玩家
+    // 最需要提示的那一段（以前只在"出牌那一瞬"给，等于看不见）
+    let me = &table.game.players[0];
+    let total: u8 = me.hand.iter().sum();
+    if me.declared && total == 13 {
+        let waits = crate::hint::waits_of(&table.game, 0);
+        if !waits.is_empty() {
+            return Some(format!("等 {}", crate::hint::describe(&waits)));
+        }
+    }
     let Some(Pending::Turn {
         seat: 0, options, ..
     }) = &table.game.pending
@@ -852,6 +862,37 @@ mod tests {
         let seats = crate::play::seats();
         let game = Game::new(Rules::shanxi(), 7, seats, 0);
         Table::new(game, false, false)
+    }
+
+    /// 报听以后**别人在打**的那段时间也要有提示（不是只在出牌那一瞬）。
+    ///
+    /// 用户 2026-11-20："听牌提示在哪里，我好像从没见过" —— 以前只在
+    /// `Pending::Turn{seat:0, forced}` 那一帧给，玩家根本抓不住。
+    #[test]
+    fn 报听等待期间一直有提示() {
+        use crate::hint::Hint;
+        let mut t = table();
+        // 13 张：条子 123 456 789 + 筒子 123 + 单吊 5 筒
+        let mut hand = [0u8; 34];
+        hand[18..27].fill(1);
+        hand[9] = 1;
+        hand[10] = 1;
+        hand[11] = 1;
+        hand[13] = 1;
+        t.game.players[0].hand = hand;
+        t.game.players[0].declared = true;
+        // 轮**别家**在打：这正是玩家在等的时刻
+        t.game.pending = Some(Pending::Turn {
+            seat: 1,
+            drawn: Some(Tile::new(0)),
+            after_pong: false,
+            after_kong: false,
+            options: t.game.turn_options(1),
+        });
+        let line = hint_suffix(&t, Hint::Tenpai).expect("等着的时候也该提示");
+        assert!(line.contains("五筒"), "要写清在等哪张：{line}");
+        // 关掉提示就什么都不给
+        assert!(hint_suffix(&t, Hint::Off).is_none());
     }
 
     /// 报听之后：状态栏要报出"在等哪几张、还剩几张"。
