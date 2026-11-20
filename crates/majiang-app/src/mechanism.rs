@@ -633,7 +633,11 @@ pub fn sync_plates(
     // 每块板这一手挂的是哪个动作（后面钮身/背面都按它选材质）
     let mut action_of = [None; 5];
     let mut face_of = [PlateFace::Wind; 5];
+    // 每块板当前翻到哪儿（0 = 正面朝上，1 = 背面朝上）。换材质要看它：
+    // 背面还朝着人的时候换，会看见"黑底瞬间变白底"（用户 2026-11-20 报的）。
+    let mut p_of = [0.0f32; 5];
     for mut plate in &mut plates {
+        p_of[plate.slot] = plate.p;
         let face = plate_face(&table, plate.slot, &now);
         face_of[plate.slot] = face;
         let scoring = face != PlateFace::Wind;
@@ -656,41 +660,55 @@ pub fn sync_plates(
     // 「胡」是唯一一颗反色的：朱红钮身 + 红底象牙字（用户 2026-11-17 定）。
     for (back, mut handle) in &mut backs {
         // 记分面优先：一局结束时那四块翻上来的应该是账，不是动作
-        let want = match face_of[back.0] {
+        let slot = back.0;
+        // 有内容的面（记分 / 荒庄 / 动作）立刻换 —— 翻上来的时候就得是对的。
+        let real = match face_of[slot] {
             PlateFace::Draw => Some(assets.draw_face.clone()),
             PlateFace::Score => Some(assets.score_face.clone()),
-            // 没有动作就换成**空白背板**：机关收下去要 0.4 s，这段时间背后那张
-            // 动作脸还朝着人 —— 不换材质的话，上一手的「听」「碰」会跟着板一起
-            // 慢慢翻回去，看着像"这一下又能点了"（用户 2026-11-20 截到过）。
-            PlateFace::Wind => Some(
-                action_of[back.0]
-                    .and_then(|action| {
-                        assets
-                            .backs
-                            .iter()
-                            .find(|(a, _)| *a == action)
-                            .map(|(_, m)| m.clone())
-                    })
-                    .unwrap_or_else(|| assets.back_default.clone()),
-            ),
+            PlateFace::Wind => action_of[slot].and_then(|action| {
+                assets
+                    .backs
+                    .iter()
+                    .find(|(a, _)| *a == action)
+                    .map(|(_, m)| m.clone())
+            }),
         };
-        if let Some(mat) = want
-            && handle.0 != mat
-        {
-            handle.0 = mat;
+        match real {
+            Some(mat) => {
+                if handle.0 != mat {
+                    handle.0 = mat;
+                }
+            }
+            // 无内容的面（空白背板）：**等翻过 90° 再换**。板还朝着人的时候换，
+            // 就是"黑底记分牌瞬间变白底再翻下去"（用户 2026-11-20 报的）。
+            None => {
+                if p_of[slot] <= 0.5 && handle.0 != assets.back_default {
+                    handle.0 = assets.back_default.clone();
+                }
+            }
         }
     }
     for (body, mut handle) in &mut bodies {
-        let want = if face_of[body.0] != PlateFace::Wind {
-            assets.lacquer_body.clone()
+        let slot = body.0;
+        // 记分面/朱红钮：立刻换；回落到默认的象牙身也等翻过 90°
+        let real = if face_of[slot] != PlateFace::Wind {
+            Some(assets.lacquer_body.clone())
+        } else if action_of[slot] == Some(ButtonAction::Hu) {
+            Some(assets.hu_body.clone())
         } else {
-            match action_of[body.0] {
-                Some(ButtonAction::Hu) => assets.hu_body.clone(),
-                _ => assets.ivory.clone(),
-            }
+            None
         };
-        if handle.0 != want {
-            handle.0 = want;
+        match real {
+            Some(mat) => {
+                if handle.0 != mat {
+                    handle.0 = mat;
+                }
+            }
+            None => {
+                if p_of[slot] <= 0.5 && handle.0 != assets.ivory {
+                    handle.0 = assets.ivory.clone();
+                }
+            }
         }
     }
 }
@@ -1189,5 +1207,97 @@ mod plate_face_tests {
         for slot in 0..5 {
             assert_eq!(plate_face(&t, slot, &now), PlateFace::Wind);
         }
+    }
+}
+
+#[cfg(test)]
+mod plate_material_tests {
+    use bevy::ecs::system::RunSystemOnce;
+
+    use super::*;
+
+    /// 记分牌翻下去的时候，**背面还朝着人的那半程不能换材质**。
+    ///
+    /// 用户 2026-11-20："点击继续时，记分牌会由原本的黑底瞬间变成白底，然后翻过。"
+    /// 根因：一局结束（`phase` 离开 Ended）后 `plate_face` 变回 `Wind`，背板材质
+    /// 立刻换成空白象牙 —— 板还平着、整块黑底就白了。现在等翻过 90°（p ≤ 0.5）再换。
+    #[test]
+    fn 记分牌翻下去不会先变白() {
+        let mut world = World::new();
+        let mut mats = Assets::<StandardMaterial>::default();
+        let score = mats.add(StandardMaterial::default());
+        let blank = mats.add(StandardMaterial::default());
+        world.insert_resource(PlateAssets {
+            body: Handle::default(),
+            front_quad: Handle::default(),
+            back_quad: Handle::default(),
+            fronts: Vec::new(),
+            glyph_quad: Handle::default(),
+            frames: Vec::new(),
+            backs: Vec::new(),
+            ivory: Handle::default(),
+            hu_body: Handle::default(),
+            back_default: blank.clone(),
+            hole_material: Handle::default(),
+            score_face: score.clone(),
+            lacquer_body: Handle::default(),
+            draw_face: Handle::default(),
+            digits: Vec::new(),
+            digit_quad: Handle::default(),
+        });
+        let seats = crate::play::seats();
+        let mut game =
+            majiang_core::engine::Game::new(majiang_core::rules::Rules::shanxi(), 7, seats, 0);
+        game.start();
+        // 一局刚翻篇（换局）：没有待办动作，什么都算不出来
+        game.pending = None;
+        world.insert_resource(crate::play::Table::new(game, false, false));
+        world.insert_resource(crate::flow::BoardGate::open());
+
+        // 一块已经翻上来、露着黑底记分面的板（新一局的 `sync_plates` 还没跑过）
+        let plate = world
+            .spawn(Plate {
+                slot: 0,
+                action: None,
+                p: 1.0,
+                target: 1.0,
+            })
+            .id();
+        let back = world
+            .spawn((PlateBack(0), MeshMaterial3d(score.clone())))
+            .id();
+        let body = world
+            .spawn((PlateBody(0), MeshMaterial3d(score.clone())))
+            .id();
+
+        world.run_system_once(sync_plates).unwrap();
+        assert_eq!(
+            world
+                .get::<MeshMaterial3d<StandardMaterial>>(back)
+                .unwrap()
+                .0,
+            score,
+            "板还平着朝人，背面的黑底不能换成白底"
+        );
+        assert_eq!(
+            world
+                .get::<MeshMaterial3d<StandardMaterial>>(body)
+                .unwrap()
+                .0,
+            score,
+            "钮身（黑漆侧边）也不能先变白"
+        );
+
+        // 翻过 90°：正面（方位字）已经在上面，这时候换背板看不见
+        world.get_mut::<Plate>(plate).unwrap().p = 0.4;
+        world.run_system_once(sync_plates).unwrap();
+        assert_eq!(
+            world
+                .get::<MeshMaterial3d<StandardMaterial>>(back)
+                .unwrap()
+                .0,
+            blank,
+            "翻过 90° 后要换回空白背板，免得下一桌开局还带着上一局的字"
+        );
     }
 }

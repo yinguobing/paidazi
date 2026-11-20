@@ -54,8 +54,12 @@ pub fn leave_anim(
         return;
     }
     leave.t += time.delta_secs();
-    let k = (leave.t / LEAVE_SECS).clamp(0.0, 1.0);
-    // 缓入缓出：smoothstep
+    use crate::timeline::{MENU_FADE, MENU_LEAVE};
+    // **第一段：文字淡出，镜头不动** —— 字始终衬在壁画上（用户 2026-11-20）
+    let fade = (leave.t / MENU_FADE).clamp(0.0, 1.0);
+    nav.fade = 1.0 - fade;
+    // 第二段：字没了，镜头再推过去
+    let k = ((leave.t - MENU_FADE) / MENU_LEAVE).clamp(0.0, 1.0);
     let e = k * k * (3.0 - 2.0 * k);
 
     let from = tune.eye;
@@ -67,13 +71,10 @@ pub fn leave_anim(
     if let Ok(mut tf) = camera.single_mut() {
         *tf = Transform::from_translation(eye).looking_at(look, Vec3::Y);
     }
-    // 文字跟着淡出（`sync_menu` 里按这个系数压 alpha）
-    nav.fade = 1.0 - e;
-    if k >= 1.0 {
+    if leave.t >= MENU_FADE + MENU_LEAVE {
         leave.active = false;
         // **不要把 fade 弹回 1**：弹回去那一帧文字会重新不透明地闪一下，
-        // 要等下一帧 `menu::exit` 才消失（用户看到的"淡出后突然闪一下"）。
-        // 复位放到下次进菜单（`enter`）里做。
+        // 要等下一帧 `menu::exit` 才消失。复位放到下次进菜单（`enter`）里做。
         nav.fade = 0.0;
         next.set(crate::AppState::Play);
     }
@@ -94,9 +95,10 @@ pub fn enter_anim(
         return;
     }
     anim.t += time.delta_secs();
-    let k = (anim.t / LEAVE_SECS).clamp(0.0, 1.0);
+    use crate::timeline::{MENU_FADE, MENU_LEAVE};
+    // 反向：**先推镜头**（这时文字还是透明的），推到位再淡入文字
+    let k = (anim.t / MENU_LEAVE).clamp(0.0, 1.0);
     let e = k * k * (3.0 - 2.0 * k);
-
     let from = crate::scene::camera_transform(rig.pitch_deg, rig.height, rig.back, rig.overhead);
     let eye = from.translation.lerp(tune.eye, e);
     let from_fwd = from.translation + from.forward().as_vec3() * 3.0;
@@ -104,8 +106,8 @@ pub fn enter_anim(
     if let Ok(mut tf) = camera.single_mut() {
         *tf = Transform::from_translation(eye).looking_at(look, Vec3::Y);
     }
-    nav.fade = e;
-    if k >= 1.0 {
+    nav.fade = ((anim.t - MENU_LEAVE) / MENU_FADE).clamp(0.0, 1.0);
+    if anim.t >= MENU_LEAVE + MENU_FADE {
         anim.active = false;
         nav.fade = 1.0;
     }

@@ -12,7 +12,14 @@ pub fn menu_input(
     mouse: Res<ButtonInput<MouseButton>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut nav: ResMut<MenuNav>,
-    items: Query<(Entity, &ComputedNode, &UiGlobalTransform, &MenuItem, &Visibility)>,
+    items: Query<(
+        Entity,
+        &ComputedNode,
+        &UiGlobalTransform,
+        &MenuItem,
+        &Visibility,
+        &Node,
+    )>,
     mut next: ResMut<NextState<crate::AppState>>,
     mut choice: ResMut<MenuChoice>,
     mut exit: MessageWriter<AppExit>,
@@ -28,8 +35,11 @@ pub fn menu_input(
 
     // ---- 当前页的条目，按节点在屏幕上的位置从上到下排 ----
     let mut rows: Vec<(f32, f32, Entity, MenuAct, Vec2, Vec2)> = Vec::new();
-    for (entity, node, tf, item, vis) in &items {
-        if item.page != nav.page || *vis == Visibility::Hidden {
+    for (entity, node, tf, item, vis, ui) in &items {
+        // 隐藏的条目（没有遗留局时的"新开一局"）用 `Display::None` 藏，不是 `Visibility`。
+        // 以前只判了 `Visibility`，于是输入这一侧的焦点下标比显示那一侧**多一项**：
+        // 点第一项时 `nav.focus` 算出来还是旧值，松手后高亮就跳到"设置"（用户 2026-11-20 报的）。
+        if item.page != nav.page || *vis == Visibility::Hidden || ui.display == Display::None {
             continue;
         }
         let scale = node.inverse_scale_factor;
@@ -65,6 +75,9 @@ pub fn menu_input(
                     nav.focus = i;
                 }
                 if mouse.just_pressed(MouseButton::Left) {
+                    // 点中哪一项，焦点就落在哪一项 —— 不能只靠"光标动过"那一路
+                    // （光标早就停在上面、直接点的情况下，`moved` 是 false）
+                    nav.focus = i;
                     clicked = Some(*act);
                 }
                 break;

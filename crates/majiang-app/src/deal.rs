@@ -144,9 +144,16 @@ pub fn deal_steps(wall_front: &[Tile], deal_count: usize, dealer: usize) -> Vec<
 /// 用户 2026-11-20："能不能适当放缓牌墙升起和发牌的时间，顺便在升起和发牌中间
 /// 适当停顿一下？这个游戏的节奏不需要那么快。"
 pub const WALL_RISE_DUR: f32 = 0.36;
-pub const WALL_RISE_STAGGER: f32 = 0.006;
-/// 一局最多 83 张墙牌，最后一张的开始时刻 + 它自己的上升时长 = 整墙长完的时刻。
-pub const WALL_RISE: f32 = WALL_RISE_STAGGER * 82.0 + WALL_RISE_DUR;
+/// 整座墙长完的时刻（发牌在这一刻之后再等 `DEAL_GAP`）。
+pub const WALL_RISE: f32 = 0.852;
+/// 相邻两格的错开量：整圈 136 格平分 `WALL_RISE - WALL_RISE_DUR`。
+///
+/// 以前按"剩下 83 张"算（82 × 6 ms），于是墙是**从发完牌后第一张要摸的位置**
+/// 开始长的 —— 前面被发掉的 53 格早就以"发牌覆盖层"的样子摆在桌上了，看起来
+/// 就是"该位置前的牌墙直接出现，只有半圈在长"（用户 2026-11-20 报的）。
+/// 现在按牌墙格位（0..135）算：从庄家这一段起，整圈一口气长出来。
+pub const WALL_RISE_STAGGER: f32 =
+    (WALL_RISE - WALL_RISE_DUR) / (crate::scene::WALL_TOTAL as f32 - 1.0);
 /// 墙长完到第一张发牌之间**停一下**：让人看清"墙摆好了"，再开始发。
 pub const DEAL_GAP: f32 = 0.28;
 

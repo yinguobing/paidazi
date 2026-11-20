@@ -377,7 +377,7 @@ pub fn layout(
     layout_wall(game, wall_intro, &mut out);
     layout_wall_keep(game, cfg, mem, &mut out);
     if let Some(deal) = deal {
-        layout_deal_overlay(game, deal, &mut out);
+        layout_deal_overlay(game, deal, wall_intro, &mut out);
     }
 
     // 记下这次重建看到哪儿了：下次重建拿它判断"摸和打是不是同一次动作"
@@ -1188,10 +1188,12 @@ fn layout_wall(game: &Game, new_round: bool, out: &mut Vec<Placement>) {
             Role::Wall,
         );
         if new_round {
+            // 延迟按**格位**算，不按"剩下的第几张"—— 否则墙从发牌吃进去的位置起长，
+            // 前半圈（发牌覆盖层）是直接摆在那儿的（用户 2026-11-20 报的）。
             placement.anims.push(Anim::Slide {
                 from: pose.translation - Vec3::Y * WALL_RISE_FROM,
                 arc: 0.0,
-                delay: idx as f32 * crate::deal::WALL_RISE_STAGGER,
+                delay: slot as f32 * crate::deal::WALL_RISE_STAGGER,
                 dur: Some(crate::deal::WALL_RISE_DUR),
             });
         }
@@ -1239,7 +1241,12 @@ fn layout_wall_keep(game: &Game, cfg: Cfg, mem: &mut SceneMemory, out: &mut Vec<
 /// 发牌期间，被取走的那几张**还躺在牌墙上** —— 它们要等自己那一手才消失。
 ///
 /// 不然会看到："牌墙已经摆成发完牌的样子，牌却从空位里长出来飞走"。
-fn layout_deal_overlay(game: &Game, deal: &DealPlan, out: &mut Vec<Placement>) {
+fn layout_deal_overlay(
+    game: &Game,
+    deal: &DealPlan,
+    new_round: bool,
+    out: &mut Vec<Placement>,
+) {
     for (step_index, step) in deal.steps.iter().enumerate() {
         if step.source_index >= scene::WALL_TOTAL {
             continue;
@@ -1254,6 +1261,15 @@ fn layout_deal_overlay(game: &Game, deal: &DealPlan, out: &mut Vec<Placement>) {
             TileSpec::wall(),
             Role::DealOverlay,
         );
+        // 发牌覆盖层也是墙的一部分：墙升起的时候它得跟着长，不然前半圈是"直接出现"的
+        if new_round {
+            placement.anims.push(Anim::Slide {
+                from: pose.translation - Vec3::Y * WALL_RISE_FROM,
+                arc: 0.0,
+                delay: step.source_index as f32 * crate::deal::WALL_RISE_STAGGER,
+                dur: Some(crate::deal::WALL_RISE_DUR),
+            });
+        }
         placement.anims.push(Anim::WallTaken { at: step.delay });
         out.push(placement);
     }
@@ -2501,7 +2517,11 @@ mod tests {
         assert!(ps.iter().all(|p| p.role != Role::WallKeep));
     }
 
-    /// 牌墙的入场：按发牌顺序**依次**从台呢下面升上来（延迟递增），不是一起冒出来。
+    /// 牌墙的入场：**整圈 136 格**从庄家那一段起依次从台呢下面升上来。
+    ///
+    /// 用户 2026-11-20："起点位于发完牌后的摸牌位置……只有部分牌墙会有升起动画，
+    /// 该位置前的牌墙直接出现。" —— 因为被发掉的 53 格以"发牌覆盖层"出现，
+    /// 它们没跟着长。现在两层一起按格位错开。
     #[test]
     fn 牌墙按顺序依次长出来() {
         let mut game = Game::new(Rules::shanxi(), 7, crate::play::seats(), 0);
@@ -2511,7 +2531,7 @@ mod tests {
         let ps = layout(&game, 0, 1, Some(&plan), &mut mem, Cfg::default());
         let mut delays: Vec<f32> = ps
             .iter()
-            .filter(|p| p.role == Role::Wall)
+            .filter(|p| matches!(p.role, Role::Wall | Role::DealOverlay))
             .filter_map(|p| {
                 p.anims.iter().find_map(|a| match a {
                     Anim::Slide { delay, from, .. } => {
@@ -2527,7 +2547,16 @@ mod tests {
             })
             .collect();
         delays.sort_by(f32::total_cmp);
-        assert!(delays.len() > 60, "牌墙该有几十张在长：{}", delays.len());
+        assert_eq!(
+            delays.len(),
+            crate::scene::WALL_TOTAL,
+            "整圈 136 格都得长出来（剩下的墙 + 发牌覆盖层）"
+        );
+        assert!(
+            (delays[0]).abs() < 1e-6,
+            "从第 0 格（庄家那一段的起点）开始长，实际第一张延迟 {:.3}",
+            delays[0]
+        );
         for w in delays.windows(2) {
             assert!(w[1] >= w[0], "延迟应当递增：{w:?}");
         }
