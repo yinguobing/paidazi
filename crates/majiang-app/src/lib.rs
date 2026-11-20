@@ -207,6 +207,7 @@ pub fn run() {
             menu::fade_menu_lamp,
             menu::fade_menu_overlay,
             menu::fade_menu_post,
+            menu::sync_version,
             menu::sync_menu,
         )
             .chain()

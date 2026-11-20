@@ -345,6 +345,7 @@ pub fn sync_menu(
                 .get(item.row as usize)
                 .cloned()
                 .unwrap_or_else(|| label.clone()),
+            2 if item.row == 0 => format!("版本 {}", &crate::menu::version_label()[1..]),
             4 => credits_page_lines()
                 .get(item.row as usize)
                 .cloned()
@@ -686,6 +687,27 @@ pub fn tune_keys(
         );
         if text.0 != want {
             text.0 = want;
+        }
+    }
+}
+
+/// 右下角版本号：只在首页显示，透明度跟着页脚一起淡。
+pub fn sync_version(
+    nav: Res<MenuNav>,
+    mut versions: Query<(&mut Visibility, &mut TextColor), With<crate::menu::MenuVersion>>,
+) {
+    let want = if nav.page == 0 {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    };
+    for (mut vis, mut color) in &mut versions {
+        if *vis != want {
+            *vis = want;
+        }
+        let a = 0.30 * nav.fade;
+        if (color.0.alpha() - a).abs() > 1e-3 {
+            color.0.set_alpha(a);
         }
     }
 }

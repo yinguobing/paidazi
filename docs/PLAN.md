@@ -5379,3 +5379,14 @@ Opening in existing browser session.
 修法：三路 stdio 全接 `/dev/null`（`stdin/stdout/stderr = Stdio::null()`）。
 跟浏览器共用终端本来就不是我们要的；日志里只留我们自己那行 `打开作者主页：…`。
 实测：动作触发后浏览器照常打开，我们这边 0 行噪声。
+
+#### 菜单：右下角版本号（2026-11-20）
+
+用户："请在主菜单的右下角显示版本号。"
+
+- 首页右下角一颗小字 `v0.2.0`（13 px、30% 不透明、跟页脚一起随 `nav.fade` 淡出）；
+  二级/三级页隐藏（`MenuVersion` + `sync_version`）—— 那些页是"翻开的册页"，
+  角落再挂个版本号会散；
+- 顺手修了个**版本号两处各说各的**的毛病：`Cargo.toml` 写 `0.1.0`，而「关于」页
+  文案写 `0.2.0`。现在统一从 `env!("CARGO_PKG_VERSION")` 读（`menu::version_label()`），
+  Cargo 升版本，界面和关于页自动跟上。

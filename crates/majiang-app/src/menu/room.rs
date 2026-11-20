@@ -811,6 +811,30 @@ fn spawn_text(
         .id();
     backdrop.ui.push(footer);
 
+    // 右下角版本号：小、暗，只在首页显示（跟页脚一起随 `nav.fade` 淡出）。
+    // 玩到一半想报 bug，抬眼就知道是哪个版本（用户 2026-11-20 要的）。
+    backdrop.ui.push(
+        commands
+            .spawn((
+                MenuUi,
+                crate::menu::MenuVersion,
+                Node {
+                    position_type: PositionType::Absolute,
+                    right: px(22),
+                    bottom: px(16),
+                    ..default()
+                },
+                Text::new(crate::menu::version_label()),
+                TextFont {
+                    font: font.clone(),
+                    font_size: FontSize::Px(13.0),
+                    ..default()
+                },
+                TextColor(Color::srgba(0.93, 0.90, 0.83, 0.30)),
+            ))
+            .id(),
+    );
+
     // 手调读数（默认隐藏）
     let hud = commands
         .spawn((

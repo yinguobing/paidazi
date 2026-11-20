@@ -36,7 +36,7 @@ pub use lamp::{
     fade_menu_lamp,
     fade_menu_overlay, fade_menu_post, sway_lamp,
 };
-pub use ui::{menu_input, sync_menu, sync_sideboard, tune_keys};
+pub use ui::{menu_input, sync_menu, sync_sideboard, sync_version, tune_keys};
 
 use crate::tuning::tuning;
 
@@ -190,6 +190,10 @@ pub struct MenuFill {
     pub row: u8,
 }
 
+/// 右下角那个版本号（只在首页显示，跟页脚一起淡）。
+#[derive(Component)]
+pub struct MenuVersion;
+
 /// 菜单那两层全屏叠加（暗角 + 压暗层）。进出菜单时它们得淡，不然"啪"地一起消失，
 /// 整屏亮度会台阶式跳一下（用户 2026-11-20："镜头停住对准桌面的瞬间还是会闪"）。
 #[derive(Component)]
@@ -328,6 +332,12 @@ impl Default for MenuTune {
             bloom: param("MJ3D_MENU_BLOOM", 0.14),
         }
     }
+}
+
+/// 版本号：**从 Cargo 读**，不在界面文案里再写一遍（以前 `关于` 页写 0.2.0、
+/// `Cargo.toml` 写 0.1.0，两处各说各的）。
+pub fn version_label() -> String {
+    format!("v{}", env!("CARGO_PKG_VERSION"))
 }
 
 /// 开机时的相机机位（主菜单那一屏）。
