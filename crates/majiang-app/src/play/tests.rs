@@ -66,6 +66,26 @@ fn 滑动曲线两头慢() {
     assert!((slide_pos(from, to, 0.5, 0.0) - Vec3::new(0.15, 0.0, 0.0)).length() < 1e-6);
 }
 
+/// 没打完的一局，谁点「下一局」都不算一局：圈/庄/累计分一格都不许动。
+///
+/// 机关板翻下去要 0.4 s，这半秒里它还算"可按"；手快连点两下，第二下就会拿
+/// `result = None` 去记分。
+#[test]
+fn 没打完的牌局不能点下一局() {
+    let seats = seats();
+    let mut game = Game::new(Rules::shanxi(), 5, seats, 0);
+    game.start();
+    let mut table = Table::new(game, false, false);
+    let before = (table.series.round_no, table.game.dealer, table.scene);
+    next_round(&mut table);
+    assert_eq!(
+        (table.series.round_no, table.game.dealer, table.scene),
+        before,
+        "牌局没结束，不该换局"
+    );
+    assert!(matches!(table.game.pending, Some(Pending::Turn { .. })));
+}
+
 /// 能不能点：只有**自己手里**的牌。弃牌、牌墙、副露、别人的手牌都不行。
 ///
 /// 这条 bug 的来历：拾取只看"座位 0 + 牌面朝上"，而自己的弃牌两条都满足 ——

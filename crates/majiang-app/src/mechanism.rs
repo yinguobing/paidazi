@@ -658,15 +658,20 @@ pub fn sync_plates(
         let want = match face_of[back.0] {
             PlateFace::Draw => Some(assets.draw_face.clone()),
             PlateFace::Score => Some(assets.score_face.clone()),
-            PlateFace::Wind => {
-                action_of[back.0].and_then(|action| {
-                    assets
-                        .backs
-                        .iter()
-                        .find(|(a, _)| *a == action)
-                        .map(|(_, m)| m.clone())
-                })
-            }
+            // 没有动作就换成**空白背板**：机关收下去要 0.4 s，这段时间背后那张
+            // 动作脸还朝着人 —— 不换材质的话，上一手的「听」「碰」会跟着板一起
+            // 慢慢翻回去，看着像"这一下又能点了"（用户 2026-11-20 截到过）。
+            PlateFace::Wind => Some(
+                action_of[back.0]
+                    .and_then(|action| {
+                        assets
+                            .backs
+                            .iter()
+                            .find(|(a, _)| *a == action)
+                            .map(|(_, m)| m.clone())
+                    })
+                    .unwrap_or_else(|| assets.back_default.clone()),
+            ),
         };
         if let Some(mat) = want
             && handle.0 != mat

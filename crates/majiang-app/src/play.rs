@@ -425,8 +425,12 @@ pub fn log_result(mut table: ResMut<Table>) {
 }
 
 /// 开下一局：走庄、记分、进圈都交给 `rounds::Series`，这里只负责建牌局。
+///
+/// **只在一局真打完时才能走**。机关「继续」那块板翻下去要 0.4 s，这段时间它还算
+/// "可按"（`p > 0.9`）；手快连点两下，第二下就会拿 `result = None` 去记分、
+/// 把一将的圈/庄往前多推一格。所以这里先看 `phase`。
 pub fn next_round(table: &mut Table) {
-    if table.series.match_over {
+    if table.game.phase != Phase::Ended || table.series.match_over {
         return;
     }
     table.scene = next_scene_id();
@@ -447,7 +451,13 @@ pub fn next_round(table: &mut Table) {
 }
 
 /// 一将打完以后重开：分数清零、从东圈、东家重来。
+///
+/// 同样只认"一局真打完"（和 `next_round` 一个道理：机关板翻下去那 0.4 s 里连点两下，
+/// 第二下会把刚开的一局再洗一遍）。
 pub fn new_match(table: &mut Table) {
+    if table.game.phase != Phase::Ended {
+        return;
+    }
     table.series.reset();
     start_round(table, 0, 0);
 }

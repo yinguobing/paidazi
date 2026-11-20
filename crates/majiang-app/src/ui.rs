@@ -144,6 +144,32 @@ pub fn buttons_for(table: &Table) -> Vec<BarButton> {
     if table.dealing() {
         return out;
     }
+    // 一局已经结束了：桌上只剩「下一局 / 再来一将」。
+    //
+    // **不能**再往下读 `pending` —— 万一引擎那边留着上一手的动作（或者以后哪条
+    // 路径漏清了下家），就会同时冒出「听」和「继续」两块机关（用户 2026-11-20
+    // 截到过：继续和听一起亮着）。这里先把 Ended 这条短路掉，状态再脏也脏不到桌面。
+    if table.game.phase == Phase::Ended {
+        out.push(if table.series.match_over {
+            BarButton {
+                action: ButtonAction::NewMatch,
+                label: "再来一将",
+            }
+        } else {
+            BarButton {
+                action: ButtonAction::NextRound,
+                label: "下一局",
+            }
+        });
+        // 一将打完：除了再来一将，也留一条回主菜单的路（用户 2026-11-18 定的入口之一）
+        if table.series.match_over {
+            out.push(BarButton {
+                action: ButtonAction::MainMenu,
+                label: "主菜单",
+            });
+        }
+        return out;
+    }
     match &table.game.pending {
         Some(Pending::Turn {
             seat: 0, options, ..
@@ -204,26 +230,6 @@ pub fn buttons_for(table: &Table) -> Vec<BarButton> {
             });
         }
         _ => {}
-    }
-    if table.game.phase == Phase::Ended {
-        out.push(if table.series.match_over {
-            BarButton {
-                action: ButtonAction::NewMatch,
-                label: "再来一将",
-            }
-        } else {
-            BarButton {
-                action: ButtonAction::NextRound,
-                label: "下一局",
-            }
-        });
-        // 一将打完：除了再来一将，也留一条回主菜单的路（用户 2026-11-18 定的入口之一）
-        if table.series.match_over {
-            out.push(BarButton {
-                action: ButtonAction::MainMenu,
-                label: "主菜单",
-            });
-        }
     }
     out
 }
@@ -950,6 +956,35 @@ mod tests {
         assert_eq!(labels(&buttons_for(&t)), vec!["下一局"]);
         // 屏幕上不再有结算卡片：一局结束的信息全在桌上（番牌 / 荒庄牌 / 四块铜牌）
         assert!(matches!(crate::play::settle_plaques(&t), crate::play::Plaques::Draw));
+    }
+
+    /// 一局已经结束：**不管 `pending` 里还挂着什么**，桌上只能有「下一局」。
+    ///
+    /// 用户 2026-11-20 截到过「继续」和「听」两块机关同时亮着 —— 那是按钮表在
+    /// `Ended` 时还把上一手的动作一起算进去了。状态再脏，桌面也不能脏。
+    #[test]
+    fn 一局结束就算还挂着出牌动作也只给下一局() {
+        let mut t = table();
+        t.game.phase = Phase::Ended;
+        t.game.result = Some(RoundResult::Draw);
+        // 脏状态：牌局结束，pending 却没清（漏清 / 以后哪条路径写错都算）
+        t.game.pending = Some(Pending::Turn {
+            seat: 0,
+            drawn: None,
+            after_pong: false,
+            after_kong: false,
+            options: TurnOptions {
+                discard: true,
+                declare: true,
+                declare_tiles: vec![Tile::new(5)],
+                ..Default::default()
+            },
+        });
+        assert_eq!(
+            labels(&buttons_for(&t)),
+            vec!["下一局"],
+            "结束时不能同时冒出「报听」和「下一局」"
+        );
     }
 
     /// 一将打完：按钮换成"再来一将"，按下去分数清零、回东圈。
