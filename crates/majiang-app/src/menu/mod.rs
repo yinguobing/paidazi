@@ -485,9 +485,11 @@ pub fn page_items(page: u8) -> Vec<(&'static str, MenuAct)> {
     match page {
         // 一级：只有四件事（用户："首页仅保留开始、设置、关于、退出"）
         0 => vec![
-            ("开始一局", MenuAct::Start),
+            // 这两个字面只是兜底，真正显示的在 `sync_menu` 里按"有没有局"改写：
+            // 有局 →「入座继续 · 第 N 局」；没局 →「开局」
+            ("开局", MenuAct::Start),
             // 有遗留的局时才显示（`sync_menu` 按会话状态切 `Display`）
-            ("新开一局", MenuAct::NewGame),
+            ("换一桌", MenuAct::NewGame),
             ("设置", MenuAct::Settings),
             ("关于", MenuAct::About),
             ("退出", MenuAct::Quit),

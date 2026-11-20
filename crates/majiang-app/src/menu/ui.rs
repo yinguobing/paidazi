@@ -306,15 +306,18 @@ pub fn sync_menu(
         }
         let focused = Some(entity) == focused_entity;
         let label = match item.act {
-            // 首页第一项：有遗留的局就是「继续对局 · 第 N 局」
+            // 首页第一项：有遗留的局就是「入座继续 · 第 N 局」
+            //
+            // 用"入座/换一桌"这种牌桌边的话，而不是"开始/继续对局"这种系统措辞
+            // （用户 2026-11-20 给的例子）。
             MenuAct::Start => {
                 if has_session {
                     match round_no {
-                        Some(n) => format!("继续对局 · 第 {} 局", n + 1),
-                        None => "继续对局".to_string(),
+                        Some(n) => format!("入座继续 · 第 {} 局", n + 1),
+                        None => "入座继续".to_string(),
                     }
                 } else {
-                    "开始一局".to_string()
+                    "开局".to_string()
                 }
             }
             _ => item.label.to_string(),
@@ -451,7 +454,7 @@ pub fn sync_menu(
 
     // 两条脚注：底部操作提示 / 规矩页的"Esc 返回"
     let footer_want = match nav.page {
-        0 => "↑↓ 选择 · Enter 确认 · Esc 继续对局",
+        0 => "↑↓ 选择 · Enter 确认 · Esc 入座继续",
         1 => "↑↓ 选择 · ←→ 调值 · Enter 确认 · Esc 返回",
         _ => "↑↓ 选择 · Enter 确认 · Esc 返回",
     };
