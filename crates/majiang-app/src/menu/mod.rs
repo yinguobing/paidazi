@@ -116,6 +116,8 @@ pub enum MenuAct {
     RuleInfo,
     /// 进"作者"那页（三级：名字、主页、微信二维码）
     AuthorInfo,
+    /// 帧率上限（60 / 120 / 不限制，循环）
+    FpsCycle,
     /// 进"素材"那页（三级，引用声明）
     Credits,
     /// 打开作者主页（交给系统浏览器）
@@ -460,12 +462,11 @@ pub fn setting_value(act: MenuAct, settings: &MenuSettings, rule: usize) -> Stri
         MenuAct::Volume(2) => pct(settings.inner.voice_volume),
         // 环境声的默认不是 100%（`MJ3D_AMB_VOL` 没设时是 62%）：读数要跟滑条
         // 用同一个起点，不然会出现"条在半格、字写 100%"的自相矛盾
-        MenuAct::Volume(3) => pct(Some(
-            settings
-                .inner
-                .ambience_volume
-                .unwrap_or_else(|| crate::tuning::tuning().ambience_volume()),
-        )),
+        MenuAct::Volume(3) => {
+            pct(Some(settings.inner.ambience_volume.unwrap_or_else(|| {
+                crate::tuning::tuning().ambience_volume()
+            })))
+        }
         // 工程单位换成玩家语言，毫秒留在括号里
         MenuAct::Pace(_) => {
             let ms = settings.inner.ai_delay_ms.unwrap_or(700.0);
@@ -481,6 +482,7 @@ pub fn setting_value(act: MenuAct, settings: &MenuSettings, rule: usize) -> Stri
         MenuAct::HintCycle => {
             hint_name(settings.inner.hint.unwrap_or(crate::hint::Hint::Off)).to_string()
         }
+        MenuAct::FpsCycle => fps_name(settings.inner.fps_cap.unwrap_or_else(default_fps)),
         _ => {
             let _ = rule;
             String::new()
@@ -554,6 +556,7 @@ pub fn adjust(act: MenuAct, dir: i8, settings: &mut MenuSettings, choice: &mut M
         }),
         MenuAct::Pace(_) => settings.bump_pace(dir),
         MenuAct::HintCycle => settings.cycle_hint_dir(dir),
+        MenuAct::FpsCycle => settings.cycle_fps(dir),
         _ => {
             let _ = choice;
         }
@@ -582,6 +585,7 @@ pub fn page_items(page: u8) -> Vec<(&'static str, MenuAct)> {
             ("环境声", MenuAct::Volume(3)),
             ("节奏", MenuAct::Pace(0)),
             ("听牌提示", MenuAct::HintCycle),
+            ("帧率上限", MenuAct::FpsCycle),
             ("还原出厂", MenuAct::ResetAll),
             ("返回", MenuAct::Back),
         ],
@@ -724,7 +728,7 @@ pub fn apply(
             nav.focus = focus;
         }
         MenuAct::Noop => {}
-        MenuAct::Volume(_) | MenuAct::Pace(_) | MenuAct::HintCycle => {
+        MenuAct::Volume(_) | MenuAct::Pace(_) | MenuAct::HintCycle | MenuAct::FpsCycle => {
             adjust(act, 1, settings, choice)
         }
         MenuAct::ResetAll => settings.reset(),
@@ -789,10 +793,37 @@ impl MenuSettings {
         self.note = format!("提示 {}", hint_name(next));
         self.saved();
     }
+    /// 帧率上限循环：60 → 120 → 不限制。笔记本封在 60 能明显降温。
+    fn cycle_fps(&mut self, dir: i8) {
+        const STEPS: [f32; 3] = [60.0, 120.0, 0.0];
+        let now = self.inner.fps_cap.unwrap_or_else(default_fps);
+        let at = STEPS
+            .iter()
+            .position(|s| (*s - now).abs() < 1.0)
+            .unwrap_or(0) as i8;
+        let next = STEPS[(at + dir.signum()).rem_euclid(STEPS.len() as i8) as usize];
+        self.inner.fps_cap = Some(next);
+        self.note = format!("帧率 {}", fps_name(next));
+        self.saved();
+    }
+
     fn reset(&mut self) {
         self.inner = crate::settings::Settings::default();
         self.note = "已还原出厂".to_string();
         self.saved();
+    }
+}
+
+/// 没设置过时用环境变量那档（默认 60）。
+fn default_fps() -> f32 {
+    crate::tuning::tuning().fps_cap as f32
+}
+
+fn fps_name(fps: f32) -> String {
+    if fps <= 0.0 {
+        "不限制".to_string()
+    } else {
+        format!("{fps:.0}")
     }
 }
 
@@ -955,5 +986,24 @@ mod tests {
             about.contains(&MenuAct::Credits),
             "素材声明应该在关于页的第三级：{about:?}"
         );
+    }
+
+    /// 帧率上限循环：60 → 120 → 不限制 → 60（绕回来），并且存得下。
+    #[test]
+    fn 帧率上限能循环() {
+        let mut s = MenuSettings::default();
+        let mut c = MenuChoice::default();
+        s.inner.fps_cap = Some(60.0);
+        adjust(MenuAct::FpsCycle, 1, &mut s, &mut c);
+        assert_eq!(s.inner.fps_cap, Some(120.0), "60 往上一档是 120");
+        adjust(MenuAct::FpsCycle, 1, &mut s, &mut c);
+        assert_eq!(s.inner.fps_cap, Some(0.0), "120 往上一档是「不限制」");
+        adjust(MenuAct::FpsCycle, 1, &mut s, &mut c);
+        assert_eq!(s.inner.fps_cap, Some(60.0), "再往上绕回 60");
+        adjust(MenuAct::FpsCycle, -1, &mut s, &mut c);
+        assert_eq!(s.inner.fps_cap, Some(0.0), "往回一档是「不限制」");
+        // 读数：0 要写成「不限制」，别写成 0
+        assert_eq!(super::fps_name(0.0), "不限制");
+        assert_eq!(super::fps_name(120.0), "120");
     }
 }

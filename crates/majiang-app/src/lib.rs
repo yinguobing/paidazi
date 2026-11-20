@@ -456,9 +456,8 @@ pub fn run() {
     // 我们读它之后才发出来，只靠下面那条会漏
     app.add_systems(Last, session::save_on_window_close);
     app.add_systems(Last, session::save_on_exit);
-    if tuning::tuning().fps_cap > 0 {
-        app.add_systems(Last, frame_cap);
-    }
+    // 不管环境变量怎么设，都要挂上去：玩家可能在设置里把它调了（0 = 不封顶）
+    app.add_systems(Last, frame_cap);
     if tuning::tuning().trace {
         app.add_systems(Update, log_stalls);
         app.add_systems(Update, motion::debug_anims);
@@ -615,8 +614,32 @@ fn log_stalls(time: Res<Time>, mut frame: Local<u32>) {
 /// 为什么不在 `PresentMode` 上想办法：默认已经是 `Fifo`（vsync），但在 Wayland + NVIDIA
 /// 上实测不封顶（这台机器跑到 ~150 fps，150% CPU）。所以用"睡到下一帧该来的时刻"
 /// 这种最土的办法：把一帧的时间补到 `1/fps` 秒。
-fn frame_cap(mut next: Local<Option<std::time::Instant>>) {
-    let fps = tuning::tuning().fps_cap as f32;
+fn frame_cap(
+    mut next: Local<Option<std::time::Instant>>,
+    mut fps_logged: Local<Option<f32>>,
+    prefs: Option<Res<crate::menu::MenuSettings>>,
+) {
+    // 玩家在设置里调过的赢；没调过用环境变量那档（默认 60）
+    let from_settings = prefs.as_ref().and_then(|p| p.inner.fps_cap);
+    let fps = from_settings.unwrap_or(tuning::tuning().fps_cap as f32);
+    // 改了就说一声：日志里那句"生效设置"打的是环境变量那档，玩家调过以后它就不准了
+    let last = fps_logged.get_or_insert(fps);
+    if *last != fps {
+        *last = fps;
+        info!(
+            "帧率上限：{}（{}）",
+            if fps <= 0.0 {
+                "不限制".to_string()
+            } else {
+                format!("{fps:.0}")
+            },
+            if from_settings.is_some() {
+                "设置里调的"
+            } else {
+                "环境变量/默认"
+            }
+        );
+    }
     if fps <= 0.0 {
         return;
     }

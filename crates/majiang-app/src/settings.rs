@@ -19,6 +19,8 @@ pub struct Settings {
     pub ambience_volume: Option<f32>,
     /// 听牌提示档位（`off` / `tenpai` / `full`）
     pub hint: Option<crate::hint::Hint>,
+    /// 帧率上限（60 / 120 / 0 = 不封顶）。笔记本上封住能明显降温。
+    pub fps_cap: Option<f32>,
 }
 
 impl Settings {
@@ -40,6 +42,7 @@ impl Settings {
                 "voice_volume" => s.voice_volume = value.parse::<f32>().ok(),
                 "ambience_volume" => s.ambience_volume = value.parse::<f32>().ok(),
                 "hint" => s.hint = Some(crate::hint::Hint::parse(Some(value))),
+                "fps_cap" => s.fps_cap = value.parse::<f32>().ok(),
                 _ => {}
             }
         }
@@ -60,6 +63,9 @@ impl Settings {
         }
         if let Some(v) = self.ambience_volume {
             out.push_str(&format!("ambience_volume={v:.2}\n"));
+        }
+        if let Some(v) = self.fps_cap {
+            out.push_str(&format!("fps_cap={v:.0}\n"));
         }
         if let Some(hint) = self.hint {
             let name = match hint {
@@ -118,6 +124,7 @@ mod tests {
             voice_volume: Some(0.6),
             ambience_volume: Some(0.55),
             hint: Some(crate::hint::Hint::Full),
+            fps_cap: Some(120.0),
         };
         assert_eq!(Settings::parse(&s.to_text()), s);
         assert!(!Settings::default().to_text().contains("ai_delay"));
@@ -132,6 +139,10 @@ mod tests {
         assert_eq!(s.voice_volume, Some(1.25));
         assert_eq!(s.ambience_volume, Some(0.45));
         assert_eq!(s.hint, Some(crate::hint::Hint::Tenpai), "认不出的取默认档");
+        // 帧率上限：能存能读，0 是"不封顶"，别被当成没填
+        let f = Settings::parse("fps_cap=0\n");
+        assert_eq!(f.fps_cap, Some(0.0));
+        assert_eq!(Settings::parse(&f.to_text()), f);
     }
 
     #[test]
