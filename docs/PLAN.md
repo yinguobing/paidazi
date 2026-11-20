@@ -5475,3 +5475,30 @@ Opening in existing browser session.
 - `正在打点麻雀…`（用户：`打点` 有歧义，能读成"打点猎物"）；
 - `正在摆桌…` / `正在开桌…`（用户：中国人很少这么讲）；
 - `正在点灯…`（用户：笑场）。
+
+#### CI 降成冒烟测试 + 本地闸门脚本（2026-11-20）
+
+用户："我们需要 GitHub 的 CI 吗？另外这个项目是 private 的。"
+
+**结论：留着，但它只是冒烟测试，不是全量闸门。**
+
+CI 唯一不可替代的价值：**干净 checkout 能不能从零编出来**。本地流程验不出这一类
+问题——素材没提交、代码依赖本机环境变量/绝对路径、别人 clone 下来编不过。
+代价是 Bevy 的 debug 产物重，2026-11-20 那次 `ld` 就被 OOM 打死在诊断 example
+`shadow_probe` 上（`collect2: fatal error: ld terminated with signal 7`）。
+
+**四道闸（都不链接 examples）**：
+
+1. `cargo fmt --all -- --check`
+2. `cargo check --workspace --all-targets`（check 不链接，examples 也能覆盖）
+3. `cargo clippy --workspace --lib --bins --tests -- -D warnings`（**不走 all-targets**：
+   clippy 会链接它检查的每个目标，五个诊断 example 每个都是一整只 Bevy）
+4. `cargo test --workspace`
+
+外加：`CARGO_PROFILE_{DEV,TEST}_DEBUG=0` + `CARGO_PROFILE_DEV_INCREMENTAL=false`
+（链接内存砍一大截）、`concurrency` 取消同分支的旧构建、不挂 `pull_request`
+（单人开发，PR 走不到这条闸门，白烧 private 仓库额度）、`workflow_dispatch` 手动跑。
+
+**本地闸门 `tools/check.sh`**：默认 = 发布配置（build/clippy/tests，含 examples 链接，
+本地内存够）+ 格式；`--fast` = CI 那套的 debug 版。原则是
+**本地过的必须是 CI 过的的超集**，不允许"我这儿绿、CI 红"。

@@ -1,17 +1,35 @@
-# 三道闸：格式、静态检查、测试。CI 只验证"别人的机器上也能编出来、测试也绿"。
+# 冒烟测试：证明"别人的干净机器上也能编出来、测试也绿"。
+#
+# 这不是全量闸门 —— 本地 `tools/check.sh` 跑的是同一套（外加 release 编译）。
+# CI 的唯一不可替代价值是：干净 checkout、没有我们本机的环境变量和残留产物。
 name: CI
 
 on:
   push:
     branches: [main]
-  pull_request:
+  # 不挂 pull_request：这个项目是单人开发，PR 走不到这条闸门，挂了只会白烧
+  # private 仓库的额度。手动跑用 workflow_dispatch。
+  workflow_dispatch:
+
+# 同一个分支上后一次推送取消前一次：Bevy 一次构建好几分钟，旧的那次没意义
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
+  # **调试信息关掉**：Bevy 的 debug 产物一个目标就要几 GB 内存去链接，GitHub 的
+  # runner 顶不住（2026-11-20 那次就是 ld 在 shadow_probe 上被 OOM 打死：
+  # `collect2: fatal error: ld terminated with signal 7 [Bus error]`）。
+  # 只影响 CI 的产物体积/内存，本地开发不设这个变量。
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_PROFILE_DEV_INCREMENTAL: "false"
 
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -30,11 +48,20 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      # 1) 格式
       - name: 格式
         run: cargo fmt --all -- --check
 
-      - name: 静态检查
-        run: cargo clippy --workspace --all-targets -- -D warnings
+      # 2) 编译：`check` 不链接，所以 examples 也能一起覆盖，还便宜
+      - name: 编译
+        run: cargo check --workspace --all-targets
 
+      # 3) 静态检查：**不走 `--all-targets`** —— clippy 会链接它检查的每个目标，
+      #    五个诊断 example 每个都是一整只 Bevy，逐个链下来内存就没了。
+      #    examples 的编译在第 2 步已经证明了。
+      - name: 静态检查
+        run: cargo clippy --workspace --lib --bins --tests -- -D warnings
+
+      # 4) 测试
       - name: 测试
         run: cargo test --workspace
