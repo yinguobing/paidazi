@@ -185,7 +185,7 @@ pub fn sync_scene(
         view_plaques: view.as_ref().is_some_and(|v| v.plaques),
         settle_sink_discards: view
             .as_ref()
-            .is_some_and(|v| v.plaques && v.switch.is_some_and(|sw| !sw.to_plaques)),
+            .is_some_and(|v| crate::settle::discards_sinking(v)),
         hide_discards: {
             let view = view.as_ref();
             let ended = table.game.phase == majiang_core::engine::Phase::Ended;

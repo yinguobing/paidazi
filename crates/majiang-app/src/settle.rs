@@ -469,7 +469,7 @@ pub fn sync_settle(
     let (key, plaques) = wanted(&table);
     // 牌局进行中不摆；一局结束、而且玩家切到"看成就牌"时才出现
     // 切到牌河时，成就牌不立刻消失，而是**沉下去**（用户 2026-11-20 定的统一动作）
-    let sinking = view.plaques && view.switch.is_some_and(|sw| !sw.to_plaques);
+    let sinking = plaques_sinking(&view);
     let active = (table.game.phase == Phase::Ended && view.plaques)
         || crate::debug_layout::stress();
     let key = if active {
@@ -617,6 +617,19 @@ pub fn drive_view_switch(
     if advance_switch(&mut view, time.delta_secs()) {
         table.dirty = true;
     }
+}
+
+/// 牌河是不是正在沉下去：**正在切到成就牌**的那半段（这时牌河还是可见的）。
+///
+/// 之前这里写反了 —— 判成"从成就牌切回牌河"，于是牌河永远不沉、直接消失
+/// （用户 2026-11-20："牌河还是只能看见升，看不见降"）。
+pub fn discards_sinking(view: &SettleView) -> bool {
+    !view.plaques && view.switch.is_some_and(|sw| sw.to_plaques)
+}
+
+/// 成就牌是不是正在沉下去：正在切回牌河的那半段。
+pub fn plaques_sinking(view: &SettleView) -> bool {
+    view.plaques && view.switch.is_some_and(|sw| !sw.to_plaques)
 }
 
 /// 推进换面：沉完就翻。返回"这一帧翻面了没有"（纯函数，好测）。
@@ -884,6 +897,30 @@ mod view_switch_tests {
         assert!(advance_switch(&mut v, SINK_SECS), "沉完该翻面");
         assert!(v.plaques);
         assert!(v.switch.is_none(), "翻完要把切换状态收掉");
+    }
+
+    /// 谁在沉，判据别搞反：切到成就牌时沉的是牌河，切回时沉的是成就牌。
+    #[test]
+    fn 沉的永远是要走的那一组() {
+        let going_to_plaques = SettleView {
+            plaques: false,
+            round: 0,
+            switch: Some(Switch { to_plaques: true, t: 0.0 }),
+        };
+        assert!(discards_sinking(&going_to_plaques), "切到成就牌时牌河该沉");
+        assert!(!plaques_sinking(&going_to_plaques), "成就牌还没出来，不该在沉");
+
+        let going_to_river = SettleView {
+            plaques: true,
+            round: 0,
+            switch: Some(Switch { to_plaques: false, t: 0.0 }),
+        };
+        assert!(plaques_sinking(&going_to_river), "切回牌河时成就牌该沉");
+        assert!(!discards_sinking(&going_to_river), "牌河还没出来，不该在沉");
+
+        // 没在切换的时候谁都不沉
+        let idle = SettleView { plaques: false, round: 0, switch: None };
+        assert!(!discards_sinking(&idle) && !plaques_sinking(&idle));
     }
 
     /// 半路再点一下要翻方向，不能卡在半截。
