@@ -237,8 +237,6 @@ const PLAQUE_SINK: f32 = 0.060;
 const PLAQUE_RISE: f32 = 0.060;
 /// 升上来用多久
 const PLAQUE_RISE_SECS: f32 = 0.34;
-/// 沉下去之前先抬多高（米）：不抬的话牌只沉 10 mm 就钻进台呢，看不出动作
-const PLAQUE_LIFT: f32 = 0.008;
 /// 沉的时长
 const PLAQUE_SINK_SECS: f32 = 0.45;
 /// 沉完停一下，新的才升上来。
@@ -553,7 +551,7 @@ fn spawn_plaque(
             MeshMaterial3d(body.clone()),
             Transform::from_translation(Vec3::new(
                 pos.x,
-                rest_y + if sinking { PLAQUE_LIFT } else { -PLAQUE_RISE },
+                rest_y + if sinking { 0.0 } else { -PLAQUE_RISE },
                 pos.z,
             )),
             Visibility::default(),
@@ -589,7 +587,7 @@ pub fn animate_settle(time: Res<Time>, mut q: Query<(&mut Laying, &mut Transform
         l.t += dt;
         let k = (l.t / l.dur).clamp(0.0, 1.0);
         let ease = if l.sinking {
-            // 沉：起步慢、后面快。**只压 10 mm 就会被台呢挡住**，所以先抬一点
+            // 沉：起步慢、后面快（用户 2026-11-20：抬一下是多余的，直接往下走）
             k * k * (3.0 - 2.0 * k)
         } else {
             // 升/落：末段慢下来
@@ -598,7 +596,7 @@ pub fn animate_settle(time: Res<Time>, mut q: Query<(&mut Laying, &mut Transform
         // 升起：从台呢下面上来（from = -60 mm → 0）；
         // 沉下去：从停住的位姿往下走（0 → -60 mm）。两者用同一个可见的位移。
         tf.translation.y = if l.sinking {
-            l.rest_y + PLAQUE_LIFT - (PLAQUE_LIFT + PLAQUE_SINK) * ease
+            l.rest_y - PLAQUE_SINK * ease
         } else {
             l.rest_y + l.from * (1.0 - ease)
         };

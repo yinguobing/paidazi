@@ -44,8 +44,6 @@ pub struct Sink {
 
 /// 沉多深（米）：比牌厚大一点，沉完就看不见了
 const SINK_DEPTH: f32 = 0.060;
-/// 沉之前先抬多高（米）：不抬的话只沉 10 mm 就钻进台呢，看不出动作
-const SINK_LIFT: f32 = 0.008;
 
 /// 手牌换位置的滑动（摸牌整排让位、打牌后重排）。
 ///
@@ -986,7 +984,7 @@ pub fn animate_entry(time: Res<Time>, mut tiles: TileEntryQuery) {
             sink.elapsed += dt;
             let k = ((sink.elapsed - sink.delay).max(0.0) / sink.dur).clamp(0.0, 1.0);
             let ease = k * k * (3.0 - 2.0 * k);
-            let pos = view.base + Vec3::Y * (SINK_LIFT - (SINK_LIFT + SINK_DEPTH) * ease);
+            let pos = view.base - Vec3::Y * (SINK_DEPTH * ease);
             if pose.pos != Some(pos) {
                 pose.pos = Some(pos);
             }
