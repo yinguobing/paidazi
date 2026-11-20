@@ -614,7 +614,7 @@ fn spawn_text(
     });
 
     // 每一页一个子容器；条目都带 `MenuItem{page}`，换页只切显隐
-    for page in 0..5u8 {
+    for page in 0..6u8 {
         let list = commands
             .spawn((
                 MenuPageRoot(page),
@@ -644,6 +644,19 @@ fn spawn_text(
         // 悬停状态中途丢掉（用户实测）；**行与行之间不留缝**，留缝光标落进去就"空"。
         commands.entity(list).with_children(|list_cmd| {
             for (idx, (label, act)) in page_items(page).into_iter().enumerate() {
+                // 作者页：返回之前插一张微信二维码卡片
+                if page == 5 && idx + 1 == page_items(5).len() {
+                    list_cmd.spawn((
+                        Node {
+                            width: px(190.0),
+                            height: px(243.0),
+                            margin: UiRect::bottom(px(12)),
+                            ..default()
+                        },
+                        ImageNode::new(server.load("labels/wechat.png"))
+                            .with_mode(bevy::ui::widget::NodeImageMode::Stretch),
+                    ));
+                }
                 let idx = idx as u8;
                 let small = TextFont {
                     font: font.clone(),

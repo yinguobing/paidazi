@@ -118,6 +118,8 @@ pub enum MenuAct {
     Back,
     /// 进"规则"那页（三级，只读说明）
     RuleInfo,
+    /// 进"作者"那页（三级：名字、主页、微信二维码）
+    AuthorInfo,
     /// 进"素材"那页（三级，引用声明）
     Credits,
     /// 打开作者主页（交给系统浏览器）
@@ -432,12 +434,18 @@ pub fn rule_page_lines() -> [String; 4] {
     ]
 }
 
-/// 素材页那几行：**每条都写清授权**（引用别人的东西，得说清楚怎么用的）。
-pub fn credits_page_lines() -> [String; 3] {
+/// 素材页那几行：**每条都写清来源和授权**（引用别人的东西，得说清楚怎么用的）。
+///
+/// 详细到 URL、具体文件、处理步骤的版本在 `assets/NOTICE.md`；这一页只写玩家/同行
+/// 需要知道的那一层：谁的东西、什么授权。
+pub fn credits_page_lines() -> [String; 6] {
     [
-        "字体 朱雀仿宋（SIL OFL 1.1）".to_string(),
+        "牌面 一点麻雀字体（M+ 字型授权）".to_string(),
         "壁画 永乐宫《朝元图》（公有领域）".to_string(),
-        "音效与环境声 本项目自录/合成".to_string(),
+        "字体 朱雀仿宋（SIL OFL 1.1）".to_string(),
+        "牌声 Freesound 录音（CC0）".to_string(),
+        "念牌 Qwen3-TTS 生成".to_string(),
+        "环境声 ElevenLabs 音效库（免版税）".to_string(),
     ]
 }
 
@@ -557,7 +565,7 @@ pub fn page_items(page: u8) -> Vec<(&'static str, MenuAct)> {
         2 => vec![
             ("版本 0.2.0", MenuAct::Noop),
             ("规则", MenuAct::RuleInfo),
-            ("作者", MenuAct::Author),
+            ("作者", MenuAct::AuthorInfo),
             ("素材", MenuAct::Credits),
             ("返回", MenuAct::Back),
         ],
@@ -572,11 +580,20 @@ pub fn page_items(page: u8) -> Vec<(&'static str, MenuAct)> {
             ("花样", MenuAct::Noop),
             ("返回", MenuAct::Back),
         ],
+        // 三级：作者（名字 / 主页 / 微信二维码）
+        5 => vec![
+            ("尹国冰", MenuAct::Noop),
+            ("yinguobing.cn", MenuAct::Author),
+            ("返回", MenuAct::Back),
+        ],
         // 三级：素材（引用声明）
         _ => vec![
-            ("字体", MenuAct::Noop),
+            ("牌面", MenuAct::Noop),
             ("壁画", MenuAct::Noop),
-            ("音乐", MenuAct::Noop),
+            ("字体", MenuAct::Noop),
+            ("牌声", MenuAct::Noop),
+            ("念牌", MenuAct::Noop),
+            ("环境声", MenuAct::Noop),
             ("返回", MenuAct::Back),
         ],
     }
@@ -656,6 +673,11 @@ pub fn apply(
         MenuAct::Credits => {
             nav.history.push((nav.page, nav.focus));
             nav.page = 4;
+            nav.focus = 0;
+        }
+        MenuAct::AuthorInfo => {
+            nav.history.push((nav.page, nav.focus));
+            nav.page = 5;
             nav.focus = 0;
         }
         MenuAct::Author => {
@@ -805,6 +827,17 @@ mod tests {
             credits.iter().any(|l| l.contains("OFL")),
             "字体授权得写明：{credits:?}"
         );
+        // 作者页：名字、主页（点了打开）、返回
+        let author: Vec<MenuAct> = page_items(5).into_iter().map(|(_, a)| a).collect();
+        assert!(
+            author.contains(&MenuAct::Author),
+            "作者页要能打开个人主页：{author:?}"
+        );
+        assert_eq!(
+            author.last().copied(),
+            Some(MenuAct::Back),
+            "作者页最后一行该是返回"
+        );
     }
 
     /// 左右键改值：音量 ±5%，音量上限 150%；提示 关→听牌→全部 循环
@@ -855,13 +888,13 @@ mod tests {
     /// 每一页都不重名、二级以上都能返回；规矩是三级，从设置进
     #[test]
     fn 三页都有返回而且入口齐全() {
-        for page in 0..5u8 {
+        for page in 0..6u8 {
             let items = page_items(page);
             assert!(!items.is_empty(), "第 {page} 页没有条目");
             let labels: std::collections::HashSet<_> = items.iter().map(|(l, _)| *l).collect();
             assert_eq!(labels.len(), items.len(), "第 {page} 页有重名字面");
         }
-        for page in 1..5u8 {
+        for page in 1..6u8 {
             assert!(
                 page_items(page).iter().any(|(_, a)| *a == MenuAct::Back),
                 "第 {page} 页没有返回"
@@ -874,8 +907,8 @@ mod tests {
             "规则入口在关于页：{about:?}"
         );
         assert!(
-            about.contains(&MenuAct::Author),
-            "作者（打开个人主页）在关于页：{about:?}"
+            about.contains(&MenuAct::AuthorInfo),
+            "作者页（三级）的入口在关于页：{about:?}"
         );
         assert!(
             about.contains(&MenuAct::Credits),

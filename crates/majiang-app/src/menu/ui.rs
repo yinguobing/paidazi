@@ -518,7 +518,8 @@ pub fn sync_menu(
         1 => ("设置", 40.0),
         2 => ("关于", 40.0),
         3 => ("规则", 40.0),
-        _ => ("素材", 40.0),
+        4 => ("素材", 40.0),
+        _ => ("作者", 40.0),
     };
     let title_alpha = nav.fade.clamp(0.0, 1.0) * page_fade;
     for (mut text, mut font, mut color) in &mut title {
