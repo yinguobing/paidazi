@@ -149,35 +149,6 @@ impl BootAssets {
     }
 
     /// 落地了多少 / 一共多少。
-    /// 现在还在等哪几类素材（给加载界面的小字用）。
-    ///
-    /// 只报**还没齐**的类：齐了的不念，屏幕上就一两项，扫一眼知道卡在哪。
-    pub fn detail(&self, server: &AssetServer) -> String {
-        fn pending<T: bevy::asset::Asset>(server: &AssetServer, hs: &[Handle<T>]) -> (usize, usize) {
-            let done = hs
-                .iter()
-                .filter(|h| server.is_loaded_with_dependencies(*h))
-                .count();
-            (done, hs.len())
-        }
-        let mut parts: Vec<(&str, usize, usize)> = Vec::new();
-        let mut push = |name: &'static str, (d, t): (usize, usize)| {
-            parts.push((name, d, t));
-        };
-        push("字体", (usize::from(server.is_loaded_with_dependencies(&self.font)), 1));
-        push("牌面", pending(server, &self.faces));
-        push("方位字", pending(server, &self.winds));
-        let sounds = self.sounds.handles();
-        let sounds: Vec<bevy::prelude::Handle<bevy::audio::AudioSource>> =
-            sounds.into_iter().cloned().collect();
-        push("牌声", pending(server, &sounds));
-        if let Some(voice) = &self.voice {
-            push("念牌音", voice.progress(server));
-        }
-        push("菜单贴图", pending(server, &self.menu_textures));
-        detail_text(&parts)
-    }
-
     pub fn progress(&self, server: &AssetServer) -> (usize, usize) {
         let mut done = usize::from(server.is_loaded_with_dependencies(&self.font));
         let mut total = 1 + self.faces.len() + self.winds.len() + self.sounds.handles().len();
@@ -308,29 +279,13 @@ pub fn setup_loading(
     commands.insert_resource(WarmProbe::new(image));
 }
 
-/// 加载界面主行那行字：素材段给百分比，等 3D 出图那段**不给数字**。
-fn progress_label(font_ok: bool, warming: bool, pct: f32) -> String {
-    match (font_ok, warming) {
-        // 素材齐了、还在等 3D 画第一帧：这一段时长不可知，写"在干什么"就够
-        (true, true) => "正在点灯…".to_string(),
-        (false, true) => "warming up".to_string(),
-        // 素材段：摆牌。数字给百分比 —— "37/218 件"对玩家没有意义
-        (true, false) => format!("正在摆牌 {pct:.0}%"),
-        (false, false) => format!("loading {pct:.0}%"),
-    }
-}
-
-/// 加载界面副行那串字的拼装：**只念还没齐的类**，最多两项。
+/// 加载界面那**一句话**。
 ///
-/// 单独拆出来是为了能测：`AssetServer` 造不出来，但"念什么、念几条"是纯逻辑。
-fn detail_text(groups: &[(&str, usize, usize)]) -> String {
-    let mut out: Vec<String> = Vec::new();
-    for (name, d, t) in groups {
-        if d < t && out.len() < 2 {
-            out.push(format!("{name} {d}/{t}"));
-        }
-    }
-    out.join(" · ")
+/// 为什么不报进度：这一段实测 0.6~1 s（素材在本地盘，真正等的是 3D 第一帧），
+/// 百分比来不及看清就没了；报"件数"更没意义。玩家只需要知道"在准备，没卡死"——
+/// 那根细进度条负责证明它还活着，字只需要一句人话。
+fn progress_label(font_ok: bool) -> &'static str {
+    if font_ok { "正在摆桌…" } else { "setting the table…" }
 }
 
 /// 探针：每几帧把那张小图读回来，看里面有没有"不是黑"的像素。
@@ -408,18 +363,11 @@ pub fn boot_gate(
 
     // 字体到了就把界面换成中文（内嵌字体只有 ASCII）
     let font_ok = boot.font_ready(&server);
+    // 进度条那根细线还按 `shown_pct` 走（它是"还活着"的证明），字不再报数字
     let warming = boot.phase == BootPhase::Waking;
-    let detail = if font_ok && !warming {
-        boot.detail(&server)
-    } else {
-        String::new()
-    };
-    let pct = boot.shown_pct;
     for (kind, mut text, mut font) in &mut texts {
         let want = match kind {
-            LoadingText::Progress => progress_label(font_ok, warming, pct),
-            // 副行：在等哪几类素材
-            LoadingText::Detail => detail.clone(),
+            LoadingText::Progress => progress_label(font_ok).to_string(),
         };
         if text.0 != want {
             text.0 = want;
@@ -606,39 +554,12 @@ fn ready_at_reached(boot: &mut BootAssets, now: f32) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::detail_text;
-
     use super::progress_label;
 
-    /// 加载界面主行：素材段给百分比；等 3D 出图那段不给数字（时长不可知，编数字是撒谎）。
+    /// 加载界面只有**一句话**：字体到了说中文，没到先说英文（内嵌字体只有 ASCII）。
     #[test]
-    fn 加载主行的三种文案() {
-        assert_eq!(progress_label(false, false, 0.0), "loading 0%");
-        assert_eq!(progress_label(true, false, 37.4), "正在摆牌 37%");
-        assert_eq!(progress_label(true, false, 100.0), "正在摆牌 100%");
-        assert_eq!(progress_label(true, true, 80.0), "正在点灯…");
-        assert_eq!(progress_label(false, true, 80.0), "warming up");
-    }
-
-    /// 加载界面副行：只念**还没齐**的类，最多两项（一行放得下，扫一眼知道卡在哪）。
-    #[test]
-    fn 加载明细只念没齐的最多两项() {
-        // 全齐：不念
-        assert_eq!(detail_text(&[("字体", 1, 1), ("牌面", 34, 34)]), "");
-        // 只剩一类没齐：连数量一起念
-        assert_eq!(
-            detail_text(&[("字体", 1, 1), ("念牌音", 120, 156)]),
-            "念牌音 120/156"
-        );
-        // 三类都在等：只念前两项，别把一行撑爆
-        assert_eq!(
-            detail_text(&[("字体", 0, 1), ("牌面", 12, 34), ("念牌音", 3, 156)]),
-            "字体 0/1 · 牌面 12/34"
-        );
-        // 正好齐一项、还差一项：只念差的那项
-        assert_eq!(
-            detail_text(&[("字体", 0, 1), ("牌面", 34, 34)]),
-            "字体 0/1"
-        );
+    fn 加载界面只有一句话() {
+        assert_eq!(progress_label(false), "setting the table…");
+        assert_eq!(progress_label(true), "正在摆桌…");
     }
 }
