@@ -193,6 +193,12 @@ impl BoardGate {
 pub struct GateInput {
     pub in_menu: bool,
     pub leaving: bool,
+    /// 离场之后**还是接着打这一局**（Esc 回菜单再点继续）：桌子原样留着，
+    /// 只在"要开新局（会重新 install_game）"时把牌收掉。
+    ///
+    /// 用户 2026-11-20 报的："ESC 回菜单，再点继续，桌面上的牌瞬间消失，
+    /// 镜头对准桌面停住之后牌又瞬间出现" —— 就是离场时无条件收桌造成的。
+    pub resume: bool,
     pub collecting: bool,
     pub dealing: bool,
     pub switching: bool,
@@ -229,7 +235,9 @@ pub fn derive(i: GateInput) -> BoardGate {
         actions: playable && !i.hold,
         // 收桌那一段**不重建**：旧牌还要在桌上沉下去；离场要重建（把牌收干净）
         rebuild: stage != Stage::Collecting,
-        pieces: !i.leaving,
+        // 离场要不要收桌：只有"这一走会换成另一局"才收（开新局）。
+        // 接着打的那一路，牌得从菜单一路留到坐姿，镜头推过去时桌上一直有牌。
+        pieces: !(i.leaving && !i.resume),
         plaques: i.plaques,
         sink: i.sink,
         hide: i.hide,
@@ -243,6 +251,7 @@ pub fn update_gate(
     flow: Option<Res<Flow>>,
     view: Option<Res<SettleView>>,
     table: Option<Res<Table>>,
+    fresh: Option<Res<crate::session::FreshGame>>,
     mut gate: ResMut<BoardGate>,
 ) {
     let in_menu = state
@@ -278,9 +287,12 @@ pub fn update_gate(
         }),
         _ => None,
     };
+    // 这一走会新开一局（`FreshGame`）→ 桌子要收干净再重摆；否则是接着打，桌子留着
+    let resume = table.is_some() && !fresh.as_deref().is_some_and(|f| f.0);
     let want = derive(GateInput {
         in_menu,
         leaving,
+        resume,
         collecting,
         dealing,
         switching,
@@ -303,6 +315,7 @@ mod tests {
         GateInput {
             in_menu: false,
             leaving: false,
+            resume: false,
             collecting: false,
             dealing: false,
             switching: false,
@@ -360,16 +373,32 @@ mod tests {
         assert!(!g.rebuild, "收桌时重建等于把牌瞬间删掉");
     }
 
-    /// 离场要重建（把牌收干净），但那一帧不该摆牌。
+    /// 开新局的离场：要重建（把牌收干净），那一帧不该摆牌。
     #[test]
-    fn 离场时重建但不摆牌() {
+    fn 新开局的离场把桌子收干净() {
         let g = derive(GateInput {
             leaving: true,
+            resume: false,
             ..input()
         });
         assert!(!g.pieces);
         assert!(g.rebuild, "离场要靠重建把牌收掉");
         assert!(!g.interactive());
+    }
+
+    /// **接着打的离场**（Esc 回菜单再点继续）：桌子一点都不许动。
+    ///
+    /// 用户 2026-11-20："ESC 回菜单，再点继续，桌面上的牌瞬间消失，镜头对准桌面
+    /// 停止移动后，牌瞬间出现。" 以前离场无条件收桌，就是这一路。
+    #[test]
+    fn 接着打的离场不动桌子() {
+        let g = derive(GateInput {
+            leaving: true,
+            resume: true,
+            ..input()
+        });
+        assert!(g.pieces, "接着打的那一路，牌得从菜单一路留到坐姿");
+        assert!(!g.interactive(), "镜头在动，手还是不能动");
     }
 
     /// 一局结束：能动（点赢家那侧换视图、点「继续」）。

@@ -140,10 +140,11 @@ fn 收桌时门禁挡住重建但不收牌() {
     assert!(checked > 5, "居然没抓到收桌那几帧（{checked}）");
 }
 
-/// 菜单离场：牌先收起来、谁都不许动；入席以后牌再回来。
+/// 新开一局的菜单离场：牌先收起来、谁都不许动；入席以后牌再回来。
 #[test]
-fn 离场时收牌入席再摆() {
+fn 新开局的离场收牌入席再摆() {
     let mut world = world();
+    world.insert_resource(majiang_app::session::FreshGame(true));
     world.insert_resource(State::<majiang_app::AppState>::new(
         majiang_app::AppState::Menu,
     ));
@@ -153,7 +154,7 @@ fn 离场时收牌入席再摆() {
     step(&mut world, 0.05);
     let gate = *world.resource::<BoardGate>();
     assert_eq!(gate.stage, Stage::Leaving);
-    assert!(!gate.pieces, "离场那 0.9 s 桌上不该摆牌");
+    assert!(!gate.pieces, "要换局了，离场那 0.9 s 先收干净");
     assert!(!gate.interactive());
 
     // 镜头到位：状态切 Play、离场结束
@@ -165,6 +166,26 @@ fn 离场时收牌入席再摆() {
     step(&mut world, 0.05);
     let gate = *world.resource::<BoardGate>();
     assert!(gate.pieces, "入席以后牌要摆回来");
+}
+
+/// **接着打**的菜单离场（Esc 回菜单 → 继续）：桌上一张牌都不许动。
+///
+/// 用户 2026-11-20："ESC 回菜单，再点继续，桌面上的牌瞬间消失，镜头对准桌面
+/// 停止移动后，牌瞬间出现。" 门禁以前无条件收桌，说的就是这一路。
+#[test]
+fn 接着打的离场桌上留着牌() {
+    let mut world = world();
+    world.insert_resource(State::<majiang_app::AppState>::new(
+        majiang_app::AppState::Menu,
+    ));
+    world
+        .resource_mut::<majiang_app::menu::MenuLeave>()
+        .active = true;
+    step(&mut world, 0.05);
+    let gate = *world.resource::<BoardGate>();
+    assert_eq!(gate.stage, Stage::Leaving);
+    assert!(gate.pieces, "接着打的那一路，镜头推过去时桌上得一直有牌");
+    assert!(!gate.interactive(), "镜头在动，手不能动");
 }
 
 /// 一局结束：能动（点赢家那侧换视图、点「继续」），但按钮只有「下一局」。
