@@ -12,7 +12,7 @@ use crate::audio::{AudioClock, draw_wait};
 use crate::deal;
 use crate::layout;
 use crate::play::Table;
-use crate::scene::{self, TileAssets, TileView, spawn_tile};
+use crate::scene::{self, TileAssets, TileSpec, TileView, spawn_tile};
 use crate::tuning::tuning;
 use bevy::light::NotShadowCaster;
 
@@ -52,6 +52,9 @@ const SINK_DEPTH: f32 = 0.060;
 use crate::timeline::{COLLECT_GAP, COLLECT_RIPPLE, COLLECT_SINK};
 /// 涟漪归一用的半径：桌心到最外一圈（牌墙）的距离。
 const RETIRE_RADIUS: f32 = 0.45;
+
+/// 收桌要沉的牌：**不含飞行体**（它多半在半空，跟着沉就成了半空里往下掉）。
+type TableTilesQuery<'w, 's> = Query<'w, 's, (Entity, &'static Transform), (With<TileView>, Without<Flyer>)>;
 
 /// 正在收桌的牌：已经挂上 `Sink`，沉完由 `finish_round_change` 一起删。
 #[derive(Component)]
@@ -473,7 +476,8 @@ pub fn begin_round_change(
     state: Option<Res<State<crate::AppState>>>,
     mut flow: ResMut<crate::flow::Flow>,
     table: Res<Table>,
-    tiles: Query<(Entity, &Transform), With<TileView>>,
+    tiles: TableTilesQuery,
+    flyers: Query<Entity, With<Flyer>>,
     mut plaques: Query<(Entity, &Transform, &mut crate::settle::Laying), Without<Retiring>>,
     markers: Query<Entity, With<DiscardMarker>>,
 ) {
@@ -499,6 +503,10 @@ pub fn begin_round_change(
     flow.play(crate::flow::Stage::Collecting, total);
     // 最新弃牌旁边那支箭头是个提示，不是牌：跟着沉会浮在半空，直接收掉
     for e in &markers {
+        commands.entity(e).despawn();
+    }
+    // 飞行体是"替身牌"，此刻多半在半空：让它跟着沉就成了半空里一张牌往下掉，直接收掉
+    for e in &flyers {
         commands.entity(e).despawn();
     }
     // 成就牌跟牌一起沉（它自己那套 `Laying` 已经在演，这里把它扳到"沉"）
@@ -606,8 +614,8 @@ fn apply_anim(
                 });
             }
             layout::Anim::Rise {
-                ghost_from,
-                ghost_to,
+                from,
+                to,
                 delay,
                 dur,
                 elapsed,
@@ -616,25 +624,26 @@ fn apply_anim(
                 stats.entry += 1;
                 if tuning().trace {
                     info!(
-                        "幽灵 {:.2} m → {:.3}s{}（{:?}）",
-                        (ghost_from.translation - ghost_to).length(),
+                        "飞行体 {:.2} m → {:.3}s{}（{:?}）",
+                        (from.translation - to).length(),
                         dur,
                         resume_note(*resumed, *elapsed, *delay, *dur),
                         p.key
                     );
                 }
-                // 幽灵是独立实体、重建不收它：接着演的时候不能再放一个
-                // （不然桌上同时有两张牌在半空）
-                if !tuning().no_ghost && !resumed {
-                    spawn_ghost(
-                        commands,
-                        assets,
-                        *ghost_from,
-                        *ghost_to,
-                        delay * scale,
-                        dur * scale,
-                    );
-                }
+                // 飞行体跟普通牌一个待遇：重建会把桌上所有牌收掉，它也一样。
+                // 所以打断之后**必须重放一个**（以前它是"重建不收的独立实体"，只能
+                // 靠 `resumed` 跳过重放 —— 于是它的生死没人管，见 `spawn_flyer`）。
+                spawn_flyer(
+                    commands,
+                    assets,
+                    p.tile,
+                    *from,
+                    *to,
+                    delay * scale,
+                    dur * scale,
+                    *elapsed,
+                );
                 // 等世界上那张飞完，再从画面下方升上来
                 commands.entity(entity).insert(Appear {
                     offset: HAND_ENTRY_OFFSET,
@@ -710,12 +719,19 @@ fn apply_anim(
                     elapsed: 0.0,
                 });
             }
-            layout::Anim::GhostLeg { from, to, delay } => {
-                if !tuning().no_ghost {
-                    // 幽灵飞多快也看距离 —— 跟"摸牌那张"用同一个曲线
-                    let dur = deal::fly_secs((*to - from.translation).length());
-                    spawn_ghost(commands, assets, *from, *to, delay * scale, dur * scale);
-                }
+            layout::Anim::FlyLeg { from, to, delay } => {
+                // 飞行体飞多快也看距离 —— 跟"摸牌那张"用同一个曲线
+                let dur = deal::fly_secs((*to - from.translation).length());
+                spawn_flyer(
+                    commands,
+                    assets,
+                    p.tile,
+                    *from,
+                    *to,
+                    delay * scale,
+                    dur * scale,
+                    0.0,
+                );
                 stats.entry += 1;
             }
             layout::Anim::Flip { from, delay } => {
@@ -978,97 +994,13 @@ pub struct Appear {
     pub elapsed: f32,
 }
 
-/// 飞牌该抬多高：按水平距离给，短距离不拱、远距离抬起来越过牌墙。
-///
-/// 牌墙高两张牌（`2 * TILE_T`），拱高至少要比它高出一截才不穿墙；
-/// 横穿牌桌的那种长距离再高一点，看着像"扔过去"。
-pub(crate) fn flight_arc(offset: Vec3) -> f32 {
-    let horizontal = Vec3::new(offset.x, 0.0, offset.z).length();
-    (0.045 + horizontal * 0.16).clamp(0.045, 0.18)
-}
-
-/// 生成"玩家摸牌第一段"里的那张飞行体。
-///
-/// 它是**躺在牌墙上那张牌的复制品**（牌身 + 绿色牌背，全部用共享网格和材质）：
-/// - 用共享材质，是为了启动/发牌时不再凭空多出两种 blend 管线 —— 着色器同步编译
-///   之后，一个新管线就是一次卡顿；而且原来每张幽灵都新建两个材质，用完再删
-/// - 只带牌背不带牌面：牌墙上的牌本来就是背面朝上，飞过来的路上也该是背面
-///
-/// `delay` 让发牌动画里十几张牌错开发车（摸牌自己用的时候就是 0）。
-fn spawn_ghost(
-    commands: &mut Commands,
-    assets: &TileAssets,
-    src: Transform,
-    to: Vec3,
-    delay: f32,
-    dur: f32,
-) -> Entity {
-    let from = src.translation;
-    let ghost = Ghost {
-        from,
-        to,
-        dur,
-        arc: flight_arc(to - from),
-        delay,
-        elapsed: 0.0,
-    };
-    // 出生就跟"轮到没有"对齐：还没轮到的一律先藏着（见 `Ghost::visibility`）
-    let visibility = ghost.visibility();
-    let entity = commands
-        .spawn((
-            // 牌墙上那张是**躺着**的：照抄它的朝向，不然飞行体在牌墙上站着
-            Transform::from_translation(from).with_rotation(src.rotation),
-            visibility,
-            ghost,
-        ))
-        .id();
-    commands.entity(entity).with_children(|p| {
-        // 跟牌墙上的牌长得一样：前半段象牙 + 后半段深绿 + 绿牌背
-        p.spawn((
-            Mesh3d(assets.body_front_mesh.clone()),
-            MeshMaterial3d(assets.ivory.clone()),
-        ));
-        p.spawn((
-            Mesh3d(assets.body_back_mesh.clone()),
-            MeshMaterial3d(assets.green.clone()),
-        ));
-        p.spawn((
-            Mesh3d(assets.back_mesh.clone()),
-            MeshMaterial3d(assets.green.clone()),
-        ));
-    });
-    entity
-}
-
-/// 玩家摸牌的第一段：一张牌从牌墙那一格飞到自己的手牌区。
-///
-/// 为什么要这么绕：手牌层是独立的正交相机 + 独立图层，世界坐标过不去。
-/// 所以"从牌墙飞过来"只能在世界里演一遍，飞到手牌区就不管了；手牌层再从下方滑出。
-/// 两段动画各在自己的坐标系里，接得上、也不用做跨相机投影。
-///
-/// 不做淡出：飞行体落地的那一格在画面外（手牌行下面 / 被手牌盖住），
-/// 直接收掉看不见。以前用透明材质淡出，代价是启动时多编译一种 blend 管线。
-#[derive(Component)]
-pub struct Ghost {
-    from: Vec3,
-    to: Vec3,
-    /// 飞行时长
-    dur: f32,
-    /// 拱高：直线飞会横穿牌墙，走抛物线才像扔过去
-    arc: f32,
-    /// 先等多久再起飞（发牌时十几张牌错开）
-    delay: f32,
-    elapsed: f32,
-}
-
-impl Ghost {
+impl Appear {
     /// 轮到它没有：没轮到就藏着。
     ///
-    /// **生成实体时必须用这个值**，不能先让它露着等下一帧再藏 —— 命令要到这一帧
-    /// 末尾才落到世界上，而 `animate_ghost` 排在牌桌链的**前面**，这一帧根本不会
-    /// 轮到它。于是所有"还没轮到"的飞行体都在起点（牌墙那一格）明晃晃站一帧：
-    /// 开局时就是"牌墙先在桌上摆好、动画一开始它们瞬间消失"（用户 2026-11-20 报的
-    /// 残影，14 张，正好是他自己那手牌）。
+    /// **生成实体时也要用这个值**：命令要到这一帧末尾才落到世界上，而 `animate_entry`
+    /// 在牌桌链里排在重建**后面**，所以生成那一帧的世界里还没有这个实体 —— 谁生成谁
+    /// 负责把"露还是藏"算对，不能先让它露着等下一帧再藏（2026-11-20 的牌墙残影：
+    /// 十几张飞行体在牌墙格位上站了一帧）。
     pub fn visibility(&self) -> Visibility {
         if self.elapsed < self.delay {
             Visibility::Hidden
@@ -1078,24 +1010,85 @@ impl Ghost {
     }
 }
 
-/// 飞行体推进 + 收尾。
-pub fn animate_ghost(
+/// 飞牌该抬多高：按水平距离给，短距离不拱、远距离抬起来越过牌墙。
+///
+/// 牌墙高两张牌（`2 * TILE_T`），拱高至少要比它高出一截才不穿墙；
+/// 横穿牌桌的那种长距离再高一点，看着像"扔过去"。
+pub(crate) fn flight_arc(offset: Vec3) -> f32 {
+    let horizontal = Vec3::new(offset.x, 0.0, offset.z).length();
+    (0.045 + horizontal * 0.16).clamp(0.045, 0.18)
+}
+
+/// 生成"玩家摸牌第一段"里的那张飞行体（世界里从牌墙飞向手牌区的那一段）。
+///
+/// 为什么要它：手牌层是独立的正交相机 + 独立图层，世界坐标过不去。所以"从牌墙
+/// 飞过来"只能在世界里演一张**替身牌**，飞到手牌区就收掉；手牌层再从画面下方升起。
+///
+/// 它**跟普通牌用同一套入场动画**（`Appear` + `animate_entry` + `appear_pos_arc`），
+/// 只是多挂一个 `Flyer` 标记（飞完由 `despawn_landed_flyers` 收掉）。
+///
+/// 以前这里自己实现了一遍 `Ghost`：自己的 `elapsed`/`delay`、自己的抛物线、自己的
+/// 可见性规则、自己的生死。规则写在两处，就漏了"生成那一帧要藏着" —— 开局时十几张
+/// 飞行体在牌墙格位上排一帧（用户 2026-11-20 的残影）。现在可见性、延迟、曲线全归
+/// `Appear`，生成这一刻只要把**位置**摆对、把**可见性**按同一条规则算出来。
+///
+/// `delay` 让发牌时十几张牌错开发车（摸牌自己用的时候就是 0）；`elapsed` 是重建
+/// 打断后接着演已经飞掉的那段秒数（0 = 从头飞）。
+#[allow(clippy::too_many_arguments)]
+fn spawn_flyer(
+    commands: &mut Commands,
+    assets: &TileAssets,
+    tile: Tile,
+    src: Transform,
+    to: Vec3,
+    delay: f32,
+    dur: f32,
+    elapsed: f32,
+) -> Entity {
+    let offset = src.translation - to;
+    let arc = flight_arc(offset);
+    let appear = Appear {
+        offset,
+        from_rot: Some(src.rotation),
+        arc,
+        delay,
+        dur,
+        elapsed,
+    };
+    // 静止位（`TileView::base`）是**落点**：入场动画从 `base + offset` 飞过来
+    let entity = spawn_tile(
+        commands,
+        assets,
+        tile,
+        Transform::from_translation(to).with_rotation(src.rotation),
+        TileSpec::wall(),
+    );
+    // 出生就摆在这一刻该在的位置（打断接续时是半空，不是起点），
+    // 可见性也用同一条规则：没轮到就藏着。
+    let k = ((elapsed - delay).max(0.0) / dur).clamp(0.0, 1.0);
+    let at = appear_pos_arc(to, offset, arc, k);
+    commands.entity(entity).insert((
+        appear.visibility(),
+        Transform::from_translation(at).with_rotation(src.rotation),
+        appear,
+        Flyer,
+    ));
+    entity
+}
+
+/// 飞行体的标记：世界里飞的那一段替身牌（见 `spawn_flyer`）。飞完就收掉。
+#[derive(Component)]
+pub struct Flyer;
+
+/// 飞行体落地就收 —— 它只是给手牌层演"飞过来"的那一段。
+///
+/// 落点在画面外（手牌行下面 / 被手牌盖住），所以不用淡出，直接删。
+pub fn despawn_landed_flyers(
     mut commands: Commands,
-    time: Res<Time>,
-    mut ghosts: Query<(Entity, &mut Ghost, &mut Transform, &mut Visibility)>,
+    flyers: Query<(Entity, &Appear), With<Flyer>>,
 ) {
-    for (entity, mut ghost, mut transform, mut visibility) in &mut ghosts {
-        ghost.elapsed += time.delta_secs();
-        // 还没到它的出发时刻：先别露头（否则发牌时会在牌墙上排一列等着）
-        let want = ghost.visibility();
-        if *visibility != want {
-            *visibility = want;
-        }
-        let flying = (ghost.elapsed - ghost.delay).max(0.0);
-        let k = (flying / ghost.dur).clamp(0.0, 1.0);
-        transform.translation = ghost.from.lerp(ghost.to, 1.0 - (1.0 - k) * (1.0 - k))
-            + Vec3::Y * (ghost.arc * arc_lift(k));
-        if flying >= ghost.dur {
+    for (entity, appear) in &flyers {
+        if appear.elapsed >= appear.delay + appear.dur {
             commands.entity(entity).despawn();
         }
     }
@@ -1221,12 +1214,7 @@ pub fn animate_entry(time: Res<Time>, mut tiles: TileEntryQuery) {
         if let Some(mut appear) = appear {
             appear.elapsed += dt;
             // 还没轮到它出发就先藏着：不然发牌时一墙躺着/立着的牌会提前摆在桌面上
-            let waiting = appear.elapsed < appear.delay;
-            let want = if waiting {
-                Visibility::Hidden
-            } else {
-                Visibility::Inherited
-            };
+            let want = appear.visibility();
             if *visibility != want {
                 *visibility = want;
             }
@@ -1597,35 +1585,69 @@ mod round_change_tests {
         }
     }
 
-    /// 飞行体（幽灵）出生时就得是"轮到没有"的那个可见性。
+    /// 飞行体出生时就得是"轮到没有"的那个可见性。
     ///
     /// 实测（用户 2026-11-20 的牌墙残影）：开局那次重建里，玩家自己那手牌要飞的
-    /// 14 张全在牌墙的格位上**露着**一帧 —— 因为 `animate_ghost` 排在牌桌链前面，
-    /// 生成这一帧轮不到它，下一帧才把它们藏起来。屏幕上看到的正是"牌墙先在桌上
-    /// 摆好、动画一开始就瞬间消失"。
+    /// 14 张全在牌墙的格位上**露着**一帧 —— 因为"没轮到就藏起来"只写在逐帧推进的
+    /// `animate_entry` 里，生成那一帧轮不到它。屏幕上看到的正是"牌墙先在桌上摆好、
+    /// 动画一开始就瞬间消失"。
+    ///
+    /// 现在规则只有 `Appear::visibility` 一处，生成实体的 `spawn_flyer` 也调它。
     #[test]
-    fn 幽灵出生就按轮没轮到藏好() {
-        let mut ghost = Ghost {
-            from: Vec3::ZERO,
-            to: Vec3::new(0.0, 0.0, 1.0),
-            dur: 0.2,
+    fn 飞行体出生就按轮没轮到藏好() {
+        let mut appear = Appear {
+            offset: Vec3::ZERO,
+            from_rot: None,
             arc: 0.1,
             delay: 0.5,
+            dur: 0.2,
             elapsed: 0.0,
         };
         assert_eq!(
-            ghost.visibility(),
+            appear.visibility(),
             Visibility::Hidden,
             "还没轮到起飞：出生就不能露头"
         );
-        ghost.elapsed = 0.4;
-        assert_eq!(ghost.visibility(), Visibility::Hidden, "差一点也还是藏着");
-        ghost.elapsed = 0.5001;
-        assert_eq!(ghost.visibility(), Visibility::Inherited, "轮到了才露头");
+        appear.elapsed = 0.4;
+        assert_eq!(appear.visibility(), Visibility::Hidden, "差一点也还是藏着");
+        appear.elapsed = 0.5001;
+        assert_eq!(appear.visibility(), Visibility::Inherited, "轮到了才露头");
         // 不等就飞的（打牌时那张弃牌）：出生就该是露着的
-        ghost.delay = 0.0;
-        ghost.elapsed = 0.0;
-        assert_eq!(ghost.visibility(), Visibility::Inherited);
+        appear.delay = 0.0;
+        appear.elapsed = 0.0;
+        assert_eq!(appear.visibility(), Visibility::Inherited);
+    }
+
+    /// 飞行体被打断后**从半空接着飞**，不是从起点重来。
+    ///
+    /// 以前幽灵是"重建不收的独立实体"，所以只能靠 `resumed` 跳过重放；现在它跟普通牌
+    /// 一样归重建管（`sync_scene` 会把它一起收掉），所以每次重建都要放一个 —— 位置得
+    /// 按"已经飞了多少秒"算，否则每次重建都从牌墙那头重新起飞。
+    #[test]
+    fn 飞行体打断后从半空接着飞() {
+        let to = Vec3::new(0.1, 0.05, -0.1);
+        let from = to + Vec3::new(0.6, 0.0, 0.5);
+        let offset = from - to;
+        let arc = flight_arc(offset);
+        let (delay, dur) = (0.2f32, 0.4f32);
+
+        // 刚出生：还在起点（牌墙上那一格）
+        let k = ((0.0 - delay).max(0.0) / dur).clamp(0.0, 1.0);
+        assert!((appear_pos_arc(to, offset, arc, k) - from).length() < 1e-6);
+
+        // 飞了一半被打断：重新放出来的那个应该在半空，离落点比起点近
+        let elapsed = delay + dur * 0.5;
+        let k = ((elapsed - delay) / dur).clamp(0.0, 1.0);
+        let mid = appear_pos_arc(to, offset, arc, k);
+        let to_start = (mid - from).length();
+        let to_end = (mid - to).length();
+        assert!(to_end < to_start, "接续的位置该在起点和落点之间");
+        assert!(
+            mid.y > from.y.max(to.y) + 0.01,
+            "半空里应该在拱顶附近（y={:.3}，起点 {:.3}）",
+            mid.y,
+            from.y
+        );
     }
 
     /// 同一张牌身上挂着两个动画时，**沉降赢**：写 `pose.pos` 的顺序就是优先级。

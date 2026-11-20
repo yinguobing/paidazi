@@ -125,8 +125,6 @@ pub struct Tuning {
     pub autoplay: bool,
     /// 跳过发牌动画
     pub no_deal: bool,
-    /// 不生成"从牌墙飞过来"的幽灵
-    pub no_ghost: bool,
     /// 不画牌面（只看牌背形状）
     pub no_face: bool,
     /// 开局先替玩家暗杠一次（验收杠后补张/墙尾）
@@ -222,7 +220,6 @@ impl Default for Tuning {
             fast: false,
             autoplay: false,
             no_deal: false,
-            no_ghost: false,
             no_face: false,
             kong_at_start: false,
             declare_at_start: DeclareDemo::Off,
@@ -308,7 +305,6 @@ impl Tuning {
                 .and_then(|v| v.trim().parse::<u32>().ok()),
             autoplay: flag("MJ3D_AUTOPLAY"),
             no_deal: flag("MJ3D_NO_DEAL"),
-            no_ghost: flag("MJ3D_NO_GHOST"),
             no_face: flag("MJ3D_NO_FACE"),
             kong_at_start: flag("MJ3D_KONG_AT_START"),
             declare_at_start: DeclareDemo::parse(std::env::var("MJ3D_DECLARE").ok().as_deref()),

@@ -258,7 +258,6 @@ pub fn run() {
                                 motion::tick_wall_taken,
                 motion::celebrate,
                 motion::update_sparks,
-                motion::animate_ghost,
                 driver::ai_driver,
                 mechanism::sync_plates,
                 mechanism::plate_interaction,
@@ -351,6 +350,8 @@ pub fn run() {
             // 标记跟着"牌落地"露出来：紧跟在重建后面，看的是那张牌的入场动画
             motion::sync_marker_visibility,
             motion::animate_entry,
+            // 飞行体落地就收：它只是给手牌层演"飞过来"的那一段
+            motion::despawn_landed_flyers,
             motion::animate_lift,
             // 顶视过渡里手牌往外滑：得赶在 `apply_pose` 之前把 `Pose.shift` 写进去
             scene::peek_hand_exit,

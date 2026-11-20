@@ -84,12 +84,12 @@ pub enum Anim {
         /// 被打断过、这是接着演的一段
         resumed: bool,
     },
-    /// 玩家自己的手牌：世界里飞一段（幽灵），手牌层从画面下方升上来
+    /// 玩家自己的手牌：世界里飞一段（飞行体），手牌层从画面下方升上来
     Rise {
-        ghost_from: Transform,
-        ghost_to: Vec3,
+        from: Transform,
+        to: Vec3,
         delay: f32,
-        /// 幽灵在世界上飞多久；升上来要等它飞完
+        /// 飞行体在世界上飞多久；升上来要等它飞完
         dur: f32,
         /// 已经演了多少秒（重建打断时用来接着演；第一次挂上是 0）
         elapsed: f32,
@@ -139,9 +139,9 @@ pub enum Anim {
     WallTaken { at: f32 },
     /// 报听：把整排手牌扣倒（躺平、背朝上）
     Declare { from: Transform, delay: f32 },
-    /// 只飞一段"幽灵"（世界里一张牌从 A 到 B），不挂在手牌上。
+    /// 只飞一段"飞行体"（世界里一张牌从 A 到 B），不挂在手牌上。
     /// 报听那家"摸完立刻打"，靠它补出"摸"的那一段。
-    GhostLeg {
+    FlyLeg {
         from: Transform,
         to: Vec3,
         delay: f32,
@@ -778,8 +778,8 @@ enum Entry {
 fn entry_flight(hand_layer: bool, index: usize, count: usize, src: Transform, target: Vec3) -> (Vec3, f32) {
     if hand_layer {
         // 落点必须是**自己手牌区**的最后一格（桌面右下角），不是弃牌区
-        let ghost_to = scene::hand_pose(0, index, count).translation + Vec3::Y * 0.02;
-        (ghost_to, deal::fly_secs((src.translation - ghost_to).length()))
+        let to = scene::hand_pose(0, index, count).translation + Vec3::Y * 0.02;
+        (to, deal::fly_secs((src.translation - to).length()))
     } else {
         (target, deal::fly_secs((src.translation - target).length()))
     }
@@ -800,8 +800,8 @@ fn enter_anim(
     let (to, dur) = entry_flight(hand_layer, index, count, src, target);
     if hand_layer {
         Anim::Rise {
-            ghost_from: src,
-            ghost_to: to,
+            from: src,
+            to,
             delay,
             dur,
             elapsed,
@@ -1115,7 +1115,7 @@ fn layout_discards(
                     Some((_, wall)) => {
                         let (i, count) = hand_slot(seat);
                         let hand = scene::hand_pose(seat, i, count);
-                        placement.anims.push(Anim::GhostLeg {
+                        placement.anims.push(Anim::FlyLeg {
                             from: wall,
                             to: hand.translation,
                             delay: cfg.draw_pause,
@@ -1496,14 +1496,10 @@ mod tests {
             .iter()
             .find_map(|p| {
                 p.anims.iter().find_map(|a| match a {
-                    // 自己那手走"幽灵 + 升起"（`hand_layer`），别家才走桌面上的 `Fly`
+                    // 自己那手走"飞行体 + 升起"（`hand_layer`），别家才走桌面上的 `Fly`
                     Anim::Rise {
-                        ghost_from,
-                        ghost_to,
-                        delay,
-                        dur,
-                        ..
-                    } => Some((*ghost_from, *delay, *dur, *ghost_to)),
+                        from, to, delay, dur, ..
+                    } => Some((*from, *delay, *dur, *to)),
                     Anim::Fly {
                         src, delay, dur, ..
                     } => Some((*src, *delay, *dur, p.pose.translation)),
@@ -2213,7 +2209,7 @@ mod tests {
             !auto
                 .anims
                 .iter()
-                .any(|a| matches!(a, Anim::GhostLeg { .. } | Anim::Fly { .. })),
+                .any(|a| matches!(a, Anim::FlyLeg { .. } | Anim::Fly { .. })),
             "摸牌是上一步演的，这里再补一段幽灵摸就是「凭空又摸了一张」"
         );
         assert!(
@@ -2253,7 +2249,7 @@ mod tests {
             .anims
             .iter()
             .find_map(|a| match a {
-                Anim::GhostLeg { from, delay, .. } => Some((*from, *delay)),
+                Anim::FlyLeg { from, delay, .. } => Some((*from, *delay)),
                 _ => None,
             })
             .expect("补出「摸」的那一段");
