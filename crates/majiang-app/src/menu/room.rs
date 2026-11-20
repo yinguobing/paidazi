@@ -458,6 +458,25 @@ pub fn enter(
             },
             Transform::from_translation(local(LAMP_LIGHT_Y + 0.03)),
         ));
+        // **吊灯照下来的那束光**：这是"能看清的是灯和它照亮的那块桌面"里缺的另一半。
+        // 以前菜单里只有罩内那盏点光（照亮墙和吊线），桌面落在画面最下方、几乎是黑的 ——
+        // 用户 2026-11-20："底部桌子还是要的"。挂成兜灯的子实体：灯一晃，桌面上的光池跟着挪。
+        lamp.spawn((
+            SpotLight {
+                color: Color::srgb(1.0, 0.79, 0.55),
+                intensity: envf("MJ3D_MENU_LAMP_I", 220_000.0),
+                range: 3.2,
+                // 光锥比牌局那套**收窄**：牌局要罩满整张桌子，而菜单要的是
+                // "灯照出的那一块"，边缘得暗下去（用户 2026-11-20："底部桌子还是要的"）
+                inner_angle: envf("MJ3D_MENU_LAMP_IN", 0.30),
+                outer_angle: envf("MJ3D_MENU_LAMP_OUT", 0.62),
+                // 菜单这一屏不需要第二套阴影（灯罩本身就不投影）
+                shadow_maps_enabled: false,
+                ..default()
+            },
+            Transform::from_translation(local(LAMP_LIGHT_Y + 0.01))
+                .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
+        ));
         // 吊线：从罩顶一直吊到画面上方（顶端就是挂点）
         lamp.spawn((
             Mesh3d(meshes.add(Cylinder::new(0.0032, 2.2).mesh())),

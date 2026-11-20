@@ -33,6 +33,15 @@ pub struct LampSway {
     last_cursor: Option<Vec2>,
 }
 
+impl LampSway {
+    /// 给摆锤一个横向冲量（世界 XZ 方向 + 速度，米/秒）。菜单换焦点时用它轻轻碰一下。
+    pub fn nudge(&mut self, dir_xz: Vec2, speed: f32) {
+        if dir_xz.length_squared() > 1e-9 {
+            self.v += dir_xz.normalize() * speed;
+        }
+    }
+}
+
 /// 弹簧刚度：ω0 = √k ≈ 4.5 rad/s → 一个来回约 1.4 s（老吊灯就是这个节奏）
 const SPRING: f32 = 20.0;
 /// 阻尼比 ζ ≈ 0.15：晃两三个来回就停住（4 秒后不到 1%），不拖泥带水
@@ -43,6 +52,8 @@ const ARM: f32 = 2.26;
 const MAX_SWING: f32 = 0.075;
 /// 每像素的冲量（米每秒）：手快扫过 ~100 px 时摆速 ~0.35 m/s
 const IMPULSE_PER_PX: f32 = 0.006;
+/// 单帧鼠标位移的上限（像素）：再大就不是手划出来的，是窗口/光标跳变
+const MAX_DELTA_PX: f32 = 120.0;
 /// 灯罩的命中半径（米）：罩口 0.128 m，稍微给宽一点好点中
 const SHADE_HIT_R: f32 = 0.17;
 
@@ -98,7 +109,12 @@ pub fn sway_lamp(
         if on_lamp
             && let Some(prev) = sway.last_cursor
         {
-            let delta = cursor - prev;
+            // 单帧位移封顶：窗口刚拿到焦点/光标被系统挪过去时，位移可能有上千像素，
+            // 那不是"手划过"，不该给灯这么大的冲量（2026-11-20 实测会一进场就摆到上限）
+            let mut delta = cursor - prev;
+            if delta.length() > MAX_DELTA_PX {
+                delta = delta.normalize() * MAX_DELTA_PX;
+            }
             if delta.length_squared() > 0.25 {
                 // 屏幕右 → 世界"镜头右"；屏幕下 → 世界"朝镜头"（-forward）
                 let dir =

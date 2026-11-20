@@ -1,6 +1,7 @@
 //! 从 `menu.rs` 拆出来的部分（`use super::*` 拿类型和常量）。
 
 use super::*;
+use crate::menu::LampSway;
 
 /// 鼠标/键盘驱动菜单：悬停、点击、上下键、回车、Esc 返回。
 ///
@@ -28,6 +29,8 @@ pub fn menu_input(
     session: Option<Res<crate::play::Table>>,
     mut saved: ResMut<crate::session::PendingResume>,
     mut fresh: ResMut<crate::session::FreshGame>,
+    mut lamp: ResMut<LampSway>,
+    mut last_focus: Local<(u8, usize)>,
 ) {
 
     // 桌上有局吗（内存里的，或磁盘上上次的存档）—— Esc 在首页要不要回牌局看它
@@ -133,6 +136,20 @@ pub fn menu_input(
             clicked = Some(MenuAct::Start);
         }
     }
+
+    // ---- 焦点挪了：顺手把灯带得微微一晃 ----
+    //
+    // 幅度比鼠标扫过小得多（0.1 m/s → 峰值约 0.6°）：这一屏"有人气"就够了，
+    // 主角仍然是鼠标碰灯那一下。方向跟着上下走：往下选择 → 灯往镜头这边摆。
+    let now_focus = (nav.page, nav.focus);
+    if now_focus != *last_focus && last_focus.0 == now_focus.0 {
+        let down = now_focus.1 > last_focus.1;
+        lamp.nudge(Vec2::new(0.0, if down { 1.0 } else { -1.0 }), 0.10);
+        if crate::tuning::tuning().trace {
+            info!("菜单焦点 → {}（灯轻轻一碰）", now_focus.1);
+        }
+    }
+    *last_focus = now_focus;
 
     // ---- 执行 ----
     if let Some(act) = clicked {
