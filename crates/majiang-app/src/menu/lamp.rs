@@ -20,6 +20,15 @@ use bevy::window::PrimaryWindow;
 #[derive(Component)]
 pub struct LampPivot;
 
+/// 菜单这盏灯自己的光（罩内点光 + 朝下的聚光）。
+///
+/// 存着基准强度：进出菜单时按镜头推移的进度淡入/淡出 —— 直接 `despawn` 会"啪"地
+/// 关掉，桌面亮度闪一下（用户 2026-11-20："聚光在镜头结束移动对准桌面时会瞬间熄灭"）。
+#[derive(Component)]
+pub struct MenuLampLight {
+    pub base: f32,
+}
+
 /// 灯罩：判定"鼠标是不是在灯上"用它当球心。
 #[derive(Component)]
 pub struct LampShade;
@@ -169,6 +178,55 @@ pub fn sway_lamp(
                 angle.to_degrees(),
                 sway.v.length()
             );
+        }
+    }
+}
+
+/// 进出菜单时把菜单这盏灯的光**跟文字一起渐变**。
+///
+/// 为什么必须渐变：这盏光是菜单场景的一部分（`MenuProp`），`menu::exit` 时连同墙、
+/// 灯一起被删。删的那一帧正好是镜头推到坐姿、玩家盯着桌面的那一刻 —— 桌面亮度直接
+/// 掉一截，看着就是"聚光瞬间熄灭"。
+///
+/// 为什么跟**文字**一起淡（用户 2026-11-20 提的）：灯是菜单这套布景的一部分，
+/// 菜单收起来，灯就该跟着收。于是淡出的窗口就是文字淡出的那 0.4 s；接下来的 0.9 s
+/// 镜头推进，桌面上只剩牌局自己的灯 —— 到站那一刻亮度本来就是连续的，没有跳变。
+/// 返场反过来：镜头先退回菜单机位（这时灯是灭的），再跟文字一起淡回来。
+pub fn fade_menu_lamp(
+    leave: Res<crate::menu::MenuLeave>,
+    enter: Res<crate::menu::MenuEnter>,
+    mut lights: Query<(
+        &MenuLampLight,
+        Option<&mut SpotLight>,
+        Option<&mut PointLight>,
+    )>,
+) {
+    use crate::timeline::{MENU_FADE, MENU_LEAVE};
+    let ease = |t: f32| {
+        let t = t.clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    // 0 = 没光，1 = 全亮
+    let k = if leave.active {
+        // 离场：文字淡出的同一段里把灯淡掉
+        1.0 - ease(leave.t / MENU_FADE)
+    } else if enter.active {
+        // 返场：镜头退回去（0.9 s）之后，文字淡入的同一段里把灯淡起来
+        1.0 - ease((enter.t - MENU_LEAVE) / MENU_FADE)
+    } else {
+        1.0
+    };
+    for (own, spot, point) in &mut lights {
+        let want = own.base * k;
+        if let Some(mut spot) = spot
+            && spot.intensity != want
+        {
+            spot.intensity = want;
+        }
+        if let Some(mut point) = point
+            && point.intensity != want
+        {
+            point.intensity = want;
         }
     }
 }

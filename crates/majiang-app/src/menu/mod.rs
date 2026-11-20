@@ -31,7 +31,7 @@ mod ui;
 // 拆出去之后这几个名字还从 `menu::` 拿得到（main.rs / devhooks.rs 都这么用）
 pub use anim::{enter_anim, idle_sway, leave_anim};
 pub use room::{enter, exit};
-pub use lamp::{LampPivot, LampShade, LampSway, sway_lamp};
+pub use lamp::{LampPivot, LampShade, LampSway, MenuLampLight, fade_menu_lamp, sway_lamp};
 pub use ui::{menu_input, sync_menu, sync_sideboard, tune_keys};
 
 use crate::tuning::tuning;

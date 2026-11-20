@@ -452,10 +452,12 @@ pub fn enter(
         // **罩子里那盏灯**：它才是"照亮周围"的那一个（纸罩的亮靠材质自发光，
         // 自发光不照明，见上面那段注释）。不投影 —— 罩子自己就在它上面。
         // 挂在吊灯底下，灯一晃光跟着晃，桌面上那块亮区也就跟着動。
+        let point_base = 1800.0 * lamp_gain;
         lamp.spawn((
+            crate::menu::MenuLampLight { base: point_base },
             PointLight {
                 color: Color::srgb(1.0, 0.84, 0.60),
-                intensity: 1800.0 * lamp_gain,
+                intensity: point_base,
                 range: 6.0,
                 shadow_maps_enabled: false,
                 ..default()
@@ -465,10 +467,12 @@ pub fn enter(
         // **吊灯照下来的那束光**：这是"能看清的是灯和它照亮的那块桌面"里缺的另一半。
         // 以前菜单里只有罩内那盏点光（照亮墙和吊线），桌面落在画面最下方、几乎是黑的 ——
         // 用户 2026-11-20："底部桌子还是要的"。挂成兜灯的子实体：灯一晃，桌面上的光池跟着挪。
+        let spot_base = envf("MJ3D_MENU_LAMP_I", 220_000.0);
         lamp.spawn((
+            crate::menu::MenuLampLight { base: spot_base },
             SpotLight {
                 color: Color::srgb(1.0, 0.79, 0.55),
-                intensity: envf("MJ3D_MENU_LAMP_I", 220_000.0),
+                intensity: spot_base,
                 range: 3.2,
                 // 光锥比牌局那套**收窄**：牌局要罩满整张桌子，而菜单要的是
                 // "灯照出的那一块"，边缘得暗下去（用户 2026-11-20："底部桌子还是要的"）

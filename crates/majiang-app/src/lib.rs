@@ -201,6 +201,8 @@ pub fn run() {
             menu::menu_input,
             menu::leave_anim,
             menu::enter_anim,
+            // 进出菜单时把吊灯那盏光淡入/淡出（删灯的那一刻桌面亮度不许跳）
+            menu::fade_menu_lamp,
             menu::sync_menu,
         )
             .chain()
