@@ -31,6 +31,8 @@ pub struct LoadingScreen;
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 pub enum LoadingText {
     Progress,
+    /// 进度下面那行小字：现在到底在等什么（"念牌音 120/156 · 牌面 34/34"）。
+    Detail,
 }
 
 /// 进度条里那根绿条
@@ -346,6 +348,15 @@ pub fn setup(
                     ..default()
                 },
                 TextColor(Color::srgba(0.90, 0.86, 0.74, 0.92)),
+            ),
+            (
+                LoadingText::Detail,
+                Text::new(""),
+                TextFont {
+                    font_size: FontSize::Px(14.0),
+                    ..default()
+                },
+                TextColor(Color::srgba(0.78, 0.74, 0.64, 0.55)),
             ),
             (
                 Node {
