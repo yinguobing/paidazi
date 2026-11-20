@@ -414,6 +414,10 @@ pub fn enter(
             MenuProp,
             crate::menu::LampPivot,
             Transform::from_xyz(lamp_dx, pivot_y, lamp_dz),
+            // **父实体也要有 Visibility**：子实体（网格、灯）都带 Visibility，
+            // 父实体没有的话 Bevy 每帧刷 B0004（"parent without Visibility"）。
+            // 挂点时漏了这一条，日志里就一直报错（用户 2026-11-20 看到的）。
+            Visibility::default(),
         ))
         .id();
     backdrop.props.push(pivot);
