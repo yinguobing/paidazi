@@ -620,35 +620,188 @@ fn spawn_text(
         // 再按记录删一次 —— 后 4 条命令轰在同一次 apply 里，就是那 4 条
         // `Entity despawned` 警告（2026-11-19 查实）。四页正好四条。
         commands.entity(root).add_child(list);
-        // 这一页的条目：一行一个字节点，带 `MenuItem`（换页只切显隐）
+        // 这一页的条目。**一行一个容器**（整行都是按钮）+ 行内若干块：
+        //
+        // - 首页/关于/规矩：容器里只有一块居中文字，跟以前一样；
+        // - 设置页：`›`（焦点标记）| 项目名 | 刻度条 | 当前值 —— 一项一行，
+        //   值不再占用一整行（以前"- 牌声 100%"/"+ 牌声 100%"两行一项，十行像调试列表）。
+        //
+        // **整行都是按钮**：只有文字当命中区的话，光标从一项移到下一项时会经过空白、
+        // 悬停状态中途丢掉（用户实测）；**行与行之间不留缝**，留缝光标落进去就"空"。
         commands.entity(list).with_children(|list_cmd| {
-            for (label, act) in page_items(page) {
+            for (idx, (label, act)) in page_items(page).into_iter().enumerate() {
+                let idx = idx as u8;
+                let small = TextFont {
+                    font: font.clone(),
+                    font_size: FontSize::Px(22.0),
+                    ..default()
+                };
+                list_cmd
+                    .spawn((
+                        MenuItem {
+                            act,
+                            page,
+                            row: idx,
+                            label,
+                        },
+                        Node {
+                            width: px(match page {
+                                1 => 600,
+                                3 => 760,
+                                _ => 420,
+                            }),
+                            height: px(if page == 0 { 46 } else { 32 }),
+                            justify_content: JustifyContent::Center,
+                            align_items: AlignItems::Center,
+                            column_gap: px(12),
+                            ..default()
+                        },
+                    ))
+                    .with_children(|row| {
+                    if page == 1 {
+                        // 焦点标记：固定宽度，免得选中时整行文字左右跳
+                        row.spawn((
+                            MenuRowPart {
+                                page,
+                                row: idx,
+                                kind: RowPart::Caret,
+                            },
+                            Text::new(""),
+                            small.clone(),
+                            TextColor(DIM),
+                            Node {
+                                width: px(18),
+                                ..default()
+                            },
+                        ));
+                        row.spawn((
+                            MenuRowPart {
+                                page,
+                                row: idx,
+                                kind: RowPart::Label,
+                            },
+                            Text::new(label),
+                            small.clone(),
+                            TextColor(DIM),
+                            TextLayout::new(Justify::Left, LineBreak::WordBoundary),
+                            Node {
+                                width: px(120),
+                                ..default()
+                            },
+                        ));
+                        // 刻度条：底槽 + 填充。没有条的行（听牌提示/规矩/返回）槽透明、填充 0
+                        row.spawn((
+                            MenuTrack { page, row: idx },
+                            Node {
+                                width: px(210),
+                                height: px(6),
+                                ..default()
+                            },
+                            BackgroundColor(BRASS.with_alpha(0.0)),
+                        ))
+                        .with_children(|track| {
+                            track.spawn((
+                                MenuFill { page, row: idx },
+                                Node {
+                                    width: percent(0.0),
+                                    height: percent(100.0),
+                                    ..default()
+                                },
+                                BackgroundColor(BRASS),
+                            ));
+                            // 100% 刻度线：音量上限是 150%，没这根线 100% 看着像"没满"
+                            track.spawn((
+                                Node {
+                                    position_type: PositionType::Absolute,
+                                    left: percent(66.67),
+                                    width: px(1),
+                                    height: percent(100.0),
+                                    ..default()
+                                },
+                                BackgroundColor(BRASS.with_alpha(0.55)),
+                            ));
+                        });
+                        row.spawn((
+                            MenuRowPart {
+                                page,
+                                row: idx,
+                                kind: RowPart::Value,
+                            },
+                            Text::new(""),
+                            small,
+                            TextColor(DIM),
+                            TextLayout::new(Justify::Left, LineBreak::WordBoundary),
+                            Node {
+                                width: px(130),
+                                ..default()
+                            },
+                        ));
+                    } else {
+                        row.spawn((
+                            MenuRowPart {
+                                page,
+                                row: idx,
+                                kind: RowPart::Label,
+                            },
+                            Text::new(label),
+                            TextFont {
+                                font: font.clone(),
+                                font_size: FontSize::Px(if page == 0 { ITEM_PX } else { 22.0 }),
+                                ..default()
+                            },
+                            TextColor(DIM),
+                            TextLayout::new(Justify::Center, LineBreak::WordBoundary),
+                        ));
+                    }
+                });
+            }
+            // 规矩页：底部一行说明（跟着焦点走）
+            if page == 3 {
                 list_cmd.spawn((
-                    MenuItem { act, page, label },
-                    Text::new(label),
+                    MenuRuleHint,
+                    Text::new(""),
                     TextFont {
                         font: font.clone(),
-                        font_size: FontSize::Px(if page == 0 { ITEM_PX } else { 22.0 }),
+                        font_size: FontSize::Px(17.0),
                         ..default()
                     },
                     TextColor(DIM),
                     TextLayout::new(Justify::Center, LineBreak::WordBoundary),
-                    // **整行都是按钮**：固定宽高，文字在行里居中。
-                    // 只有文字本身当命中区的话，从"开始一将"移到"退出"时，
-                    // 光标会经过空白处、悬停状态中途丢掉（用户实测）。
-                    // **行与行之间不留缝**：留了缝，光标走到缝里就"落空"，
-                    // 选中标记会跳回上一次的位置（用户实测的"跳来跳去"）。
                     Node {
-                        width: px(420),
-                        height: px(if page == 0 { 46 } else { 32 }),
-                        justify_content: JustifyContent::Center,
-                        align_items: AlignItems::Center,
+                        width: px(600),
+                        margin: UiRect::top(px(14)),
                         ..default()
                     },
                 ));
             }
         });
     }
+
+    // 页脚：操作提示（跟着页变，见 `sync_menu`）。放最底下，压得很淡 —— 常驻可见
+    // 但不该抢镜；新手第一眼找不到键位时它是唯一能救命的地方。
+    let footer = commands
+        .spawn((
+            MenuUi,
+            MenuFooter,
+            Node {
+                position_type: PositionType::Absolute,
+                left: percent(0.0),
+                bottom: percent(3.0),
+                width: percent(100.0),
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+            Text::new(""),
+            TextFont {
+                font: font.clone(),
+                font_size: FontSize::Px(15.0),
+                ..default()
+            },
+            TextColor(Color::srgba(0.93, 0.90, 0.83, 0.34)),
+            TextLayout::new(Justify::Center, LineBreak::WordBoundary),
+        ))
+        .id();
+    backdrop.ui.push(footer);
 
     // 手调读数（默认隐藏）
     let hud = commands

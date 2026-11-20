@@ -120,11 +120,8 @@ pub fn scripted_click(
             "about" => MenuAct::About,
             "quit" => MenuAct::Quit,
             "back" => MenuAct::Back,
-            "rules" => MenuAct::Rules,
-            "rule0" => MenuAct::Rule(0),
-            "rule1" => MenuAct::Rule(1),
-            "rule2" => MenuAct::Rule(2),
-            "rule3" => MenuAct::Rule(3),
+            // 这一版只有一套规矩（忻州），规矩页是只读说明
+            "rules" => MenuAct::RuleInfo,
             "volume+" => MenuAct::Volume(1),
             "volume-" => MenuAct::Volume(-1),
             "voice+" => MenuAct::Volume(2),

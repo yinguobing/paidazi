@@ -39,7 +39,12 @@ pub fn menu_input(
         // 隐藏的条目（没有遗留局时的"新开一局"）用 `Display::None` 藏，不是 `Visibility`。
         // 以前只判了 `Visibility`，于是输入这一侧的焦点下标比显示那一侧**多一项**：
         // 点第一项时 `nav.focus` 算出来还是旧值，松手后高亮就跳到"设置"（用户 2026-11-20 报的）。
-        if item.page != nav.page || *vis == Visibility::Hidden || ui.display == Display::None {
+        // 信息行（`Noop`：关于页的字体/壁画出处、规矩页的说明）不占焦点 ——
+        // 它们点不出任何结果，占着焦点只会让上下键空转（2026-11-20）
+        if item.page != nav.page
+            || item.act == MenuAct::Noop
+            || *vis == Visibility::Hidden
+            || ui.display == Display::None {
             continue;
         }
         let scale = node.inverse_scale_factor;
@@ -105,6 +110,16 @@ pub fn menu_input(
         if up {
             nav.focus = (nav.focus + n - 1) % n;
         }
+        // ←/→ 直接改这一行的值（滑块行加/减一档，循环项 关→听牌→全部）
+        let left = keys.just_pressed(KeyCode::ArrowLeft);
+        let right = keys.just_pressed(KeyCode::ArrowRight);
+        if (left || right) && clicked.is_none() {
+            let act = rows[nav.focus.min(n - 1)].3;
+            if setting_fraction(act, &settings).is_some() || act == MenuAct::HintCycle {
+                adjust(act, if right { 1 } else { -1 }, &mut settings, &mut choice);
+                nav.hovered = None;
+            }
+        }
         if keys.just_pressed(KeyCode::Enter) && clicked.is_none() {
             clicked = Some(rows[nav.focus.min(n - 1)].3);
         }
@@ -136,19 +151,86 @@ pub fn menu_input(
     }
 }
 
-/// 把焦点/悬停画出来：目标行加「› 」并提亮，其余压暗；同时按页切显隐、刷新标题。
+/// 行内零件的查询（Clippy：类型太长，拆别名）
+type RowPartQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static MenuRowPart,
+        &'static mut Text,
+        &'static mut TextColor,
+        &'static mut TextFont,
+    ),
+    Without<MenuTitle>,
+>;
+/// 刻度条填充的查询
+type FillQuery<'w, 's> = Query<
+    'w,
+    's,
+    (&'static MenuFill, &'static mut Node),
+    (Without<MenuItem>, Without<MenuPageRoot>),
+>;
+/// 标题的查询
+type TitleQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static mut Text,
+        &'static mut TextFont,
+        &'static mut TextColor,
+    ),
+    (With<MenuTitle>, Without<MenuRowPart>, Without<MenuRuleHint>),
+>;
+/// 页脚提示的查询
+type FooterQuery<'w, 's> = Query<
+    'w,
+    's,
+    &'static mut Text,
+    (
+        With<MenuFooter>,
+        Without<MenuRowPart>,
+        Without<MenuTitle>,
+        Without<MenuRuleHint>,
+    ),
+>;
+/// 规矩页脚注的查询
+type HintQuery<'w, 's> = Query<
+    'w,
+    's,
+    &'static mut Text,
+    (
+        With<MenuRuleHint>,
+        Without<MenuTitle>,
+        Without<MenuRowPart>,
+        Without<MenuFooter>,
+    ),
+>;
+
+/// 把焦点/悬停画出来：目标行提亮、行首出 `›`，其余压暗；同时按页切显隐、刷新标题，
+/// 设置页还要刷「刻度条 + 当前值」，规矩页要刷底部那行说明。
+///
+/// 行结构见 `menu::room::spawn_ui`：一行一个容器，容器里是若干 `MenuRowPart`
+/// （设置页：`›` / 项目名 / 刻度条 / 当前值）。
 #[allow(clippy::too_many_arguments)]
 pub fn sync_menu(
+    time: Res<Time>,
     nav: Res<MenuNav>,
     choice: Res<MenuChoice>,
     settings: Res<MenuSettings>,
-    mut items: MenuItemQuery,
+    mut items: Query<(Entity, &MenuItem, &UiGlobalTransform, &Visibility, &mut Node), Without<MenuPageRoot>>,
+    mut parts: RowPartQuery,
+    mut tracks: Query<(&MenuTrack, &mut BackgroundColor)>,
+    mut fills: FillQuery,
     mut pages: Query<(&MenuPageRoot, &mut Node), Without<MenuItem>>,
-    mut title: Query<(&mut Text, &mut TextFont), With<MenuTitle>>,
-    mut title_color: Query<&mut TextColor, (With<MenuTitle>, Without<MenuItem>)>,
+    mut title: TitleQuery,
+    mut hint: HintQuery,
     live: Option<Res<crate::session::Live>>,
     saved: Option<Res<crate::session::PendingResume>>,
+    table: Option<Res<crate::play::Table>>,
+    mut footer: FooterQuery,
+    mut flash: Local<Flash>,
 ) {
+    // 换页：`Display::None` 而不是 `Visibility::Hidden`（后者仍占布局）
     for (page, mut node) in &mut pages {
         let want = if page.0 == nav.page {
             Display::Flex
@@ -161,16 +243,24 @@ pub fn sync_menu(
     }
 
     // 有会话 = 内存里这一局还在，或者磁盘上有上次的中途存档。
-    // **`saved` 是 `Option<Res<..>>`：资源一直在（`init_resource` 过了），
-    // 里面是不是有存档得看 `.0`** —— 以前写成 `saved.is_some()`，于是永远是"有局"，
-    // 一盘没打过的全新机器也显示「继续对局」。
+    // **`saved` 是 `Option<Res<..>>`：资源一直在，里面是不是有存档得看 `.0`**
     let has_session = live.is_some() || saved.as_ref().is_some_and(|p| p.0.is_some());
+    // 打到第几局：内存里那局优先，其次是磁盘上的存档
+    let round_no = table
+        .as_deref()
+        .map(|t| t.series.round_no)
+        .or_else(|| saved.as_ref().and_then(|p| p.0.as_ref().map(|s| s.round_no)));
+
     // 当前页的条目按屏幕 y 排一遍：`nav.focus` 就是这条序列的下标
-    let mut rows: Vec<(f32, Entity)> = Vec::new();
-    for (entity, item, _, tf, _, _, node) in &items {
+    let mut rows: Vec<(f32, Entity, u8)> = Vec::new();
+    for (entity, item, tf, vis, node) in &items {
         // 隐藏的条目（没有遗留局时的"新开一局"）不参与焦点序列
-        if item.page == nav.page && node.display != Display::None {
-            rows.push((tf.translation.y, entity));
+        if item.page == nav.page
+            && item.act != MenuAct::Noop
+            && *vis != Visibility::Hidden
+            && node.display != Display::None
+        {
+            rows.push((tf.translation.y, entity, item.page));
         }
     }
     rows.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
@@ -179,22 +269,9 @@ pub fn sync_menu(
         None => rows.get(nav.focus.min(rows.len().saturating_sub(1))).map(|r| r.1),
     };
 
-    for (entity, item, _, _, mut text, mut color, mut node) in &mut items {
-        let on_page = item.page == nav.page;
-        let focused = on_page && Some(entity) == focused_entity;
-        // 设置页的字面带当前值（"牌声 85%"），其它页就是固定字面
-        let base = match (item.page, item.act) {
-            (1, act) => item_label(act, &settings, choice.rule),
-            // 首页第一项：有遗留的局就是「继续对局」
-            (0, MenuAct::Start) => {
-                if has_session {
-                    "继续对局".to_string()
-                } else {
-                    "开始一局".to_string()
-                }
-            }
-            _ => item.label.to_string(),
-        };
+    // ---- 每一行：字面 / 值 / 是否该显示 ----
+    let mut item_rows: Vec<(u8, u8, String, String, Option<f32>, bool)> = Vec::new();
+    for (entity, item, _, _, mut node) in &mut items {
         // "新开一局"只在有遗留的局时出现（用户定的规则）
         let want_display = if item.page == 0 && item.act == MenuAct::NewGame && !has_session {
             Display::None
@@ -204,19 +281,178 @@ pub fn sync_menu(
         if node.display != want_display {
             node.display = want_display;
         }
-        let want = if focused {
-            format!("› {base} ‹")
+        if item.page != nav.page {
+            continue;
+        }
+        let focused = Some(entity) == focused_entity;
+        let label = match item.act {
+            // 首页第一项：有遗留的局就是「继续对局 · 第 N 局」
+            MenuAct::Start => {
+                if has_session {
+                    match round_no {
+                        Some(n) => format!("继续对局 · 第 {} 局", n + 1),
+                        None => "继续对局".to_string(),
+                    }
+                } else {
+                    "开始一局".to_string()
+                }
+            }
+            _ => item.label.to_string(),
+        };
+        // 规矩页是只读说明：前三行的字是算出来的，不是 `item.label`
+        let label = if item.page == 3 {
+            rule_page_lines()
+                .get(item.row as usize)
+                .cloned()
+                .unwrap_or_else(|| label.clone())
         } else {
-            base
+            label
+        };
+        let (text, value, frac) = if item.page == 1 {
+            (
+                label,
+                setting_value(item.act, &settings, choice.rule),
+                setting_fraction(item.act, &settings),
+            )
+        } else {
+            // 其它页：整行一句，焦点用「› … ‹」括起来
+            let text = if focused {
+                format!("› {label} ‹")
+            } else {
+                label
+            };
+            (text, String::new(), None)
+        };
+        item_rows.push((item.page, item.row, text, value, frac, focused));
+    }
+
+    // 刚改过值的那一行，铜色闪一下（0.35 s）—— 键盘上改完能立刻确认
+    let now = time.elapsed_secs_f64();
+    // 换页淡入：切页那一刻起 0.15 s 从 0 到 1（硬切太生硬）
+    if flash.page != nav.page {
+        flash.page = nav.page;
+        flash.page_at = now;
+    }
+    let page_fade = (((now - flash.page_at) as f32) / 0.15).clamp(0.0, 1.0);
+    let snapshot = (
+        settings.inner.sfx_volume,
+        settings.inner.voice_volume,
+        settings.inner.ai_delay_ms,
+        settings.inner.hint,
+        nav.page,
+    );
+    if snapshot != flash.prev {
+        flash.prev = snapshot;
+        flash.until = now + 0.35;
+    }
+    let flashing = now < flash.until;
+
+    for (page, row, text, value, frac, focused) in &item_rows {
+        let copper = *page == 1 && flashing && *focused;
+        let _ = &mut footer;
+        for (part, mut t, mut color, mut font) in &mut parts {
+            if part.page != *page || part.row != *row {
+                continue;
+            }
+            let (want, want_color) = match part.kind {
+                RowPart::Caret => (
+                    if *focused { "›".to_string() } else { String::new() },
+                    if *focused { BRASS } else { DIM },
+                ),
+                RowPart::Label => {
+                    // 焦点行一律铜色 —— 不分页，选中状态只有一种语言
+                    let c = if *focused { BRASS } else { DIM };
+                    (text.clone(), c)
+                }
+                RowPart::Value => {
+                    let c = if *focused {
+                        if copper { BRASS } else { TEXT }
+                    } else {
+                        DIM
+                    };
+                    (value.clone(), c)
+                }
+            };
+            if t.0 != want {
+                t.0 = want;
+            }
+            // 字号层级：首页第一项最大（它是主轴），其它项小一号
+            let want_px = if part.kind == RowPart::Label {
+                match *page {
+                    // 首页：主轴一项大，其余小一号
+                    0 => {
+                        if *row == 0 {
+                            38.0
+                        } else {
+                            26.0
+                        }
+                    }
+                    // 关于页：最后两行是素材出处（片尾字幕），再小一号
+                    2 => {
+                        if *row >= 4 {
+                            18.0
+                        } else {
+                            22.0
+                        }
+                    }
+                    _ => 0.0,
+                }
+            } else {
+                0.0
+            };
+            if want_px > 0.0 && font.font_size != FontSize::Px(want_px) {
+                font.font_size = FontSize::Px(want_px);
+            }
+            let a = want_color.alpha() * nav.fade.clamp(0.0, 1.0) * page_fade;
+            let want_color = TextColor(want_color.with_alpha(a));
+            if color.0 != want_color.0 {
+                *color = want_color;
+            }
+        }
+        // 刻度条：有条的行才有底槽；填充宽度按当前值
+        for (track, mut bg) in &mut tracks {
+            if track.page == *page && track.row == *row {
+                let want = if frac.is_some() { 0.28 } else { 0.0 };
+                let c = BRASS.with_alpha(want * nav.fade.clamp(0.0, 1.0));
+                if bg.0 != c {
+                    bg.0 = c;
+                }
+            }
+        }
+        for (fill, mut node) in &mut fills {
+            if fill.page == *page && fill.row == *row {
+                let pct = frac.unwrap_or(0.0).clamp(0.0, 1.0) * 100.0;
+                let want = percent(pct);
+                if node.width != want {
+                    node.width = want;
+                }
+            }
+        }
+    }
+
+    // 页脚：按页给操作提示
+    if let Ok(mut text) = footer.single_mut() {
+        let fades = page_fade;
+        let _ = fades;
+        let want = match nav.page {
+            0 => "↑↓ 选择 · Enter 确认 · Esc 继续对局",
+            1 => "↑↓ 选择 · ←→ 调值 · Enter 确认 · Esc 返回",
+            _ => "↑↓ 选择 · Enter 确认 · Esc 返回",
         };
         if text.0 != want {
-            text.0 = want;
+            text.0 = want.to_string();
         }
-        let base = if focused { TEXT } else { DIM };
-        let a = base.alpha() * nav.fade.clamp(0.0, 1.0);
-        let want_color = TextColor(base.with_alpha(a));
-        if color.0 != want_color.0 {
-            *color = want_color;
+    }
+
+    // 规矩页底部一行小字（只读页，没有可改的项）
+    if let Ok(mut text) = hint.single_mut() {
+        let want = if nav.page == 3 {
+            "Esc 返回"
+        } else {
+            ""
+        };
+        if text.0 != want {
+            text.0 = want.to_string();
         }
     }
 
@@ -227,22 +463,35 @@ pub fn sync_menu(
         2 => ("关于", 40.0),
         _ => ("规矩", 40.0),
     };
-    let title_alpha = nav.fade.clamp(0.0, 1.0);
-    for (mut text, mut font) in &mut title {
+    let title_alpha = nav.fade.clamp(0.0, 1.0) * page_fade;
+    for (mut text, mut font, mut color) in &mut title {
         if text.0 != want_text {
             text.0 = want_text.to_string();
         }
         if font.font_size != FontSize::Px(want_px) {
             font.font_size = FontSize::Px(want_px);
         }
-    }
-    // 标题的颜色也按 fade 压（`TextColor` 不在 title 查询里，单独取一次）
-    if let Ok(mut color) = title_color.single_mut() {
         let want = TEXT.with_alpha(TEXT.alpha() * title_alpha);
         if color.0 != want {
             color.0 = want;
         }
     }
+}
+
+/// 记上一次画出来的设置值，用来判断"刚刚改过"（闪铜色）
+#[derive(Default)]
+pub struct Flash {
+    /// 上一次画的是哪一页 + 切到这一页的时刻（换页时淡入 0.15 s）
+    page: u8,
+    page_at: f64,
+    prev: (
+        Option<f32>,
+        Option<f32>,
+        Option<f32>,
+        Option<crate::hint::Hint>,
+        u8,
+    ),
+    until: f64,
 }
 
 /// 桌沿/名牌那些东西在主菜单里该收起来（还没开局）

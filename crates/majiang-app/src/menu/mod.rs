@@ -90,6 +90,11 @@ pub struct MenuUi;
 pub struct MenuItem {
     pub act: MenuAct,
     pub page: u8,
+    /// 这一行在本页条目表里的下标（行内零件按它对上号）。
+    ///
+    /// **不能按 `act` 反查**：规矩页那几行都是 `Noop`，`position()` 每次都返回 0，
+    /// 结果三行的内容全写到第一行去了（2026-11-20 踩的）。
+    pub row: u8,
     /// 原始字面（焦点变化时要重写成 `› xxx`）
     pub label: &'static str,
 }
@@ -105,10 +110,8 @@ pub enum MenuAct {
     About,
     Quit,
     Back,
-    /// 进"规矩"那页（三级）
-    Rules,
-    /// 选中第几套规矩
-    Rule(usize),
+    /// 进"规矩"那页（三级，只读说明）
+    RuleInfo,
     /// 只显示、点了不做事（关于页那几行）
     Noop,
     Volume(i8),
@@ -138,6 +141,50 @@ pub struct MenuEnter {
     pub t: f32,
     pub active: bool,
 }
+
+/// 设置页那一行里的一块（为了能做"标签 + 刻度条 + 数值"三栏）。
+///
+/// 为什么要拆：以前每项是**一行 Text**，于是音量只能写成 `牌声 -` / `牌声 +` 两行，
+/// 整页 10 行像调试列表。拆成容器 + 三块以后，一项一行，值显示在行内。
+#[derive(Component, Clone, Copy, Debug)]
+pub struct MenuRowPart {
+    pub page: u8,
+    /// 这一行在本页条目表里的下标
+    pub row: u8,
+    pub kind: RowPart,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowPart {
+    /// 行首那个 `›`（焦点标记）
+    Caret,
+    /// 左栏：项目名
+    Label,
+    /// 右栏：当前值
+    Value,
+}
+
+/// 刻度条的底槽（只有滑块行才有）
+#[derive(Component, Clone, Copy, Debug)]
+pub struct MenuTrack {
+    pub page: u8,
+    pub row: u8,
+}
+
+/// 刻度条里那条填充
+#[derive(Component, Clone, Copy, Debug)]
+pub struct MenuFill {
+    pub page: u8,
+    pub row: u8,
+}
+
+/// 规矩页底部那行说明（跟着焦点走）
+#[derive(Component)]
+pub struct MenuRuleHint;
+
+/// 屏幕底部的操作提示（跟着页变：设置页多一句"←→ 调值"）
+#[derive(Component)]
+pub struct MenuFooter;
 
 /// 当前页 / 焦点 / 这一页的条目（按显示顺序）
 #[derive(Resource)]
@@ -194,8 +241,9 @@ pub struct MenuChoice {
 }
 
 /// 四套规矩：`(引擎里的键, 菜单上的字)`
+/// 引擎里的四套预设。**这一版菜单只提供第一套**（忻州），其余留作以后开放选择用。
 pub const RULES: [(&str, &str); 4] = [
-    ("shanxi", "山西"),
+    ("shanxi", "忻州"),
     ("taiyuan", "太原"),
     ("yuci", "榆次"),
     ("changzhi", "长治"),
@@ -319,38 +367,112 @@ pub struct MenuTitle;
 
 /// 设置页的条目字面：带上当前值，一眼能看出调到多少
 pub fn item_label(act: MenuAct, settings: &MenuSettings, rule: usize) -> String {
+    let _ = (settings, rule);
+    page_items(1)
+        .into_iter()
+        .find(|(_, a)| *a == act)
+        .map(|(l, _)| l.to_string())
+        .unwrap_or_default()
+}
+
+/// 规矩页那三行文字：名字 / 细目 / 说明。
+///
+/// 名字写成「忻州（本作默认）」而不是「山西」：引擎预设键叫 `shanxi`，但这套规则实际
+/// 是**忻州市区**的打法，山西内部差得远（太原立四、榆次、长治推倒胡各是一套）；
+/// 而忻州自己下面各县（原平、定襄、五台、河曲……）细节也不一样。所以不写"山西"、
+/// 也不硬说"忻州麻将"就是唯一打法，而是"忻州（本作默认）"+ 一句限定，既清楚又不骗人。
+pub fn rule_page_lines() -> [String; 3] {
+    [
+        "忻州（本作默认）".to_string(),
+        rule_blurb(RULES[0].0),
+        "按忻州市区的打法。忻州各县细节不同，这一版只提供这一套。".to_string(),
+    ]
+}
+
+/// 设置页某一行的**当前值**（右栏那一串）。
+pub fn setting_value(act: MenuAct, settings: &MenuSettings, rule: usize) -> String {
     let pct = |v: Option<f32>| format!("{:.0}%", v.unwrap_or(1.0) * 100.0);
     match act {
-        MenuAct::Volume(-1) => format!("- 牌声 {}", pct(settings.inner.sfx_volume)),
-        MenuAct::Volume(1) => format!("+ 牌声 {}", pct(settings.inner.sfx_volume)),
-        MenuAct::Volume(-2) => format!("- 念牌 {}", pct(settings.inner.voice_volume)),
-        MenuAct::Volume(2) => format!("+ 念牌 {}", pct(settings.inner.voice_volume)),
-        MenuAct::Pace(-1) => format!(
-            "- 节奏 {:.0} ms",
-            settings.inner.ai_delay_ms.unwrap_or(700.0)
-        ),
-        MenuAct::Pace(1) => format!(
-            "+ 节奏 {:.0} ms",
-            settings.inner.ai_delay_ms.unwrap_or(700.0)
-        ),
-        MenuAct::HintCycle => format!(
-            "听牌提示 {}",
-            hint_name(settings.inner.hint.unwrap_or(crate::hint::Hint::Off))
-        ),
-        MenuAct::Rules => format!("规矩 {}", RULES[rule.min(RULES.len() - 1)].1),
-        MenuAct::Rule(i) => {
-            let name = RULES[i.min(RULES.len() - 1)].1;
-            if rule == i {
-                format!("「{name}」")
+        MenuAct::Volume(1) => pct(settings.inner.sfx_volume),
+        MenuAct::Volume(2) => pct(settings.inner.voice_volume),
+        // 工程单位换成玩家语言，毫秒留在括号里
+        MenuAct::Pace(_) => {
+            let ms = settings.inner.ai_delay_ms.unwrap_or(700.0);
+            let word = if ms < 450.0 {
+                "快"
+            } else if ms < 900.0 {
+                "中"
             } else {
-                name.to_string()
-            }
+                "慢"
+            };
+            format!("{word} · {ms:.0} ms")
         }
-        other => page_items(1)
-            .into_iter()
-            .find(|(_, a)| *a == other)
-            .map(|(l, _)| l.to_string())
-            .unwrap_or_default(),
+        MenuAct::HintCycle => hint_name(settings.inner.hint.unwrap_or(crate::hint::Hint::Off)).to_string(),
+        _ => {
+            let _ = rule;
+            String::new()
+        }
+    }
+}
+
+/// 这一行的刻度条该填多少（0..1）。`None` = 这一行没有条。
+pub fn setting_fraction(act: MenuAct, settings: &MenuSettings) -> Option<f32> {
+    match act {
+        // 音量上限是 1.5（`Settings` 里允许到 150%），条子按 0..1.5 铺
+        MenuAct::Volume(1) => Some(settings.inner.sfx_volume.unwrap_or(1.0) / 1.5),
+        MenuAct::Volume(2) => Some(settings.inner.voice_volume.unwrap_or(1.0) / 1.5),
+        MenuAct::Pace(_) => Some(settings.inner.ai_delay_ms.unwrap_or(700.0) / 3000.0),
+        _ => None,
+    }
+}
+
+/// 规矩的一句话说明：**从预设里读出来**，不手写 —— 否则改了规则就会跟菜单对不上。
+pub fn rule_blurb(key: &str) -> String {
+    use majiang_core::rules::{Quemen, Rules};
+    let Some(r) = Rules::preset(key) else {
+        return String::new();
+    };
+    let mut out: Vec<&str> = Vec::new();
+    out.push(if r.allow_chow { "可吃" } else { "不吃" });
+    match (r.allow_pong, r.allow_kong) {
+        (true, true) => out.push("可碰杠"),
+        (true, false) => out.push("可碰"),
+        (false, true) => out.push("可杠"),
+        (false, false) => out.push("只能自摸"),
+    }
+    out.push(if r.must_declare_tenpai {
+        "须报听"
+    } else {
+        "成牌即胡"
+    });
+    out.push(match r.quemen {
+        Quemen::Hard => "须缺一门",
+        Quemen::Bonus => "缺门加分",
+        Quemen::Off => "不挑门",
+    });
+    if r.locked_tiles > 0 {
+        // 立四：开局手牌里锁死几张，打不出去
+        return format!("{} · 开局锁 {} 张", out.join(" · "), r.locked_tiles);
+    }
+    if r.thirteen_orphans {
+        out.push("十三幺");
+    }
+    if r.seven_pairs {
+        out.push("七对");
+    }
+    out.join(" · ")
+}
+
+/// 左右键/回车都走这里：把某一行的值挪一档。滑块行按 `dir` 加/减，
+/// 「听牌提示」「规矩」这类循环项按 `dir` 顺时针/逆时针换。
+pub fn adjust(act: MenuAct, dir: i8, settings: &mut MenuSettings, choice: &mut MenuChoice) {
+    match act {
+        MenuAct::Volume(k) => settings.bump_volume(if k.abs() == 1 { dir } else { 2 * dir }),
+        MenuAct::Pace(_) => settings.bump_pace(dir),
+        MenuAct::HintCycle => settings.cycle_hint_dir(dir),
+        _ => {
+            let _ = choice;
+        }
     }
 }
 
@@ -366,35 +488,32 @@ pub fn page_items(page: u8) -> Vec<(&'static str, MenuAct)> {
             ("关于", MenuAct::About),
             ("退出", MenuAct::Quit),
         ],
-        // 二级：设置（"规矩"是三级入口）
+        // 二级：设置。**一项一行**，值在行内改（←/→ 或 Enter 循环），
+        // 不再是一项拆成 "- 牌声" / "+ 牌声" 两行（用户 2026-11-20："设置页像调试列表"）
         1 => vec![
-            ("牌声 -", MenuAct::Volume(-1)),
-            ("牌声 +", MenuAct::Volume(1)),
-            ("念牌 -", MenuAct::Volume(-2)),
-            ("念牌 +", MenuAct::Volume(2)),
-            ("节奏 -", MenuAct::Pace(-1)),
-            ("节奏 +", MenuAct::Pace(1)),
+            ("牌声", MenuAct::Volume(1)),
+            ("念牌", MenuAct::Volume(2)),
+            ("节奏", MenuAct::Pace(0)),
             ("听牌提示", MenuAct::HintCycle),
-            ("规矩", MenuAct::Rules),
             ("还原出厂", MenuAct::ResetAll),
             ("返回", MenuAct::Back),
         ],
         // 二级：关于
         2 => vec![
             ("牌搭子 · Paidazi", MenuAct::Noop),
-            ("山西规则", MenuAct::Noop),
+            ("规矩 忻州（默认）›", MenuAct::RuleInfo),
             ("版本 0.2.0", MenuAct::Noop),
             ("作者 尹国冰", MenuAct::Noop),
             ("字体 朱雀仿宋（OFL 1.1）", MenuAct::Noop),
             ("壁画 永乐宫《朝元图》（公有领域）", MenuAct::Noop),
             ("返回", MenuAct::Back),
         ],
-        // 三级：规矩
+        // 三级：规矩（**只读**）。这一版不提供选择：只按默认那套打，
+        // 这一页是给玩家看"我们现在按什么打"的。
         _ => vec![
-            ("山西", MenuAct::Rule(0)),
-            ("太原立四", MenuAct::Rule(1)),
-            ("榆次", MenuAct::Rule(2)),
-            ("长治推倒胡", MenuAct::Rule(3)),
+            ("规矩名", MenuAct::Noop),
+            ("细目", MenuAct::Noop),
+            ("说明", MenuAct::Noop),
             ("返回", MenuAct::Back),
         ],
     }
@@ -466,23 +585,20 @@ pub fn apply(
             nav.page = 2;
             nav.focus = 0;
         }
-        MenuAct::Rules => {
+        MenuAct::RuleInfo => {
             nav.history.push((nav.page, nav.focus));
             nav.page = 3;
-            nav.focus = choice.rule;
+            nav.focus = 0;
         }
         MenuAct::Back => {
             let (page, focus) = nav.history.pop().unwrap_or((0, 0));
             nav.page = page;
             nav.focus = focus;
         }
-        MenuAct::Rule(i) => {
-            choice.rule = i.min(RULES.len() - 1);
-        }
         MenuAct::Noop => {}
-        MenuAct::Volume(k) => settings.bump_volume(k),
-        MenuAct::Pace(k) => settings.bump_pace(k),
-        MenuAct::HintCycle => settings.cycle_hint(),
+        MenuAct::Volume(_) | MenuAct::Pace(_) | MenuAct::HintCycle => {
+            adjust(act, 1, settings, choice)
+        }
         MenuAct::ResetAll => settings.reset(),
     }
     nav.hovered = None;
@@ -521,12 +637,15 @@ impl MenuSettings {
         self.note = format!("节奏 {:.0} ms", want);
         self.saved();
     }
-    fn cycle_hint(&mut self) {
-        let next = match self.inner.hint {
-            None | Some(crate::hint::Hint::Off) => crate::hint::Hint::Tenpai,
-            Some(crate::hint::Hint::Tenpai) => crate::hint::Hint::Full,
-            Some(crate::hint::Hint::Full) => crate::hint::Hint::Off,
-        };
+    fn cycle_hint_dir(&mut self, dir: i8) {
+        let order = [
+            crate::hint::Hint::Off,
+            crate::hint::Hint::Tenpai,
+            crate::hint::Hint::Full,
+        ];
+        let now = self.inner.hint.unwrap_or(crate::hint::Hint::Off);
+        let at = order.iter().position(|h| *h == now).unwrap_or(0) as i8;
+        let next = order[(at + dir.signum()).rem_euclid(order.len() as i8) as usize];
         self.inner.hint = Some(next);
         self.note = format!("提示 {}", hint_name(next));
         self.saved();
@@ -548,23 +667,6 @@ fn hint_name(h: crate::hint::Hint) -> &'static str {
 
 /// 把焦点/悬停画出来：目标行加「› 」并提亮，其余压暗；同时按页切显隐、刷新规矩行。
 /// 菜单条目那条查询（Clippy：类型太长，拆个别名）
-type MenuItemQuery<'w, 's> = Query<
-    'w,
-    's,
-    (
-        Entity,
-        &'static MenuItem,
-        &'static ComputedNode,
-        &'static UiGlobalTransform,
-        &'static mut Text,
-        &'static mut TextColor,
-        &'static mut Node,
-    ),
-    Without<MenuTitle>,
->;
-
-
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -589,19 +691,52 @@ mod tests {
         assert_eq!(c.page, 0);
     }
 
-    /// 换规矩：四套循环，规矩行跟着变（「」括住当前那套）
+    /// 这一版**只有一套规矩**：菜单不给选择，规矩页是只读说明。
+    ///
+    /// 用户 2026-11-20：规则这一版不提供选项，照默认那套（忻州市区）打。
     #[test]
-    fn 换规矩会绕回第一套() {
+    fn 规矩只有一套且只读() {
+        let acts: Vec<MenuAct> = page_items(3).into_iter().map(|(_, a)| a).collect();
+        assert!(
+            acts.iter().all(|a| *a == MenuAct::Noop || *a == MenuAct::Back),
+            "规矩页不能有能改值/换规矩的条目"
+        );
+        // 设置页也不能再有"规矩"入口
+        assert!(
+            !page_items(1).iter().any(|(_, a)| *a == MenuAct::RuleInfo),
+            "设置页不该给规矩入口（只读说明在关于页）"
+        );
+        // 三行说明都非空，且名字里点明出处
+        let lines = rule_page_lines();
+        assert!(lines.iter().all(|l| !l.is_empty()));
+        assert!(lines[0].contains("忻州"), "默认规矩的名字要写出处：{}", lines[0]);
+        assert!(lines[1].contains("报听"), "细目要写清楚怎么胡：{}", lines[1]);
+    }
+
+    /// 左右键改值：音量 ±5%，音量上限 150%；提示 关→听牌→全部 循环
+    #[test]
+    fn 左右键能改设置() {
+        let mut settings = MenuSettings::default();
         let mut choice = MenuChoice::default();
-        for want in [1, 2, 3, 0] {
-            choice.rule = (choice.rule + 1) % RULES.len();
-            assert_eq!(choice.rule, want);
-        }
-        // 规矩页上，当前那套用「」括起来
-        let settings = MenuSettings::default();
-        assert_eq!(item_label(MenuAct::Rule(0), &settings, 0), "「山西」");
-        assert_eq!(item_label(MenuAct::Rule(2), &settings, 0), "榆次");
-        assert_eq!(item_label(MenuAct::Rule(2), &settings, 2), "「榆次」");
+        let start = settings.inner.sfx_volume.unwrap_or(1.0);
+        adjust(MenuAct::Volume(1), 1, &mut settings, &mut choice);
+        assert!((settings.inner.sfx_volume.unwrap_or(1.0) - (start + 0.05)).abs() < 1e-6);
+        adjust(MenuAct::Volume(1), -1, &mut settings, &mut choice);
+        assert!((settings.inner.sfx_volume.unwrap_or(1.0) - start).abs() < 1e-6);
+        // 念牌是另一路
+        let voice = settings.inner.voice_volume.unwrap_or(1.0);
+        adjust(MenuAct::Volume(2), 1, &mut settings, &mut choice);
+        assert!((settings.inner.voice_volume.unwrap_or(1.0) - (voice + 0.05)).abs() < 1e-6);
+        // 提示：关 → 听牌 → 全部 → 关
+        settings.inner.hint = Some(crate::hint::Hint::Off);
+        adjust(MenuAct::HintCycle, 1, &mut settings, &mut choice);
+        assert_eq!(settings.inner.hint, Some(crate::hint::Hint::Tenpai));
+        adjust(MenuAct::HintCycle, 1, &mut settings, &mut choice);
+        assert_eq!(settings.inner.hint, Some(crate::hint::Hint::Full));
+        // 反向回到"关"
+        adjust(MenuAct::HintCycle, -1, &mut settings, &mut choice);
+        adjust(MenuAct::HintCycle, -1, &mut settings, &mut choice);
+        assert_eq!(settings.inner.hint, Some(crate::hint::Hint::Off));
     }
 
     /// 每页的条目都能排成一条竖列，且动作不重复（防止手滑写成两个 Start）
@@ -638,14 +773,9 @@ mod tests {
                 "第 {page} 页没有返回"
             );
         }
-        assert!(page_items(1).iter().any(|(_, a)| *a == MenuAct::Rules));
-        let rules: Vec<usize> = page_items(3)
-            .into_iter()
-            .filter_map(|(_, a)| match a {
-                MenuAct::Rule(i) => Some(i),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(rules, vec![0, 1, 2, 3], "规矩页应该正好四套");
+        assert!(
+            page_items(2).iter().any(|(_, a)| *a == MenuAct::RuleInfo),
+            "规矩说明的入口在关于页"
+        );
     }
 }
