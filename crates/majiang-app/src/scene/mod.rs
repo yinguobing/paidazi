@@ -189,8 +189,12 @@ pub struct TileAssets {
     pub back_mesh: Handle<Mesh>,
     pub ivory: Handle<StandardMaterial>,
     pub green: Handle<StandardMaterial>,
+    /// 牌背的背板（墨绿面 + 一圈象牙窄边 + 刻纹，见 `tools/gen-tile-back.py`）
+    pub back: Handle<StandardMaterial>,
     /// 手牌层用的发光版牌背
     pub green_overlay: Handle<StandardMaterial>,
+    /// 手牌层用的背板
+    pub back_overlay: Handle<StandardMaterial>,
     /// 34 张牌面的材质。手牌层和桌面牌**共用这一套**（都是受光的）。
     pub faces: Vec<Handle<StandardMaterial>>,
     /// 手牌层牌身用的象牙色（比桌面牌略亮一档，正交层离灯更远）
@@ -233,10 +237,11 @@ impl TileAssets {
                 .with_generated_tangents()
                 .expect("牌面网格生成切线失败"),
         );
-        let back_mesh = meshes.add(scaled_mesh(
-            crate::tile_mesh::back_mesh(),
-            Vec3::splat(TILE_SCALE),
-        ));
+        let back_mesh = meshes.add(
+            scaled_mesh(crate::tile_mesh::back_mesh(), Vec3::splat(TILE_SCALE))
+                .with_generated_tangents()
+                .expect("牌背网格生成切线失败"),
+        );
         // 卡通描边：把牌身整体放大一点点，配一个"只画背面"的纯黑材质，
         // 渲染出来就是一圈等宽的墨线（卡通 3D 的标准做法）。
         const OUTLINE_SCALE: f32 = 1.07;
@@ -315,6 +320,42 @@ impl TileAssets {
             perceptual_roughness: 0.34,
             // 牌背是哑光塑料，清漆只留一点点，不然会被环境光洗成灰绿
             clearcoat: 0.12,
+            ..default()
+        });
+
+        // 牌背背板：颜色/刻纹/粗糙度全在贴图里（见 tools/gen-tile-back.py）。
+        // 法线图和粗糙度图是**线性**数据，必须关掉 sRGB 解码，否则刻纹的坡度会被 gamma 掰弯。
+        let linear = |path: &str| -> Handle<Image> {
+            asset_server
+                .load_builder()
+                .with_settings(|settings: &mut bevy::image::ImageLoaderSettings| {
+                    settings.is_srgb = false;
+                })
+                .load(path.to_string())
+        };
+        let back_albedo: Handle<Image> = asset_server.load("textures/tile_back_albedo.png");
+        let back_normal = linear("textures/tile_back_normal.png");
+        let back_mr = linear("textures/tile_back_mr.png");
+        let back = materials.add(StandardMaterial {
+            base_color: Color::WHITE,
+            base_color_texture: Some(back_albedo),
+            normal_map_texture: Some(back_normal),
+            metallic_roughness_texture: Some(back_mr),
+            // 贴图里已经是绝对粗糙度，这里必须是 1.0 让贴图说话
+            perceptual_roughness: 1.0,
+            // 哑光塑料 + 一点点清漆（跟去掉贴图之前那版一致：太亮会被环境光洗成灰绿）
+            clearcoat: 0.12,
+            // 原来那点自发光是拿来当"桌面反光"的，换成贴图以后保留同样的量
+            emissive: LinearRgba::from(green_color) * 0.05,
+            ..default()
+        });
+        let back_overlay = materials.add(StandardMaterial {
+            base_color: Color::WHITE,
+            base_color_texture: Some(asset_server.load("textures/tile_back_albedo.png")),
+            normal_map_texture: Some(linear("textures/tile_back_normal.png")),
+            metallic_roughness_texture: Some(linear("textures/tile_back_mr.png")),
+            perceptual_roughness: 1.0,
+            emissive: LinearRgba::from(green_color) * 0.9,
             ..default()
         });
 
@@ -460,7 +501,9 @@ impl TileAssets {
             outline_scale: OUTLINE_SCALE,
             ivory,
             green,
+            back,
             green_overlay,
+            back_overlay,
             faces,
             ivory_overlay,
         }
@@ -794,9 +837,9 @@ pub fn spawn_tile(
             back_shell.insert(NotShadowCaster);
         }
         let back_material = if spec.layer == Layer::HandOverlay {
-            assets.green_overlay.clone()
+            assets.back_overlay.clone()
         } else {
-            assets.green.clone()
+            assets.back.clone()
         };
         // **背面永远要封口**：牌身网格只有侧身，正/背是两块独立的端面。
         // 以前面朝上的牌只贴了牌面，背面那个口子是开的 —— 平时看不到，
