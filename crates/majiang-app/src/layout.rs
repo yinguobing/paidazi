@@ -113,6 +113,8 @@ pub enum Anim {
         /// 覆盖默认滑动时长（手牌挪位用默认；牌墙入场要慢一些）
         dur: Option<f32>,
     },
+    /// 沉进台呢（结算换内容时旧的那一组退场）：从静止位往下走 60 mm。
+    Sink { delay: f32, dur: f32 },
     /// 摊牌：从"立着"的那个位姿**插值**到布局给的"躺平"位姿。
     ///
     /// 以前是从 `base_rot` 里反解出朝向再算俯仰 —— 左右两家（面朝 ±90°）算出来的
@@ -193,6 +195,8 @@ pub struct SceneMemory {
     wall_intro: Option<u32>,
     /// 这一代的"推倒手牌"已经演过没有（换局才重置）
     reveal_shown: Option<u32>,
+    /// 上一次摆的是牌河还是成就牌（换面时新的那组要升上来）
+    view_plaques: Option<bool>,
     /// 上一手每张手牌摆在哪、摆在第几格（挪位置的起点；格子号用来判断有没有插队）
     hand_pos: HashMap<PlaceKey, (Vec3, usize)>,
     /// 上一次重建时手牌放在哪一层（`Cfg.hand_layer`）。
@@ -237,6 +241,10 @@ pub struct Cfg {
     pub draw_pause: f32,
     /// 结算时"这一家的弃牌暂时不显示"（换成成就牌视图时传赢家座位）。
     pub hide_discards: Option<usize>,
+    /// 当前结算看的是不是成就牌（用来判断"刚换到牌河"，该让牌河升上来）
+    pub view_plaques: bool,
+    /// 牌河正在**沉下去**（切到成就牌的那 0.3 s）
+    pub settle_sink_discards: bool,
     /// 桌上摆不摆牌。菜单**离场那 0.9 s** 先清空：新开一局时整桌牌（墙、手牌、
     /// 弃牌）都要等玩家入席才摆出来 —— 在镜头推进里摆的话，人坐定时墙已经长了一半，
     /// 手牌还会先出现、再"飞回去"重发一遍（用户 2026-11-20 报的）。
@@ -252,6 +260,8 @@ impl Default for Cfg {
             draw_pause: 0.0,
             hide_discards: None,
             show_pieces: true,
+            view_plaques: false,
+            settle_sink_discards: false,
         }
     }
 }
@@ -359,7 +369,11 @@ pub fn layout(
     let mut out = Vec::new();
     layout_hands(game, deal, mem, cfg, new_round, deal_active, reveal_anim, &mut out);
     layout_melds(game, round_no, &mut mem.meld, &mut out);
-    layout_discards(game, mem, cfg, &mut out);
+    // 换面：从成就牌回到牌河的那一刻，牌河要**升上来**
+    let view_changed = mem.view_plaques.is_some_and(|was| was != cfg.view_plaques);
+    let rise_discards = view_changed && !cfg.view_plaques;
+    mem.view_plaques = Some(cfg.view_plaques);
+    layout_discards(game, mem, cfg, rise_discards, &mut out);
     layout_wall(game, wall_intro, &mut out);
     layout_wall_keep(game, cfg, mem, &mut out);
     if let Some(deal) = deal {
@@ -957,7 +971,13 @@ fn discard_arc(from: Vec3, to: Vec3) -> f32 {
 }
 
 /// 弃牌：一桌两行。最新打出的那张**点亮**（不抬起来 —— 抬起来会被看成悬在半空）。
-fn layout_discards(game: &Game, mem: &mut SceneMemory, cfg: Cfg, out: &mut Vec<Placement>) {
+fn layout_discards(
+    game: &Game,
+    mem: &mut SceneMemory,
+    cfg: Cfg,
+    rise_discards: bool,
+    out: &mut Vec<Placement>,
+) {
     // 一局结束：把**这张桌子要结算的那一侧**的弃牌收拢到两边，中间腾给结算牌。
     // 赢家是谁就清谁那一侧（用户的四步：先清赢家前方的弃牌，腾出区域）；
     // 荒庄没有赢家，清玩家自己这一侧 —— 结算牌就摆在玩家面前。
@@ -1056,6 +1076,29 @@ fn layout_discards(game: &Game, mem: &mut SceneMemory, cfg: Cfg, out: &mut Vec<P
                 spec,
                 Role::Discard,
             );
+            // 结算换内容：牌河沉下去（切到成就牌）／升上来（切回牌河）。
+            // 用和牌墙入场同一套竖向动作，桌面上就只剩一种"出现/消失"的语言。
+            let is_winner = match game.result.as_ref() {
+                Some(majiang_core::engine::RoundResult::Win(w)) => w.seat == seat,
+                Some(majiang_core::engine::RoundResult::Draw) => seat == 0,
+                None => false,
+            };
+            if is_winner && !stress {
+                if cfg.settle_sink_discards {
+                    // 沉要比升慢：只压 10 mm 就被台呢挡住，太快会看成"啪一下没"
+                    placement.anims.push(Anim::Sink {
+                        delay: 0.004 * i as f32,
+                        dur: crate::settle::SINK_SECS,
+                    });
+                } else if rise_discards {
+                    placement.anims.push(Anim::Slide {
+                        from: pose.translation - Vec3::Y * 0.060,
+                        arc: 0.0,
+                        delay: 0.012 * i as f32,
+                        dur: Some(0.28),
+                    });
+                }
+            }
             // 只在"这一张刚成为最后一张"时演一次。同一次重建之后
             // 再因为别的事情（别人点过、点按钮）重建，它不该再落一遍。
             if is_last
@@ -2550,6 +2593,76 @@ mod tests {
         // 换代次（新开一局后又摊牌）：该重新倒
         let next = layout(&game, 0, 8, None, &mut mem, Cfg::default());
         assert!(falls(&next) > 40, "新一局的摊牌要照常倒");
+    }
+
+    /// 结算换内容：切到成就牌时牌河**沉下去**；切回牌河时**升上来**。
+    #[test]
+    fn 牌河会沉也会升() {
+        let mut game = Game::new(Rules::shanxi(), 7, crate::play::seats(), 0);
+        game.start();
+        // 先真的打几张，牌河里才有东西可沉
+        for _ in 0..12 {
+            let Some(pending) = game.pending.clone() else {
+                break;
+            };
+            let seat = pending.acting_seat();
+            let action = match pending {
+                majiang_core::engine::Pending::Turn { options, .. } => {
+                    let tile = options
+                        .forced
+                        .or_else(|| from_counts(&game.players[seat].hand).first().copied());
+                    match tile {
+                        Some(t) => Action::discard(t),
+                        None => break,
+                    }
+                }
+                majiang_core::engine::Pending::Claim { .. } => Action::Pass,
+            };
+            if game.act(seat, action).is_err() {
+                break;
+            }
+        }
+        game.phase = Phase::Ended;
+        // 用荒庄当"结果"：赢家侧按玩家（0 号）算，正好有弃牌可测
+        game.result = Some(majiang_core::engine::RoundResult::Draw);
+        let winner = 0usize;
+        let want = game.players[0].discards.len();
+        assert!(want > 0, "这一局没有弃牌，测不了");
+        let probe = |prior_plaques: bool, cfg: Cfg| {
+            let mut mem = SceneMemory::default();
+            // 先摆一次基准，让 mem 记住"上一步是哪一面"
+            let _ = layout(&game, 0, 3, None, &mut mem, Cfg {
+                view_plaques: prior_plaques,
+                ..Cfg::default()
+            });
+            let ps = layout(&game, 0, 3, None, &mut mem, cfg);
+            let discards: Vec<&Placement> = ps
+                .iter()
+                .filter(|p| p.role == Role::Discard && matches!(p.key, PlaceKey::Discard { seat, .. } if seat == winner))
+                .collect();
+            let s = discards
+                .iter()
+                .filter(|p| p.anims.iter().any(|a| matches!(a, Anim::Sink { .. })))
+                .count();
+            let r = discards
+                .iter()
+                .filter(|p| p.anims.iter().any(|a| matches!(a, Anim::Slide { .. })))
+                .count();
+            (s, r)
+        };
+        // 切到成就牌：赢家那侧的弃牌沉下去
+        let (s, r) = probe(false, Cfg {
+            settle_sink_discards: true,
+            view_plaques: false,
+            ..Cfg::default()
+        });
+        assert!(s == want && r == 0, "该沉的时候没沉：sink={s} slide={r}（共 {want} 张）");
+        // 切回牌河：从台呢下面升上来
+        let (s, r) = probe(true, Cfg {
+            view_plaques: false,
+            ..Cfg::default()
+        });
+        assert!(s == 0 && r == want, "该升的时候没升：sink={s} slide={r}（共 {want} 张）");
     }
 
     /// 打出一张：剩下的牌整排重排（要滑），这张进弃牌区（要飞过去）。

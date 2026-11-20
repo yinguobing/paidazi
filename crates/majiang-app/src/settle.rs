@@ -121,8 +121,6 @@ pub fn band_half(result: Option<&RoundResult>) -> Option<(usize, f32)> {
 
 /// 落牌的节奏：一块一块往下按，不是一排放上去。
 const DROP_STAGGER: f32 = 0.11;
-const DROP_SECS: f32 = 0.13;
-const DROP_FROM: f32 = 0.045;
 
 // --- 铜牌上的数字 -------------------------------------------------------
 //
@@ -212,13 +210,39 @@ pub struct SettlePlaque;
 ///
 /// 用户 2026-11-19："成就牌与弃牌不会同时查看" —— 两者同时在场时，要么挤
 /// （成就牌侵入中央风区），要么缩到看不清。切换是唯一能同时保住"看得清"和"不挤"的路。
-#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq)]
 pub struct SettleView {
     /// true = 看成就牌（赢家那侧的弃牌暂时收起）
     pub plaques: bool,
     /// 上一次重置时是哪一局：换局自动回到"看牌河"
     pub round: u32,
+    /// 正在换内容的进度（秒）。**先沉下去再翻**：不是瞬间切，
+    /// 否则牌河瞬间消失、成就牌却是"从空中落下"，两套动作连不起来（用户 2026-11-20）。
+    pub switch: Option<Switch>,
 }
+
+/// 一次"换内容"：`to_plaques` 是这次要切到哪一面。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Switch {
+    pub to_plaques: bool,
+    /// 已经演了多久（秒）
+    pub t: f32,
+}
+
+/// 旧内容沉进台呢用多久。
+pub const SINK_SECS: f32 = 0.50;
+/// 沉多深（米）：比牌厚大一点，沉完就在台呢下面看不见了
+const PLAQUE_SINK: f32 = 0.060;
+/// 升起前藏在台呢下面多深
+const PLAQUE_RISE: f32 = 0.060;
+/// 升上来用多久
+const PLAQUE_RISE_SECS: f32 = 0.34;
+/// 沉下去之前先抬多高（米）：不抬的话牌只沉 10 mm 就钻进台呢，看不出动作
+const PLAQUE_LIFT: f32 = 0.008;
+/// 沉的时长
+const PLAQUE_SINK_SECS: f32 = 0.45;
+/// 沉完停一下，新的才升上来。
+pub const SWITCH_GAP: f32 = 0.15;
 
 /// 刚落桌的牌：从空中轻轻按下去（不是掉下来 —— 有人把它放在桌上）。
 #[derive(Component)]
@@ -226,6 +250,12 @@ pub struct Laying {
     t: f32,
     delay: f32,
     rest_y: f32,
+    /// 起点相对落点的偏移：升起 = -60 mm（从台呢下面上来），落下 = +45 mm
+    from: f32,
+    /// 时长（秒）
+    dur: f32,
+    /// 这次是**沉下去**（换内容时旧的那一组退场），演完停在下面
+    sinking: bool,
 }
 
 pub fn spawn(commands: &mut Commands, server: &AssetServer, materials: &mut Assets<StandardMaterial>) {
@@ -438,9 +468,15 @@ pub fn sync_settle(
     };
     let (key, plaques) = wanted(&table);
     // 牌局进行中不摆；一局结束、而且玩家切到"看成就牌"时才出现
+    // 切到牌河时，成就牌不立刻消失，而是**沉下去**（用户 2026-11-20 定的统一动作）
+    let sinking = view.plaques && view.switch.is_some_and(|sw| !sw.to_plaques);
     let active = (table.game.phase == Phase::Ended && view.plaques)
         || crate::debug_layout::stress();
-    let key = if active { key } else { String::new() };
+    let key = if active {
+        format!("{key}:{}", if sinking { "sink" } else { "rise" })
+    } else {
+        String::new()
+    };
     if shown.key.as_deref() == Some(key.as_str()) && shown.spawned == active {
         return;
     }
@@ -478,7 +514,7 @@ pub fn sync_settle(
                 };
                 spawn_plaque(
                     &mut commands, &mut meshes, &assets, seat, i as f32, PLAQUE_W, PLAQUE_H,
-                    mat.clone(), assets.body.clone(), n,
+                    mat.clone(), assets.body.clone(), n, sinking,
                 );
             }
         }
@@ -498,6 +534,7 @@ fn spawn_plaque(
     face: Handle<StandardMaterial>,
     body: Handle<StandardMaterial>,
     count: usize,
+    sinking: bool,
 ) {
     // 摆法：赢家那一侧的弃牌带里，牌面朝玩家（`plaque_spots` 给的是世界坐标）
     let spots = plaque_spots(seat, count.max(1));
@@ -514,12 +551,21 @@ fn spawn_plaque(
             SettlePlaque,
             Mesh3d(meshes.add(Cuboid::new(w, PLAQUE_T, h))),
             MeshMaterial3d(body.clone()),
-            Transform::from_translation(Vec3::new(pos.x, rest_y + DROP_FROM, pos.z)),
+            Transform::from_translation(Vec3::new(
+                pos.x,
+                rest_y + if sinking { PLAQUE_LIFT } else { -PLAQUE_RISE },
+                pos.z,
+            )),
             Visibility::default(),
             Laying {
                 t: 0.0,
-                delay: DROP_STAGGER * index,
+                // 沉的顺序按牌序，升的顺序也按牌序，两边读起来是一件事；
+                // 但**沉要快**：整组得在 `SINK_SECS` 内沉完，否则最后几块还没动就翻面了
+                delay: if sinking { 0.0 } else { DROP_STAGGER * index },
                 rest_y,
+                from: -PLAQUE_RISE,
+                dur: if sinking { PLAQUE_SINK_SECS } else { PLAQUE_RISE_SECS },
+                sinking,
             },
         ))
         .with_children(|parent| {
@@ -541,13 +587,51 @@ pub fn animate_settle(time: Res<Time>, mut q: Query<(&mut Laying, &mut Transform
             continue;
         }
         l.t += dt;
-        let k = (l.t / DROP_SECS).clamp(0.0, 1.0);
-        // 缓出：按下去是"放"，不是"砸"，末段慢下来
-        let ease = 1.0 - (1.0 - k) * (1.0 - k);
-        tf.translation.y = l.rest_y + DROP_FROM * (1.0 - ease);
-        if k >= 1.0 {
+        let k = (l.t / l.dur).clamp(0.0, 1.0);
+        let ease = if l.sinking {
+            // 沉：起步慢、后面快。**只压 10 mm 就会被台呢挡住**，所以先抬一点
+            k * k * (3.0 - 2.0 * k)
+        } else {
+            // 升/落：末段慢下来
+            1.0 - (1.0 - k) * (1.0 - k)
+        };
+        // 升起：从台呢下面上来（from = -60 mm → 0）；
+        // 沉下去：从停住的位姿往下走（0 → -60 mm）。两者用同一个可见的位移。
+        tf.translation.y = if l.sinking {
+            l.rest_y + PLAQUE_LIFT - (PLAQUE_LIFT + PLAQUE_SINK) * ease
+        } else {
+            l.rest_y + l.from * (1.0 - ease)
+        };
+        if k >= 1.0 && !l.sinking {
             tf.translation.y = l.rest_y;
         }
+    }
+}
+
+/// 推进"换内容"：旧内容沉完（`SINK_SECS`）就翻面，翻完新的升上来。
+pub fn drive_view_switch(
+    time: Res<Time>,
+    mut table: ResMut<Table>,
+    mut view: ResMut<SettleView>,
+) {
+    if advance_switch(&mut view, time.delta_secs()) {
+        table.dirty = true;
+    }
+}
+
+/// 推进换面：沉完就翻。返回"这一帧翻面了没有"（纯函数，好测）。
+pub fn advance_switch(view: &mut SettleView, dt: f32) -> bool {
+    let Some(mut sw) = view.switch else {
+        return false;
+    };
+    sw.t += dt;
+    if sw.t >= SINK_SECS {
+        view.plaques = sw.to_plaques;
+        view.switch = None;
+        true
+    } else {
+        view.switch = Some(sw);
+        false
     }
 }
 
@@ -609,13 +693,16 @@ pub fn click_toggle_view(
     let along = local.x.abs();
     let radial = local.z;
     if in_toggle_band(along, radial) {
-        view.plaques = !view.plaques;
-        // **必须催一次重建**：弃牌是"布局脏了才重摆"，不催的话成就牌出来了、
-        // 弃牌还留在桌上（用户 2026-11-20 报的"成就牌出现时弃牌没有隐藏"）
+        // 半路再点一下就翻方向，不能卡在半截
+        let to_plaques = match view.switch {
+            Some(sw) => !sw.to_plaques,
+            None => !view.plaques,
+        };
+        view.switch = Some(Switch { to_plaques, t: 0.0 });
         table.dirty = true;
         info!(
-            "结算视图：{}",
-            if view.plaques { "看成就牌" } else { "看牌河" }
+            "结算视图：切到{}",
+            if to_plaques { "成就牌" } else { "牌河" }
         );
     }
 }
@@ -779,6 +866,44 @@ mod tests {
     }
 }
 
+
+#[cfg(test)]
+mod view_switch_tests {
+    use super::*;
+
+    /// 一次换面分两段：先沉（`SINK_SECS`），沉完才翻面。中途不能翻。
+    #[test]
+    fn 沉完才翻面() {
+        let mut v = SettleView {
+            plaques: false,
+            round: 0,
+            switch: Some(Switch { to_plaques: true, t: 0.0 }),
+        };
+        assert!(!advance_switch(&mut v, SINK_SECS * 0.5));
+        assert!(!v.plaques, "沉到一半就翻面了");
+        assert!(advance_switch(&mut v, SINK_SECS), "沉完该翻面");
+        assert!(v.plaques);
+        assert!(v.switch.is_none(), "翻完要把切换状态收掉");
+    }
+
+    /// 半路再点一下要翻方向，不能卡在半截。
+    #[test]
+    fn 半路反向() {
+        let mut v = SettleView {
+            plaques: false,
+            round: 0,
+            switch: Some(Switch { to_plaques: true, t: 0.1 }),
+        };
+        // 模拟点击：按当前目标取反
+        let to = !v.switch.unwrap().to_plaques;
+        v.switch = Some(Switch { to_plaques: to, t: 0.0 });
+        assert!(!advance_switch(&mut v, 0.05));
+        assert!(!v.plaques, "反向后不该翻到成就牌");
+        assert!(advance_switch(&mut v, SINK_SECS));
+        assert!(!v.plaques, "翻完应该还是牌河这一面");
+        assert!(v.switch.is_none());
+    }
+}
 
 #[cfg(test)]
 mod toggle_band_tests {

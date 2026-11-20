@@ -34,6 +34,19 @@ pub const HAND_ENTRY_OFFSET: Vec3 = Vec3::new(0.0, -0.24, 0.0);
 /// 现在 0.26 s、两头慢的 smoothstep，眼睛能跟上。
 pub const HAND_SLIDE_MS: f32 = 260.0;
 
+/// 沉进台呢：结算换内容时，旧的那一组从静止位往下走（用户 2026-11-20 定的统一动作）。
+#[derive(Component)]
+pub struct Sink {
+    delay: f32,
+    dur: f32,
+    elapsed: f32,
+}
+
+/// 沉多深（米）：比牌厚大一点，沉完就看不见了
+const SINK_DEPTH: f32 = 0.060;
+/// 沉之前先抬多高（米）：不抬的话只沉 10 mm 就钻进台呢，看不出动作
+const SINK_LIFT: f32 = 0.008;
+
 /// 手牌换位置的滑动（摸牌整排让位、打牌后重排）。
 ///
 /// 不用 `Appear`：它的缓出曲线是"起步最快、落位最慢"，一上来就冲掉 3/4 的距离，
@@ -168,6 +181,11 @@ pub fn sync_scene(
         // 长出来。菜单静置时照常显示（那时桌上摆的是存档那一局，不该空着）。
         show_pieces: !(state.as_ref().is_some_and(|s| *s.get() == crate::AppState::Menu)
             && leave.as_ref().is_some_and(|l| l.active)),
+        // 结算视图：当前看哪一面 + 牌河是不是正在沉下去
+        view_plaques: view.as_ref().is_some_and(|v| v.plaques),
+        settle_sink_discards: view
+            .as_ref()
+            .is_some_and(|v| v.plaques && v.switch.is_some_and(|sw| !sw.to_plaques)),
         hide_discards: {
             let view = view.as_ref();
             let ended = table.game.phase == majiang_core::engine::Phase::Ended;
@@ -409,6 +427,14 @@ fn apply_anim(
                     delay: (delay + dur) * scale,
                     dur: 0.22 * scale,
                     elapsed: *elapsed,
+                });
+            }
+            layout::Anim::Sink { delay, dur } => {
+                stats.slides[0] += 1;
+                commands.entity(entity).insert(Sink {
+                    delay: delay * scale,
+                    dur: dur * scale,
+                    elapsed: 0.0,
                 });
             }
             layout::Anim::Slide { from, arc, delay, dur } => {
@@ -891,6 +917,7 @@ type TileEntryQuery<'w, 's> = Query<
         Option<&'static mut Appear>,
         Option<&'static mut Fall>,
         Option<&'static mut Slide>,
+        Option<&'static mut Sink>,
     ),
 >;
 
@@ -935,7 +962,7 @@ pub fn debug_anims(
 /// 的不同字段，最后由 `apply_pose` 合成一次，谁也压不掉谁。
 pub fn animate_entry(time: Res<Time>, mut tiles: TileEntryQuery) {
     let dt = time.delta_secs();
-    for (view, mut pose, mut visibility, appear, fall, slide) in &mut tiles {
+    for (view, mut pose, mut visibility, appear, fall, slide, sink) in &mut tiles {
         // 摊牌：一张接一张绕底边倒下
         if let Some(mut fall) = fall {
             fall.elapsed += dt;
@@ -952,6 +979,16 @@ pub fn animate_entry(time: Res<Time>, mut tiles: TileEntryQuery) {
             }
             if pose.rot != Some(rot) {
                 pose.rot = Some(rot);
+            }
+        }
+        // 沉进台呢：往下走，最后停在台呢下面
+        if let Some(mut sink) = sink {
+            sink.elapsed += dt;
+            let k = ((sink.elapsed - sink.delay).max(0.0) / sink.dur).clamp(0.0, 1.0);
+            let ease = k * k * (3.0 - 2.0 * k);
+            let pos = view.base + Vec3::Y * (SINK_LIFT - (SINK_LIFT + SINK_DEPTH) * ease);
+            if pose.pos != Some(pos) {
+                pose.pos = Some(pos);
             }
         }
         if let Some(mut appear) = appear {

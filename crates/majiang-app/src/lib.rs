@@ -335,6 +335,7 @@ pub fn run() {
             debug_layout::hotkeys,
             // 结算视图：点赢家那侧切换"牌河 / 成就牌"，得赶在重建之前
             settle::click_toggle_view,
+            settle::drive_view_switch,
             motion::sync_scene,
             // 标记跟着"牌落地"露出来：紧跟在重建后面，看的是那张牌的入场动画
             motion::sync_marker_visibility,
