@@ -31,7 +31,11 @@ mod ui;
 // 拆出去之后这几个名字还从 `menu::` 拿得到（main.rs / devhooks.rs 都这么用）
 pub use anim::{enter_anim, idle_sway, leave_anim};
 pub use room::{enter, exit};
-pub use lamp::{LampPivot, LampShade, LampSway, MenuLampLight, fade_menu_lamp, sway_lamp};
+pub use lamp::{
+    LampPivot, LampShade, LampSway, MenuFadeLevels, MenuLampLevel, MenuLampLight,
+    fade_menu_lamp,
+    fade_menu_overlay, fade_menu_post, sway_lamp,
+};
 pub use ui::{menu_input, sync_menu, sync_sideboard, tune_keys};
 
 use crate::tuning::tuning;
@@ -179,6 +183,11 @@ pub struct MenuFill {
     pub page: u8,
     pub row: u8,
 }
+
+/// 菜单那两层全屏叠加（暗角 + 压暗层）。进出菜单时它们得淡，不然"啪"地一起消失，
+/// 整屏亮度会台阶式跳一下（用户 2026-11-20："镜头停住对准桌面的瞬间还是会闪"）。
+#[derive(Component)]
+pub struct MenuOverlay;
 
 /// 屏幕底部的操作提示（跟着页变：设置页多一句"←→ 调值"）
 #[derive(Component)]

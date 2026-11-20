@@ -174,6 +174,8 @@ pub fn run() {
     .init_resource::<session::PendingResume>()
     // 主菜单：电影式标题画面（平视 + 景深 + 灯 + 文字菜单）
     .init_resource::<menu::LampSway>()
+    .init_resource::<menu::MenuLampLevel>()
+    .init_resource::<menu::MenuFadeLevels>()
     .add_systems(OnEnter(AppState::Menu), menu::enter)
     .add_systems(OnExit(AppState::Menu), menu::exit)
     // 牌局页：进来建牌局、发牌；出去把这一局的东西全收掉
@@ -203,6 +205,8 @@ pub fn run() {
             menu::enter_anim,
             // 进出菜单时把吊灯那盏光淡入/淡出（删灯的那一刻桌面亮度不许跳）
             menu::fade_menu_lamp,
+            menu::fade_menu_overlay,
+            menu::fade_menu_post,
             menu::sync_menu,
         )
             .chain()
@@ -430,6 +434,7 @@ pub fn run() {
             .before(debug_layout::hotkeys)
             .before(settle::sync_settle),
     );
+    app.add_systems(Update, seq_shot);
     app.init_resource::<FpsMeter>()
         .add_systems(Update, measure_fps);
     // 关窗口也要写盘：`AppExit` 的消息在这一帧最后才被处理，`OnExit(Play)` 等不到，
@@ -726,3 +731,35 @@ fn shot_driver(
         commands.write_message(AppExit::Success);
     }
 }
+
+/// 连拍：`MJ3D_SEQ_DIR=/tmp/x MJ3D_SEQ_FROM=200 MJ3D_SEQ_N=40` 逐帧截图。
+///
+/// 为什么留着：位置/亮度这类"连续量"的 bug（瞬间消失、闪一下、跳一帧）单帧截图验不出来，
+/// 必须一帧一帧比。跟 `MJ3D_SHOT` 不冲突（那个是一次性的验收图）。
+fn seq_shot(mut commands: Commands, mut state: Local<(bool, u32)>, mut frame: Local<u32>) {
+    *frame += 1;
+    let Ok(dir) = std::env::var("MJ3D_SEQ_DIR") else {
+        return;
+    };
+    let from: u32 = std::env::var("MJ3D_SEQ_FROM")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    let n: u32 = std::env::var("MJ3D_SEQ_N")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(30);
+    if !state.0 && *frame >= from {
+        state.0 = true;
+        info!("连拍开始：第 {} 帧", *frame);
+    }
+    if !state.0 || state.1 >= n {
+        return;
+    }
+    let path = format!("{dir}/f{:04}.png", *frame);
+    state.1 += 1;
+    commands
+        .spawn(Screenshot::primary_window())
+        .observe(save_to_disk(path));
+}
+

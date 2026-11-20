@@ -29,6 +29,40 @@ pub struct MenuLampLight {
     pub base: f32,
 }
 
+/// 菜单那两套"会整体改变画面观感"的东西各自现在该有多强（0..1）：
+/// `overlay` = 暗角 + 压暗层，`post` = 辉光 + 景深。
+///
+/// **必须记住上一帧的值**：离场演完（`leave.active` 变 false）到状态切进 Play 之间还有
+/// 一帧 —— 那一帧如果按"不在离场、不在返场"直接推回 1.0，叠加层会整屏盖一下、
+/// 景深会虚一下，正好落在用户盯着的"镜头停住"那一瞬（这就是"还是会闪"的真凶）。
+#[derive(Resource)]
+pub struct MenuFadeLevels {
+    pub overlay: f32,
+    pub post: f32,
+}
+
+impl Default for MenuFadeLevels {
+    fn default() -> Self {
+        Self {
+            overlay: 1.0,
+            post: 1.0,
+        }
+    }
+}
+
+/// 菜单这盏灯当前该有多亮（0..1）。**记住上一帧的值**，不能每帧从 `leave/enter`
+/// 重新推 —— 离场演完（`leave.active` 变 false）到状态切进 Play 之间还有一帧，
+/// 那一帧两个标志都是 false，直接推就会把灯"啪"地弹回全亮（用户 2026-11-20 看到的
+/// 那一闪就是这么来的：截到 206 帧整屏偏亮、207 帧正常）。
+#[derive(Resource)]
+pub struct MenuLampLevel(pub f32);
+
+impl Default for MenuLampLevel {
+    fn default() -> Self {
+        Self(1.0)
+    }
+}
+
 /// 灯罩：判定"鼠标是不是在灯上"用它当球心。
 #[derive(Component)]
 pub struct LampShade;
@@ -195,6 +229,7 @@ pub fn sway_lamp(
 pub fn fade_menu_lamp(
     leave: Res<crate::menu::MenuLeave>,
     enter: Res<crate::menu::MenuEnter>,
+    mut level: ResMut<MenuLampLevel>,
     mut lights: Query<(
         &MenuLampLight,
         Option<&mut SpotLight>,
@@ -206,16 +241,20 @@ pub fn fade_menu_lamp(
         let t = t.clamp(0.0, 1.0);
         t * t * (3.0 - 2.0 * t)
     };
-    // 0 = 没光，1 = 全亮
-    let k = if leave.active {
+    // 0 = 没光，1 = 全亮。**只在"正在演"的时候改**：别的时候保持上一帧的值，
+    // 否则离场演完那一帧会弹回全亮（见 `MenuLampLevel` 的注释）。
+    if leave.active {
         // 离场：文字淡出的同一段里把灯淡掉
-        1.0 - ease(leave.t / MENU_FADE)
+        level.0 = 1.0 - ease(leave.t / MENU_FADE);
     } else if enter.active {
-        // 返场：镜头退回去（0.9 s）之后，文字淡入的同一段里把灯淡起来
-        1.0 - ease((enter.t - MENU_LEAVE) / MENU_FADE)
-    } else {
-        1.0
-    };
+        // 返场：镜头往回退的那 0.9 s 灯是灭的，退回菜单机位后再跟文字一起淡起来
+        level.0 = if enter.t < MENU_LEAVE {
+            0.0
+        } else {
+            1.0 - ease((enter.t - MENU_LEAVE) / MENU_FADE)
+        };
+    }
+    let k = level.0;
     for (own, spot, point) in &mut lights {
         let want = own.base * k;
         if let Some(mut spot) = spot
@@ -227,6 +266,81 @@ pub fn fade_menu_lamp(
             && point.intensity != want
         {
             point.intensity = want;
+        }
+    }
+}
+
+/// 进出菜单时把**辉光 + 景深**淡掉/淡回来。
+///
+/// 牌局不要这两个（辉光跟手牌层相机打架，景深会把牌面糊掉），所以 `menu::exit` 会把
+/// 它们摘掉。直接摘就等于"镜头停住那一帧，画面从虚变实、亮度也变一下" —— 又一处
+/// 台阶。让它们在离场那 0.9 s 里降到 0，摘的时候就没有可见变化了。
+pub fn fade_menu_post(
+    leave: Res<crate::menu::MenuLeave>,
+    enter: Res<crate::menu::MenuEnter>,
+    tune: Res<crate::menu::MenuTune>,
+    mut levels: ResMut<MenuFadeLevels>,
+    mut cam: Query<
+        (
+            &mut bevy::post_process::bloom::Bloom,
+            &mut bevy::post_process::dof::DepthOfField,
+        ),
+        With<crate::scene::MainCamera>,
+    >,
+) {
+    use crate::timeline::{MENU_FADE, MENU_LEAVE};
+    let ease = |t: f32| {
+        let t = t.clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    // 1 = 菜单那套（有辉光/虚化），0 = 牌局那套。只在演的时候改，别的时候保持。
+    if leave.active {
+        levels.post = 1.0 - ease(leave.t / (MENU_FADE + MENU_LEAVE));
+    } else if enter.active {
+        levels.post = ease(enter.t / MENU_LEAVE);
+    }
+    let k = levels.post;
+    for (mut bloom, mut dof) in &mut cam {
+        let want_bloom = tune.bloom * k;
+        if (bloom.intensity - want_bloom).abs() > 1e-4 {
+            bloom.intensity = want_bloom;
+        }
+        let want_coc = tune.coc * k;
+        if (dof.max_circle_of_confusion_diameter - want_coc).abs() > 1e-3 {
+            dof.max_circle_of_confusion_diameter = want_coc;
+        }
+    }
+}
+
+/// 进出菜单时把两层全屏叠加（暗角 + 压暗层）淡掉/淡回来。
+///
+/// 它们也是"菜单这套布景"的一部分：`menu::exit` 里跟墙、灯一起被删。删的那一帧
+/// 正好是镜头停住、玩家盯着桌面的那一刻 —— 叠加一没，整屏亮度台阶式亮一截
+/// （用户 2026-11-20 反复提到的"还是会闪"）。淡的窗口铺满整段离场（文字 0.4 +
+/// 镜头 0.9），到站时它们已经是 0 了。
+pub fn fade_menu_overlay(
+    leave: Res<crate::menu::MenuLeave>,
+    enter: Res<crate::menu::MenuEnter>,
+    mut levels: ResMut<MenuFadeLevels>,
+    mut overlays: Query<&mut ImageNode, With<crate::menu::MenuOverlay>>,
+) {
+    use crate::timeline::{MENU_FADE, MENU_LEAVE};
+    let ease = |t: f32| {
+        let t = t.clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    if leave.active {
+        levels.overlay = 1.0 - ease(leave.t / (MENU_FADE + MENU_LEAVE));
+    } else if enter.active {
+        // 返场：镜头往回退的那 0.9 s 里淡回来（到菜单机位时正好全亮）
+        levels.overlay = ease(enter.t / MENU_LEAVE);
+    }
+    let a = levels.overlay;
+    for mut image in &mut overlays {
+        let mut c = image.color;
+        if (c.alpha() - a).abs() > 1e-4 {
+            c.set_alpha(a);
+            image.color = c;
         }
     }
 }

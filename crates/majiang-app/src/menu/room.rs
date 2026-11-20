@@ -530,6 +530,7 @@ fn spawn_text(
         commands
         .spawn((
             MenuUi,
+            crate::menu::MenuOverlay,
             Node {
                 position_type: PositionType::Absolute,
                 left: px(0),
@@ -550,6 +551,7 @@ fn spawn_text(
         commands
             .spawn((
                 MenuUi,
+                crate::menu::MenuOverlay,
                 Node {
                     position_type: PositionType::Absolute,
                     left: px(0),
@@ -839,11 +841,14 @@ pub fn exit(
     }
     if let Ok((entity, mut tf)) = camera.single_mut() {
         // 牌局不要景深（牌面的字必须清楚）
+        // 牌局不要辉光和景深（牌面的字必须清楚）。这两个值在离场那 0.9 s 里已经
+        // 被 `fade_menu_post` 淡到 0 了，所以这里摘掉组件是"无感"的 ——
+        // 直接摘会让最后那一帧从虚变实、从亮变暗，正好落在"镜头停住"上。
         commands
             .entity(entity)
             .remove::<DepthOfField>()
-            .remove::<Bloom>()
-            .remove::<bevy::camera::Hdr>();
+            .remove::<Bloom>();
+        let _ = entity;
         // **镜头要交回牌局机位**：菜单把它拉到平视了，不还回去的话开局是"盯着墙打球"。
         // `camera_control` 只在顶视过渡时写镜头，平时不写，所以这里得显式还原。
         *tf = crate::scene::camera_transform(rig.pitch_deg, rig.height, rig.back, rig.overhead);
