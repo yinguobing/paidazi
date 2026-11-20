@@ -573,7 +573,7 @@ pub fn page_items(page: u8) -> Vec<(&'static str, MenuAct)> {
         // 二级：设置。**一项一行**，值在行内改（←/→ 或 Enter 循环），
         // 不再是一项拆成 "- 牌声" / "+ 牌声" 两行（用户 2026-11-20："设置页像调试列表"）
         1 => vec![
-            ("洗牌声", MenuAct::Volume(1)),
+            ("音效", MenuAct::Volume(1)),
             ("玩家人声", MenuAct::Volume(2)),
             ("环境声", MenuAct::Volume(3)),
             ("出牌速度", MenuAct::Pace(0)),
@@ -754,8 +754,8 @@ impl MenuSettings {
         };
         let want = (now + 0.05 * which.signum() as f32).clamp(0.0, 1.5);
         let name = match which.abs() {
-            1 => "牌声",
-            2 => "念牌",
+            1 => "音效",
+            2 => "玩家人声",
             _ => "环境声",
         };
         match which.abs() {
@@ -837,7 +837,7 @@ fn pace_name(ms: f32) -> &'static str {
 /// 玩家得知道这一项动的是什么、默认是什么。
 pub fn setting_explain(act: MenuAct) -> &'static str {
     match act {
-        MenuAct::Volume(1) => "牌落桌、摸牌、碰、杠、洗牌，全在这条",
+        MenuAct::Volume(1) => "牌落桌、摸牌、碰、杠、洗牌、胡，全在这条",
         MenuAct::Volume(2) => "四家念牌的声音，谁出牌谁出声",
         MenuAct::Volume(3) => "屋外的虫鸣与风，垫在最底层",
         MenuAct::Pace(_) => "电脑想多久再出牌；快 = 不磨蹭，慢 = 像人在想",
