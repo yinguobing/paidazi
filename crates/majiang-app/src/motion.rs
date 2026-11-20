@@ -356,6 +356,15 @@ pub fn sync_scene(
     let mut stats = AnimStats::default();
     for p in &placements {
         let entity = spawn_tile(&mut commands, &assets, p.tile, p.pose, p.spec);
+        // **有入场动画的牌，出生就站在动画的起点上**。否则这一帧的 Transform 还是
+        // 终位（动画组件要到下一帧才被 `animate_entry` 用上），牌会先在终位闪一下
+        // 再"消失、升起"——用户 2026-11-20 看到的牌墙残影。
+        if let Some(from) = entry_start(p) {
+            commands.entity(entity).insert(Transform {
+                translation: from,
+                ..p.pose
+            });
+        }
         if p.spec.layer == crate::scene::Layer::HandOverlay && peek_shift != Vec3::ZERO {
             commands.entity(entity).insert(crate::scene::Pose {
                 shift: peek_shift,
@@ -438,6 +447,19 @@ pub fn sync_scene(
             layout::wall_eaten(&table.game)
         );
     }
+}
+
+/// 这张牌"入场动画"的起点（没有入场动画就返回 `None`）。
+///
+/// 只认会**挪位置**的入场：`Slide`（牌墙升起、弃牌升起、手牌让位）、
+/// `Fall`（一局结束摊牌倒下）。生成实体时先把它摆到起点，动画组件晚一帧生效
+/// 也不会先在终位闪一下。
+fn entry_start(p: &layout::Placement) -> Option<Vec3> {
+    p.anims.iter().find_map(|a| match a {
+        layout::Anim::Slide { from, .. } => Some(*from),
+        layout::Anim::Fall { from, .. } => Some(from.translation),
+        _ => None,
+    })
 }
 
 /// 换局的第一帧：把这一桌交给"下沉"，**这一帧不重建**。
@@ -1527,6 +1549,36 @@ mod round_change_tests {
             world.get::<DiscardMarker>(marker).is_none(),
             "最新弃牌那支箭头是提示不是牌，跟着沉会浮在半空"
         );
+    }
+
+    /// 入场动画的牌，生成实体时就该站在起点（不然会在终位闪一帧再"消失、升起"）。
+    ///
+    /// 用户 2026-11-20："牌墙默认是在桌面上加载的，然后动画要播放了，它们瞬间消失。"
+    #[test]
+    fn 入场动画的牌出生就在起点() {
+        use crate::deal::DealPlan;
+        use crate::layout::{self, Cfg, Role, SceneMemory};
+        let mut game = game();
+        let plan = DealPlan::for_game(&game);
+        game.start();
+        let mut mem = SceneMemory::default();
+        let ps = layout::layout(&game, 0, 1, Some(&plan), &mut mem, Cfg::default());
+        let walls: Vec<_> = ps.iter().filter(|p| p.role == Role::Wall).collect();
+        assert!(!walls.is_empty(), "新一局该有牌墙");
+        for p in walls {
+            let start = entry_start(p).expect("牌墙的升起动画要有起点");
+            assert!(
+                p.pose.translation.y - start.y > 0.05,
+                "牌墙出生时就该在台呢下面（终位 {:.3}，起点 {:.3}）",
+                p.pose.translation.y,
+                start.y
+            );
+        }
+        // 反过来：没有入场动画的牌不该被挪
+        let still = ps.iter().find(|p| p.anims.is_empty());
+        if let Some(p) = still {
+            assert!(entry_start(p).is_none());
+        }
     }
 
     /// 同一张牌身上挂着两个动画时，**沉降赢**：写 `pose.pos` 的顺序就是优先级。

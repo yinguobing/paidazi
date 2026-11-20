@@ -272,4 +272,3 @@ fn key_of(name: &str) -> Option<KeyCode> {
         _ => return None,
     })
 }
-
