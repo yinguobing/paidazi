@@ -19,6 +19,7 @@
     python3 tools/gen-tile-back.py --sheet /tmp/x.png   # 另存一张大图（albedo | normal）
     python3 tools/gen-tile-back.py --no-rim         # 不出边（对照用）
     python3 tools/gen-tile-back.py --motif          # 加中心团花（读不出来，只做对比）
+    python3 tools/gen-tile-back.py --loading        # 出加载界面那一套（金色团花，另存一组图）
 """
 from __future__ import annotations
 
@@ -37,6 +38,9 @@ FIELD = (0x17, 0x47, 0x33)
 RIM = (0x9C, 0x92, 0x76)
 # 刻纹：凹槽里的墨（比底色再暗一档）
 INK = (0x0B, 0x26, 0x1B)
+# 加载界面的金：偏暖的哑光金（不起镜面，免得被那盏主光打爆）
+GOLD = (0xC9, 0xA2, 0x5B)
+GOLD_METAL = 0.85
 
 W, H = 512, 728                 # 26 × 36 mm 的牌背（0.7036 ≈ 512/728）
 RIM_W = 0.045                   # 边宽（占牌宽）→ 1.4 mm，桌上约 2.4 px
@@ -68,7 +72,7 @@ def rosette(cx, cy, r, petals=8, width=2.0):
     return m
 
 
-def build(rim=True, motif=False):
+def build(rim=True, motif=False, gold=False, frame=True):
     from PIL import ImageDraw
     rng = np.random.default_rng(7)
 
@@ -96,6 +100,17 @@ def build(rim=True, motif=False):
         # 1.1 mm 的又糊成一坨（见 docs/PLAN.md）。要出就用 --motif。
         ro = rosette(W / 2, H / 2, W * 0.17, width=max(2, lw))
         ink = Image.fromarray(np.maximum(np.asarray(ink), np.asarray(ro)))
+    if gold:
+        # 加载界面专用：牌放大 2.6 倍（牌背约 400×570 px），团花和金线才读得出来。
+        # 金色是**嵌进凹槽的金属**，所以粗糙度/金属度按金给，法线照旧是凹槽。
+        gold_ink = Image.new("L", (W, H), 0)
+        gd = ImageDraw.Draw(gold_ink)
+        if frame:
+            k = int(W * 0.075)
+            gd.rectangle([k, k, W - k, H - k], outline=255, width=max(2, int(W * 0.022)))
+        ro = rosette(W / 2, H / 2, W * 0.30, width=max(2, int(W * 0.020)))
+        gd.bitmap((0, 0), ro, fill=255)
+        ink = gold_ink
 
     m_ink = np.asarray(ink.filter(ImageFilter.GaussianBlur(0.6)), np.float32) / 255.0
 
@@ -112,7 +127,7 @@ def build(rim=True, motif=False):
             np.float32,
         ) / 255.0
     col_rim = np.array(RIM, np.float32) / 255.0
-    col_ink = np.array(INK, np.float32) / 255.0
+    col_ink = np.array(GOLD if gold else INK, np.float32) / 255.0
     a = a * (1 - rim_mask[..., None]) + col_rim * rim_mask[..., None]
     a = a * (1 - m_ink[..., None]) + col_ink * m_ink[..., None]
 
@@ -138,12 +153,14 @@ def build(rim=True, motif=False):
     rough = FIELD_ROUGH + (RIM_ROUGH - FIELD_ROUGH) * rim_mask + (INK_ROUGH - FIELD_ROUGH) * m_ink
     mr = np.zeros((H, W, 3), np.float32)
     mr[..., 1] = rough.clip(0, 1)
-    mr[..., 2] = 0.0
+    # 金是金属：B 通道 = 金属度。绿色背板是塑料（0）
+    mr[..., 2] = (GOLD_METAL * m_ink) if gold else 0.0
 
+    prefix = "tile_back_load" if gold else "tile_back"
     out = {
-        "tile_back_albedo.png": (a * 255).clip(0, 255).astype(np.uint8),
-        "tile_back_normal.png": (nmap * 255).clip(0, 255).astype(np.uint8),
-        "tile_back_mr.png": (mr * 255).clip(0, 255).astype(np.uint8),
+        f"{prefix}_albedo.png": (a * 255).clip(0, 255).astype(np.uint8),
+        f"{prefix}_normal.png": (nmap * 255).clip(0, 255).astype(np.uint8),
+        f"{prefix}_mr.png": (mr * 255).clip(0, 255).astype(np.uint8),
     }
     return out
 
@@ -154,18 +171,20 @@ def main() -> None:
     ap.add_argument("--sheet", help="另存一张示意图")
     ap.add_argument("--no-rim", action="store_true", help="不出边（对照）")
     ap.add_argument("--motif", action="store_true", help="出中心团花（默认不出：这个尺寸读不出来）")
+    ap.add_argument("--loading", action="store_true", help="出加载界面那一套（金色团花，牌放大 2.6 倍才看得清）")
     ap.add_argument("--rim-width", type=float, default=RIM_W)
     args = ap.parse_args()
     RIM_W = args.rim_width
 
-    imgs = build(rim=not args.no_rim, motif=args.motif)
+    imgs = build(rim=not args.no_rim and not args.loading, motif=args.motif or args.loading, gold=args.loading)
     OUT.mkdir(parents=True, exist_ok=True)
     for name, arr in imgs.items():
         Image.fromarray(arr).save(OUT / name)
         print("wrote", OUT / name)
     if args.sheet:
-        a = Image.fromarray(imgs["tile_back_albedo.png"])
-        n = Image.fromarray(imgs["tile_back_normal.png"])
+        keys = sorted(imgs)
+        a = Image.fromarray(imgs[keys[0]])
+        n = Image.fromarray(imgs[keys[1]])
         sheet = Image.new("RGB", (a.width * 2 + 24, a.height), (30, 30, 30))
         sheet.paste(a, (0, 0))
         sheet.paste(n, (a.width + 24, 0))

@@ -232,6 +232,28 @@ pub fn setup(
         ..default()
     });
 
+    // 牌背的背板：**这一屏专用**的金色团花（`tools/gen-tile-back.py --loading`）。
+    //
+    // 牌局里那套刻纹在屏幕上不足 1 px，只能当纹理；这一屏的牌放大 2.6 倍、又被两盏灯
+    // 夹着打，团花才有 1~2 cm 的尺幅 —— 用户 2026-11-20 点名"loading 界面可以加上"。
+    let linear_img = |path: &str| -> Handle<Image> {
+        server
+            .load_builder()
+            .with_settings(|settings: &mut bevy::image::ImageLoaderSettings| {
+                settings.is_srgb = false;
+            })
+            .load(path.to_string())
+    };
+    let back_mat = materials.add(StandardMaterial {
+        base_color: Color::WHITE,
+        base_color_texture: Some(server.load("textures/tile_back_load_albedo.png")),
+        normal_map_texture: Some(linear_img("textures/tile_back_load_normal.png")),
+        metallic_roughness_texture: Some(linear_img("textures/tile_back_load_mr.png")),
+        perceptual_roughness: 1.0,
+        clearcoat: 0.12,
+        ..default()
+    });
+
     // 位置：**正对视线中心**（屏幕正中）。
     //
     // 以前这里减了 `up * 0.02`（想给下面的进度字让地方），在 0.42 m 处那等于把牌
@@ -266,7 +288,7 @@ pub fn setup(
             ));
             tile.spawn((
                 Mesh3d(back),
-                MeshMaterial3d(green),
+                MeshMaterial3d(back_mat),
                 bevy::light::NotShadowCaster,
             ));
         });

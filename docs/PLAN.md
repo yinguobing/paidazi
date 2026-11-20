@@ -5043,3 +5043,16 @@ smoothstep 收尾），延迟按**发牌顺序**错开 4 ms —— 一整圈看�
 实现：`tools/gen-tile-back.py` 出三张图（albedo / normal / mr），Rust 侧新增 `TileAssets.back`
 与 `back_overlay`，牌背封口用它们；牌背网格改成 0..1 的 UV 并补了切线（法线图要用）。
 测试 301 全过、clippy 0。
+
+#### 加载界面的牌背：金色团花（2026-11-20）
+
+用户："那个金色团花刻痕的设计在游戏界面看不清，但是在 loading 界面可以加上试试看。"
+
+台面上的刻纹读不出来（0.3~0.4 px），但加载界面的牌放大 2.6 倍、又被两盏灯夹着打，
+团花有 1~2 cm 的尺幅 —— 同一份纹样，换个尺寸就成立了。
+
+- `tools/gen-tile-back.py --loading` 另出一组图（金线内框 + 八瓣团花，金是**嵌在凹槽里
+  的金属**：albedo 金色、mr 图里金属度 0.85、法线照旧是凹槽），写
+  `assets/textures/tile_back_load_{albedo,normal,mr}.png`；
+- `loading.rs` 里那张牌单独用这套材质，牌局里的牌背保持"墨绿 + 象牙窄边 + 一条刻线"；
+- 加载牌在翻滚（`TUMBLE_SECS = 2.6`），牌背大约一半时间朝着镜头，够看见。
