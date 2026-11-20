@@ -191,6 +191,8 @@ pub struct SceneMemory {
     scene: Option<u32>,
     /// 这一代的牌墙是从哪一帧开始长的（发牌那一帧）；重演要防
     wall_intro: Option<u32>,
+    /// 这一代的"推倒手牌"已经演过没有（换局才重置）
+    reveal_shown: Option<u32>,
     /// 上一手每张手牌摆在哪、摆在第几格（挪位置的起点；格子号用来判断有没有插队）
     hand_pos: HashMap<PlaceKey, (Vec3, usize)>,
     /// 上一次重建时手牌放在哪一层（`Cfg.hand_layer`）。
@@ -348,9 +350,14 @@ pub fn layout(
     if wall_intro {
         mem.wall_intro = Some(scene);
     }
+    // 结算时切"牌河/成就牌"会重建整桌 —— 手牌**不该再倒一次**（用户 2026-11-20 报的）
+    let reveal_anim = game.phase == Phase::Ended && mem.reveal_shown != Some(scene);
+    if reveal_anim {
+        mem.reveal_shown = Some(scene);
+    }
 
     let mut out = Vec::new();
-    layout_hands(game, deal, mem, cfg, new_round, deal_active, &mut out);
+    layout_hands(game, deal, mem, cfg, new_round, deal_active, reveal_anim, &mut out);
     layout_melds(game, round_no, &mut mem.meld, &mut out);
     layout_discards(game, mem, cfg, &mut out);
     layout_wall(game, wall_intro, &mut out);
@@ -378,6 +385,7 @@ pub fn layout(
 }
 
 /// 手牌。按牌面排序；玩家自己刚摸的那张单独放在最右边（隔一条缝）。
+#[allow(clippy::too_many_arguments)] // 纯函数，参数就是这一手要用的全部输入
 fn layout_hands(
     game: &Game,
     deal: Option<&DealPlan>,
@@ -385,6 +393,7 @@ fn layout_hands(
     cfg: Cfg,
     new_round: bool,
     deal_active: bool,
+    reveal_anim: bool,
     out: &mut Vec<Placement>,
 ) {
     // 发牌队列：每家每种牌按发牌顺序排队，摆牌时一张一张取出来对时间。
@@ -510,7 +519,7 @@ fn layout_hands(
             };
             let mut placement = Placement::new(key, tile, pose, spec, Role::Hand);
 
-            if reveal {
+            if reveal && reveal_anim {
                 if declared && !hand_layer {
                     // 报听那家已经躺平、背朝上：翻个面就行（再"倒下"会扭成麻花）。
                     // 起点必须是"背朝上"那个朝向，终点是布局给的"面朝上"
@@ -2514,6 +2523,33 @@ mod tests {
         // 换代次（点了"新开一局"）且发牌开始：要重新长
         let restart = layout(&game, 0, 2, Some(&plan), &mut mem, Cfg::default());
         assert!(wall_rise(&restart) > 60, "新开一局也要长出来");
+    }
+
+    /// 结算时切"牌河/成就牌"会重建整桌：**手牌不许再倒一次**（用户 2026-11-20 报的）。
+    #[test]
+    fn 推倒手牌只演一次() {
+        let mut game = Game::new(Rules::shanxi(), 7, crate::play::seats(), 0);
+        game.start();
+        game.phase = Phase::Ended;
+        let falls = |ps: &[Placement]| {
+            ps.iter()
+                .filter(|p| p.role == Role::Hand)
+                .filter(|p| {
+                    p.anims
+                        .iter()
+                        .any(|a| matches!(a, Anim::Fall { .. } | Anim::Flip { .. }))
+                })
+                .count()
+        };
+        let mut mem = SceneMemory::default();
+        let first = layout(&game, 0, 7, None, &mut mem, Cfg::default());
+        assert!(falls(&first) > 40, "摊牌那一刻手牌要倒：{}", falls(&first));
+        // 切视图触发的重建：同一代次，不该再倒
+        let again = layout(&game, 0, 7, None, &mut mem, Cfg::default());
+        assert_eq!(falls(&again), 0, "切换视图时手牌又倒了一次");
+        // 换代次（新开一局后又摊牌）：该重新倒
+        let next = layout(&game, 0, 8, None, &mut mem, Cfg::default());
+        assert!(falls(&next) > 40, "新一局的摊牌要照常倒");
     }
 
     /// 打出一张：剩下的牌整排重排（要滑），这张进弃牌区（要飞过去）。

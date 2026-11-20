@@ -793,25 +793,32 @@ pub fn spawn_tile(
         if !casts_shadow {
             back_shell.insert(NotShadowCaster);
         }
-        let mut face = if spec.face_up && !tuning().no_face {
-            p.spawn((
+        let back_material = if spec.layer == Layer::HandOverlay {
+            assets.green_overlay.clone()
+        } else {
+            assets.green.clone()
+        };
+        // **背面永远要封口**：牌身网格只有侧身，正/背是两块独立的端面。
+        // 以前面朝上的牌只贴了牌面，背面那个口子是开的 —— 平时看不到，
+        // 但结算"推倒手牌"时牌会转过来，正好把空腔露出来（用户 2026-11-20：
+        // "动画中的手牌是空心的，没有背面"）。
+        let mut back_cap = p.spawn((
+            Mesh3d(assets.back_mesh.clone()),
+            MeshMaterial3d(back_material),
+            layers.clone(),
+        ));
+        if !casts_shadow {
+            back_cap.insert(NotShadowCaster);
+        }
+        if spec.face_up && !tuning().no_face {
+            let mut face = p.spawn((
                 Mesh3d(assets.face_mesh.clone()),
                 MeshMaterial3d(assets.faces[tile.id()].clone()),
                 layers.clone(),
-            ))
-        } else {
-            p.spawn((
-                Mesh3d(assets.back_mesh.clone()),
-                MeshMaterial3d(if spec.layer == Layer::HandOverlay {
-                    assets.green_overlay.clone()
-                } else {
-                    assets.green.clone()
-                }),
-                layers.clone(),
-            ))
-        };
-        if !casts_shadow {
-            face.insert(NotShadowCaster);
+            ));
+            if !casts_shadow {
+                face.insert(NotShadowCaster);
+            }
         }
     });
     entity.id()
