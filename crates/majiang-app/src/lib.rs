@@ -18,8 +18,8 @@ pub mod audio_durations;
 pub mod boot;
 pub mod chips;
 pub mod closeup;
-pub mod debug_layout;
 pub mod deal;
+pub mod debug_layout;
 pub mod devhooks;
 pub mod driver;
 pub mod face_offsets;
@@ -39,10 +39,10 @@ pub mod resume;
 pub mod rounds;
 pub mod scene;
 pub mod session;
-pub mod settle;
 pub mod settings;
-pub mod sideboard;
+pub mod settle;
 pub mod sfx_manifest;
+pub mod sideboard;
 pub mod tile_mesh;
 pub mod timeline;
 pub mod tuning;
@@ -167,7 +167,11 @@ pub fn run() {
     .init_state::<AppState>()
     .add_systems(
         Startup,
-        (chips::load_chip_assets, menu::setup_assets, session::read_saved_at_startup),
+        (
+            chips::load_chip_assets,
+            menu::setup_assets,
+            session::read_saved_at_startup,
+        ),
     )
     .init_resource::<boot::PendingDeal>()
     .init_resource::<session::FreshGame>()
@@ -180,13 +184,16 @@ pub fn run() {
     .add_systems(OnExit(AppState::Menu), menu::exit)
     // 牌局页：进来建牌局、发牌；出去把这一局的东西全收掉
     // 进牌局：有遗留的局就接着打，没有（或点了「新开一局」）才建新的
-    .add_systems(OnEnter(AppState::Play), (session::enter_play, scene::enter_play_camera))
-    // 离场**不再拆局**：桌面、牌、账都留着，回菜单再点「继续对局」还是这一局
-    .add_systems(OnExit(AppState::Play), (scene::leave_play_camera, closeup::reset))
     .add_systems(
-        Update,
-        boot::begin_play.run_if(in_state(AppState::Play)),
+        OnEnter(AppState::Play),
+        (session::enter_play, scene::enter_play_camera),
     )
+    // 离场**不再拆局**：桌面、牌、账都留着，回菜单再点「继续对局」还是这一局
+    .add_systems(
+        OnExit(AppState::Play),
+        (scene::leave_play_camera, closeup::reset),
+    )
+    .add_systems(Update, boot::begin_play.run_if(in_state(AppState::Play)))
     .add_systems(
         Update,
         (
@@ -273,7 +280,7 @@ pub fn run() {
                 audio::play_event_sounds,
                 audio::play_delayed_sfx,
                 audio::play_shuffle,
-                                motion::tick_wall_taken,
+                motion::tick_wall_taken,
                 motion::celebrate,
                 motion::update_sparks,
                 driver::ai_driver,
@@ -288,7 +295,12 @@ pub fn run() {
                 .chain(),
             // 环境声跟着时间走（淡入、呼吸、让路），得每帧推一次；
             // 单独一组是因为上面那两串已经到 Bevy 的 20 元组上限了
-            (ambience::start_bed, ambience::toggle_layers, ambience::update_bed).chain(),
+            (
+                ambience::start_bed,
+                ambience::toggle_layers,
+                ambience::update_bed,
+            )
+                .chain(),
             (sideboard::sync_plaque,).chain(),
             (
                 ui::handle_clicks,
@@ -665,7 +677,6 @@ fn fps_log(
     }
 }
 
-
 #[allow(clippy::too_many_arguments)]
 fn shot_driver(
     mut commands: Commands,
@@ -763,4 +774,3 @@ fn seq_shot(mut commands: Commands, mut state: Local<(bool, u32)>, mut frame: Lo
         .spawn(Screenshot::primary_window())
         .observe(save_to_disk(path));
 }
-

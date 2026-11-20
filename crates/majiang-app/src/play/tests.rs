@@ -549,10 +549,22 @@ fn 摊牌四家都躺平() {
     for seat in 0..4 {
         let from = scene::hand_pose(seat, 0, 13);
         let to = scene::hand_reveal_pose(seat, 0, 13);
-        let (_, r) = fall_pose(from.translation, to.translation, from.rotation, to.rotation, 1.0);
+        let (_, r) = fall_pose(
+            from.translation,
+            to.translation,
+            from.rotation,
+            to.rotation,
+            1.0,
+        );
         let face = r * Vec3::Z;
         assert!(face.y > 0.95, "座位 {seat} 摊牌后牌面没朝上：{face:?}");
-        let (_, r0) = fall_pose(from.translation, to.translation, from.rotation, to.rotation, 0.0);
+        let (_, r0) = fall_pose(
+            from.translation,
+            to.translation,
+            from.rotation,
+            to.rotation,
+            0.0,
+        );
         assert!(r0.angle_between(from.rotation) < 1e-6);
     }
 }

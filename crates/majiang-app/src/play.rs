@@ -17,7 +17,6 @@ use majiang_core::engine::{Action, Game, Pending, Phase, RoundResult, SeatSpec};
 use majiang_core::rules::Rules;
 use majiang_core::tile::Tile;
 
-
 use crate::deal::DealPlan;
 use crate::rounds::Series;
 use crate::scene::{self, TileAssets};

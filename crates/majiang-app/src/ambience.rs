@@ -82,7 +82,9 @@ impl Ambience {
         if let Some(spec) = crate::tuning::tuning().amb_layers.as_deref() {
             for name in spec.split(',').map(str::trim).filter(|n| !n.is_empty()) {
                 if !LAYERS.iter().any(|b| b.id == name) {
-                    warn!("MJ3D_AMB_LAYERS 里的 `{name}` 不是一层，忽略（可选：insects / leaves / stream）");
+                    warn!(
+                        "MJ3D_AMB_LAYERS 里的 `{name}` 不是一层，忽略（可选：insects / leaves / stream）"
+                    );
                 }
             }
         }
@@ -127,7 +129,11 @@ impl Ambience {
 ///
 /// 没列出来的层按关处理；空字符串 = 全关（当"静音"用，比 `MJ3D_NO_AMBIENCE` 细一档）。
 pub fn parse_layers(spec: &str) -> Vec<bool> {
-    let wanted: Vec<&str> = spec.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
+    let wanted: Vec<&str> = spec
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
     LAYERS.iter().map(|b| wanted.contains(&b.id)).collect()
 }
 
@@ -145,11 +151,7 @@ pub fn fade_in(elapsed: f32) -> f32 {
 
 /// 这一刻环境声该让到多少：念牌期间 `DUCK_DEPTH`，念完回到 1。
 pub fn duck_target(now: f32, voice_until: f32) -> f32 {
-    if now < voice_until {
-        DUCK_DEPTH
-    } else {
-        1.0
-    }
+    if now < voice_until { DUCK_DEPTH } else { 1.0 }
 }
 
 /// 一阶平滑（指数趋近）：`dt` 秒里朝 `target` 走 `1-e^(-dt/tau)`。
@@ -208,11 +210,7 @@ pub fn start_bed(
         .map(|(i, b)| {
             format!(
                 "{} {} {:.2}s {:.1} LUFS {:+.0} dB",
-                LAYER_NAMES[i],
-                b.id,
-                b.loop_secs,
-                b.lufs,
-                b.gain_db
+                LAYER_NAMES[i], b.id, b.loop_secs, b.lufs, b.gain_db
             )
         })
         .collect();
@@ -245,7 +243,11 @@ pub fn toggle_layers(
         return;
     };
     let on = amb.toggle_layer(layer);
-    let text = format!("环境声：{} {}", LAYER_NAMES[layer], if on { "开" } else { "关" });
+    let text = format!(
+        "环境声：{} {}",
+        LAYER_NAMES[layer],
+        if on { "开" } else { "关" }
+    );
     table.toast = Some((text.clone(), 1.6));
     info!("{text}");
 }
@@ -272,7 +274,11 @@ pub fn update_bed(
     } else {
         0.0
     };
-    let tau = if target < amb.duck { DUCK_ATTACK } else { DUCK_RELEASE };
+    let tau = if target < amb.duck {
+        DUCK_ATTACK
+    } else {
+        DUCK_RELEASE
+    };
     amb.duck = approach(amb.duck, target, time.delta_secs(), tau);
 
     let mut levels = [0.0f32; 3];
@@ -352,7 +358,11 @@ mod tests {
             let len = std::fs::metadata(&path)
                 .unwrap_or_else(|e| panic!("{} 读不到：{e}", path.display()))
                 .len();
-            assert!(len > 40_000, "{} 只有 {len} 字节，像是没生成", path.display());
+            assert!(
+                len > 40_000,
+                "{} 只有 {len} 字节，像是没生成",
+                path.display()
+            );
         }
     }
 
@@ -399,7 +409,10 @@ mod tests {
         let up = (approach(DUCK_DEPTH, 1.0, 0.25, DUCK_RELEASE) - DUCK_DEPTH) / span;
         assert!(down > 0.6, "0.25 s 该压下六成以上：{down:.2}");
         assert!(up < 0.3, "0.25 s 只该抬起三成以内：{up:.2}");
-        assert!(down > up * 1.5, "攻击要比释放快一倍以上：{down:.2} vs {up:.2}");
+        assert!(
+            down > up * 1.5,
+            "攻击要比释放快一倍以上：{down:.2} vs {up:.2}"
+        );
     }
 
     /// 慢包络的周期互不通约 —— 不然三层会一起涨落，等于有了一个新的、更明显的周期。

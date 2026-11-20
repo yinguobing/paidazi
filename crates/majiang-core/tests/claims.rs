@@ -642,7 +642,8 @@ fn 询问窗没有回合() {
     g.players[1].hand = counts(&[man(1), man(1), pin(3), pin(4)]);
     g.turn = 0;
     g.set_turn(0, true);
-    g.act(0, Action::discard(Tile::new(man(1)))).expect("打出去");
+    g.act(0, Action::discard(Tile::new(man(1))))
+        .expect("打出去");
 
     let p = g.pending.as_ref().expect("应该开询问窗");
     match p {

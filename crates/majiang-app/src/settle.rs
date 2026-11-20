@@ -17,7 +17,7 @@ use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use majiang_core::engine::{Phase, RoundResult};
 
-use crate::play::{settle_plaques, Plaques, Table};
+use crate::play::{Plaques, Table, settle_plaques};
 use crate::scene::{SeatPlate, TABLE_TOP_Y};
 
 /// 一块番牌的尺寸（米）：40 × 62 mm，厚 10 mm。
@@ -61,8 +61,16 @@ pub fn plaque_spots(seat: usize, n: usize) -> Vec<PlaqueSpot> {
     // **朝向永远是玩家的**：40 沿 X、62 沿 Z，正文竖排从下往上读都不必转脖子。
     let facing = crate::scene::seat_facing(seat);
     // 沿桌沿的步距：牌面的 40 或 62 那条边落在横向
-    let lateral_size = if matches!(seat, 1 | 3) { PLAQUE_H } else { PLAQUE_W };
-    let radial_size = if matches!(seat, 1 | 3) { PLAQUE_W } else { PLAQUE_H };
+    let lateral_size = if matches!(seat, 1 | 3) {
+        PLAQUE_H
+    } else {
+        PLAQUE_W
+    };
+    let radial_size = if matches!(seat, 1 | 3) {
+        PLAQUE_W
+    } else {
+        PLAQUE_H
+    };
     let pitch_lateral = lateral_size + PLAQUE_GAP;
     let pitch_radial = radial_size + PLAQUE_GAP;
 
@@ -111,10 +119,7 @@ pub fn row_half(seat: usize, count: usize, w: f32, h: f32) -> f32 {
 /// 赢家是谁就清谁那一侧；荒庄没有赢家，清玩家自己这一侧（结算牌摆在玩家面前）。
 pub fn band_half(result: Option<&RoundResult>) -> Option<(usize, f32)> {
     match result? {
-        RoundResult::Win(w) => Some((
-            w.seat,
-            row_half(w.seat, w.fan.len(), PLAQUE_W, PLAQUE_H),
-        )),
+        RoundResult::Win(w) => Some((w.seat, row_half(w.seat, w.fan.len(), PLAQUE_W, PLAQUE_H))),
         RoundResult::Draw => Some((0, row_half(0, 1, DRAW_W, PLAQUE_H))),
     }
 }
@@ -174,8 +179,19 @@ pub fn total_text(v: i32) -> String {
 
 /// 番名 → 贴图。词汇表是死的那批（跟 `tools/gen-settle-labels.py` 的 `FANS` 一一对应）。
 pub const FANS: [&str; 13] = [
-    "胡牌", "缺门", "暗杠", "明杠", "庄家", "夹张", "边张", "吊张", "青龙", "圈风刻",
-    "杠上开花", "放铳", "自摸",
+    "胡牌",
+    "缺门",
+    "暗杠",
+    "明杠",
+    "庄家",
+    "夹张",
+    "边张",
+    "吊张",
+    "青龙",
+    "圈风刻",
+    "杠上开花",
+    "放铳",
+    "自摸",
 ];
 
 #[derive(Resource)]
@@ -188,10 +204,7 @@ pub struct SettleAssets {
 
 impl SettleAssets {
     fn face(&self, name: &str) -> Option<&Handle<StandardMaterial>> {
-        self.mats
-            .iter()
-            .find(|(n, _)| *n == name)
-            .map(|(_, h)| h)
+        self.mats.iter().find(|(n, _)| *n == name).map(|(_, h)| h)
     }
 }
 
@@ -270,7 +283,11 @@ impl Laying {
     }
 }
 
-pub fn spawn(commands: &mut Commands, server: &AssetServer, materials: &mut Assets<StandardMaterial>) {
+pub fn spawn(
+    commands: &mut Commands,
+    server: &AssetServer,
+    materials: &mut Assets<StandardMaterial>,
+) {
     let faces: Vec<(&'static str, Handle<Image>)> = FANS
         .iter()
         .map(|n| (*n, server.load(format!("textures/labels/plaque_{n}.png"))))
@@ -298,10 +315,7 @@ pub fn spawn(commands: &mut Commands, server: &AssetServer, materials: &mut Asse
             }),
         ));
     }
-    commands.insert_resource(SettleAssets {
-        body,
-        mats,
-    });
+    commands.insert_resource(SettleAssets { body, mats });
     commands.init_resource::<SettleShown>();
     commands.init_resource::<TotalsShown>();
 }
@@ -488,8 +502,8 @@ pub fn sync_settle(
     // 牌局进行中不摆；一局结束、而且玩家切到"看成就牌"时才出现
     // 切到牌河时，成就牌不立刻消失，而是**沉下去**（用户 2026-11-20 定的统一动作）
     let sinking = plaques_sinking(&view);
-    let active = (table.game.phase == Phase::Ended && view.plaques)
-        || crate::debug_layout::stress();
+    let active =
+        (table.game.phase == Phase::Ended && view.plaques) || crate::debug_layout::stress();
     let key = if active {
         format!("{key}:{}", if sinking { "sink" } else { "rise" })
     } else {
@@ -531,8 +545,17 @@ pub fn sync_settle(
                     continue;
                 };
                 spawn_plaque(
-                    &mut commands, &mut meshes, &assets, seat, i as f32, PLAQUE_W, PLAQUE_H,
-                    mat.clone(), assets.body.clone(), n, sinking,
+                    &mut commands,
+                    &mut meshes,
+                    &assets,
+                    seat,
+                    i as f32,
+                    PLAQUE_W,
+                    PLAQUE_H,
+                    mat.clone(),
+                    assets.body.clone(),
+                    n,
+                    sinking,
                 );
             }
         }
@@ -556,10 +579,10 @@ fn spawn_plaque(
 ) {
     // 摆法：赢家那一侧的弃牌带里，牌面朝玩家（`plaque_spots` 给的是世界坐标）
     let spots = plaque_spots(seat, count.max(1));
-    let spot = spots
-        .get(index as usize)
-        .copied()
-        .unwrap_or(PlaqueSpot { along: 0.0, radial: 0.235 });
+    let spot = spots.get(index as usize).copied().unwrap_or(PlaqueSpot {
+        along: 0.0,
+        radial: 0.235,
+    });
     let (da, dr) = crate::debug_layout::plaque_offset();
     let off = crate::scene::seat_facing(seat) * Vec3::new(da, 0.0, dr);
     let pos = Vec3::new(spot.along, 0.0, spot.radial) + off + Vec3::Y * TABLE_TOP_Y;
@@ -582,7 +605,11 @@ fn spawn_plaque(
                 delay: if sinking { 0.0 } else { DROP_STAGGER * index },
                 rest_y,
                 from: -PLAQUE_RISE,
-                dur: if sinking { PLAQUE_SINK_SECS } else { PLAQUE_RISE_SECS },
+                dur: if sinking {
+                    PLAQUE_SINK_SECS
+                } else {
+                    PLAQUE_RISE_SECS
+                },
                 sinking,
             },
         ))
@@ -627,11 +654,7 @@ pub fn animate_settle(time: Res<Time>, mut q: Query<(&mut Laying, &mut Transform
 }
 
 /// 推进"换内容"：旧内容沉完（`SINK_SECS`）就翻面，翻完新的升上来。
-pub fn drive_view_switch(
-    time: Res<Time>,
-    mut table: ResMut<Table>,
-    mut view: ResMut<SettleView>,
-) {
+pub fn drive_view_switch(time: Res<Time>, mut table: ResMut<Table>, mut view: ResMut<SettleView>) {
     // 一局已经翻篇了（点了「继续」/换局）：换视图这件事作废。
     // 不收掉的话，收桌期间它还会翻一次面，白摆一桌牌。
     if table.game.phase != Phase::Ended {
@@ -751,7 +774,8 @@ mod tests {
 
     fn table() -> Table {
         let seats = crate::play::seats();
-        let game = majiang_core::engine::Game::new(majiang_core::rules::Rules::shanxi(), 7, seats, 0);
+        let game =
+            majiang_core::engine::Game::new(majiang_core::rules::Rules::shanxi(), 7, seats, 0);
         Table::new(game, false, false)
     }
 
@@ -819,11 +843,10 @@ mod tests {
                 for total in 1..=crate::scene::DISCARD_CAP {
                     let half = row_half(seat, count, PLAQUE_W, PLAQUE_H);
                     for i in 0..total {
-                        let p = crate::scene::discard_pose_gathered(seat, i, total, half)
-                            .translation;
+                        let p =
+                            crate::scene::discard_pose_gathered(seat, i, total, half).translation;
                         let facing = crate::scene::seat_facing(seat);
-                        let along = p.dot(facing * Vec3::X).abs()
-                            + crate::scene::TILE_W / 2.0;
+                        let along = p.dot(facing * Vec3::X).abs() + crate::scene::TILE_W / 2.0;
                         assert!(
                             along <= crate::scene::TABLE_SIZE / 2.0,
                             "座位{seat} {count}番 {total}张弃牌：第{i}张到了 {:.1} mm，出桌了",
@@ -853,8 +876,21 @@ mod tests {
     /// 引擎报的番名必须都在 FANS 里（否则结算时那张牌没贴图）。
     #[test]
     fn 番名清单覆盖引擎的词汇表() {
-        let engine = ["胡牌", "缺门", "暗杠", "明杠", "庄家", "夹张", "边张", "吊张",
-                      "青龙", "圈风刻", "杠上开花", "放铳", "自摸"];
+        let engine = [
+            "胡牌",
+            "缺门",
+            "暗杠",
+            "明杠",
+            "庄家",
+            "夹张",
+            "边张",
+            "吊张",
+            "青龙",
+            "圈风刻",
+            "杠上开花",
+            "放铳",
+            "自摸",
+        ];
         for name in engine {
             assert!(FANS.contains(&name), "引擎会报「{name}」，但 FANS 里没有");
         }
@@ -905,7 +941,6 @@ mod tests {
     }
 }
 
-
 #[cfg(test)]
 mod view_switch_tests {
     use super::*;
@@ -916,7 +951,10 @@ mod view_switch_tests {
         let mut v = SettleView {
             plaques: false,
             round: 0,
-            switch: Some(Switch { to_plaques: true, t: 0.0 }),
+            switch: Some(Switch {
+                to_plaques: true,
+                t: 0.0,
+            }),
         };
         assert!(!advance_switch(&mut v, SINK_SECS * 0.5));
         assert!(!v.plaques, "沉到一半就翻面了");
@@ -931,21 +969,34 @@ mod view_switch_tests {
         let going_to_plaques = SettleView {
             plaques: false,
             round: 0,
-            switch: Some(Switch { to_plaques: true, t: 0.0 }),
+            switch: Some(Switch {
+                to_plaques: true,
+                t: 0.0,
+            }),
         };
         assert!(discards_sinking(&going_to_plaques), "切到成就牌时牌河该沉");
-        assert!(!plaques_sinking(&going_to_plaques), "成就牌还没出来，不该在沉");
+        assert!(
+            !plaques_sinking(&going_to_plaques),
+            "成就牌还没出来，不该在沉"
+        );
 
         let going_to_river = SettleView {
             plaques: true,
             round: 0,
-            switch: Some(Switch { to_plaques: false, t: 0.0 }),
+            switch: Some(Switch {
+                to_plaques: false,
+                t: 0.0,
+            }),
         };
         assert!(plaques_sinking(&going_to_river), "切回牌河时成就牌该沉");
         assert!(!discards_sinking(&going_to_river), "牌河还没出来，不该在沉");
 
         // 没在切换的时候谁都不沉
-        let idle = SettleView { plaques: false, round: 0, switch: None };
+        let idle = SettleView {
+            plaques: false,
+            round: 0,
+            switch: None,
+        };
         assert!(!discards_sinking(&idle) && !plaques_sinking(&idle));
     }
 
@@ -955,11 +1006,17 @@ mod view_switch_tests {
         let mut v = SettleView {
             plaques: false,
             round: 0,
-            switch: Some(Switch { to_plaques: true, t: 0.1 }),
+            switch: Some(Switch {
+                to_plaques: true,
+                t: 0.1,
+            }),
         };
         // 模拟点击：按当前目标取反
         let to = !v.switch.unwrap().to_plaques;
-        v.switch = Some(Switch { to_plaques: to, t: 0.0 });
+        v.switch = Some(Switch {
+            to_plaques: to,
+            t: 0.0,
+        });
         assert!(!advance_switch(&mut v, 0.05));
         assert!(!v.plaques, "反向后不该翻到成就牌");
         assert!(advance_switch(&mut v, SINK_SECS));

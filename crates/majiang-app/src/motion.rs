@@ -47,19 +47,18 @@ const SINK_DEPTH: f32 = 0.060;
 
 // --- 换局收桌 ---------------------------------------------------------
 
-
 /// 收桌的时长全在 `timeline` 里（沉 / 涟漪 / 空档，合起来 0.75 s）。
 use crate::timeline::{COLLECT_GAP, COLLECT_RIPPLE, COLLECT_SINK};
 /// 涟漪归一用的半径：桌心到最外一圈（牌墙）的距离。
 const RETIRE_RADIUS: f32 = 0.45;
 
 /// 收桌要沉的牌：**不含飞行体**（它多半在半空，跟着沉就成了半空里往下掉）。
-type TableTilesQuery<'w, 's> = Query<'w, 's, (Entity, &'static Transform), (With<TileView>, Without<Flyer>)>;
+type TableTilesQuery<'w, 's> =
+    Query<'w, 's, (Entity, &'static Transform), (With<TileView>, Without<Flyer>)>;
 
 /// 正在收桌的牌：已经挂上 `Sink`，沉完由 `finish_round_change` 一起删。
 #[derive(Component)]
 pub struct Retiring;
-
 
 /// 收桌的总时长：沉 + 涟漪 + 空档（再乘动画倍率）。
 pub fn retire_total(scale: f32) -> f32 {
@@ -265,8 +264,7 @@ pub fn sync_scene(
         && let Some(at) = shuffle_at.as_mut()
     {
         at.0 = Some(
-            time.elapsed_secs()
-                + (crate::deal::WALL_RISE + crate::deal::DEAL_GAP) * anim_scale(),
+            time.elapsed_secs() + (crate::deal::WALL_RISE + crate::deal::DEAL_GAP) * anim_scale(),
         );
     }
     // 第一局/重开一将：没有"收桌"那一段（`finish_round_change` 不会替我们起发牌），
@@ -391,13 +389,7 @@ pub fn sync_scene(
         if p.spec.marked
             && let layout::PlaceKey::Discard { seat, .. } = p.key
         {
-            scene::spawn_discard_marker(
-                &mut commands,
-                &assets,
-                entity,
-                seat,
-                p.pose.translation,
-            );
+            scene::spawn_discard_marker(&mut commands, &assets, entity, seat, p.pose.translation);
             if tuning().trace {
                 info!("最新弃牌箭头：{:?}", p.key);
             }
@@ -662,7 +654,12 @@ fn apply_anim(
                     elapsed: 0.0,
                 });
             }
-            layout::Anim::Slide { from, arc, delay, dur } => {
+            layout::Anim::Slide {
+                from,
+                arc,
+                delay,
+                dur,
+            } => {
                 if let Some(slide) = slide_with_dur(
                     *from,
                     p.pose.translation,
@@ -818,7 +815,10 @@ pub fn fall_pose(from: Vec3, to: Vec3, from_rot: Quat, to_rot: Quat, k: f32) -> 
     let k = k.clamp(0.0, 1.0);
     let ease = 1.0 - (1.0 - k) * (1.0 - k);
     let lift = (std::f32::consts::PI * k).sin() * 0.004;
-    (from.lerp(to, ease) + Vec3::Y * lift, from_rot.slerp(to_rot, ease))
+    (
+        from.lerp(to, ease) + Vec3::Y * lift,
+        from_rot.slerp(to_rot, ease),
+    )
 }
 
 /// 胡的那张牌：抬起来、轻轻跳。纯靠位移/缩放，不换材质 ——

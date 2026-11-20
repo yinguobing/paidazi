@@ -315,7 +315,6 @@ impl BarLayout {
 #[derive(Component)]
 pub struct BarRoot;
 
-
 /// 调光灯 HUD 的文本实体（只在 `MJ3D_LIGHT_TUNE=1` 时存在）。
 #[derive(Component)]
 pub struct LampHud;
@@ -471,7 +470,6 @@ pub fn spawn_ui(commands: &mut Commands, font: Handle<Font>) {
                 TextLayout::new(Justify::Left, LineBreak::WordBoundary),
             ));
         });
-
 
     // 底部动作栏：**默认不生成**。动作已经改成桌上的 3D 筹码（`chips.rs`），
     // 这块只剩 `MJ3D_UI_2D=1` 时的对照/兜底。留着代码是因为按钮的
@@ -769,7 +767,6 @@ pub fn update_bar_layout(
 #[derive(Component)]
 pub struct UiRoot;
 
-
 /// 听牌提示（`MJ3D_HINT`）：报听之后在等什么；`full` 档连"打这张能听什么"也给。
 fn hint_suffix(table: &Table, level: crate::hint::Hint) -> Option<String> {
     if !level.at_least_tenpai() {
@@ -926,11 +923,17 @@ mod tests {
                 ..Default::default()
             },
         });
-        assert_eq!(labels(&buttons_for(&t, &crate::flow::BoardGate::open())), vec!["报听"]);
+        assert_eq!(
+            labels(&buttons_for(&t, &crate::flow::BoardGate::open())),
+            vec!["报听"]
+        );
         // 按下去变成"取消报听"，再按一次回到原样
         assert!(resolve(&mut t, ButtonAction::Declare).is_ok());
         assert!(t.declare_mode);
-        assert_eq!(labels(&buttons_for(&t, &crate::flow::BoardGate::open())), vec!["取消报听"]);
+        assert_eq!(
+            labels(&buttons_for(&t, &crate::flow::BoardGate::open())),
+            vec!["取消报听"]
+        );
         assert!(resolve(&mut t, ButtonAction::Declare).is_ok());
         assert!(!t.declare_mode);
     }
@@ -949,7 +952,10 @@ mod tests {
                 kong: false,
             },
         });
-        assert_eq!(labels(&buttons_for(&t, &crate::flow::BoardGate::open())), vec!["胡", "碰", "过"]);
+        assert_eq!(
+            labels(&buttons_for(&t, &crate::flow::BoardGate::open())),
+            vec!["胡", "碰", "过"]
+        );
     }
 
     #[test]
@@ -957,9 +963,15 @@ mod tests {
         let mut t = table();
         t.game.phase = Phase::Ended;
         t.game.result = Some(RoundResult::Draw);
-        assert_eq!(labels(&buttons_for(&t, &crate::flow::BoardGate::open())), vec!["下一局"]);
+        assert_eq!(
+            labels(&buttons_for(&t, &crate::flow::BoardGate::open())),
+            vec!["下一局"]
+        );
         // 屏幕上不再有结算卡片：一局结束的信息全在桌上（番牌 / 荒庄牌 / 四块铜牌）
-        assert!(matches!(crate::play::settle_plaques(&t), crate::play::Plaques::Draw));
+        assert!(matches!(
+            crate::play::settle_plaques(&t),
+            crate::play::Plaques::Draw
+        ));
     }
 
     /// 一局已经结束：**不管 `pending` 里还挂着什么**，桌上只能有「下一局」。

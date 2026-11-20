@@ -360,7 +360,10 @@ pub fn layout(
     if wall_intro {
         mem.wall_intro = Some(scene);
         if crate::tuning::tuning().trace {
-            info!("牌墙入场：场景 {scene}（发牌 {} 张）", deal.map(|d| d.steps.len()).unwrap_or(0));
+            info!(
+                "牌墙入场：场景 {scene}（发牌 {} 张）",
+                deal.map(|d| d.steps.len()).unwrap_or(0)
+            );
         }
     }
     // 结算时切"牌河/成就牌"会重建整桌 —— 手牌**不该再倒一次**（用户 2026-11-20 报的）
@@ -370,7 +373,16 @@ pub fn layout(
     }
 
     let mut out = Vec::new();
-    layout_hands(game, deal, mem, cfg, new_round, deal_active, reveal_anim, &mut out);
+    layout_hands(
+        game,
+        deal,
+        mem,
+        cfg,
+        new_round,
+        deal_active,
+        reveal_anim,
+        &mut out,
+    );
     layout_melds(game, round_no, &mut mem.meld, &mut out);
     // 换面：从成就牌回到牌河的那一刻，牌河要**升上来**
     let view_changed = mem.view_plaques.is_some_and(|was| was != cfg.view_plaques);
@@ -427,8 +439,7 @@ fn layout_hands(
 
     // 演完的入场记录先清掉（多留 0.5 s 兜住"压线重建"）。
     // 必须在认领之前清：留在里面的过期记录会被当成"还在飞"再演一次。
-    mem.flying
-        .retain(|f| cfg.now <= f.launch + f.dur + 0.5);
+    mem.flying.retain(|f| cfg.now <= f.launch + f.dur + 0.5);
 
     // 一局结束时胡的那张牌要抬起来跳（只抬一张）
     let mut winning_left = match &game.result {
@@ -695,15 +706,12 @@ fn layout_hands(
             // 挪位置的候选：这一手上一帧就在、只是位置变了。
             // 正在接着演入场动画的那张不算 —— 两条动画会互相抢位置
             // （`animate_entry` 里 Slide 写在 Appear 后面，会把它拽回起点）。
-            let from = if resuming.is_none()
-                && !deal_active
-                && !new_round
-                && game.phase != Phase::Ended
-            {
-                mem.hand_pos.get(&key).copied()
-            } else {
-                None
-            };
+            let from =
+                if resuming.is_none() && !deal_active && !new_round && game.phase != Phase::Ended {
+                    mem.hand_pos.get(&key).copied()
+                } else {
+                    None
+                };
             seat_out.push(Seated {
                 placement,
                 from,
@@ -745,7 +753,6 @@ fn layout_hands(
             }
             out.push(placement);
         }
-
     }
 }
 
@@ -812,7 +819,13 @@ enum Entry {
 }
 
 /// 这张牌要飞多远、飞多久（没缩放秒）。`enter_anim` 和"记下还在飞的牌"共用。
-fn entry_flight(hand_layer: bool, index: usize, count: usize, src: Transform, target: Vec3) -> (Vec3, f32) {
+fn entry_flight(
+    hand_layer: bool,
+    index: usize,
+    count: usize,
+    src: Transform,
+    target: Vec3,
+) -> (Vec3, f32) {
     if hand_layer {
         // 落点必须是**自己手牌区**的最后一格（桌面右下角），不是弃牌区
         let to = scene::hand_pose(0, index, count).translation + Vec3::Y * 0.02;
@@ -1163,9 +1176,7 @@ fn layout_discards(
                         placement.anims.push(Anim::Fly {
                             src: hand,
                             delay: cfg.draw_pause + ghost_dur,
-                            dur: deal::fly_secs(
-                                (hand.translation - pose.translation).length(),
-                            ),
+                            dur: deal::fly_secs((hand.translation - pose.translation).length()),
                             elapsed: 0.0,
                             resumed: false,
                         });
@@ -1188,7 +1199,10 @@ fn layout_discards(
             if !cfg.fast_forward
                 && let Some(from) = from
                 && (from - pose.translation).length() > 1e-4
-                && !placement.anims.iter().any(|a| matches!(a, Anim::DiscardEntry { .. }))
+                && !placement
+                    .anims
+                    .iter()
+                    .any(|a| matches!(a, Anim::DiscardEntry { .. }))
             {
                 placement.anims.push(Anim::Slide {
                     from,
@@ -1281,12 +1295,7 @@ fn layout_wall_keep(game: &Game, cfg: Cfg, mem: &mut SceneMemory, out: &mut Vec<
 /// 发牌期间，被取走的那几张**还躺在牌墙上** —— 它们要等自己那一手才消失。
 ///
 /// 不然会看到："牌墙已经摆成发完牌的样子，牌却从空位里长出来飞走"。
-fn layout_deal_overlay(
-    game: &Game,
-    deal: &DealPlan,
-    new_round: bool,
-    out: &mut Vec<Placement>,
-) {
+fn layout_deal_overlay(game: &Game, deal: &DealPlan, new_round: bool, out: &mut Vec<Placement>) {
     for (step_index, step) in deal.steps.iter().enumerate() {
         if step.source_index >= scene::WALL_TOTAL {
             continue;
@@ -1361,8 +1370,12 @@ fn plan_meld_flights(
                     // 碰/明杠的头一张是别人打出来的：从那张弃牌还在桌上时的位置飞过来。
                     // 引擎已经把这张从弃牌堆里拿走了，所以"它当时在第几格"就是这个长度。
                     let discarder = &game.players[meld.from];
-                    scene::discard_pose(meld.from, discarder.discards.len(), discarder.discards.len() + 1)
-                        .translation
+                    scene::discard_pose(
+                        meld.from,
+                        discarder.discards.len(),
+                        discarder.discards.len() + 1,
+                    )
+                    .translation
                 } else {
                     // 剩下的从自己手牌那儿飞过来：手心抬高一截，牌是"从手里按到桌上"的
                     let spread = (k as f32 - (tiles as f32 - 1.0) / 2.0) * 0.05;
@@ -1535,7 +1548,11 @@ mod tests {
                 p.anims.iter().find_map(|a| match a {
                     // 自己那手走"飞行体 + 升起"（`hand_layer`），别家才走桌面上的 `Fly`
                     Anim::Rise {
-                        from, to, delay, dur, ..
+                        from,
+                        to,
+                        delay,
+                        dur,
+                        ..
                     } => Some((*from, *delay, *dur, *to)),
                     Anim::Fly {
                         src, delay, dur, ..
@@ -1785,8 +1802,14 @@ mod tests {
                 }
             }
             // 打了一圈：现在轮到座位 0，而且刚摸完
-            if matches!(game.pending, Some(Pending::Turn { seat: 0, drawn: Some(_), .. }))
-                && just_drew(&game)
+            if matches!(
+                game.pending,
+                Some(Pending::Turn {
+                    seat: 0,
+                    drawn: Some(_),
+                    ..
+                })
+            ) && just_drew(&game)
             {
                 return game;
             }
@@ -2358,7 +2381,14 @@ mod tests {
         else {
             panic!("这一手该是\"座位 1 摸完了\"");
         };
-        let ps = layout(&game, 0, 1, None, &mut SceneMemory::default(), Cfg::default());
+        let ps = layout(
+            &game,
+            0,
+            1,
+            None,
+            &mut SceneMemory::default(),
+            Cfg::default(),
+        );
         let hand: Vec<&Placement> = ps
             .iter()
             .filter(|p| matches!(p.key, PlaceKey::Hand { seat: 1, .. }))
@@ -2416,8 +2446,11 @@ mod tests {
                 if game.act(0, Action::discard(Tile::new(id))).is_err() {
                     continue;
                 }
-                let Some(majiang_core::engine::Pending::Turn { seat: 1, drawn: Some(d), .. }) =
-                    game.pending.clone()
+                let Some(majiang_core::engine::Pending::Turn {
+                    seat: 1,
+                    drawn: Some(d),
+                    ..
+                }) = game.pending.clone()
                 else {
                     continue;
                 };
@@ -2439,7 +2472,14 @@ mod tests {
         else {
             unreachable!()
         };
-        let ps = layout(&game, 0, 1, None, &mut SceneMemory::default(), Cfg::default());
+        let ps = layout(
+            &game,
+            0,
+            1,
+            None,
+            &mut SceneMemory::default(),
+            Cfg::default(),
+        );
         let hand: Vec<&Placement> = ps
             .iter()
             .filter(|p| matches!(p.key, PlaceKey::Hand { seat: 1, .. }))
@@ -2483,7 +2523,14 @@ mod tests {
         else {
             panic!("这一手该是\"座位 1 摸完了\"");
         };
-        let ps = layout(&game, 0, 1, None, &mut SceneMemory::default(), Cfg::default());
+        let ps = layout(
+            &game,
+            0,
+            1,
+            None,
+            &mut SceneMemory::default(),
+            Cfg::default(),
+        );
         let hand: Vec<&Placement> = ps
             .iter()
             .filter(|p| matches!(p.key, PlaceKey::Hand { seat: 1, .. }))
@@ -2492,7 +2539,10 @@ mod tests {
         // 摸到的牌应该落在它"排好序该在"的那一格上
         let mut sorted = from_counts(&game.players[1].hand);
         sorted.sort();
-        let rank = sorted.iter().position(|t| *t == drawn).expect("手里该有这张");
+        let rank = sorted
+            .iter()
+            .position(|t| *t == drawn)
+            .expect("手里该有这张");
         assert_eq!(
             hand[rank].tile, drawn,
             "没报听时该按牌面排在序列里（第 {rank} 格）"
@@ -2517,7 +2567,14 @@ mod tests {
         game.phase = Phase::Ended;
         game.result = Some(RoundResult::Draw);
 
-        let ps = layout(&game, 0, 1, None, &mut SceneMemory::default(), Cfg::default());
+        let ps = layout(
+            &game,
+            0,
+            1,
+            None,
+            &mut SceneMemory::default(),
+            Cfg::default(),
+        );
         let hand: Vec<&Placement> = ps
             .iter()
             .filter(|p| p.role == Role::Hand && p.spec.seat == Some(1))
@@ -2708,7 +2765,7 @@ mod tests {
             &mut mem,
             Cfg {
                 draw_pause: 0.0,
-            hide_discards: None,
+                hide_discards: None,
                 ..Cfg::default()
             },
         );
@@ -2780,10 +2837,17 @@ mod tests {
         };
         let mut mem = SceneMemory::default();
         // 没有发牌（菜单期）时墙不摆，更不会长
-        let menu = layout(&game, 0, 1, None, &mut mem, Cfg {
-            show_pieces: false,
-            ..Cfg::default()
-        });
+        let menu = layout(
+            &game,
+            0,
+            1,
+            None,
+            &mut mem,
+            Cfg {
+                show_pieces: false,
+                ..Cfg::default()
+            },
+        );
         assert!(menu.is_empty(), "菜单离场时整桌牌都不摆");
         let first = layout(&game, 0, 1, Some(&plan), &mut mem, Cfg::default());
         assert!(wall_rise(&first) > 60, "入席发牌那一刻墙要长出来");
@@ -2858,14 +2922,24 @@ mod tests {
         let probe = |prior_plaques: bool, cfg: Cfg| {
             let mut mem = SceneMemory::default();
             // 先摆一次基准，让 mem 记住"上一步是哪一面"
-            let _ = layout(&game, 0, 3, None, &mut mem, Cfg {
-                view_plaques: prior_plaques,
-                ..Cfg::default()
-            });
+            let _ = layout(
+                &game,
+                0,
+                3,
+                None,
+                &mut mem,
+                Cfg {
+                    view_plaques: prior_plaques,
+                    ..Cfg::default()
+                },
+            );
             let ps = layout(&game, 0, 3, None, &mut mem, cfg);
             let discards: Vec<&Placement> = ps
                 .iter()
-                .filter(|p| p.role == Role::Discard && matches!(p.key, PlaceKey::Discard { seat, .. } if seat == winner))
+                .filter(|p| {
+                    p.role == Role::Discard
+                        && matches!(p.key, PlaceKey::Discard { seat, .. } if seat == winner)
+                })
                 .collect();
             let s = discards
                 .iter()
@@ -2878,18 +2952,30 @@ mod tests {
             (s, r)
         };
         // 切到成就牌：赢家那侧的弃牌沉下去
-        let (s, r) = probe(false, Cfg {
-            settle_sink_discards: true,
-            view_plaques: false,
-            ..Cfg::default()
-        });
-        assert!(s == want && r == 0, "该沉的时候没沉：sink={s} slide={r}（共 {want} 张）");
+        let (s, r) = probe(
+            false,
+            Cfg {
+                settle_sink_discards: true,
+                view_plaques: false,
+                ..Cfg::default()
+            },
+        );
+        assert!(
+            s == want && r == 0,
+            "该沉的时候没沉：sink={s} slide={r}（共 {want} 张）"
+        );
         // 切回牌河：从台呢下面升上来
-        let (s, r) = probe(true, Cfg {
-            view_plaques: false,
-            ..Cfg::default()
-        });
-        assert!(s == 0 && r == want, "该升的时候没升：sink={s} slide={r}（共 {want} 张）");
+        let (s, r) = probe(
+            true,
+            Cfg {
+                view_plaques: false,
+                ..Cfg::default()
+            },
+        );
+        assert!(
+            s == 0 && r == want,
+            "该升的时候没升：sink={s} slide={r}（共 {want} 张）"
+        );
     }
 
     /// 打出一张：剩下的牌整排重排（要滑），这张进弃牌区（要飞过去）。

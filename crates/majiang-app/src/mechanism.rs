@@ -22,8 +22,8 @@ use bevy::{math::Affine2, prelude::*, window::PrimaryWindow};
 
 use crate::scene::{self, TABLE_SIZE, TABLE_TOP_Y};
 use crate::settle;
-use majiang_core::engine::Phase;
 use crate::ui::ButtonAction;
+use majiang_core::engine::Phase;
 
 /// 机关板边长（米）。和现在的方位字面片一样大，位置也完全对齐。
 pub const PLATE: f32 = 0.09;
@@ -377,11 +377,8 @@ pub fn setup(
     //
     // 四张黄铜面板：`uv_transform` 跟动作筹码一样要在 u 上镜像
     // （背面是"绕 Z 翻 + 面片绕 X 翻"，两次下来 u 轴指向屏幕左）。
-    let uv_mirror = Affine2::from_scale_angle_translation(
-        Vec2::new(-1.0, 1.0),
-        0.0,
-        Vec2::new(1.0, 0.0),
-    );
+    let uv_mirror =
+        Affine2::from_scale_angle_translation(Vec2::new(-1.0, 1.0), 0.0, Vec2::new(1.0, 0.0));
     // 分数牌的面：**黑漆 + 一圈细铜边**（贴图里就是漆、不印字）。
     //
     // 为什么不整块黄铜：90 mm 亮铜是桌面上除台呢之外面积最大的饱和色，而铜对台呢
@@ -650,7 +647,11 @@ pub fn sync_plates(
                 .find(|a| action_slot(*a) == plate.slot)
         };
         action_of[plate.slot] = action;
-        let target = if action.is_some() || scoring { 1.0 } else { 0.0 };
+        let target = if action.is_some() || scoring {
+            1.0
+        } else {
+            0.0
+        };
         if plate.action != action || plate.target != target {
             plate.action = action;
             plate.target = target;
@@ -733,7 +734,11 @@ pub fn plate_face(table: &crate::play::Table, slot: usize, now: &[i32; 4]) -> Pl
         table.game.result,
         Some(majiang_core::engine::RoundResult::Draw)
     ) {
-        return if slot == 0 { PlateFace::Draw } else { PlateFace::Wind };
+        return if slot == 0 {
+            PlateFace::Draw
+        } else {
+            PlateFace::Wind
+        };
     }
     if slot < 4 && now[slot] != 0 {
         PlateFace::Score
@@ -1129,7 +1134,8 @@ mod slot_tests {
                 for i in 0..total {
                     let t = scene::discard_pose(seat, i, total).translation;
                     let radial = t.dot(facing * Vec3::Z);
-                    let (inner, outer) = (radial - scene::TILE_H / 2.0, radial + scene::TILE_H / 2.0);
+                    let (inner, outer) =
+                        (radial - scene::TILE_H / 2.0, radial + scene::TILE_H / 2.0);
                     assert!(
                         inner > plate_outer,
                         "座位{seat} 第{total}张里的第{i}张：里沿 {:.3} 压到记分牌（外沿 {plate_outer:.3}）",
@@ -1139,7 +1145,8 @@ mod slot_tests {
                         outer < wall_inner,
                         "座位{seat} 第{total}张里的第{i}张：外沿 {outer:.3} 顶到牌墙（里沿 {wall_inner:.3}）"
                     );
-                    max_lateral = max_lateral.max(t.dot(facing * Vec3::X).abs() + scene::TILE_W / 2.0);
+                    max_lateral =
+                        max_lateral.max(t.dot(facing * Vec3::X).abs() + scene::TILE_W / 2.0);
                     min_inner = min_inner.min(inner);
                 }
                 // 相邻两家都堆到这么多张时，两块的角也不能碰上

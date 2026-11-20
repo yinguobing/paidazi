@@ -60,8 +60,18 @@ pub fn fake_discards(seat: usize, n: usize) -> Vec<majiang_core::tile::Tile> {
 /// 实测 300 局最多只有 5 块（2~4 块占 87%），但布局要按最坏情况来。
 pub fn fake_fans() -> Vec<&'static str> {
     vec![
-        "胡牌", "缺门", "暗杠", "暗杠", "明杠", "明杠", "庄家", "夹张", "青龙", "圈风刻",
-        "杠上开花", "自摸",
+        "胡牌",
+        "缺门",
+        "暗杠",
+        "暗杠",
+        "明杠",
+        "明杠",
+        "庄家",
+        "夹张",
+        "青龙",
+        "圈风刻",
+        "杠上开花",
+        "自摸",
     ]
 }
 use bevy::input::ButtonInput;
@@ -192,7 +202,11 @@ pub fn hotkeys(
         if let Some(t) = table.as_mut() {
             t.dirty = true;
         }
-        let which = if d.target == 0 { "徽章群" } else { "弃牌区" };
+        let which = if d.target == 0 {
+            "徽章群"
+        } else {
+            "弃牌区"
+        };
         info!(
             "布局调试〔{which}〕徽章群 沿边 {:+.0} mm / 径向 {:+.0} mm ｜ 弃牌让位 {:+.0} mm",
             d.along_mm, d.radial_mm, d.extra_mm

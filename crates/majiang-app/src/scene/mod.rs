@@ -41,7 +41,6 @@ use crate::asset_root;
 pub const TABLE_TOP_Y: f32 = 0.0;
 pub const TABLE_SIZE: f32 = 0.9;
 
-
 /// 木纹贴图一张铺多少米（世界尺度 UV 用）
 const WOOD_TILE: f32 = 0.35;
 
@@ -111,7 +110,6 @@ pub const RUG_SIZE: Vec2 = Vec2::new(4.0, 3.0);
 pub const RUG_CENTER_Z: f32 = -0.25;
 pub const RUG_THICK: f32 = 0.011;
 
-
 /// 牌面图文件名，按**引擎牌 id 顺序**排，不是按素材文件名排。
 ///
 /// 素材是立直麻将的命名（东南西北**白发中**），引擎是 `27=东 … 31=中 32=发 33=白`，
@@ -154,16 +152,8 @@ pub const FACE_FILES: [&str; 34] = [
     "31-Haku.png",  // 白
 ];
 
-
-
 /// 牌面图是 512×768（2:3）。
 pub const FACE_IMG: (f32, f32) = (512.0, 768.0);
-
-
-
-
-
-
 
 /// 一张牌用到的共享资源。34 个牌面材质 + 两个基础材质 + 三个 mesh。
 #[derive(Resource)]
@@ -942,7 +932,13 @@ pub fn setup_table_scene(
         &pano,
         &assets,
     );
-    let felt = spawn_table(&mut commands, &mut meshes, &mut materials, &maps, &asset_server);
+    let felt = spawn_table(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        &maps,
+        &asset_server,
+    );
     // 结算牌（番牌 / 荒庄牌）：牌面在这里挂上句柄，摆不摆由 `settle::sync_settle` 决定
     crate::settle::spawn(&mut commands, &asset_server, &mut materials);
     crate::settle::spawn_totals(&mut commands, &asset_server, &mut meshes, &mut materials);
@@ -1419,11 +1415,6 @@ fn spawn_table(
 #[derive(Resource, Clone, Copy)]
 pub struct BootCamera(pub Transform);
 
-
-
-
-
-
 /// 可调光源的名字，下标就是 HUD 里按 1..4 的顺序。
 pub const LAMP_NAMES: [&str; 5] = ["吊灯", "主光", "月光", "补光", "手牌"];
 
@@ -1547,9 +1538,6 @@ impl LightTuner {
         }
     }
 }
-
-
-
 
 /// 最小影子场景：一块地板 + 一个方块 + 一盏方向光。
 ///
@@ -1839,11 +1827,7 @@ pub fn discard_pose_gathered(seat: usize, index: usize, total: usize, band_half:
     let inner = ((cols as f32 - 1.0) / 2.0) * DISCARD_PITCH;
     // 横向能推到的最远处：**不是桌沿，是牌墙的内侧** —— 弃牌可以贴着桌沿，
     // 但牌墙还在那儿站着。用户："贴结算牌要小心，有时候那里有牌墙。"
-    let room = WALL_RING
-        - TILE_T / 2.0
-        - inner
-        - TILE_W / 2.0
-        - 0.005;
+    let room = WALL_RING - TILE_T / 2.0 - inner - TILE_W / 2.0 - 0.005;
     // 让开结算牌需要推到多远：结算牌半宽 + 间隙 + 半张牌 + 这一组的横向半宽
     let need = band_half + DISCARD_CLEARANCE + TILE_W / 2.0 + inner;
     // 调试模式可以在游戏里把这一组再往外/往里推（`debug_layout`）
@@ -2153,21 +2137,12 @@ pub const HAND_VIEW: (f32, f32) = (0.62, 0.34);
 /// 按钮不让它往下挤，而是挪到手牌上方（见 `BUTTON_BOTTOM_PERCENT`）。
 pub const HAND_ROW_DROP: f32 = 0.41;
 
-
-
-
-
-
-
 /// 木纹走向：这根木条的**长度方向**是哪根轴。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum GrainAxis {
     X,
     Z,
 }
-
-
-
 
 /// 全景背景球的标记。
 #[derive(Component)]
@@ -2252,8 +2227,6 @@ impl Default for PanoRig {
     }
 }
 
-
-
 /// 相机当前的俯角与视角模式。M6 用键调整，M7 换成鼠标/按钮。
 #[derive(Resource)]
 pub struct CameraRig {
@@ -2288,13 +2261,11 @@ impl Default for CameraRig {
     }
 }
 
-
 /// 顶视（"看整张桌子"）：镜头移到桌心正上方、垂直向下。
 ///
 /// 高度是算出来的：垂直视野 34.6°，要罩住 0.99 m 的桌子（加一点余量取 1.06 m），
 /// 眼高 = (1.06/2) / tan(17.3°) ≈ 1.70 m。
 pub const PEEK_EYE: f32 = 1.72;
-
 
 /// 顶视过渡的时长（秒）：按一下要"荡"过去，不能啪一下跳。
 const PEEK_SECS: f32 = 0.26;
@@ -2317,11 +2288,6 @@ pub const HAND_EXIT_DROP: f32 = 0.070;
 /// 实测 179 px + 56 px = 235 px，换算到那一层是 57 mm（1440p、4126 px/m）。
 /// 调小了这里直接编不过 —— 那种错在截图上只是"底部还留着一条牌边"，很容易漏掉。
 const _: () = assert!(HAND_EXIT_DROP >= 0.057);
-
-
-
-
-
 
 #[cfg(test)]
 mod mesh_tests {
@@ -2798,8 +2764,6 @@ mod mesh_tests {
     }
 }
 
-
-
 #[cfg(test)]
 mod reveal_tests {
     use super::*;
@@ -2917,7 +2881,11 @@ mod gather_overlap_tests {
             for total in 2..=19usize {
                 let mut tiles: Vec<(usize, Transform)> = Vec::new();
                 for seat in 0..4 {
-                    let n = if seat == 0 { total } else { 2 + (total * 3 + seat * 5) % 18 };
+                    let n = if seat == 0 {
+                        total
+                    } else {
+                        2 + (total * 3 + seat * 5) % 18
+                    };
                     for i in 0..n {
                         let tf = if seat == 0 {
                             discard_pose_gathered(seat, i, total, band)
@@ -3016,7 +2984,10 @@ mod capacity_tests {
             }
             // 牌墙每边 17 墩（`WALL_SIDE_TILES` 是 34 = 17 墩 × 两层）
             for i in 0..(WALL_SIDE_TILES / 2) {
-                v.push(rect(seat, wall_pose(seat, i, WALL_SIDE_TILES / 2, 0).translation));
+                v.push(rect(
+                    seat,
+                    wall_pose(seat, i, WALL_SIDE_TILES / 2, 0).translation,
+                ));
             }
             per.push(v);
         }
@@ -3049,7 +3020,11 @@ mod capacity_tests {
     #[test]
     fn 弃牌几何上限是二十张() {
         assert!(fits(DISCARD_CAP), "{DISCARD_CAP} 张应该放得下");
-        assert!(!fits(DISCARD_CAP + 1), "{} 张不该放得下（上限算错了）", DISCARD_CAP + 1);
+        assert!(
+            !fits(DISCARD_CAP + 1),
+            "{} 张不该放得下（上限算错了）",
+            DISCARD_CAP + 1
+        );
         // 传进来的张数超过上限时，摆位要按上限算，不能把牌推出台面
         let p = discard_pose(0, 25, 99).translation;
         assert!(p.x.abs() < TABLE_SIZE / 2.0, "超上限的张数被摆到台面外了");

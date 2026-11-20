@@ -43,7 +43,11 @@ pub fn sync_table_labels(
     {
         let now = (
             table.game.log.len(),
-            table.game.pending.as_ref().map(|p| (p.kind_str(), p.acting_seat())),
+            table
+                .game
+                .pending
+                .as_ref()
+                .map(|p| (p.kind_str(), p.acting_seat())),
         );
         if *seen != Some(now) {
             *seen = Some(now);
@@ -77,12 +81,7 @@ pub fn sync_table_labels(
     // 两个语义可以同时成立：里面亮着（轮到他）+ 外面框着（他是庄）。
     if let Some(plates) = plates.as_ref() {
         for (seat, handle) in plates.frames.iter().enumerate() {
-            let alpha = wind_frame_alpha(
-                dealer == Some(seat),
-                wind_frame,
-                glow[seat],
-                breathe,
-            );
+            let alpha = wind_frame_alpha(dealer == Some(seat), wind_frame, glow[seat], breathe);
             if let Some(mut mat) = materials.get_mut(handle) {
                 mat.base_color = Color::srgba(1.0, 0.96, 0.88, alpha);
             }
@@ -175,7 +174,11 @@ mod frame_tests {
     /// 框跟着字的亮度走：**同一个 `t` 驱动两者**。
     #[test]
     fn 框跟字的亮度走() {
-        assert_eq!(wind_frame_alpha(false, true, 1.0, 1.0), 0.0, "不坐庄就没有框");
+        assert_eq!(
+            wind_frame_alpha(false, true, 1.0, 1.0),
+            0.0,
+            "不坐庄就没有框"
+        );
         assert_eq!(wind_frame_alpha(true, false, 1.0, 1.0), 0.0, "关掉框的模式");
 
         // 安静时：框还在（否则"谁坐庄"就读不出来了），但比字亮起来时淡得多
@@ -183,14 +186,8 @@ mod frame_tests {
         let lit = wind_frame_alpha(true, true, 1.0, 1.0);
         assert!((rest - WIND_FRAME_REST).abs() < 1e-6);
         assert!((lit - WIND_FRAME_LIT).abs() < 1e-6);
-        assert!(
-            (0.25..=0.4).contains(&rest),
-            "安静时的框 {rest} 读不出来"
-        );
-        assert!(
-            (0.7..=0.95).contains(&lit),
-            "轮到他时的框 {lit} 和字不匹配"
-        );
+        assert!((0.25..=0.4).contains(&rest), "安静时的框 {rest} 读不出来");
+        assert!((0.7..=0.95).contains(&lit), "轮到他时的框 {lit} 和字不匹配");
 
         // 单调：字越亮框越亮（同一个 t，别一个走一个不走）
         let mut last = -1.0;

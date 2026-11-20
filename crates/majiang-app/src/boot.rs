@@ -578,7 +578,7 @@ fn ready_at_reached(boot: &mut BootAssets, now: f32) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{progress_label, SLOW_LOAD_JOKE};
+    use super::{SLOW_LOAD_JOKE, progress_label};
 
     /// 加载界面只有一句话：**数牌**；等太久才换成玩笑（彩蛋是挣来的）。
     #[test]

@@ -114,10 +114,8 @@ pub fn spawn(
         decal(server.load("textures/labels/tray_circle.png")),
         decal(server.load("textures/labels/tray_case.png")),
     ];
-    let nums: [Handle<StandardMaterial>; 2] = [
-        decal(numerals[0].clone()),
-        decal(numerals[0].clone()),
-    ];
+    let nums: [Handle<StandardMaterial>; 2] =
+        [decal(numerals[0].clone()), decal(numerals[0].clone())];
 
     for i in 0..2 {
         commands
@@ -215,9 +213,7 @@ mod tests {
     fn 数字够用且越界不炸() {
         assert_eq!(NUMERALS, 32);
         let plaque = Plaque {
-            numerals: (1..=NUMERALS)
-                .map(|_| Handle::<Image>::default())
-                .collect(),
+            numerals: (1..=NUMERALS).map(|_| Handle::<Image>::default()).collect(),
             nums: [
                 Handle::<StandardMaterial>::default(),
                 Handle::<StandardMaterial>::default(),
@@ -239,7 +235,9 @@ mod tests {
         let mut materials = Assets::<StandardMaterial>::default();
         // 32 张互不相同的贴图句柄（内容无所谓，测的是"哪个句柄被挂上去"）
         let mut images = Assets::<Image>::default();
-        let numerals: Vec<Handle<Image>> = (1..=NUMERALS).map(|_| images.add(Image::default())).collect();
+        let numerals: Vec<Handle<Image>> = (1..=NUMERALS)
+            .map(|_| images.add(Image::default()))
+            .collect();
         let nums = [
             materials.add(StandardMaterial::default()),
             materials.add(StandardMaterial::default()),
@@ -264,11 +262,17 @@ mod tests {
         assert_eq!(shown, Some((2, 6)), "第 2 圈 · 第 6 局");
         // 圈用第 2 张（二），局用第 6 张（六）
         assert_eq!(
-            materials.get(&world.resource::<Plaque>().nums[0]).unwrap().base_color_texture,
+            materials
+                .get(&world.resource::<Plaque>().nums[0])
+                .unwrap()
+                .base_color_texture,
             Some(numerals[1].clone())
         );
         assert_eq!(
-            materials.get(&world.resource::<Plaque>().nums[1]).unwrap().base_color_texture,
+            materials
+                .get(&world.resource::<Plaque>().nums[1])
+                .unwrap()
+                .base_color_texture,
             Some(numerals[5].clone())
         );
     }
@@ -282,7 +286,9 @@ mod tests {
         let mut world = World::new();
         let mut materials = Assets::<StandardMaterial>::default();
         let mut images = Assets::<Image>::default();
-        let numerals: Vec<Handle<Image>> = (1..=NUMERALS).map(|_| images.add(Image::default())).collect();
+        let numerals: Vec<Handle<Image>> = (1..=NUMERALS)
+            .map(|_| images.add(Image::default()))
+            .collect();
         let nums = [
             materials.add(StandardMaterial::default()),
             materials.add(StandardMaterial::default()),
@@ -326,7 +332,8 @@ mod tests {
     /// 烘出来的贴图都得在：牌面一张、数字 32 张。
     #[test]
     fn 贴图都在() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/textures/labels");
+        let root =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/textures/labels");
         for name in ["tray_circle.png".to_string(), "tray_case.png".to_string()]
             .into_iter()
             .chain((1..=NUMERALS).map(|n| format!("numeral_{n:02}.png")))

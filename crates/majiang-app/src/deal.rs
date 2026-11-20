@@ -357,7 +357,6 @@ mod tests {
             "第一张应当在墙长完+停顿之后出发（{first:.3}s，期望 {want:.3}s）"
         );
 
-
         // 每家自己那一把是连着来的：第一组四张在一张牌飞行的时间里全出发
         let first_group: Vec<f32> = plan
             .steps

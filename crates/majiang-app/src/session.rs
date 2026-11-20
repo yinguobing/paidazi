@@ -159,9 +159,7 @@ pub fn table_from_saved(saved: &Saved) -> Option<Table> {
     // 不这么做的话，玩家会在结算画面上被"继续"回同一局的结算，再退出、再继续 ——
     // 一直是同一局。一将打完（`match_over`）不走这条，那种情况 `save_session`
     // 直接把档清掉了。
-    if !table.series.match_over
-        && matches!(table.game.phase, majiang_core::engine::Phase::Ended)
-    {
+    if !table.series.match_over && matches!(table.game.phase, majiang_core::engine::Phase::Ended) {
         info!("存档的那一局已经打完，继续时直接开下一局");
         crate::play::next_round(&mut table);
     }
@@ -247,8 +245,17 @@ pub fn enter_play(
     // 3）新开：先把上一局的东西收干净（含"桌上有局"这个标记）
     fresh.0 = false;
     commands.remove_resource::<Live>();
-    let leftovers: Vec<Entity> = debris.iter().chain(ui.iter()).chain(digits.iter()).collect();
-    crate::play::teardown_entities(&mut commands, &leftovers, totals.as_deref_mut(), &mut plates);
+    let leftovers: Vec<Entity> = debris
+        .iter()
+        .chain(ui.iter())
+        .chain(digits.iter())
+        .collect();
+    crate::play::teardown_entities(
+        &mut commands,
+        &leftovers,
+        totals.as_deref_mut(),
+        &mut plates,
+    );
     let (Some(assets), Some(boot)) = (assets, boot) else {
         return;
     };
@@ -384,7 +391,9 @@ mod tests {
             assert!(guard < 6000, "打不完");
             let seat = pending.acting_seat();
             let action = match pending {
-                Pending::Turn { .. } => choose_turn_action(&game, seat, Persona::Laochen, Difficulty::Normal),
+                Pending::Turn { .. } => {
+                    choose_turn_action(&game, seat, Persona::Laochen, Difficulty::Normal)
+                }
                 Pending::Claim { .. } => choose_claim(&game, seat, Persona::Laochen),
             };
             let forced = game.pending.as_ref().and_then(|p| p.forced()).is_some();
@@ -393,7 +402,10 @@ mod tests {
                 record.push(seat, action);
             }
         }
-        assert!(matches!(game.phase, majiang_core::engine::Phase::Ended), "这一局该打完了");
+        assert!(
+            matches!(game.phase, majiang_core::engine::Phase::Ended),
+            "这一局该打完了"
+        );
         record.hash = game.state_hash();
         record
     }
@@ -439,7 +451,7 @@ mod tests {
         let table = [
             ((true, false, false), ResumeInMemory),
             ((true, false, true), ResumeInMemory),
-            ((true, true, true), Fresh),   // 点「新开一局」：拆掉重开
+            ((true, true, true), Fresh), // 点「新开一局」：拆掉重开
             ((true, true, false), Fresh),
             ((false, false, true), ResumeFromDisk), // ← 关程序再进来
             ((false, false, false), Fresh),         // 全新机器
@@ -454,7 +466,6 @@ mod tests {
             );
         }
     }
-
 
     /// 无头 App：够跑"装一局"和"进/离牌局"这几步 —— 不要窗口、不要渲染。
     ///
@@ -490,7 +501,10 @@ mod tests {
 
     fn count<C: Component>(app: &mut App) -> usize {
         let world = app.world_mut();
-        world.query_filtered::<Entity, With<C>>().iter(world).count()
+        world
+            .query_filtered::<Entity, With<C>>()
+            .iter(world)
+            .count()
     }
 
     fn install_only(
@@ -518,20 +532,34 @@ mod tests {
         let world = app.world();
         assert!(world.get_resource::<Table>().is_some(), "缺牌局");
         assert!(world.get_resource::<Live>().is_some(), "缺桌上有局这个标记");
-        assert!(world.get_resource::<crate::audio::SoundBank>().is_some(), "缺音效库");
+        assert!(
+            world.get_resource::<crate::audio::SoundBank>().is_some(),
+            "缺音效库"
+        );
         assert!(
             world.get_resource::<crate::ambience::Ambience>().is_some(),
             "缺环境声（这个不是 Option，缺了直接 panic）"
         );
-        assert!(world.get_resource::<crate::audio::Mix>().is_some(), "缺混音");
-        assert!(world.get_resource::<crate::driver::Prefs>().is_some(), "缺玩家设置");
-        assert!(world.get_resource::<crate::audio::AudioClock>().is_some(), "缺音频时钟");
+        assert!(
+            world.get_resource::<crate::audio::Mix>().is_some(),
+            "缺混音"
+        );
+        assert!(
+            world.get_resource::<crate::driver::Prefs>().is_some(),
+            "缺玩家设置"
+        );
+        assert!(
+            world.get_resource::<crate::audio::AudioClock>().is_some(),
+            "缺音频时钟"
+        );
         assert!(
             world.get_resource::<crate::audio::DelayedSfx>().is_some(),
             "缺延迟音效队列"
         );
         assert!(
-            world.get_resource::<crate::driver::SettingsFile>().is_some(),
+            world
+                .get_resource::<crate::driver::SettingsFile>()
+                .is_some(),
             "缺设置文件路径（改设置写不回去）"
         );
         // 装世界**不该**顺手建 UI：菜单里不该出现动作栏
@@ -542,9 +570,7 @@ mod tests {
     #[test]
     fn 预载不建界面_进牌局才补界面() {
         let mut app = test_app();
-        app.world_mut()
-            .resource_mut::<PendingResume>()
-            .0 = Some(crate::resume::Saved {
+        app.world_mut().resource_mut::<PendingResume>().0 = Some(crate::resume::Saved {
             record: crate::replay::Record::new(1, 0, 0, "shanxi"),
             round_no: 0,
             zhuang_done: 0,
@@ -569,7 +595,10 @@ mod tests {
         let mut app = test_app();
         app.add_systems(Update, preload_saved_session);
         app.update();
-        assert!(app.world().get_resource::<Table>().is_none(), "没存档不该装世界");
+        assert!(
+            app.world().get_resource::<Table>().is_none(),
+            "没存档不该装世界"
+        );
     }
 
     /// 「有局」和「在打牌」是两件事：桌面那条链只看 `session::Live` 在不在。
@@ -590,18 +619,30 @@ mod tests {
         app.init_resource::<Hit>();
         // 先手工装一局（一次性，绕开"每帧都装"的干扰）
         let _ = app.world_mut().run_system_once(install_only);
-        assert!(app.world().get_resource::<Live>().is_some(), "装完该有 Live");
-        app.add_systems(Update, probe.run_if(bevy::ecs::schedule::common_conditions::resource_exists::<Live>));
+        assert!(
+            app.world().get_resource::<Live>().is_some(),
+            "装完该有 Live"
+        );
+        app.add_systems(
+            Update,
+            probe.run_if(bevy::ecs::schedule::common_conditions::resource_exists::<Live>),
+        );
         app.update();
         assert!(app.world().resource::<Hit>().0, "有局时这条链该跑");
         // 拿掉"有局"：链就不该跑（`Table` 还在也一样 —— 判据是 `Live`）
         app.world_mut().remove_resource::<Live>();
         app.world_mut().resource_mut::<Hit>().0 = false;
-        eprintln!("移除后 Live 在? {}", app.world().get_resource::<Live>().is_some());
+        eprintln!(
+            "移除后 Live 在? {}",
+            app.world().get_resource::<Live>().is_some()
+        );
         eprintln!("更新前 Hit = {}", app.world().resource::<Hit>().0);
         app.update();
         eprintln!("更新后 Hit = {}", app.world().resource::<Hit>().0);
-        eprintln!("更新后 Live 在? {}", app.world().get_resource::<Live>().is_some());
+        eprintln!(
+            "更新后 Live 在? {}",
+            app.world().get_resource::<Live>().is_some()
+        );
         assert!(!app.world().resource::<Hit>().0, "没局时这条链不该跑");
     }
 }

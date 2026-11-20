@@ -31,11 +31,14 @@ fn frustum(r_top: f32, r_bottom: f32, h: f32, segments: usize) -> Mesh {
         let b = i * 2;
         indices.extend([b, b + 1, b + 2, b + 1, b + 3, b + 2]);
     }
-    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
-        .with_inserted_indices(Indices::U32(indices))
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+    .with_inserted_indices(Indices::U32(indices))
 }
 
 /// 进菜单：摆墙、窗、灯，把镜头拉到平视，挂上景深。
@@ -108,33 +111,32 @@ pub fn enter(
     if std::env::var("MJ3D_NO_DOF").is_ok() {
         bevy::log::info!("菜单：跳过景深/辉光（MJ3D_NO_DOF）");
     } else {
-    // **辉光**：这一屏终于能开了 —— 条件是把"手牌层相机"停掉。
-    //
-    // 那只相机（order 1、`ClearColorConfig::None`、叠在同一窗口上）跟辉光打架：
-    // 两个相机同帧写一个窗口时，辉光的中间纹理 + MSAA writeback 会把整帧卡住
-    // （实测：`MJ3D_NO_HAND=1` 时辉光正常出图，带着手牌相机就卡）。
-    // 主菜单本来就不需要手牌，停掉它，辉光就能给"灯在发光"这口气。
-    // 主相机在这一屏才带 HDR + 辉光（牌局里它们会跟手牌层相机打架）
-    commands.entity(cam).insert((
-        bevy::camera::Hdr,
-        Bloom {
-            intensity: tune.bloom,
-            ..Bloom::NATURAL
-        },
-    ));
-    if let Ok(mut bloom) = main_bloom.single_mut() {
-        bloom.intensity = tune.bloom;
-    } else {
-        // 没有预先挂 `Bloom`（没开 MJ3D_BLOOM）就现场加 —— 会卡，所以只加景深
-    }
-    commands.entity(cam).insert(DepthOfField {
-        focal_distance: tune.focal,
-        aperture_f_stops: tune.fstop,
-        max_circle_of_confusion_diameter: tune.coc,
-        max_depth: 12.0,
-        ..default()
-    });
-
+        // **辉光**：这一屏终于能开了 —— 条件是把"手牌层相机"停掉。
+        //
+        // 那只相机（order 1、`ClearColorConfig::None`、叠在同一窗口上）跟辉光打架：
+        // 两个相机同帧写一个窗口时，辉光的中间纹理 + MSAA writeback 会把整帧卡住
+        // （实测：`MJ3D_NO_HAND=1` 时辉光正常出图，带着手牌相机就卡）。
+        // 主菜单本来就不需要手牌，停掉它，辉光就能给"灯在发光"这口气。
+        // 主相机在这一屏才带 HDR + 辉光（牌局里它们会跟手牌层相机打架）
+        commands.entity(cam).insert((
+            bevy::camera::Hdr,
+            Bloom {
+                intensity: tune.bloom,
+                ..Bloom::NATURAL
+            },
+        ));
+        if let Ok(mut bloom) = main_bloom.single_mut() {
+            bloom.intensity = tune.bloom;
+        } else {
+            // 没有预先挂 `Bloom`（没开 MJ3D_BLOOM）就现场加 —— 会卡，所以只加景深
+        }
+        commands.entity(cam).insert(DepthOfField {
+            focal_distance: tune.focal,
+            aperture_f_stops: tune.fstop,
+            max_circle_of_confusion_diameter: tune.coc,
+            max_depth: 12.0,
+            ..default()
+        });
     }
 
     // ---- 墙 ----
@@ -528,20 +530,20 @@ fn spawn_text(
     // 暗角：四角压下去，眼睛才会落在灯上（也顺手把画面边缘的"没做完"盖住）
     backdrop.ui.push(
         commands
-        .spawn((
-            MenuUi,
-            crate::menu::MenuOverlay,
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(0),
-                top: px(0),
-                width: percent(100.0),
-                height: percent(100.0),
-                ..default()
-            },
-            ImageNode::new(server.load("labels/vignette.png"))
-                .with_mode(bevy::ui::widget::NodeImageMode::Stretch),
-        ))
+            .spawn((
+                MenuUi,
+                crate::menu::MenuOverlay,
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(0),
+                    top: px(0),
+                    width: percent(100.0),
+                    height: percent(100.0),
+                    ..default()
+                },
+                ImageNode::new(server.load("labels/vignette.png"))
+                    .with_mode(bevy::ui::widget::NodeImageMode::Stretch),
+            ))
             .id(),
     );
 
@@ -624,7 +626,11 @@ fn spawn_text(
                     flex_direction: FlexDirection::Column,
                     align_items: AlignItems::Center,
                     row_gap: px(4),
-                    display: if page == 0 { Display::Flex } else { Display::None },
+                    display: if page == 0 {
+                        Display::Flex
+                    } else {
+                        Display::None
+                    },
                     ..default()
                 },
             ))
@@ -685,102 +691,102 @@ fn spawn_text(
                         },
                     ))
                     .with_children(|row| {
-                    if page == 1 {
-                        // 焦点标记：固定宽度，免得选中时整行文字左右跳
-                        row.spawn((
-                            MenuRowPart {
-                                page,
-                                row: idx,
-                                kind: RowPart::Caret,
-                            },
-                            Text::new(""),
-                            small.clone(),
-                            TextColor(DIM),
-                            Node {
-                                width: px(18),
-                                ..default()
-                            },
-                        ));
-                        row.spawn((
-                            MenuRowPart {
-                                page,
-                                row: idx,
-                                kind: RowPart::Label,
-                            },
-                            Text::new(label),
-                            small.clone(),
-                            TextColor(DIM),
-                            TextLayout::new(Justify::Left, LineBreak::WordBoundary),
-                            Node {
-                                width: px(120),
-                                ..default()
-                            },
-                        ));
-                        // 刻度条：底槽 + 填充。没有条的行（听牌提示/规矩/返回）槽透明、填充 0
-                        row.spawn((
-                            MenuTrack { page, row: idx },
-                            Node {
-                                width: px(210),
-                                height: px(6),
-                                ..default()
-                            },
-                            BackgroundColor(BRASS.with_alpha(0.0)),
-                        ))
-                        .with_children(|track| {
-                            track.spawn((
-                                MenuFill { page, row: idx },
+                        if page == 1 {
+                            // 焦点标记：固定宽度，免得选中时整行文字左右跳
+                            row.spawn((
+                                MenuRowPart {
+                                    page,
+                                    row: idx,
+                                    kind: RowPart::Caret,
+                                },
+                                Text::new(""),
+                                small.clone(),
+                                TextColor(DIM),
                                 Node {
-                                    width: percent(0.0),
-                                    height: percent(100.0),
+                                    width: px(18),
                                     ..default()
                                 },
-                                BackgroundColor(BRASS),
                             ));
-                            // 100% 刻度线：音量上限是 150%，没这根线 100% 看着像"没满"
-                            track.spawn((
+                            row.spawn((
+                                MenuRowPart {
+                                    page,
+                                    row: idx,
+                                    kind: RowPart::Label,
+                                },
+                                Text::new(label),
+                                small.clone(),
+                                TextColor(DIM),
+                                TextLayout::new(Justify::Left, LineBreak::WordBoundary),
                                 Node {
-                                    position_type: PositionType::Absolute,
-                                    left: percent(66.67),
-                                    width: px(1),
-                                    height: percent(100.0),
+                                    width: px(120),
                                     ..default()
                                 },
-                                BackgroundColor(BRASS.with_alpha(0.55)),
                             ));
-                        });
-                        row.spawn((
-                            MenuRowPart {
-                                page,
-                                row: idx,
-                                kind: RowPart::Value,
-                            },
-                            Text::new(""),
-                            small,
-                            TextColor(DIM),
-                            TextLayout::new(Justify::Left, LineBreak::WordBoundary),
-                            Node {
-                                width: px(130),
-                                ..default()
-                            },
-                        ));
-                    } else {
-                        row.spawn((
-                            MenuRowPart {
-                                page,
-                                row: idx,
-                                kind: RowPart::Label,
-                            },
-                            Text::new(label),
-                            TextFont {
-                                font: font.clone(),
-                                font_size: FontSize::Px(if page == 0 { ITEM_PX } else { 22.0 }),
-                                ..default()
-                            },
-                            TextColor(DIM),
-                            TextLayout::new(Justify::Center, LineBreak::WordBoundary),
-                        ));
-                    }
-                });
+                            // 刻度条：底槽 + 填充。没有条的行（听牌提示/规矩/返回）槽透明、填充 0
+                            row.spawn((
+                                MenuTrack { page, row: idx },
+                                Node {
+                                    width: px(210),
+                                    height: px(6),
+                                    ..default()
+                                },
+                                BackgroundColor(BRASS.with_alpha(0.0)),
+                            ))
+                            .with_children(|track| {
+                                track.spawn((
+                                    MenuFill { page, row: idx },
+                                    Node {
+                                        width: percent(0.0),
+                                        height: percent(100.0),
+                                        ..default()
+                                    },
+                                    BackgroundColor(BRASS),
+                                ));
+                                // 100% 刻度线：音量上限是 150%，没这根线 100% 看着像"没满"
+                                track.spawn((
+                                    Node {
+                                        position_type: PositionType::Absolute,
+                                        left: percent(66.67),
+                                        width: px(1),
+                                        height: percent(100.0),
+                                        ..default()
+                                    },
+                                    BackgroundColor(BRASS.with_alpha(0.55)),
+                                ));
+                            });
+                            row.spawn((
+                                MenuRowPart {
+                                    page,
+                                    row: idx,
+                                    kind: RowPart::Value,
+                                },
+                                Text::new(""),
+                                small,
+                                TextColor(DIM),
+                                TextLayout::new(Justify::Left, LineBreak::WordBoundary),
+                                Node {
+                                    width: px(130),
+                                    ..default()
+                                },
+                            ));
+                        } else {
+                            row.spawn((
+                                MenuRowPart {
+                                    page,
+                                    row: idx,
+                                    kind: RowPart::Label,
+                                },
+                                Text::new(label),
+                                TextFont {
+                                    font: font.clone(),
+                                    font_size: FontSize::Px(if page == 0 { ITEM_PX } else { 22.0 }),
+                                    ..default()
+                                },
+                                TextColor(DIM),
+                                TextLayout::new(Justify::Center, LineBreak::WordBoundary),
+                            ));
+                        }
+                    });
             }
         });
     }

@@ -32,7 +32,6 @@ pub fn menu_input(
     mut lamp: ResMut<LampSway>,
     mut last_focus: Local<(u8, usize)>,
 ) {
-
     // 桌上有局吗（内存里的，或磁盘上上次的存档）—— Esc 在首页要不要回牌局看它
     let has_session = session.is_some() || saved.0.is_some();
 
@@ -47,7 +46,8 @@ pub fn menu_input(
         if item.page != nav.page
             || item.act == MenuAct::Noop
             || *vis == Visibility::Hidden
-            || ui.display == Display::None {
+            || ui.display == Display::None
+        {
             continue;
         }
         let scale = node.inverse_scale_factor;
@@ -283,10 +283,11 @@ pub fn sync_menu(
     // **`saved` 是 `Option<Res<..>>`：资源一直在，里面是不是有存档得看 `.0`**
     let has_session = live.is_some() || saved.as_ref().is_some_and(|p| p.0.is_some());
     // 打到第几局：内存里那局优先，其次是磁盘上的存档
-    let round_no = table
-        .as_deref()
-        .map(|t| t.series.round_no)
-        .or_else(|| saved.as_ref().and_then(|p| p.0.as_ref().map(|s| s.round_no)));
+    let round_no = table.as_deref().map(|t| t.series.round_no).or_else(|| {
+        saved
+            .as_ref()
+            .and_then(|p| p.0.as_ref().map(|s| s.round_no))
+    });
 
     // 当前页的条目按屏幕 y 排一遍：`nav.focus` 就是这条序列的下标
     let mut rows: Vec<(f32, Entity, u8)> = Vec::new();
@@ -303,7 +304,9 @@ pub fn sync_menu(
     rows.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
     let focused_entity = match nav.hovered {
         Some(e) => Some(e),
-        None => rows.get(nav.focus.min(rows.len().saturating_sub(1))).map(|r| r.1),
+        None => rows
+            .get(nav.focus.min(rows.len().saturating_sub(1)))
+            .map(|r| r.1),
     };
 
     // ---- 每一行：字面 / 值 / 是否该显示 ----
@@ -399,7 +402,11 @@ pub fn sync_menu(
             }
             let (want, want_color) = match part.kind {
                 RowPart::Caret => (
-                    if *focused { "›".to_string() } else { String::new() },
+                    if *focused {
+                        "›".to_string()
+                    } else {
+                        String::new()
+                    },
                     if *focused { BRASS } else { DIM },
                 ),
                 RowPart::Label => {
@@ -511,8 +518,6 @@ pub fn sync_menu(
         }
     }
 
-
-
     // 标题：首页大字「牌搭子」，二级/三级页是这一页的名字（小一号）
     let (want_text, want_px) = match nav.page {
         0 => ("牌搭子", TITLE_PX),
@@ -580,7 +585,7 @@ pub fn sync_sideboard(
 /// | `,` `.` | 辉光强度 ∓ 0.02 |
 /// | `W` `S` `A` `D` `Q` `E` | 机位（前后 / 左右 / 高低） |
 /// | `I` `K` `J` `L` | 看向哪里（前后 / 左右） |
-/// | `R` | 回到默认 | 
+/// | `R` | 回到默认 |
 /// | `P` | 把当前值打印到日志 |
 #[allow(clippy::too_many_arguments)]
 pub fn tune_keys(
@@ -654,7 +659,10 @@ pub fn tune_keys(
                 Visibility::Hidden
             };
         }
-        info!("手调读数：{}", if hud_state.shown { "显示" } else { "隐藏" });
+        info!(
+            "手调读数：{}",
+            if hud_state.shown { "显示" } else { "隐藏" }
+        );
     }
     if keys.just_pressed(KeyCode::KeyP) || (changed && *dirty) {
         info!(

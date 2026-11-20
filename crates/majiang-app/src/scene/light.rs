@@ -342,7 +342,7 @@ pub(crate) fn spawn_lights(commands: &mut Commands) {
         },
         RenderLayers::layer(1),
         Transform::from_xyz(t.hand_pos.x, t.hand_pos.y, t.hand_pos.z)
-        .looking_at(Vec3::new(0.0, HAND_OVERLAY_Y, 0.0), Vec3::Y),
+            .looking_at(Vec3::new(0.0, HAND_OVERLAY_Y, 0.0), Vec3::Y),
     ));
 
     // —— 1. 吊灯：暖、罩着桌子，光会漏到地上一圈 ——

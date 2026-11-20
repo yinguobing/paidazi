@@ -118,10 +118,7 @@ pub fn sway_lamp(
     };
 
     // ---- 冲量：鼠标在灯上扫过的那一帧 ----
-    let mut cursor = windows
-        .single()
-        .ok()
-        .and_then(|w| w.cursor_position());
+    let mut cursor = windows.single().ok().and_then(|w| w.cursor_position());
     // 验收用：`MJ3D_LAMP_SWEEP=1` 拿合成光标在灯罩上横扫一遍（进菜单后第 20~50 帧，
     // 约每秒 1500 px）—— 没有它就没法在无人值守的截图里验证"灯会不会晃"。
     if std::env::var("MJ3D_LAMP_SWEEP").is_ok() {
@@ -149,9 +146,7 @@ pub fn sway_lamp(
             }
         }
         // 光标在灯上：把这一帧的位移方向换算成世界方向，给摆锤一个冲量
-        if on_lamp
-            && let Some(prev) = sway.last_cursor
-        {
+        if on_lamp && let Some(prev) = sway.last_cursor {
             // 单帧位移封顶：窗口刚拿到焦点/光标被系统挪过去时，位移可能有上千像素，
             // 那不是"手划过"，不该给灯这么大的冲量（2026-11-20 实测会一进场就摆到上限）
             let mut delta = cursor - prev;
@@ -160,8 +155,7 @@ pub fn sway_lamp(
             }
             if delta.length_squared() > 0.25 {
                 // 屏幕右 → 世界"镜头右"；屏幕下 → 世界"朝镜头"（-forward）
-                let dir =
-                    cam_tf.right().as_vec3() * delta.x - cam_tf.forward().as_vec3() * delta.y;
+                let dir = cam_tf.right().as_vec3() * delta.x - cam_tf.forward().as_vec3() * delta.y;
                 let planar = Vec2::new(dir.x, dir.z);
                 if planar.length_squared() > 1e-9 {
                     sway.v += planar.normalize() * delta.length() * IMPULSE_PER_PX;
@@ -364,8 +358,14 @@ mod tests {
     fn 射线打中灯罩() {
         let ray = Ray3d::new(Vec3::new(0.0, 0.0, 2.0), Dir3::NEG_Z);
         assert!(ray_hits_sphere(&ray, Vec3::ZERO, 0.1), "正对着该中");
-        assert!(ray_hits_sphere(&ray, Vec3::new(0.05, 0.0, 0.0), 0.1), "擦边也算");
-        assert!(!ray_hits_sphere(&ray, Vec3::new(0.3, 0.0, 0.0), 0.1), "偏出去不算");
+        assert!(
+            ray_hits_sphere(&ray, Vec3::new(0.05, 0.0, 0.0), 0.1),
+            "擦边也算"
+        );
+        assert!(
+            !ray_hits_sphere(&ray, Vec3::new(0.3, 0.0, 0.0), 0.1),
+            "偏出去不算"
+        );
         assert!(
             !ray_hits_sphere(&ray, Vec3::new(0.0, 0.0, 3.0), 0.1),
             "在射线后面（相机这一侧）不算"

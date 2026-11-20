@@ -292,7 +292,10 @@ mod tests {
             let _ = app.world_mut().run_system_once(drive_closeup);
         }
         let cam = app.world().get::<Camera>(hand).expect("手牌相机还在");
-        assert!(cam.is_active, "近景结束后手牌层相机必须恢复（否则手牌从屏幕上消失）");
+        assert!(
+            cam.is_active,
+            "近景结束后手牌层相机必须恢复（否则手牌从屏幕上消失）"
+        );
         assert!(
             app.world().resource::<CloseUp>().elapsed.is_none(),
             "状态机没有复位：会一直停在收尾那一帧"

@@ -58,8 +58,12 @@ fn step(world: &mut World, dt: f32) {
     // 在做，测试里用"发牌那一段已经起来"来代替。
     world.run_system_once(flow::advance).unwrap();
     world.run_system_once(flow::update_gate).unwrap();
-    world.run_system_once(majiang_app::motion::begin_round_change).unwrap();
-    world.run_system_once(majiang_app::motion::finish_round_change).unwrap();
+    world
+        .run_system_once(majiang_app::motion::begin_round_change)
+        .unwrap();
+    world
+        .run_system_once(majiang_app::motion::finish_round_change)
+        .unwrap();
     // 收桌演完、`finish` 已经把发牌那一段接上；真 app 里紧接着 `sync_scene`
     // 会把发牌计划取走（这里手动取走，模拟那一步）。
     if world.resource::<Flow>().stage() == Stage::Dealing
@@ -148,9 +152,7 @@ fn 新开局的离场收牌入席再摆() {
     world.insert_resource(State::<majiang_app::AppState>::new(
         majiang_app::AppState::Menu,
     ));
-    world
-        .resource_mut::<majiang_app::menu::MenuLeave>()
-        .active = true;
+    world.resource_mut::<majiang_app::menu::MenuLeave>().active = true;
     step(&mut world, 0.05);
     let gate = *world.resource::<BoardGate>();
     assert_eq!(gate.stage, Stage::Leaving);
@@ -160,12 +162,9 @@ fn 新开局的离场收牌入席再摆() {
     // 镜头到位：状态切 Play、离场结束。
     // `session::enter_play` 在这一刻把新局装进桌面、并把 `FreshGame` 清掉 —— 测试里
     // 手工补这两步（不然门禁会一直以为"还没装"，桌面永远是空的）。
-    *world.resource_mut::<State<majiang_app::AppState>>() =
-        State::new(majiang_app::AppState::Play);
+    *world.resource_mut::<State<majiang_app::AppState>>() = State::new(majiang_app::AppState::Play);
     world.resource_mut::<majiang_app::session::FreshGame>().0 = false;
-    world
-        .resource_mut::<majiang_app::menu::MenuLeave>()
-        .active = false;
+    world.resource_mut::<majiang_app::menu::MenuLeave>().active = false;
     step(&mut world, 0.05);
     let gate = *world.resource::<BoardGate>();
     assert!(gate.pieces, "入席以后牌要摆回来");
@@ -181,9 +180,7 @@ fn 接着打的离场桌上留着牌() {
     world.insert_resource(State::<majiang_app::AppState>::new(
         majiang_app::AppState::Menu,
     ));
-    world
-        .resource_mut::<majiang_app::menu::MenuLeave>()
-        .active = true;
+    world.resource_mut::<majiang_app::menu::MenuLeave>().active = true;
     step(&mut world, 0.05);
     let gate = *world.resource::<BoardGate>();
     assert_eq!(gate.stage, Stage::Leaving);

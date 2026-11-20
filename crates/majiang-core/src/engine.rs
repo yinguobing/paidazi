@@ -685,7 +685,11 @@ impl Game {
             .as_ref()
             .ok_or_else(|| GameError("当前没有等待中的操作".into()))?;
         if pending.acting_seat() != seat {
-            return Err(GameError(format!("轮到 {}，不是 {}", pending.acting_seat(), seat)));
+            return Err(GameError(format!(
+                "轮到 {}，不是 {}",
+                pending.acting_seat(),
+                seat
+            )));
         }
 
         let start_len = self.log.len();

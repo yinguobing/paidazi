@@ -18,7 +18,25 @@ pub struct Built {
 }
 
 pub const LAYERS: &[Built] = &[
-    Built { id: "insects", path: "sfx/ambience/insects.ogg", loop_secs: 8.807, lufs: -25.9, gain_db: 0.0 },
-    Built { id: "leaves", path: "sfx/ambience/leaves.ogg", loop_secs: 7.557, lufs: -26.0, gain_db: -5.0 },
-    Built { id: "stream", path: "sfx/ambience/stream.ogg", loop_secs: 6.807, lufs: -26.0, gain_db: -11.0 },
+    Built {
+        id: "insects",
+        path: "sfx/ambience/insects.ogg",
+        loop_secs: 8.807,
+        lufs: -25.9,
+        gain_db: 0.0,
+    },
+    Built {
+        id: "leaves",
+        path: "sfx/ambience/leaves.ogg",
+        loop_secs: 7.557,
+        lufs: -26.0,
+        gain_db: -5.0,
+    },
+    Built {
+        id: "stream",
+        path: "sfx/ambience/stream.ogg",
+        loop_secs: 6.807,
+        lufs: -26.0,
+        gain_db: -11.0,
+    },
 ];

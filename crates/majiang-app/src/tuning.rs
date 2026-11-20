@@ -354,7 +354,10 @@ impl Tuning {
         }
         // （比如 `MJ3D_FAST=1 MJ3D_ANIM_SCALE=0.3` 就用 0.3）。
         if t.fast {
-            t.anim_scale = std::env::var("MJ3D_ANIM_SCALE").ok().and_then(|v| v.parse().ok()).unwrap_or(0.05);
+            t.anim_scale = std::env::var("MJ3D_ANIM_SCALE")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0.05);
             t.ai_delay_ms = Some(0.0);
             t.draw_pause_ms = Some(0.0);
         }

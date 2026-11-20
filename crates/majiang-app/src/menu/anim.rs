@@ -15,7 +15,10 @@ pub fn idle_sway(
 ) {
     if !*once {
         *once = true;
-        bevy::log::info!("idle_sway 开始跑，当前镜头 {:?}", camera.single().map(|t| t.translation).ok());
+        bevy::log::info!(
+            "idle_sway 开始跑，当前镜头 {:?}",
+            camera.single().map(|t| t.translation).ok()
+        );
     }
     let t = time.elapsed_secs();
     let offset = Vec3::new(

@@ -254,7 +254,12 @@ mod tests {
         let r = Rules::shanxi();
         assert_eq!(reserve_tiles(&r), 16, "8 墩 = 16 张");
         // 四个预设都走这条（其余三个是 `..Self::shanxi()`）
-        for preset in [Rules::shanxi(), Rules::taiyuan(), Rules::yuci(), Rules::changzhi()] {
+        for preset in [
+            Rules::shanxi(),
+            Rules::taiyuan(),
+            Rules::yuci(),
+            Rules::changzhi(),
+        ] {
             assert_eq!(preset.reserve_dun, 8, "{} 的牌尾保留", preset.name);
             assert_eq!(reserve_tiles(&preset), 16, "{} 的牌尾张数", preset.name);
         }

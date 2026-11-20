@@ -24,7 +24,9 @@ pub struct Saved {
 pub fn path() -> Option<std::path::PathBuf> {
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(std::path::PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config")))?;
+        .or_else(|| {
+            std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config"))
+        })?;
     Some(base.join("majiang-3d").join("resume.json"))
 }
 
@@ -83,14 +85,17 @@ pub fn load() -> Option<Saved> {
             .unwrap_or(0) as usize,
         carry: {
             let mut carry = [0i32; 4];
-            if let Some(arr) = series.and_then(|s| s.get("carry")).and_then(|x| x.as_array()) {
+            if let Some(arr) = series
+                .and_then(|s| s.get("carry"))
+                .and_then(|x| x.as_array())
+            {
                 for (i, v) in arr.iter().take(4).enumerate() {
                     carry[i] = v.as_i64().unwrap_or(0) as i32;
                 }
             }
             carry
         },
-            match_over: series
+        match_over: series
             .and_then(|s| s.get("match_over"))
             .and_then(|x| x.as_bool())
             .unwrap_or(false),
@@ -146,6 +151,9 @@ mod tests {
         };
         game.log.push(ev.clone());
         game.log.push(ev);
-        assert!(should_save(&game), "打完的一局必须还能存 —— 否则继续会回到旧档");
+        assert!(
+            should_save(&game),
+            "打完的一局必须还能存 —— 否则继续会回到旧档"
+        );
     }
 }

@@ -24,18 +24,17 @@ use bevy::post_process::bloom::Bloom;
 use bevy::post_process::dof::DepthOfField;
 
 mod anim;
-mod room;
 mod lamp;
+mod room;
 mod ui;
 
 // 拆出去之后这几个名字还从 `menu::` 拿得到（main.rs / devhooks.rs 都这么用）
 pub use anim::{enter_anim, idle_sway, leave_anim};
-pub use room::{enter, exit};
 pub use lamp::{
-    LampPivot, LampShade, LampSway, MenuFadeLevels, MenuLampLevel, MenuLampLight,
-    fade_menu_lamp,
+    LampPivot, LampShade, LampSway, MenuFadeLevels, MenuLampLevel, MenuLampLight, fade_menu_lamp,
     fade_menu_overlay, fade_menu_post, sway_lamp,
 };
+pub use room::{enter, exit};
 pub use ui::{menu_input, sync_menu, sync_sideboard, sync_version, tune_keys};
 
 use crate::tuning::tuning;
@@ -64,8 +63,6 @@ fn env_vec3(key: &str, default: Vec3) -> Vec3 {
 /// 灯罩下沿半径（`frustum(0.072, 0.128, ..)` 的下口）
 const SHADE_R: f32 = 0.128;
 
-
-
 /// 那盏聚光灯（吊灯）的高度。
 ///
 /// `scene::LAMP_HEIGHT` 是私有的，这里按同一套换算再写一次：地板 -0.72 + 1.95。
@@ -79,7 +76,6 @@ const LAMP_LIGHT_Y: f32 = -0.72 + 1.95;
 const WALL_FRONT_Z: f32 = -2.60;
 const WALL_LEFT_X: f32 = -3.10;
 const WALL_H: f32 = 3.8;
-
 
 // --- 组件 / 资源 ---------------------------------------------------------
 
@@ -142,7 +138,6 @@ pub struct MenuLeave {
     pub t: f32,
     pub active: bool,
 }
-
 
 /// 反向过渡：从牌局坐姿退到菜单机位，0.9 s，文字淡入。
 ///
@@ -386,8 +381,6 @@ pub struct MenuBackdrop {
 
 // --- 摆景 ---------------------------------------------------------------
 
-
-
 /// 一页的容器（换页时切 `Display`）
 #[derive(Component)]
 pub struct MenuPageRoot(pub u8);
@@ -477,7 +470,9 @@ pub fn setting_value(act: MenuAct, settings: &MenuSettings, rule: usize) -> Stri
             };
             format!("{word} · {ms:.0} ms")
         }
-        MenuAct::HintCycle => hint_name(settings.inner.hint.unwrap_or(crate::hint::Hint::Off)).to_string(),
+        MenuAct::HintCycle => {
+            hint_name(settings.inner.hint.unwrap_or(crate::hint::Hint::Off)).to_string()
+        }
         _ => {
             let _ = rule;
             String::new()
@@ -615,12 +610,6 @@ const TEXT: Color = Color::srgba(0.93, 0.90, 0.83, 0.96);
 const DIM: Color = Color::srgba(0.93, 0.90, 0.83, 0.52);
 /// 铜：分隔线
 const BRASS: Color = Color::srgba(0.690, 0.541, 0.275, 0.8);
-
-
-
-
-
-
 
 /// 执行一个菜单动作（鼠标、键盘、验收脚本共用同一条路径）
 #[allow(clippy::too_many_arguments)]
@@ -817,7 +806,8 @@ mod tests {
     fn 规矩只有一套且只读() {
         let acts: Vec<MenuAct> = page_items(3).into_iter().map(|(_, a)| a).collect();
         assert!(
-            acts.iter().all(|a| *a == MenuAct::Noop || *a == MenuAct::Back),
+            acts.iter()
+                .all(|a| *a == MenuAct::Noop || *a == MenuAct::Back),
             "规矩页不能有能改值/换规矩的条目"
         );
         // 设置页也不能再有"规矩"入口

@@ -137,8 +137,7 @@ pub fn setup(
             unlit: true,
             ..default()
         })),
-        Transform::from_translation(eye + forward * BACKDROP_DIST)
-            .looking_at(eye, Vec3::Y),
+        Transform::from_translation(eye + forward * BACKDROP_DIST).looking_at(eye, Vec3::Y),
         bevy::light::NotShadowCaster,
     ));
 
@@ -175,8 +174,7 @@ pub fn setup(
     // 用户 2026-11-20："loading 界面的牌，牌身不是两段的，和游戏界面的不一样。"
     let body_scaled = crate::scene::scaled_mesh(crate::tile_mesh::body_mesh(), zoom);
     let thick = crate::scene::TILE_T / TILE_SCALE * zoom.x; // 放大后的牌厚
-    let (body_front, body_back) =
-        crate::scene::split_body_z(&body_scaled, -thick / 6.0);
+    let (body_front, body_back) = crate::scene::split_body_z(&body_scaled, -thick / 6.0);
     let body_front = meshes.add(body_front);
     let body_back = meshes.add(body_back);
     // 牌面要切线 + 法线图：这一屏的牌放大 2.6 倍、又被一盏主光和一盏轮廓光夹着打，
@@ -191,7 +189,10 @@ pub fn setup(
             .with_generated_tangents()
             .expect("加载牌的牌面网格生成切线失败"),
     );
-    let back = meshes.add(crate::scene::scaled_mesh(crate::tile_mesh::back_mesh(), zoom));
+    let back = meshes.add(crate::scene::scaled_mesh(
+        crate::tile_mesh::back_mesh(),
+        zoom,
+    ));
     let _ = TILE_T;
 
     let ivory = materials.add(StandardMaterial {
@@ -424,7 +425,10 @@ pub fn animate_tile(
 }
 
 /// 把 `FadeAlpha` 写进黑场的底色
-pub fn apply_fade(alpha: Res<FadeAlpha>, mut fades: Query<&mut BackgroundColor, With<LoadingFade>>) {
+pub fn apply_fade(
+    alpha: Res<FadeAlpha>,
+    mut fades: Query<&mut BackgroundColor, With<LoadingFade>>,
+) {
     let a = alpha.0.clamp(0.0, 1.0);
     let want = BackgroundColor(Color::srgba(0.0, 0.0, 0.0, a));
     for mut bg in &mut fades {
