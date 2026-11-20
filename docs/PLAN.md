@@ -5362,3 +5362,20 @@ TRACE 里一眼就能看见：
 
 详细到具体文件、URL、处理步骤的版本一直在 `assets/NOTICE.md`，菜单页只写"谁的东西、
 什么授权"这一层。
+
+#### 修：点"作者主页"把浏览器的报错写进了我们的日志（2026-11-20，用户报的）
+
+用户贴的：
+
+```
+打开作者主页：https://yinguobing.cn
+Opening in existing browser session.
+[394531:...:ERROR:content/zygote/zygote_linux.cc:662] write: Broken pipe (32)
+```
+
+`xdg-open` 起了浏览器，但子进程**继承了我们这桌终端的 stdio** —— Chrome 一说话就往
+我们的日志里写（还混进 `Broken pipe`、zygote 的报错），看着像游戏崩了。
+
+修法：三路 stdio 全接 `/dev/null`（`stdin/stdout/stderr = Stdio::null()`）。
+跟浏览器共用终端本来就不是我们要的；日志里只留我们自己那行 `打开作者主页：…`。
+实测：动作触发后浏览器照常打开，我们这边 0 行噪声。

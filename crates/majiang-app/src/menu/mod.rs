@@ -685,7 +685,17 @@ pub fn apply(
             // 不值得为一颗菜单项弹错误框 —— 日志里留一行就够。
             const HOME: &str = "https://yinguobing.cn";
             info!("打开作者主页：{HOME}");
-            if let Err(e) = std::process::Command::new("xdg-open").arg(HOME).spawn() {
+            // **三路 stdio 全接 /dev/null**：`xdg-open` 会把浏览器接进我们这桌
+            // 终端继承的 fd 上 —— Chrome 一说话就往我们的日志里写
+            // `Opening in existing browser session.`、zygote 的 `Broken pipe`
+            // （用户 2026-11-20 报的）。跟浏览器共用终端不是我们想要的。
+            if let Err(e) = std::process::Command::new("xdg-open")
+                .arg(HOME)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+            {
                 warn!("打不开浏览器（{e}）");
             }
         }
