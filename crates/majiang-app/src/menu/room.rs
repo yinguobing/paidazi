@@ -561,11 +561,18 @@ fn spawn_text(
     let root = commands
         .spawn((
             MenuUi,
+            MenuRootBox,
+            // 整屏一列，高度由内容决定，**靠 `top`/`bottom` 切换锚点**：
+            // 首页底对齐（压在桌面亮区上），二级页顶端对齐（条目往下长）。
+            //
+            // 别用 `padding: percent(..)` 做垂直定位：Bevy 的百分比内边距按
+            // 包含块的**宽度**算（CSS 同此），在 16:9 的窗口里会凭空多出 600 多像素 ——
+            // 2026-11-20 试过，整个块被顶到画面上半截。
             Node {
                 position_type: PositionType::Absolute,
                 left: percent(0.0),
-                width: percent(100.0),
                 bottom: percent(26.0),
+                width: percent(100.0),
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::Center,
                 row_gap: px(6),
@@ -754,25 +761,6 @@ fn spawn_text(
                         ));
                     }
                 });
-            }
-            // 规矩页：底部一行说明（跟着焦点走）
-            if page == 3 {
-                list_cmd.spawn((
-                    MenuRuleHint,
-                    Text::new(""),
-                    TextFont {
-                        font: font.clone(),
-                        font_size: FontSize::Px(17.0),
-                        ..default()
-                    },
-                    TextColor(DIM),
-                    TextLayout::new(Justify::Center, LineBreak::WordBoundary),
-                    Node {
-                        width: px(600),
-                        margin: UiRect::top(px(14)),
-                        ..default()
-                    },
-                ));
             }
         });
     }

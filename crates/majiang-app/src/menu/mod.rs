@@ -178,13 +178,17 @@ pub struct MenuFill {
     pub row: u8,
 }
 
-/// 规矩页底部那行说明（跟着焦点走）
-#[derive(Component)]
-pub struct MenuRuleHint;
-
 /// 屏幕底部的操作提示（跟着页变：设置页多一句"←→ 调值"）
 #[derive(Component)]
 pub struct MenuFooter;
+
+/// 菜单文字那一列的外框：整屏一列，**按页决定顶部对齐还是底部对齐**。
+///
+/// 首页是"电影式"的，压在桌面亮区上（底对齐）；二级页（设置/关于/规矩）改成
+/// **顶端对齐**：标题固定在上方，条目往下长。以前整个块是底对齐的，条目一多就
+/// 整体往上顶 —— 三五行还能看，十几行会把标题顶进灯罩里（用户 2026-11-20 提的）。
+#[derive(Component)]
+pub struct MenuRootBox;
 
 /// 当前页 / 焦点 / 这一页的条目（按显示顺序）
 #[derive(Resource)]

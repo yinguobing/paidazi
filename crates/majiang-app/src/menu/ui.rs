@@ -151,6 +151,26 @@ pub fn menu_input(
     }
 }
 
+/// 条目行的查询
+type ItemQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static MenuItem,
+        &'static UiGlobalTransform,
+        &'static Visibility,
+        &'static mut Node,
+    ),
+    (Without<MenuPageRoot>, Without<MenuRootBox>),
+>;
+/// 每页容器的查询
+type PageQuery<'w, 's> = Query<
+    'w,
+    's,
+    (&'static MenuPageRoot, &'static mut Node),
+    (Without<MenuItem>, Without<MenuRootBox>),
+>;
 /// 行内零件的查询（Clippy：类型太长，拆别名）
 type RowPartQuery<'w, 's> = Query<
     'w,
@@ -168,7 +188,11 @@ type FillQuery<'w, 's> = Query<
     'w,
     's,
     (&'static MenuFill, &'static mut Node),
-    (Without<MenuItem>, Without<MenuPageRoot>),
+    (
+        Without<MenuItem>,
+        Without<MenuPageRoot>,
+        Without<MenuRootBox>,
+    ),
 >;
 /// 标题的查询
 type TitleQuery<'w, 's> = Query<
@@ -179,30 +203,26 @@ type TitleQuery<'w, 's> = Query<
         &'static mut TextFont,
         &'static mut TextColor,
     ),
-    (With<MenuTitle>, Without<MenuRowPart>, Without<MenuRuleHint>),
+    (With<MenuTitle>, Without<MenuRowPart>, Without<MenuFooter>),
 >;
-/// 页脚提示的查询
-type FooterQuery<'w, 's> = Query<
+/// 两条脚注（底部操作提示 / 规矩页的"Esc 返回"）合成一个查询：都是 `Text`，
+/// 靠 `Has<MenuFooter>` 区分。合成一个是为了省参数 —— Bevy 的系统参数上限是 16。
+type NoteQuery<'w, 's> = Query<
     'w,
     's,
     &'static mut Text,
-    (
-        With<MenuFooter>,
-        Without<MenuRowPart>,
-        Without<MenuTitle>,
-        Without<MenuRuleHint>,
-    ),
+    (With<MenuFooter>, Without<MenuTitle>, Without<MenuRowPart>),
 >;
-/// 规矩页脚注的查询
-type HintQuery<'w, 's> = Query<
+/// 外框：按页切"底部对齐 / 顶端对齐"
+type RootQuery<'w, 's> = Query<
     'w,
     's,
-    &'static mut Text,
+    &'static mut Node,
     (
-        With<MenuRuleHint>,
-        Without<MenuTitle>,
-        Without<MenuRowPart>,
-        Without<MenuFooter>,
+        With<MenuRootBox>,
+        Without<MenuItem>,
+        Without<MenuPageRoot>,
+        Without<MenuFill>,
     ),
 >;
 
@@ -217,17 +237,17 @@ pub fn sync_menu(
     nav: Res<MenuNav>,
     choice: Res<MenuChoice>,
     settings: Res<MenuSettings>,
-    mut items: Query<(Entity, &MenuItem, &UiGlobalTransform, &Visibility, &mut Node), Without<MenuPageRoot>>,
+    mut items: ItemQuery,
     mut parts: RowPartQuery,
     mut tracks: Query<(&MenuTrack, &mut BackgroundColor)>,
     mut fills: FillQuery,
-    mut pages: Query<(&MenuPageRoot, &mut Node), Without<MenuItem>>,
+    mut pages: PageQuery,
     mut title: TitleQuery,
-    mut hint: HintQuery,
+    mut notes: NoteQuery,
+    mut root: RootQuery,
     live: Option<Res<crate::session::Live>>,
     saved: Option<Res<crate::session::PendingResume>>,
     table: Option<Res<crate::play::Table>>,
-    mut footer: FooterQuery,
     mut flash: Local<Flash>,
 ) {
     // 换页：`Display::None` 而不是 `Visibility::Hidden`（后者仍占布局）
@@ -349,7 +369,6 @@ pub fn sync_menu(
 
     for (page, row, text, value, frac, focused) in &item_rows {
         let copper = *page == 1 && flashing && *focused;
-        let _ = &mut footer;
         for (part, mut t, mut color, mut font) in &mut parts {
             if part.page != *page || part.row != *row {
                 continue;
@@ -430,31 +449,40 @@ pub fn sync_menu(
         }
     }
 
-    // 页脚：按页给操作提示
-    if let Ok(mut text) = footer.single_mut() {
-        let fades = page_fade;
-        let _ = fades;
-        let want = match nav.page {
-            0 => "↑↓ 选择 · Enter 确认 · Esc 继续对局",
-            1 => "↑↓ 选择 · ←→ 调值 · Enter 确认 · Esc 返回",
-            _ => "↑↓ 选择 · Enter 确认 · Esc 返回",
-        };
-        if text.0 != want {
-            text.0 = want.to_string();
+    // 两条脚注：底部操作提示 / 规矩页的"Esc 返回"
+    let footer_want = match nav.page {
+        0 => "↑↓ 选择 · Enter 确认 · Esc 继续对局",
+        1 => "↑↓ 选择 · ←→ 调值 · Enter 确认 · Esc 返回",
+        _ => "↑↓ 选择 · Enter 确认 · Esc 返回",
+    };
+    for mut text in &mut notes {
+        if text.0 != footer_want {
+            text.0 = footer_want.to_string();
         }
     }
 
-    // 规矩页底部一行小字（只读页，没有可改的项）
-    if let Ok(mut text) = hint.single_mut() {
-        let want = if nav.page == 3 {
-            "Esc 返回"
+    // 外框：首页底对齐（压在桌面亮区上），二级页**顶端对齐** —— 条目往下长，
+    // 多几项也不会把标题往上顶（以后条目变多就靠这个）。
+    if let Ok(mut node) = root.single_mut() {
+        // 首页：贴底（压在桌面亮区上）；二级页：贴顶（条目往下长，多几项也不会顶到灯罩）
+        //
+        // 那个 33.5% 不是随手写的：吊灯灯罩在屏幕上的下沿量出来在 31.6%（1440 高、坐姿机位），
+        // 再留 2% 的呼吸 —— 顶端对齐也不能把标题压到灯上（用户 2026-11-20：
+        // "设置界面有点问题：挡住吊灯了"）。
+        let (top, bottom) = if nav.page == 0 {
+            (Val::Auto, percent(26.0))
         } else {
-            ""
+            (percent(33.5), Val::Auto)
         };
-        if text.0 != want {
-            text.0 = want.to_string();
+        if node.top != top {
+            node.top = top;
+        }
+        if node.bottom != bottom {
+            node.bottom = bottom;
         }
     }
+
+
 
     // 标题：首页大字「牌搭子」，二级/三级页是这一页的名字（小一号）
     let (want_text, want_px) = match nav.page {
