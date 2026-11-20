@@ -463,7 +463,14 @@ fn layout_hands(
         // 所以"开局"恰好就是"一条日志都没有"；打掉第一张以后就再也不成立了。
         let opening = game.log.is_empty();
         let separate = drawn_here.is_some() && !opening;
-        let drawn = drawn_here.filter(|_| separate && seat == 0);
+        // "摸进来那张"要不要从序列里抽出来、隔一条缝摆在最右边：
+        //
+        // - 自己那手（手牌层）一直是这样（欢乐麻将的排法）；
+        // - **报听的人手牌锁死了**，新摸的牌不该插进排好的序列里 —— 真实牌桌上
+        //   报听以后只能把摸到的牌搁在右手边想一想，然后打出去。AI 也是人，
+        //   以前它摸完直接插进有序位、再打出来，看着就是"先归位再打"（用户 2026-11-20）。
+        let locked = game.players[seat].declared;
+        let drawn = drawn_here.filter(|_| separate && (seat == 0 || locked));
         let drawn = drawn.filter(|t| tiles.contains(t)).and_then(|t| {
             let pos = tiles.iter().position(|x| *x == t)?;
             Some(tiles.remove(pos))
@@ -505,22 +512,42 @@ fn layout_hands(
             // 报听了要把手牌扣倒 —— 但只扣**别家**的。自己那手还得看：
             // 报听以后虽然不改牌，也得知道自己在等哪张。
             let declared = game.players[seat].declared && !hand_layer;
-            let standing = if hand_layer {
-                let gap = if drawn.is_some() {
-                    scene::HAND_DRAWN_GAP
-                } else {
-                    0.0
-                };
-                scene::hand_overlay_pose(i, count, gap)
+            // 摸进来那张前面的缝（没有就是 0）
+            let gap = if drawn.is_some() {
+                scene::HAND_DRAWN_GAP
             } else {
-                scene::hand_pose(seat, i, count)
+                0.0
+            };
+            // **锁死的手牌不动**：报听以后那 13 张是钉住的，新摸的牌只能搁在
+            // 右手边（`locked_row`）—— 不许把整排重新居中、也不许插进序列里。
+            let locked_row = locked && drawn.is_some() && !hand_layer && !reveal;
+            let standing = if hand_layer {
+                scene::hand_overlay_pose(i, count, gap)
+            } else if locked_row {
+                if i + 1 == count {
+                    // 摸到的那张：排在 13 张的右边缘之外，中间留一条缝
+                    let mut tf = scene::hand_lay_pose(seat, count - 2, count - 1);
+                    tf.translation += scene::seat_facing(seat)
+                        * Vec3::X
+                        * (scene::TILE_PITCH + scene::HAND_DRAWN_GAP);
+                    tf
+                } else {
+                    // 原来的 13 张：按 13 张的排法摆，一张都不许挪
+                    scene::hand_lay_pose(seat, i, count - 1)
+                }
+            } else {
+                scene::hand_pose_gap(seat, i, count, gap)
             };
             let pose = if reveal {
                 // 摊牌：四家一样，躺平、面朝上
                 scene::hand_reveal_pose(seat, i, count)
             } else if declared {
                 // 报听（局还没完）：真躺平、背朝上
-                scene::hand_lay_pose(seat, i, count)
+                if locked_row {
+                    standing
+                } else {
+                    scene::hand_lay_pose_gap(seat, i, count, gap)
+                }
             } else {
                 standing
             };
@@ -541,7 +568,7 @@ fn layout_hands(
                     // 报听那家已经躺平、背朝上：翻个面就行（再"倒下"会扭成麻花）。
                     // 起点必须是"背朝上"那个朝向，终点是布局给的"面朝上"
                     placement.anims.push(Anim::Flip {
-                        from: scene::hand_lay_pose(seat, i, count).rotation,
+                        from: scene::hand_lay_pose_gap(seat, i, count, gap).rotation,
                         delay: 0.0,
                     });
                 } else {
@@ -554,9 +581,13 @@ fn layout_hands(
             }
 
             // 摸牌 / 发牌是同一条路：都是"这张牌从牌墙里的某一格，飞到我手里"
-            let is_drawn = if hand_layer {
+            let is_drawn = if hand_layer || drawn.is_some() {
+                // 摸到的那张已经被单独拎到最右边（最后一格）：**只认位置，别认牌面**。
+                // 手里本来就有一张同牌面的牌时，按牌面认会把两张都当成"刚摸的"——
+                // 于是手牌里那张凭空消失、墙上同时飞来两张（用户 2026-11-20 报的）。
                 drawn.is_some() && i + 1 == count
             } else {
+                // 没被单独拎出来（别家没报听、按序归位）：只能按牌面认。
                 // 开局那 14 张都是发出来的（`separate` 为假），不是"摸了一张"
                 separate && Some(tile) == drawn_here
             };
@@ -571,11 +602,17 @@ fn layout_hands(
             //
             // 一手最多一张在飞，但同牌面的可能有第二张 —— 用 `consumed` 保证
             // 一条记录只认一张牌，不然两张会一起从墙上飞过来。
-            let resume_at = mem
-                .flying
-                .iter()
-                .enumerate()
-                .position(|(k, f)| f.seat == seat && f.tile == tile && !consumed.contains(&k));
+            // 摸到的那张被拎到最右边时，同牌面的手牌（还在序列里）**不许认领**
+            // 那条"还在飞"的记录 —— 它只属于最右边那一张。
+            let can_resume = drawn.is_none() || i + 1 == count;
+            let resume_at = if can_resume {
+                mem.flying
+                    .iter()
+                    .enumerate()
+                    .position(|(k, f)| f.seat == seat && f.tile == tile && !consumed.contains(&k))
+            } else {
+                None
+            };
             let resuming = resume_at.map(|k| {
                 consumed.push(k);
                 let f = &mem.flying[k];
@@ -2304,6 +2341,168 @@ mod tests {
             }
         }
         panic!("找不到这种局面：下家报听后轮到他打牌");
+    }
+
+    /// 报听（手牌锁死）以后摸到的那张：**不进排序序列**，单独摆在最右边留一条缝。
+    ///
+    /// 用户 2026-11-20："AI 听牌后摸到的牌会先放入手牌的正确位置（排序后），然后再打出。
+    /// 实际上听牌后手牌应当锁死，摸到的牌应当在手牌最右侧短暂停留，然后打出。"
+    #[test]
+    fn 报听后摸到的牌不进手牌序列() {
+        let game = declared_after_discard();
+        let Some(majiang_core::engine::Pending::Turn {
+            seat: 1,
+            drawn: Some(drawn),
+            ..
+        }) = game.pending.clone()
+        else {
+            panic!("这一手该是\"座位 1 摸完了\"");
+        };
+        let ps = layout(&game, 0, 1, None, &mut SceneMemory::default(), Cfg::default());
+        let hand: Vec<&Placement> = ps
+            .iter()
+            .filter(|p| matches!(p.key, PlaceKey::Hand { seat: 1, .. }))
+            .collect();
+        assert_eq!(hand.len(), 14, "报听那家手里该是 14 张（摸了一张）");
+        let last = *hand.last().unwrap();
+        assert_eq!(last.tile, drawn, "最右边那张应该就是刚摸的");
+        // 位置 = 13 张那排的右边缘之外，再留一条缝
+        let mut want = scene::hand_lay_pose(1, 12, 13);
+        want.translation +=
+            scene::seat_facing(1) * Vec3::X * (scene::TILE_PITCH + scene::HAND_DRAWN_GAP);
+        assert!(
+            (last.pose.translation - want.translation).length() < 1e-6,
+            "摸到的牌该单独摆在 13 张的右手边（{:?} vs {:?}）",
+            last.pose.translation,
+            want.translation
+        );
+        // **锁死的那 13 张一张都不许挪**：跟"手里只有 13 张时"的位置完全一样
+        for (i, p) in hand.iter().take(13).enumerate() {
+            let base = scene::hand_lay_pose(1, i, 13);
+            assert!(
+                (p.pose.translation - base.translation).length() < 1e-6,
+                "第 {i} 张被挪动了：{:?} vs {:?}",
+                p.pose.translation,
+                base.translation
+            );
+        }
+        // 而且跟前面那格之间**多出一条缝**
+        let prev = hand[12].pose.translation;
+        let dist = (last.pose.translation - prev).length();
+        assert!(
+            dist > scene::TILE_PITCH * 1.2,
+            "摸牌缝没留出来（间距 {dist:.4}，牌距 {:.4}）",
+            scene::TILE_PITCH
+        );
+    }
+
+    /// 报听后摸到一张**手里已经有的同牌面**：不能当成两张一起"摸到"。
+    ///
+    /// 用户 2026-11-20："如果摸到的牌与手牌是相同的花色，手牌里的那张牌会消失，
+    /// 然后牌墙上有两张牌飞到了对应的位置。" 根因是入场动画按**牌面**认「刚摸的那张」，
+    /// 同牌面两张都命中。
+    #[test]
+    fn 报听后摸到同牌面不会认错两张() {
+        // 找一个「座位 1 报听、摸到的牌手里本来就有」的局面
+        let mut found = None;
+        for seed in 1..600u32 {
+            for id in 0..34u8 {
+                let mut game = Game::new(Rules::shanxi(), seed, crate::play::seats(), 0);
+                game.start();
+                if game.players[0].hand[id as usize] == 0 {
+                    continue;
+                }
+                game.players[1].declared = true;
+                if game.act(0, Action::discard(Tile::new(id))).is_err() {
+                    continue;
+                }
+                let Some(majiang_core::engine::Pending::Turn { seat: 1, drawn: Some(d), .. }) =
+                    game.pending.clone()
+                else {
+                    continue;
+                };
+                if game.players[1].hand[d.id()] >= 1 {
+                    found = Some(game);
+                    break;
+                }
+            }
+            if found.is_some() {
+                break;
+            }
+        }
+        let game = found.expect("找不到「报听后摸到同牌面」的局面");
+        let Some(majiang_core::engine::Pending::Turn {
+            seat: 1,
+            drawn: Some(drawn),
+            ..
+        }) = game.pending.clone()
+        else {
+            unreachable!()
+        };
+        let ps = layout(&game, 0, 1, None, &mut SceneMemory::default(), Cfg::default());
+        let hand: Vec<&Placement> = ps
+            .iter()
+            .filter(|p| matches!(p.key, PlaceKey::Hand { seat: 1, .. }))
+            .collect();
+        assert_eq!(hand.len(), 14);
+        // 同牌面两张都在：13 张序列里那张 + 最右边那张
+        let same: Vec<&&Placement> = hand.iter().filter(|p| p.tile == drawn).collect();
+        assert_eq!(same.len(), 2, "同牌面的两张都得在桌上（{:?}）", drawn);
+        assert_eq!(hand[13].tile, drawn, "最右边那张才是刚摸的");
+        // **只有最右边那一张**带入场动画（飞牌/升起）
+        let with_entry: Vec<usize> = hand
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| {
+                p.anims.iter().any(|a| {
+                    matches!(
+                        a,
+                        Anim::Fly { .. } | Anim::Rise { .. } | Anim::FlyLeg { .. }
+                    )
+                })
+            })
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(
+            with_entry,
+            vec![13],
+            "只有「刚摸的那张」该有入场动画，实际带动画的是 {with_entry:?}"
+        );
+    }
+
+    /// 对照：**没报听**的时候，摸到的那张照常归位排序（不单独摆在右边）。
+    #[test]
+    fn 没报听时摸到的牌照常归位() {
+        let mut game = declared_after_discard();
+        game.players[1].declared = false;
+        let Some(majiang_core::engine::Pending::Turn {
+            seat: 1,
+            drawn: Some(drawn),
+            ..
+        }) = game.pending.clone()
+        else {
+            panic!("这一手该是\"座位 1 摸完了\"");
+        };
+        let ps = layout(&game, 0, 1, None, &mut SceneMemory::default(), Cfg::default());
+        let hand: Vec<&Placement> = ps
+            .iter()
+            .filter(|p| matches!(p.key, PlaceKey::Hand { seat: 1, .. }))
+            .collect();
+        assert_eq!(hand.len(), 14);
+        // 摸到的牌应该落在它"排好序该在"的那一格上
+        let mut sorted = from_counts(&game.players[1].hand);
+        sorted.sort();
+        let rank = sorted.iter().position(|t| *t == drawn).expect("手里该有这张");
+        assert_eq!(
+            hand[rank].tile, drawn,
+            "没报听时该按牌面排在序列里（第 {rank} 格）"
+        );
+        // 最后一格没有额外的缝
+        let want = scene::hand_pose(1, 13, 14).translation;
+        assert!(
+            (hand[13].pose.translation - want).length() < 1e-6,
+            "没报听时不该留摸牌缝"
+        );
     }
 
     /// 和牌时扣倒的手牌只能翻面：它已经躺平了，再走"从立牌倒下"会扭成一团麻花。

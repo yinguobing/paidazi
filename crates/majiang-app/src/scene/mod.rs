@@ -898,8 +898,8 @@ fn hand_row_offset(index: usize, count: usize, gap_before_last: f32) -> f32 {
 }
 
 /// 排一行牌的位置（立起来、面向该座位）。
-fn hand_transform(seat: usize, index: usize, count: usize) -> Transform {
-    let offset = hand_row_offset(index, count, 0.0);
+fn hand_transform_gap(seat: usize, index: usize, count: usize, gap: f32) -> Transform {
+    let offset = hand_row_offset(index, count, gap);
     let inset = TABLE_SIZE / 2.0 - HAND_INSET;
     // 座位本地坐标：+x 是右手边，+z 是朝外
     let local = Vec3::new(offset, TILE_H / 2.0, inset);
@@ -907,6 +907,10 @@ fn hand_transform(seat: usize, index: usize, count: usize) -> Transform {
     let rot = seat_facing(seat) * Quat::from_rotation_x(-HAND_TILT_DEG.to_radians());
     // 手牌不严格遵循透视，比例就是牌本身的大小（曾经写死过 1.2 倍，早撤了）
     Transform::from_translation(pos + Vec3::Y * TABLE_TOP_Y).with_rotation(rot)
+}
+
+fn hand_transform(seat: usize, index: usize, count: usize) -> Transform {
+    hand_transform_gap(seat, index, count, 0.0)
 }
 
 // --- 场景搭建 ----------------------------------------------------------
@@ -1644,17 +1648,29 @@ pub fn hand_pose(seat: usize, index: usize, count: usize) -> Transform {
     hand_transform(seat, index, count)
 }
 
+/// 同一排手牌，但**最后一张前面留一条缝**（摸进来那张单独摆在最右边）。
+///
+/// 报听以后手牌是锁死的：新摸的牌不该插进排好的序列里，跟真牌桌上一样先搁在
+/// 右手边"想一想"，然后打出去（用户 2026-11-20："模拟人类思考过程"）。
+pub fn hand_pose_gap(seat: usize, index: usize, count: usize, gap: f32) -> Transform {
+    hand_transform_gap(seat, index, count, gap)
+}
+
 /// 报听后扣倒的手牌：躺平、背朝上，还摆在自己手牌那一行。
 ///
 /// 朝向跟牌墙一样（绕 X 转 +90°），所以看到的就是一片牌背 —— 真牌桌上
 /// 报了听就把牌扣下，等那张牌来。
-pub fn hand_lay_pose(seat: usize, index: usize, count: usize) -> Transform {
-    let offset = hand_row_offset(index, count, 0.0);
+pub fn hand_lay_pose_gap(seat: usize, index: usize, count: usize, gap: f32) -> Transform {
+    let offset = hand_row_offset(index, count, gap);
     let inset = TABLE_SIZE / 2.0 - HAND_INSET;
     let local = Vec3::new(offset, TILE_T / 2.0, inset);
     let pos = seat_facing(seat) * local;
     let rot = seat_facing(seat) * Quat::from_rotation_x(PI / 2.0);
     Transform::from_translation(pos + Vec3::Y * TABLE_TOP_Y).with_rotation(rot)
+}
+
+pub fn hand_lay_pose(seat: usize, index: usize, count: usize) -> Transform {
+    hand_lay_pose_gap(seat, index, count, 0.0)
 }
 
 /// 报听后扣倒的牌**摊开**时：还是躺平，但面朝上（跟副露同一个朝向）。
