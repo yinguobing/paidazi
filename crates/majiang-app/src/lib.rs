@@ -160,6 +160,7 @@ pub fn run() {
     .init_resource::<settle::SettleView>()
     .init_resource::<motion::RoundChange>()
     .init_resource::<flow::BoardGate>()
+    .init_resource::<audio::ShuffleAt>()
     .init_resource::<debug_layout::DebugLayout>()
     .init_resource::<mechanism::PlateFocus>()
     // 主菜单：加载 → 菜单 → 牌局。`Boot` 是默认，`boot_gate` 把素材等齐了才切出来

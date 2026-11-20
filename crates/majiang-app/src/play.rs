@@ -113,8 +113,6 @@ pub struct Table {
     pub toast: Option<(String, f32)>,
     pub autoplay: bool,
     pub result_logged: bool,
-    /// 刚开局/换局，欠一声洗牌
-    pub shuffle_pending: bool,
     /// 开局发牌动画的计划。重建场景时演一次，演完取走。
     pub deal: Option<DealPlan>,
     /// 发牌动画还没演完（这段时间不接受点击，AI 也不出牌 ——
@@ -152,7 +150,6 @@ impl Table {
             toast: None,
             autoplay,
             result_logged: false,
-            shuffle_pending: false,
             deal: None,
             deal_busy: None,
             hold,
@@ -259,7 +256,6 @@ pub fn start_game(
         table.game.phase = majiang_core::engine::Phase::Ended;
     }
     table.record = crate::replay::Record::new(seed, dealer, tuning().circle, tuning().rule.clone());
-    table.shuffle_pending = true;
     // 装世界只有一份清单（见 `session::install_game`）：牌局 + 音效库 + 环境声 +
     // 念牌音 + 混音(带玩家设置) + 时钟。以前这段在这里、重放分支、
     // 从存档继续分支各写一遍，三份还不一样
@@ -499,7 +495,6 @@ fn start_round(table: &mut Table, dealer: usize, circle: usize) {
     table.hover = None;
     table.dirty = true;
     table.result_logged = false;
-    table.shuffle_pending = true;
     begin_deal(table, deal);
     table.ai_timer.reset();
 }

@@ -609,7 +609,7 @@ impl AudioClock {
     }
 }
 
-/// 延迟播放队列。现在只有摸牌用它（上家打牌要落地，下家才摸）。
+/// 延迟播放队列：摸牌（上家打牌落地、下家才摸）和发牌前的洗牌声。
 #[derive(Resource, Default)]
 pub struct DelayedSfx {
     pub due: Vec<DueSound>,
@@ -704,43 +704,44 @@ pub fn play_delayed_sfx(
     }
 }
 
-/// 洗牌声：开局、换局、再来一将各响一次。/// 洗牌声：开局、换局、再来一将各响一次。
+/// 发牌开始时该响的那一声洗牌。
 ///
-/// 以前 `shuffle_pending` 这个字段只是被设成 true，没人读 —— 换局其实是静音的，
-/// 只有第一次开局在加载界面那边顺手放了一声。
+/// 谁开始演发牌（`sync_scene` 拿到 `DealPlan` 的那一帧），谁把**绝对时刻**填进来
+/// —— 牌墙升起 + 停顿之后。`play_shuffle` 只负责把它排进延迟队列。
+///
+/// 用户 2026-11-20："牌下沉与牌墙升起的声音和洗牌声音是不一样的，所以，请将洗牌声
+/// 赋予发牌动画，并调整发牌动画时间，使之与洗牌声音长度一致。"
+/// 三段动画里只有最后一段（发牌）配洗牌声；收桌和墙升起是桌面机关，不配。
+#[derive(Resource, Default, Debug)]
+pub struct ShuffleAt(pub Option<f32>);
+
+/// 洗牌声：**发牌那一段**的声音（开局、换局、再来一将都有）。
 pub fn play_shuffle(
-    mut commands: Commands,
-    time: Res<Time>,
-    mut table: ResMut<Table>,
+    mut at: ResMut<ShuffleAt>,
     bank: Option<Res<SoundBank>>,
     mix: Res<Mix>,
-    mut clock: ResMut<AudioClock>,
+    mut delayed: ResMut<DelayedSfx>,
 ) {
-    if !table.shuffle_pending || table.hold {
+    let Some(start) = at.0.take() else {
         return;
-    }
-    table.shuffle_pending = false;
+    };
     let Some(bank) = bank else {
         return;
     };
     if bank.takes(Sfx::Shuffle).is_empty() {
         return;
     }
-    spawn_sound(
-        &mut commands,
-        &bank,
-        &mut clock,
-        time.elapsed_secs(),
-        SoundSpec {
-            sfx: Sfx::Shuffle,
-            take: 0,
-            speed: 1.0,
-            volume: mix.sfx * sfx_gain(Sfx::Shuffle),
-            seat: None,
-        },
-    );
+    delayed.due.push(DueSound {
+        at: start,
+        sfx: Some(Sfx::Shuffle),
+        seat: None,
+        take: 0,
+        speed: 1.0,
+        volume: mix.sfx * sfx_gain(Sfx::Shuffle),
+        voice: None,
+    });
     if tuning().trace {
-        info!("音效 Shuffle（换局洗牌）");
+        info!("音效 Shuffle：排在发牌开始（{start:.2}s）");
     }
 }
 

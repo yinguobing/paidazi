@@ -233,6 +233,8 @@ pub fn sync_scene(
     mut layer_now: Local<Option<bool>>,
     // 上一次重建时的修订键（见 `RebuildKey`）
     mut key_now: Local<Option<RebuildKey>>,
+    // 发牌开始时该响的洗牌声（绝对时刻由这里给，`audio` 负责排）
+    mut shuffle_at: Option<ResMut<crate::audio::ShuffleAt>>,
 ) {
     // **换局收桌**：旧的一桌正在往台呢下面沉，这时候重建就是把它当场删掉、
     // 桌面瞬间变空（用户 2026-11-20 报的"瞬间切换"）。门禁在这一段把 `rebuild`
@@ -290,6 +292,17 @@ pub fn sync_scene(
     let frame_no = frames.as_ref().map(|f| f.total_frames()).unwrap_or(0);
     // 开局发牌的计划只演一次（重建时取走；之后普通摸牌走"刚摸到的"那条路）
     let deal = table.deal.take();
+    // 发牌那 2 秒配洗牌声（`deal::DEAL_SECS` 就是洗牌声的长度）：声音从第一张出发
+    // 那一刻起响 —— 牌墙升起 + 停顿之后。收桌和墙升起不配洗牌声（用户 2026-11-20）。
+    if deal.is_some()
+        && gate.pieces
+        && let Some(at) = shuffle_at.as_mut()
+    {
+        at.0 = Some(
+            time.elapsed_secs()
+                + (crate::deal::WALL_RISE + crate::deal::DEAL_GAP) * anim_scale(),
+        );
+    }
 
     if table.game.log.len() < *shown_log {
         *shown_log = 0; // 换局

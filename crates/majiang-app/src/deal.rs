@@ -16,8 +16,18 @@ const GROUP_SIZE: usize = 4;
 const TILE_STAGGER: f32 = 0.045;
 /// 从上家换到下家的间隔
 const SEAT_SLOT: f32 = 0.085;
-/// 一把抓完再等一口
-const GROUP_PAUSE: f32 = 0.14;
+/// 发牌这一段的总时长：**等于洗牌声的长度**（`assets/sfx/shuffle.ogg`，实测 2.000 s）。
+///
+/// 用户 2026-11-20："请将洗牌声赋予发牌动画，并调整发牌动画时间，使之与洗牌声音长度一致。"
+/// 洗牌声从此不再是"换局那一段"的背景音，而是**发牌这 2 秒的声音**。
+pub const DEAL_SECS: f32 = 2.0;
+
+/// 一把抓完再等一口。
+///
+/// 这个数不是随手挑的：由 [`DEAL_SECS`] 反推 —— 13 轮 × 4 家，最后一家收尾，
+/// 发牌那一段 = `15 × SEAT_SLOT + 3 × GROUP_PAUSE + FLY`。
+/// 改了 `SEAT_SLOT` / `DEAL_SECS` 而忘了配合，`发牌正好是洗牌声那么长` 会拦下来。
+const GROUP_PAUSE: f32 = (DEAL_SECS - FLY - 15.0 * SEAT_SLOT) / 3.0;
 /// 一手牌抓完到下一手开始（四家各一把）
 const GROUP_LEN: f32 = SEAT_SLOT * GROUP_SIZE as f32 + GROUP_PAUSE;
 /// 一张牌从牌墙飞到手牌的**基准**时长（秒）。排程和音频等待用它当"一手有多长"，
@@ -225,6 +235,27 @@ mod tests {
         assert!(
             plan.steps[deal_count * 4 - 1].delay > extra.delay,
             "第 4 家的第 13 张排在庄家第 14 张后面，说明两者在同一把里连着走"
+        );
+    }
+
+    /// 发牌那一段正好是洗牌声的长度：声音和动画同起同落。
+    ///
+    /// 用户 2026-11-20 的原话："调整发牌动画时间，使之与洗牌声音长度一致。"
+    /// 这条同时盯住两头：发牌计划算出来的时长，和资产清单里洗牌声的实测时长。
+    #[test]
+    fn 发牌正好是洗牌声那么长() {
+        for seed in [1, 7, 12345] {
+            let plan = DealPlan::for_game(&fresh_game(seed));
+            let span = plan.total() - WALL_RISE - DEAL_GAP;
+            assert!(
+                (span - DEAL_SECS).abs() < 1e-3,
+                "发牌 {span:.3}s，洗牌声 {DEAL_SECS:.3}s"
+            );
+        }
+        let clip = crate::audio_durations::seconds("sfx/shuffle.ogg").expect("清单里要有 shuffle");
+        assert!(
+            (clip - DEAL_SECS).abs() < 1e-3,
+            "洗牌声实测 {clip:.3}s，发牌按 {DEAL_SECS:.3}s 排的"
         );
     }
 
