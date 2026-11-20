@@ -210,7 +210,7 @@ type TitleQuery<'w, 's> = Query<
 type NoteQuery<'w, 's> = Query<
     'w,
     's,
-    &'static mut Text,
+    (&'static mut Text, &'static mut TextColor),
     (With<MenuFooter>, Without<MenuTitle>, Without<MenuRowPart>),
 >;
 /// 外框：按页切"底部对齐 / 顶端对齐"
@@ -455,9 +455,14 @@ pub fn sync_menu(
         1 => "↑↓ 选择 · ←→ 调值 · Enter 确认 · Esc 返回",
         _ => "↑↓ 选择 · Enter 确认 · Esc 返回",
     };
-    for mut text in &mut notes {
+    for (mut text, mut color) in &mut notes {
         if text.0 != footer_want {
             text.0 = footer_want.to_string();
+        }
+        // 页脚跟正文一起淡（离场时文字没了，它却还挂在那里）
+        let want = Color::srgba(0.93, 0.90, 0.83, 0.34 * nav.fade.clamp(0.0, 1.0));
+        if color.0 != want {
+            color.0 = want;
         }
     }
 

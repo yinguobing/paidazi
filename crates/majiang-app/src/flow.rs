@@ -199,6 +199,13 @@ pub struct GateInput {
     /// 用户 2026-11-20 报的："ESC 回菜单，再点继续，桌面上的牌瞬间消失，
     /// 镜头对准桌面停住之后牌又瞬间出现" —— 就是离场时无条件收桌造成的。
     pub resume: bool,
+    /// 菜单里挂着一个"要新开的局"（点了新开一局/开始一局，还没 `install_game`）。
+    ///
+    /// 这一段桌面必须一直是空的：离场演完（`leave.active = false`）到状态切进 Play
+    /// 之间还有一帧，那时 `in_menu` 已经成立、旧桌子还在 —— 门禁一放行，
+    /// `sync_scene` 就把**上一局**整桌摆回来闪一下（用户 2026-11-20："新开一局，
+    /// 镜头移到桌面，上一局牌一闪而过"）。
+    pub fresh_pending: bool,
     pub collecting: bool,
     pub dealing: bool,
     pub switching: bool,
@@ -237,7 +244,8 @@ pub fn derive(i: GateInput) -> BoardGate {
         rebuild: stage != Stage::Collecting,
         // 离场要不要收桌：只有"这一走会换成另一局"才收（开新局）。
         // 接着打的那一路，牌得从菜单一路留到坐姿，镜头推过去时桌上一直有牌。
-        pieces: !(i.leaving && !i.resume),
+        // 另外"要新开一局"这段时间（含离场演完到切进 Play 的那一帧）也一直空着。
+        pieces: !((i.leaving && !i.resume) || i.fresh_pending),
         plaques: i.plaques,
         sink: i.sink,
         hide: i.hide,
@@ -288,11 +296,13 @@ pub fn update_gate(
         _ => None,
     };
     // 这一走会新开一局（`FreshGame`）→ 桌子要收干净再重摆；否则是接着打，桌子留着
-    let resume = table.is_some() && !fresh.as_deref().is_some_and(|f| f.0);
+    let fresh_pending = fresh.as_deref().is_some_and(|f| f.0);
+    let resume = table.is_some() && !fresh_pending;
     let want = derive(GateInput {
         in_menu,
         leaving,
         resume,
+        fresh_pending,
         collecting,
         dealing,
         switching,
@@ -316,6 +326,7 @@ mod tests {
             in_menu: false,
             leaving: false,
             resume: false,
+            fresh_pending: false,
             collecting: false,
             dealing: false,
             switching: false,
@@ -384,6 +395,29 @@ mod tests {
         assert!(!g.pieces);
         assert!(g.rebuild, "离场要靠重建把牌收掉");
         assert!(!g.interactive());
+    }
+
+    /// 点了"新开一局"之后：从离场到切进 Play 之间，桌面一直是空的。
+    #[test]
+    fn 要新开一局时桌面一直空着() {
+        let leaving = derive(GateInput {
+            in_menu: true,
+            leaving: true,
+            fresh_pending: true,
+            ..input()
+        });
+        assert!(!leaving.pieces, "离场要收干净");
+        // 离场演完、还没切进 Play 的那一帧：仍在菜单里，但旧桌子不能摆回来
+        let gap = derive(GateInput {
+            in_menu: true,
+            leaving: false,
+            fresh_pending: true,
+            ..input()
+        });
+        assert!(
+            !gap.pieces,
+            "切进 Play 之前那一帧不许把上一局摆回来（用户报的\"一闪而过\"）"
+        );
     }
 
     /// **接着打的离场**（Esc 回菜单再点继续）：桌子一点都不许动。

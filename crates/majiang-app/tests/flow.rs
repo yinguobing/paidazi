@@ -157,9 +157,12 @@ fn 新开局的离场收牌入席再摆() {
     assert!(!gate.pieces, "要换局了，离场那 0.9 s 先收干净");
     assert!(!gate.interactive());
 
-    // 镜头到位：状态切 Play、离场结束
+    // 镜头到位：状态切 Play、离场结束。
+    // `session::enter_play` 在这一刻把新局装进桌面、并把 `FreshGame` 清掉 —— 测试里
+    // 手工补这两步（不然门禁会一直以为"还没装"，桌面永远是空的）。
     *world.resource_mut::<State<majiang_app::AppState>>() =
         State::new(majiang_app::AppState::Play);
+    world.resource_mut::<majiang_app::session::FreshGame>().0 = false;
     world
         .resource_mut::<majiang_app::menu::MenuLeave>()
         .active = false;
