@@ -458,6 +458,14 @@ pub fn setting_value(act: MenuAct, settings: &MenuSettings, rule: usize) -> Stri
     match act {
         MenuAct::Volume(1) => pct(settings.inner.sfx_volume),
         MenuAct::Volume(2) => pct(settings.inner.voice_volume),
+        // 环境声的默认不是 100%（`MJ3D_AMB_VOL` 没设时是 62%）：读数要跟滑条
+        // 用同一个起点，不然会出现"条在半格、字写 100%"的自相矛盾
+        MenuAct::Volume(3) => pct(Some(
+            settings
+                .inner
+                .ambience_volume
+                .unwrap_or_else(|| crate::tuning::tuning().ambience_volume()),
+        )),
         // 工程单位换成玩家语言，毫秒留在括号里
         MenuAct::Pace(_) => {
             let ms = settings.inner.ai_delay_ms.unwrap_or(700.0);
@@ -486,6 +494,13 @@ pub fn setting_fraction(act: MenuAct, settings: &MenuSettings) -> Option<f32> {
         // 音量上限是 1.5（`Settings` 里允许到 150%），条子按 0..1.5 铺
         MenuAct::Volume(1) => Some(settings.inner.sfx_volume.unwrap_or(1.0) / 1.5),
         MenuAct::Volume(2) => Some(settings.inner.voice_volume.unwrap_or(1.0) / 1.5),
+        MenuAct::Volume(3) => Some(
+            settings
+                .inner
+                .ambience_volume
+                .unwrap_or_else(|| crate::tuning::tuning().ambience_volume())
+                / 1.5,
+        ),
         MenuAct::Pace(_) => Some(settings.inner.ai_delay_ms.unwrap_or(700.0) / 3000.0),
         _ => None,
     }
@@ -532,7 +547,11 @@ pub fn rule_blurb(key: &str) -> String {
 /// 「听牌提示」「规矩」这类循环项按 `dir` 顺时针/逆时针换。
 pub fn adjust(act: MenuAct, dir: i8, settings: &mut MenuSettings, choice: &mut MenuChoice) {
     match act {
-        MenuAct::Volume(k) => settings.bump_volume(if k.abs() == 1 { dir } else { 2 * dir }),
+        MenuAct::Volume(k) => settings.bump_volume(match k {
+            1 => dir,
+            2 => 2 * dir,
+            _ => 3 * dir,
+        }),
         MenuAct::Pace(_) => settings.bump_pace(dir),
         MenuAct::HintCycle => settings.cycle_hint_dir(dir),
         _ => {
@@ -560,6 +579,7 @@ pub fn page_items(page: u8) -> Vec<(&'static str, MenuAct)> {
         1 => vec![
             ("牌声", MenuAct::Volume(1)),
             ("念牌", MenuAct::Volume(2)),
+            ("环境声", MenuAct::Volume(3)),
             ("节奏", MenuAct::Pace(0)),
             ("听牌提示", MenuAct::HintCycle),
             ("还原出厂", MenuAct::ResetAll),
@@ -725,15 +745,26 @@ impl MenuSettings {
         crate::settings::save(&self.inner);
     }
     fn bump_volume(&mut self, which: i8) {
+        // 环境声的"默认"不是 100%（`MJ3D_AMB_VOL` 没设时是 62%），所以它的起点
+        // 要按默认值算，否则第一次按 → 会从 100% 跳下来
         let now = match which.abs() {
             1 => self.inner.sfx_volume.unwrap_or(1.0),
-            _ => self.inner.voice_volume.unwrap_or(1.0),
+            2 => self.inner.voice_volume.unwrap_or(1.0),
+            _ => self
+                .inner
+                .ambience_volume
+                .unwrap_or_else(|| crate::tuning::tuning().ambience_volume()),
         };
         let want = (now + 0.05 * which.signum() as f32).clamp(0.0, 1.5);
-        let name = if which.abs() == 1 { "牌声" } else { "念牌" };
+        let name = match which.abs() {
+            1 => "牌声",
+            2 => "念牌",
+            _ => "环境声",
+        };
         match which.abs() {
             1 => self.inner.sfx_volume = Some(want),
-            _ => self.inner.voice_volume = Some(want),
+            2 => self.inner.voice_volume = Some(want),
+            _ => self.inner.ambience_volume = Some(want),
         }
         self.note = format!("{name} {:.0}%", want * 100.0);
         self.saved();
