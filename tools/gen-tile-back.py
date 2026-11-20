@@ -20,6 +20,7 @@
     python3 tools/gen-tile-back.py --no-rim         # 不出边（对照用）
     python3 tools/gen-tile-back.py --motif          # 加中心团花（读不出来，只做对比）
     python3 tools/gen-tile-back.py --loading        # 出加载界面那一套（金色团花，另存一组图）
+    python3 tools/gen-tile-back.py --loading --frame  # 加载版再套一圈金线（默认不套）
 """
 from __future__ import annotations
 
@@ -172,11 +173,17 @@ def main() -> None:
     ap.add_argument("--no-rim", action="store_true", help="不出边（对照）")
     ap.add_argument("--motif", action="store_true", help="出中心团花（默认不出：这个尺寸读不出来）")
     ap.add_argument("--loading", action="store_true", help="出加载界面那一套（金色团花，牌放大 2.6 倍才看得清）")
+    ap.add_argument("--frame", action="store_true", help="加载版加一圈金线内框（默认不要：单团花更干净）")
     ap.add_argument("--rim-width", type=float, default=RIM_W)
     args = ap.parse_args()
     RIM_W = args.rim_width
 
-    imgs = build(rim=not args.no_rim and not args.loading, motif=args.motif or args.loading, gold=args.loading)
+    imgs = build(
+        rim=not args.no_rim and not args.loading,
+        motif=args.motif or args.loading,
+        gold=args.loading,
+        frame=args.frame,
+    )
     OUT.mkdir(parents=True, exist_ok=True)
     for name, arr in imgs.items():
         Image.fromarray(arr).save(OUT / name)
