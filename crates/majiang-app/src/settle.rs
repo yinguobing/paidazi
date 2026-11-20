@@ -256,6 +256,20 @@ pub struct Laying {
     sinking: bool,
 }
 
+impl Laying {
+    /// 换局收桌：从**现在这个高度**直接往下沉（不管它刚才是在升还是在停）。
+    ///
+    /// 把 `rest_y` 挪到当前高度再按沉降算 —— 于是起点正好接住它现在的位置，
+    /// 不会因为"原来还在升"先跳一下。沉 60 mm 一定没到台呢下面，看不出来。
+    pub fn sink_from(&mut self, y: f32, scale: f32) {
+        self.t = 0.0;
+        self.delay = 0.0;
+        self.rest_y = y;
+        self.dur = PLAQUE_SINK_SECS * scale;
+        self.sinking = true;
+    }
+}
+
 pub fn spawn(commands: &mut Commands, server: &AssetServer, materials: &mut Assets<StandardMaterial>) {
     let faces: Vec<(&'static str, Handle<Image>)> = FANS
         .iter()
@@ -452,6 +466,7 @@ fn wanted(table: &Table) -> (String, Plaques) {
     (key, plaques)
 }
 
+#[allow(clippy::too_many_arguments)] // 系统参数多几个很正常（和 sync_scene 一样）
 pub fn sync_settle(
     mut commands: Commands,
     table: Res<Table>,
@@ -460,10 +475,15 @@ pub fn sync_settle(
     mut meshes: ResMut<Assets<Mesh>>,
     existing: Query<Entity, With<SettlePlaque>>,
     mut shown: ResMut<SettleShown>,
+    // 换局收桌：旧的一桌（含成就牌）正在往下沉，先别删
+    change: Option<Res<crate::motion::RoundChange>>,
 ) {
     let Some(assets) = assets else {
         return;
     };
+    if change.as_ref().is_some_and(|c| c.busy()) {
+        return;
+    }
     let (key, plaques) = wanted(&table);
     // 牌局进行中不摆；一局结束、而且玩家切到"看成就牌"时才出现
     // 切到牌河时，成就牌不立刻消失，而是**沉下去**（用户 2026-11-20 定的统一动作）
@@ -952,5 +972,31 @@ mod toggle_band_tests {
         assert!(!in_toggle_band(0.0, 0.10), "桌心（机关那块）不该响应");
         assert!(!in_toggle_band(0.0, 0.35), "牌墙那一圈不该响应");
         assert!(!in_toggle_band(0.25, 0.235), "横向太远（邻家那侧）不该响应");
+    }
+}
+
+#[cfg(test)]
+mod laying_tests {
+    use super::*;
+
+    /// 收桌：不管成就牌刚才在升还是在停，都从**现在这个高度**往下沉（不回弹）。
+    #[test]
+    fn 收桌时成就牌从当前高度往下沉() {
+        let rest = PLAQUE_T / 2.0;
+        let mut l = Laying {
+            t: 0.10,
+            delay: 0.0,
+            rest_y: rest,
+            from: -PLAQUE_RISE,
+            dur: PLAQUE_RISE_SECS,
+            sinking: false,
+        };
+        let here = rest - 0.020; // 升到一半
+        l.sink_from(here, 1.0);
+        assert!(l.sinking, "应该扳到沉降");
+        assert_eq!(l.rest_y, here, "起点要接住现在的高度，不能回弹到落点");
+        assert_eq!(l.t, 0.0);
+        assert_eq!(l.dur, PLAQUE_SINK_SECS);
+        assert_eq!(l.delay, 0.0);
     }
 }

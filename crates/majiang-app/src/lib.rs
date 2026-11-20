@@ -156,6 +156,7 @@ pub fn run() {
     .init_resource::<chips::ChipFocus>()
     .init_resource::<closeup::CloseUp>()
     .init_resource::<settle::SettleView>()
+    .init_resource::<motion::RoundChange>()
     .init_resource::<debug_layout::DebugLayout>()
     .init_resource::<mechanism::PlateFocus>()
     // 主菜单：加载 → 菜单 → 牌局。`Boot` 是默认，`boot_gate` 把素材等齐了才切出来
@@ -336,6 +337,10 @@ pub fn run() {
             // 结算视图：点赢家那侧切换"牌河 / 成就牌"，得赶在重建之前
             settle::click_toggle_view,
             settle::drive_view_switch,
+            // 换局收桌：先让旧的一桌沉下去，沉完才重建（新墙再从台呢下升起来）。
+            // 两条都必须在 `sync_scene` 前面 —— 它是删牌的那只手
+            motion::begin_round_change,
+            motion::finish_round_change,
             motion::sync_scene,
             // 标记跟着"牌落地"露出来：紧跟在重建后面，看的是那张牌的入场动画
             motion::sync_marker_visibility,

@@ -45,6 +45,72 @@ pub struct Sink {
 /// 沉多深（米）：比牌厚大一点，沉完就看不见了
 const SINK_DEPTH: f32 = 0.060;
 
+// --- 换局收桌 ---------------------------------------------------------
+
+/// 换局收桌：点"下一局"以后，旧的那一桌先沉回台呢，新牌墙再从台呢下面升起来。
+///
+/// 用户 2026-11-20 定的：**开局是"墙从台呢下升起"，收场就该是"沉回去"**，两头对称。
+/// 以前引擎一建好新局，`sync_scene` 就在同一帧把 136 张牌删掉再重建 —— 桌面瞬间
+/// 空了，只有洗牌声在响，看着像"牌凭空没了"。现在中间垫一段 0.75 s 的收桌，
+/// 正好落在洗牌声（2.000 s）里：牌沉下去 = 被收进去洗了，墙升起来 = 洗好码上桌。
+#[derive(Resource, Default)]
+pub struct RoundChange {
+    /// 见过的最新场景代次（换局就是它变了）
+    seen: Option<u32>,
+    /// 收桌进度（秒）；`Some` = 正在收
+    elapsed: Option<f32>,
+    /// 这一次要收多久（已按动画倍率缩放）
+    total: f32,
+}
+
+/// 换局时牌往下沉多久（行程还是 `SINK_DEPTH` 那 60 mm）。
+const RETIRE_SINK: f32 = 0.55;
+/// 由桌心向外的一圈涟漪：最外圈比桌心晚这么多秒开始沉。
+const RETIRE_RIPPLE: f32 = 0.05;
+/// 沉完以后桌面空着多久才升新墙：这 0.15 s 是"洗牌"的呼吸。
+const RETIRE_GAP: f32 = 0.15;
+/// 涟漪归一用的半径：桌心到最外一圈（牌墙）的距离。
+const RETIRE_RADIUS: f32 = 0.45;
+
+/// 正在收桌的牌：已经挂上 `Sink`，沉完由 `finish_round_change` 一起删。
+#[derive(Component)]
+pub struct Retiring;
+
+impl RoundChange {
+    pub fn busy(&self) -> bool {
+        self.elapsed.is_some()
+    }
+
+    fn start(&mut self, total: f32) {
+        self.total = total;
+        self.elapsed = Some(0.0);
+    }
+
+    /// 推一帧；返回"这一帧刚好收完"（只报一次）。
+    fn tick(&mut self, dt: f32) -> bool {
+        let Some(t) = self.elapsed.as_mut() else {
+            return false;
+        };
+        *t += dt;
+        if *t >= self.total {
+            self.elapsed = None;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+/// 收桌的总时长：沉 + 涟漪 + 空档（再乘动画倍率）。
+pub fn retire_total(scale: f32) -> f32 {
+    (RETIRE_SINK + RETIRE_RIPPLE + RETIRE_GAP) * scale
+}
+
+/// 这一次换局要不要演收桌：**换了一代 + 玩家坐在桌边 + 桌上还有牌**。
+pub fn retire_wanted(seen: Option<u32>, scene: u32, at_table: bool, has_tiles: bool) -> bool {
+    seen.is_some_and(|s| s != scene) && at_table && has_tiles
+}
+
 /// 手牌换位置的滑动（摸牌整排让位、打牌后重排）。
 ///
 /// 不用 `Appear`：它的缓出曲线是"起步最快、落位最慢"，一上来就冲掉 3/4 的距离，
@@ -114,7 +180,15 @@ pub fn sync_scene(
     rig: Option<Res<crate::scene::CameraRig>>,
     // 上一次用的手牌层开关
     mut layer_now: Local<Option<bool>>,
+    // 换局收桌：正在沉的时候这一帧不重建（旧牌还没删完）
+    change: Option<Res<RoundChange>>,
 ) {
+    // **换局收桌**：旧的一桌正在往台呢下面沉，这时候重建就是把它当场删掉、
+    // 桌面瞬间变空（用户 2026-11-20 报的"瞬间切换"）。等 `finish_round_change`
+    // 把沉降收完、催了 `dirty` 再重建。
+    if change.as_ref().is_some_and(|c| c.busy()) {
+        return;
+    }
     // **顶视时手牌切回桌面上那一排**：手牌层是单独的正交相机、压在最前面，
     // 顶视时它会把近端桌沿和玩家自己的名牌整个盖住（用户 2026-11-18 要看全桌）。
     // 切回世界里的手牌之后，整张桌子（含四块名牌）都在画面里。
@@ -331,6 +405,97 @@ pub fn sync_scene(
             table.game.dealer,
             layout::wall_eaten(&table.game)
         );
+    }
+}
+
+/// 换局的第一帧：把这一桌交给"下沉"，**这一帧不重建**。
+///
+/// 重建是 `sync_scene` 的事，它一跑就会把旧牌全删。所以这里先立个牌子
+/// （`RoundChange.busy()`），`sync_scene` 看到就让路，等 `finish_round_change`
+/// 把沉降收完再放行。
+#[allow(clippy::too_many_arguments)]
+pub fn begin_round_change(
+    mut commands: Commands,
+    state: Option<Res<State<crate::AppState>>>,
+    mut change: ResMut<RoundChange>,
+    mut table: ResMut<Table>,
+    tiles: Query<(Entity, &Transform), With<TileView>>,
+    mut plaques: Query<(Entity, &Transform, &mut crate::settle::Laying), Without<Retiring>>,
+    markers: Query<Entity, With<DiscardMarker>>,
+) {
+    let at_table = state
+        .as_ref()
+        .is_some_and(|s| *s.get() == crate::AppState::Play);
+    let Some(seen) = change.seen else {
+        // 第一帧只记账：启动时桌上摆的是存档那一局，没有"上一局"可收
+        change.seen = Some(table.scene);
+        return;
+    };
+    if seen == table.scene {
+        return;
+    }
+    // 代次变了就记下来 —— 就算这次不演（在菜单里、桌上没牌），也不能留到下一帧再演
+    change.seen = Some(table.scene);
+    if change.busy() || !retire_wanted(Some(seen), table.scene, at_table, !tiles.is_empty()) {
+        return;
+    }
+    let scale = anim_scale();
+    let total = retire_total(scale);
+    change.start(total);
+    // 发牌动画那套"不受理点击/AI 不动"要跟着往后挪：牌还在往下沉、墙还没升起来，
+    // 这时候轮到谁出牌就是打飞牌
+    if let Some(timer) = table.deal_busy.as_mut() {
+        timer.set_duration(timer.duration() + std::time::Duration::from_secs_f32(total));
+    }
+    // 最新弃牌旁边那支箭头是个提示，不是牌：跟着沉会浮在半空，直接收掉
+    for e in &markers {
+        commands.entity(e).despawn();
+    }
+    // 成就牌跟牌一起沉（它自己那套 `Laying` 已经在演，这里把它扳到"沉"）
+    for (e, tf, mut laying) in &mut plaques {
+        laying.sink_from(tf.translation.y, scale);
+        commands.entity(e).insert(Retiring);
+    }
+    // 牌：离桌心越远越晚沉一点点，看着像整桌被"吸"下去
+    for (e, tf) in &tiles {
+        let r = Vec2::new(tf.translation.x, tf.translation.z).length();
+        let delay = RETIRE_RIPPLE * scale * (r / RETIRE_RADIUS).clamp(0.0, 1.0);
+        commands.entity(e).insert((
+            Retiring,
+            Sink {
+                delay,
+                dur: RETIRE_SINK * scale,
+                elapsed: 0.0,
+            },
+        ));
+    }
+    if tuning().trace {
+        info!(
+            "收桌：{} 张牌 + {} 块成就牌沉下去（连同空档 {total:.2}s）",
+            tiles.iter().count(),
+            plaques.iter().count()
+        );
+    }
+}
+
+/// 沉到底了：旧牌真的删掉，并且催一次重建 —— 新牌墙从台呢下面升起来。
+pub fn finish_round_change(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut change: ResMut<RoundChange>,
+    mut table: ResMut<Table>,
+    retiring: Query<Entity, With<Retiring>>,
+) {
+    if !change.tick(time.delta_secs()) {
+        return;
+    }
+    let swept = retiring.iter().count();
+    for e in &retiring {
+        commands.entity(e).despawn();
+    }
+    table.dirty = true;
+    if tuning().trace {
+        info!("收桌完毕：删掉 {swept} 张，重建新一局");
     }
 }
 
@@ -979,16 +1144,6 @@ pub fn animate_entry(time: Res<Time>, mut tiles: TileEntryQuery) {
                 pose.rot = Some(rot);
             }
         }
-        // 沉进台呢：往下走，最后停在台呢下面
-        if let Some(mut sink) = sink {
-            sink.elapsed += dt;
-            let k = ((sink.elapsed - sink.delay).max(0.0) / sink.dur).clamp(0.0, 1.0);
-            let ease = k * k * (3.0 - 2.0 * k);
-            let pos = view.base - Vec3::Y * (SINK_DEPTH * ease);
-            if pose.pos != Some(pos) {
-                pose.pos = Some(pos);
-            }
-        }
         if let Some(mut appear) = appear {
             appear.elapsed += dt;
             // 还没轮到它出发就先藏着：不然发牌时一墙躺着/立着的牌会提前摆在桌面上
@@ -1020,6 +1175,18 @@ pub fn animate_entry(time: Res<Time>, mut tiles: TileEntryQuery) {
             // 还没轮到它：先钉在起点不动（让位得等摸牌入场，别抢在上家弃牌前面）
             let t = (slide.elapsed - slide.delay).max(0.0);
             let pos = slide_pos(slide.from, view.base, t / slide.dur, slide.arc);
+            if pose.pos != Some(pos) {
+                pose.pos = Some(pos);
+            }
+        }
+        // 沉进台呢：往下走，最后停在台呢下面。
+        // **放最后**：换局收桌时牌身上可能还挂着没演完的 `Slide`/`Fall`/`Appear`，
+        // 那些都在往"静止位"上写位置 —— 谁最后写谁说了算，沉降必须是最后一个。
+        if let Some(mut sink) = sink {
+            sink.elapsed += dt;
+            let k = ((sink.elapsed - sink.delay).max(0.0) / sink.dur).clamp(0.0, 1.0);
+            let ease = k * k * (3.0 - 2.0 * k);
+            let pos = view.base - Vec3::Y * (SINK_DEPTH * ease);
             if pose.pos != Some(pos) {
                 pose.pos = Some(pos);
             }
@@ -1200,5 +1367,192 @@ mod marker_tests {
             Visibility::Inherited,
             "没有入场动画的牌，箭头不该等"
         );
+    }
+}
+
+#[cfg(test)]
+mod round_change_tests {
+    use super::*;
+    use bevy::ecs::system::RunSystemOnce;
+    use majiang_core::engine::Game;
+    use majiang_core::rules::Rules;
+
+    fn game() -> Game {
+        Game::new(Rules::shanxi(), 7, crate::play::seats(), 0)
+    }
+
+    /// 收桌只在"换了一代 + 玩家坐在桌边 + 桌上真有牌"时演。
+    #[test]
+    fn 收桌的三个条件() {
+        // 第一帧：桌上摆的是存档那一局，没有"上一局"可收
+        assert!(!retire_wanted(None, 3, true, true));
+        // 菜单里：桌子本来就被 `show_pieces` 收着，镜头还在动
+        assert!(!retire_wanted(Some(2), 3, false, true));
+        // 空桌（刚开局 / 菜单离场已经把牌收走了）：没东西可收
+        assert!(!retire_wanted(Some(2), 3, true, false));
+        // 代次没变：不是换局
+        assert!(!retire_wanted(Some(3), 3, true, true));
+        // 桌边换局：收
+        assert!(retire_wanted(Some(2), 3, true, true));
+    }
+
+    /// 收桌的总时长要落在洗牌声里：桌面空着那一下是"牌被收进去洗"。
+    #[test]
+    fn 收桌时长落在洗牌声里() {
+        let total = retire_total(1.0);
+        assert!((total - 0.75).abs() < 1e-6, "收桌 {total}s");
+        // `assets/sfx/shuffle.ogg` 正好 2.000 s（ffprobe 量过）：短于它，声音才不会断在半截
+        assert!(total < 2.0, "比洗牌声还长就接不上了");
+        // 动画倍率统一缩放（截图/测试用 `MJ3D_ANIM_SCALE`）
+        assert!((retire_total(2.0) - 1.50).abs() < 1e-6);
+    }
+
+    /// 到点才算收完，而且只报一次。
+    #[test]
+    fn 收桌到点才结束() {
+        let mut c = RoundChange::default();
+        c.start(0.75);
+        assert!(c.busy());
+        assert!(!c.tick(0.30), "中途不该报完成");
+        assert!(c.busy());
+        assert!(c.tick(0.46), "到点该报完成");
+        assert!(!c.busy());
+        assert!(!c.tick(0.10), "收完了不再报");
+    }
+
+    /// 换局第一帧：牌挂上下沉，箭头当场收掉，重建先停手。
+    #[test]
+    fn 换局先让牌沉下去() {
+        let mut world = World::new();
+        let mut table = Table::new(game(), false, false);
+        table.scene = 9;
+        world.insert_resource(table);
+        world.insert_resource(RoundChange {
+            seen: Some(8),
+            ..Default::default()
+        });
+        world.insert_resource(State::<crate::AppState>::new(crate::AppState::Play));
+
+        // 一张已经停稳的牌（身上还挂着换面时留下的 `Slide`）
+        let tile = world
+            .spawn((
+                TileView {
+                    tile: Tile::new(0),
+                    face_up: true,
+                    seat: Some(0),
+                    base: Vec3::new(0.2, 0.02, 0.0),
+                    base_rot: Quat::IDENTITY,
+                },
+                Transform::from_xyz(0.2, 0.02, 0.0),
+                Slide {
+                    from: Vec3::ZERO,
+                    arc: 0.0,
+                    delay: 0.0,
+                    dur: 0.2,
+                    elapsed: 0.2,
+                },
+            ))
+            .id();
+        let marker = world.spawn(DiscardMarker { tile }).id();
+
+        world.run_system_once(begin_round_change).unwrap();
+
+        let change = world.resource::<RoundChange>();
+        assert!(change.busy(), "换局该开始收桌");
+        assert_eq!(change.seen, Some(9), "新代次要记下来，不能下一帧再演一遍");
+
+        let sink = world.get::<Sink>(tile).expect("牌该挂上下沉");
+        let scale = anim_scale();
+        assert!(
+            (sink.dur - RETIRE_SINK * scale).abs() < 1e-6,
+            "沉的时长 {}",
+            sink.dur
+        );
+        // 离桌心 0.2 m：涟漪按半径归一，桌心先沉、外圈稍晚
+        let want = RETIRE_RIPPLE * scale * (0.2 / RETIRE_RADIUS);
+        assert!(
+            (sink.delay - want).abs() < 1e-6,
+            "涟漪延迟 {}（该 {want}）",
+            sink.delay
+        );
+        assert!(
+            world.get::<Retiring>(tile).is_some(),
+            "牌要打上「正在收」的标记"
+        );
+        assert!(
+            world.get::<DiscardMarker>(marker).is_none(),
+            "最新弃牌那支箭头是提示不是牌，跟着沉会浮在半空"
+        );
+    }
+
+    /// 菜单里换局不收桌：镜头在动、桌子本来就收着，再沉一遍只是挡镜头。
+    #[test]
+    fn 菜单里换局不收桌() {
+        let mut world = World::new();
+        let mut table = Table::new(game(), false, false);
+        table.scene = 9;
+        world.insert_resource(table);
+        world.insert_resource(RoundChange {
+            seen: Some(8),
+            ..Default::default()
+        });
+        world.insert_resource(State::<crate::AppState>::new(crate::AppState::Menu));
+        let tile = world
+            .spawn((
+                TileView {
+                    tile: Tile::new(0),
+                    face_up: true,
+                    seat: Some(0),
+                    base: Vec3::ZERO,
+                    base_rot: Quat::IDENTITY,
+                },
+                Transform::default(),
+            ))
+            .id();
+
+        world.run_system_once(begin_round_change).unwrap();
+
+        assert!(!world.resource::<RoundChange>().busy(), "菜单里不该收桌");
+        assert!(world.get::<Sink>(tile).is_none());
+        assert_eq!(
+            world.resource::<RoundChange>().seen,
+            Some(9),
+            "代次照样要记账（进牌局时不能再补演一遍）"
+        );
+    }
+
+    /// 沉完才删牌、才催重建：早一帧就是"牌凭空消失"，晚一帧就是空桌停太久。
+    #[test]
+    fn 沉完才删牌并催重建() {
+        let mut world = World::new();
+        let mut table = Table::new(game(), false, false);
+        table.dirty = false;
+        world.insert_resource(table);
+        world.insert_resource(Time::<()>::default());
+        let mut change = RoundChange::default();
+        change.start(0.60);
+        world.insert_resource(change);
+        let tile = world.spawn(Retiring).id();
+
+        world
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_secs_f32(0.30));
+        world.run_system_once(finish_round_change).unwrap();
+        assert!(
+            world.get::<Retiring>(tile).is_some(),
+            "才沉到一半就删，等于瞬移"
+        );
+        assert!(!world.resource::<Table>().dirty);
+
+        world
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_secs_f32(0.31));
+        world.run_system_once(finish_round_change).unwrap();
+        assert!(world.get::<Retiring>(tile).is_none(), "沉完了才删");
+        assert!(
+            world.resource::<Table>().dirty,
+            "删完要催重建：新墙从台呢下面升起来"
+        );
+        assert!(!world.resource::<RoundChange>().busy());
     }
 }
