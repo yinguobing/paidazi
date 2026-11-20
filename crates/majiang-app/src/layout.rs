@@ -359,6 +359,9 @@ pub fn layout(
     let wall_intro = deal_active && mem.wall_intro != Some(scene);
     if wall_intro {
         mem.wall_intro = Some(scene);
+        if crate::tuning::tuning().trace {
+            info!("牌墙入场：场景 {scene}（发牌 {} 张）", deal.map(|d| d.steps.len()).unwrap_or(0));
+        }
     }
     // 结算时切"牌河/成就牌"会重建整桌 —— 手牌**不该再倒一次**（用户 2026-11-20 报的）
     let reveal_anim = game.phase == Phase::Ended && mem.reveal_shown != Some(scene);
