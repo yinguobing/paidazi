@@ -614,7 +614,7 @@ fn spawn_text(
     });
 
     // 每一页一个子容器；条目都带 `MenuItem{page}`，换页只切显隐
-    for page in 0..4u8 {
+    for page in 0..5u8 {
         let list = commands
             .spawn((
                 MenuPageRoot(page),

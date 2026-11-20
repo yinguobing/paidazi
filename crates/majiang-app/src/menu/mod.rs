@@ -116,8 +116,12 @@ pub enum MenuAct {
     About,
     Quit,
     Back,
-    /// 进"规矩"那页（三级，只读说明）
+    /// 进"规则"那页（三级，只读说明）
     RuleInfo,
+    /// 进"素材"那页（三级，引用声明）
+    Credits,
+    /// 打开作者主页（交给系统浏览器）
+    Author,
     /// 只显示、点了不做事（关于页那几行）
     Noop,
     Volume(i8),
@@ -396,11 +400,44 @@ pub fn item_label(act: MenuAct, settings: &MenuSettings, rule: usize) -> String 
 /// 是**忻州市区**的打法，山西内部差得远（太原立四、榆次、长治推倒胡各是一套）；
 /// 而忻州自己下面各县（原平、定襄、五台、河曲……）细节也不一样。所以不写"山西"、
 /// 也不硬说"忻州麻将"就是唯一打法，而是"忻州（本作默认）"+ 一句限定，既清楚又不骗人。
-pub fn rule_page_lines() -> [String; 3] {
+pub fn rule_page_lines() -> [String; 4] {
+    use majiang_core::rules::{Quemen, Rules};
+    let r = Rules::preset(RULES[0].0).unwrap_or_else(Rules::shanxi);
     [
-        "忻州（本作默认）".to_string(),
-        rule_blurb(RULES[0].0),
-        "按忻州市区的打法。忻州各县细节不同，这一版只提供这一套。".to_string(),
+        match (r.allow_chow, r.allow_pong, r.allow_kong) {
+            (false, true, true) => "不能吃，只能碰、杠".to_string(),
+            (true, true, true) => "可吃、可碰、可杠".to_string(),
+            (false, true, false) => "不能吃，只能碰".to_string(),
+            _ => "只能自摸".to_string(),
+        },
+        if r.must_declare_tenpai {
+            "须报听才能胡".to_string()
+        } else {
+            "成牌即胡，不必报听".to_string()
+        },
+        match r.quemen {
+            Quemen::Hard => "必须缺一门才可胡".to_string(),
+            Quemen::Bonus => "缺一门有赏".to_string(),
+            Quemen::Off => "不挑门".to_string(),
+        },
+        if r.seven_pairs && r.thirteen_orphans {
+            "七对、十三幺可胡".to_string()
+        } else if r.seven_pairs {
+            "七对可胡".to_string()
+        } else if r.thirteen_orphans {
+            "十三幺可胡".to_string()
+        } else {
+            "没有特殊花样".to_string()
+        },
+    ]
+}
+
+/// 素材页那几行：**每条都写清授权**（引用别人的东西，得说清楚怎么用的）。
+pub fn credits_page_lines() -> [String; 3] {
+    [
+        "字体 朱雀仿宋（SIL OFL 1.1）".to_string(),
+        "壁画 永乐宫《朝元图》（公有领域）".to_string(),
+        "音效与环境声 本项目自录/合成".to_string(),
     ]
 }
 
@@ -515,22 +552,31 @@ pub fn page_items(page: u8) -> Vec<(&'static str, MenuAct)> {
             ("还原出厂", MenuAct::ResetAll),
             ("返回", MenuAct::Back),
         ],
-        // 二级：关于
+        // 二级：关于。**只放四件事**：版本、规则、作者、素材 —— 具体内容都收在三级，
+        // 这一页不再堆字（用户 2026-11-20："把相关内容进一步收纳到第三级"）
         2 => vec![
-            ("牌搭子 · Paidazi", MenuAct::Noop),
-            ("规矩 忻州（默认）›", MenuAct::RuleInfo),
             ("版本 0.2.0", MenuAct::Noop),
-            ("作者 尹国冰", MenuAct::Noop),
-            ("字体 朱雀仿宋（OFL 1.1）", MenuAct::Noop),
-            ("壁画 永乐宫《朝元图》（公有领域）", MenuAct::Noop),
+            ("规则", MenuAct::RuleInfo),
+            ("作者", MenuAct::Author),
+            ("素材", MenuAct::Credits),
             ("返回", MenuAct::Back),
         ],
-        // 三级：规矩（**只读**）。这一版不提供选择：只按默认那套打，
-        // 这一页是给玩家看"我们现在按什么打"的。
+        // 三级：规则（**只读**）。这一版不提供选择：只按默认那套打。
+        //
+        // **不写出处**（用户 2026-11-20："游戏规则不要显示忻州，仅仅把具体规则内容
+        // 写出来"）—— 名字对玩家没用，他要看的是"吃不吃、怎么胡"。
+        3 => vec![
+            ("吃碰杠", MenuAct::Noop),
+            ("听牌", MenuAct::Noop),
+            ("缺门", MenuAct::Noop),
+            ("花样", MenuAct::Noop),
+            ("返回", MenuAct::Back),
+        ],
+        // 三级：素材（引用声明）
         _ => vec![
-            ("规矩名", MenuAct::Noop),
-            ("细目", MenuAct::Noop),
-            ("说明", MenuAct::Noop),
+            ("字体", MenuAct::Noop),
+            ("壁画", MenuAct::Noop),
+            ("音乐", MenuAct::Noop),
             ("返回", MenuAct::Back),
         ],
     }
@@ -606,6 +652,20 @@ pub fn apply(
             nav.history.push((nav.page, nav.focus));
             nav.page = 3;
             nav.focus = 0;
+        }
+        MenuAct::Credits => {
+            nav.history.push((nav.page, nav.focus));
+            nav.page = 4;
+            nav.focus = 0;
+        }
+        MenuAct::Author => {
+            // 作者主页：交给系统浏览器（Linux 用 xdg-open）。开不起来就算了，
+            // 不值得为一颗菜单项弹错误框 —— 日志里留一行就够。
+            const HOME: &str = "https://yinguobing.cn";
+            info!("打开作者主页：{HOME}");
+            if let Err(e) = std::process::Command::new("xdg-open").arg(HOME).spawn() {
+                warn!("打不开浏览器（{e}）");
+            }
         }
         MenuAct::Back => {
             let (page, focus) = nav.history.pop().unwrap_or((0, 0));
@@ -723,11 +783,28 @@ mod tests {
             !page_items(1).iter().any(|(_, a)| *a == MenuAct::RuleInfo),
             "设置页不该给规矩入口（只读说明在关于页）"
         );
-        // 三行说明都非空，且名字里点明出处
+        // 规则页只写"具体怎么打"，**不写地名**（用户 2026-11-20 定的）
         let lines = rule_page_lines();
         assert!(lines.iter().all(|l| !l.is_empty()));
-        assert!(lines[0].contains("忻州"), "默认规矩的名字要写出处：{}", lines[0]);
-        assert!(lines[1].contains("报听"), "细目要写清楚怎么胡：{}", lines[1]);
+        assert!(
+            lines.iter().all(|l| !l.contains("忻州")),
+            "规则页不该出现地名：{lines:?}"
+        );
+        assert!(
+            lines.iter().any(|l| l.contains("报听")),
+            "要写清楚怎么胡：{lines:?}"
+        );
+        assert!(
+            lines.iter().any(|l| l.contains("缺")),
+            "要写清楚缺门：{lines:?}"
+        );
+        // 素材页：每条都要带授权/来源
+        let credits = credits_page_lines();
+        assert!(credits.iter().all(|l| !l.is_empty()));
+        assert!(
+            credits.iter().any(|l| l.contains("OFL")),
+            "字体授权得写明：{credits:?}"
+        );
     }
 
     /// 左右键改值：音量 ±5%，音量上限 150%；提示 关→听牌→全部 循环
@@ -778,21 +855,31 @@ mod tests {
     /// 每一页都不重名、二级以上都能返回；规矩是三级，从设置进
     #[test]
     fn 三页都有返回而且入口齐全() {
-        for page in 0..4u8 {
+        for page in 0..5u8 {
             let items = page_items(page);
             assert!(!items.is_empty(), "第 {page} 页没有条目");
             let labels: std::collections::HashSet<_> = items.iter().map(|(l, _)| *l).collect();
             assert_eq!(labels.len(), items.len(), "第 {page} 页有重名字面");
         }
-        for page in 1..4u8 {
+        for page in 1..5u8 {
             assert!(
                 page_items(page).iter().any(|(_, a)| *a == MenuAct::Back),
                 "第 {page} 页没有返回"
             );
         }
+        // 关于页只放四件事：版本 / 规则 / 作者 / 素材（具体内容都在三级）
+        let about: Vec<MenuAct> = page_items(2).into_iter().map(|(_, a)| a).collect();
         assert!(
-            page_items(2).iter().any(|(_, a)| *a == MenuAct::RuleInfo),
-            "规矩说明的入口在关于页"
+            about.contains(&MenuAct::RuleInfo),
+            "规则入口在关于页：{about:?}"
+        );
+        assert!(
+            about.contains(&MenuAct::Author),
+            "作者（打开个人主页）在关于页：{about:?}"
+        );
+        assert!(
+            about.contains(&MenuAct::Credits),
+            "素材声明应该在关于页的第三级：{about:?}"
         );
     }
 }

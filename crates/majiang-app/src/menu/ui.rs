@@ -339,14 +339,17 @@ pub fn sync_menu(
             }
             _ => item.label.to_string(),
         };
-        // 规矩页是只读说明：前三行的字是算出来的，不是 `item.label`
-        let label = if item.page == 3 {
-            rule_page_lines()
+        // 三级两页（规则 / 素材）是只读说明：内容行的字是算出来的，不是 `item.label`
+        let label = match item.page {
+            3 => rule_page_lines()
                 .get(item.row as usize)
                 .cloned()
-                .unwrap_or_else(|| label.clone())
-        } else {
-            label
+                .unwrap_or_else(|| label.clone()),
+            4 => credits_page_lines()
+                .get(item.row as usize)
+                .cloned()
+                .unwrap_or_else(|| label.clone()),
+            _ => label,
         };
         let (text, value, frac) = if item.page == 1 {
             (
@@ -514,7 +517,8 @@ pub fn sync_menu(
         0 => ("牌搭子", TITLE_PX),
         1 => ("设置", 40.0),
         2 => ("关于", 40.0),
-        _ => ("规矩", 40.0),
+        3 => ("规则", 40.0),
+        _ => ("素材", 40.0),
     };
     let title_alpha = nav.fade.clamp(0.0, 1.0) * page_fade;
     for (mut text, mut font, mut color) in &mut title {
