@@ -326,6 +326,26 @@ pub fn save_session(table: Option<&Table>) {
     }
 }
 
+/// **点窗口右上角的 X** 时先写盘。
+///
+/// 为什么不只靠 `AppExit`：X 触发的是 `WindowCloseRequested`，Bevy 的
+/// `despawn_windows` / `exit_on_all_closed` 也在同一帧里处理它，`AppExit` 往往在
+/// `Last` 里我们那条 `save_on_exit` **之后**才发出来 —— 于是窗口一关，一个字节都没写。
+/// （`MJ3D_QUIT_AT` 那条路是自己 `exit.write(AppExit)`，所以一直验得过，把这个坑盖住了。）
+/// `WindowCloseRequested` 是在事件循环里、`Update` 之前就发出的，在这里存最稳。
+pub fn save_on_window_close(
+    mut closes: MessageReader<bevy::window::WindowCloseRequested>,
+    table: Option<Res<Table>>,
+) {
+    if closes.read().count() == 0 {
+        return;
+    }
+    if table.is_some() {
+        info!("关窗口：先把这一局写到磁盘");
+    }
+    save_session(table.as_deref());
+}
+
 /// `AppExit` 一来就写盘。
 ///
 /// 为什么不能只靠 `OnExit(Play)`：关窗口的时候状态机不跑 —— `AppExit` 是一帧里

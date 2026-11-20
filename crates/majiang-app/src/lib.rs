@@ -216,7 +216,15 @@ pub fn run() {
         devhooks::scripted_keys.after(bevy::input::keyboard::keyboard_input_system),
     )
     // 下沉动画要跨状态跑（点「开始」的那一瞬间菜单就开始沉，牌也开始发）
-    .add_systems(Update, (menu::sync_sideboard, devhooks::auto_back, devhooks::scripted_quit))
+    .add_systems(
+        Update,
+        (
+            menu::sync_sideboard,
+            devhooks::auto_back,
+            devhooks::scripted_quit,
+            devhooks::scripted_close,
+        ),
+    )
     .insert_resource(SceneMode::from_env())
     // 开机机位要在相机出生前就位（见 `menu::boot_camera` 的注释）
     .insert_resource(scene::BootCamera(menu::boot_camera()))
@@ -424,6 +432,9 @@ pub fn run() {
         .add_systems(Update, measure_fps);
     // 关窗口也要写盘：`AppExit` 的消息在这一帧最后才被处理，`OnExit(Play)` 等不到，
     // 所以挂在 `Last` 上抢先一步（用户实测："我退出游戏，然后再进入" —— 他点的是 X）
+    // 点窗口的 X（`WindowCloseRequested`）先存一次：那条路上 `AppExit` 会在
+    // 我们读它之后才发出来，只靠下面那条会漏
+    app.add_systems(Last, session::save_on_window_close);
     app.add_systems(Last, session::save_on_exit);
     if tuning::tuning().fps_cap > 0 {
         app.add_systems(Last, frame_cap);

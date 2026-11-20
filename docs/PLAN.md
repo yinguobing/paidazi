@@ -5216,3 +5216,21 @@ TRACE 里一眼就能看见：
 位移可能有上千像素，那不是"手划过"，实测会让灯一进菜单就摆到上限（1.9°）。
 
 **退出不做确认**（用户定）：点「退出」直接退。
+
+#### 修：点窗口的 X 不存盘（2026-11-20，用户报的）
+
+用户："右上角 X 按钮关闭程序没有保存游戏进度？"
+
+确实没存。`session::save_on_exit` 监听的是 `AppExit`，挂在 `Last` 上；而点 X 走的是
+`WindowCloseRequested` → Bevy 的 `despawn_windows` / `exit_on_all_closed` 也在同一帧处理，
+**`AppExit` 往往在我们那条 `Last` 之后才发出来**，于是窗口一关，一个字节都没写。
+
+为什么一直没发现：验收用的 `MJ3D_QUIT_AT` 是自己 `exit.write(AppExit::Success)`，
+那条路一定有一帧给我们读消息 —— 把真 X 的那条路盖住了。
+
+- 新增 `session::save_on_window_close`：读 `WindowCloseRequested`（事件循环里、
+  `Update` 之前就发出的），在 `Last` 里先把这一局写盘；`save_on_exit` 保留给 `AppExit`
+- 新增验收开关 `MJ3D_CLOSE_AT=N`：牌局第 N 帧**写一条 `WindowCloseRequested`**，
+  走真 X 那条路（不是自己写 AppExit）。实测日志：
+  `自动关窗口（第 260 帧）→ 关窗口：先把这一局写到磁盘 → 退出写盘：…（2 手）`，
+  重开同一个配置目录：`读到上次的中途存档，主菜单会显示「继续对局」` → `从存档继续：2 手`

@@ -101,6 +101,8 @@ pub struct Tuning {
     /// 验收"关掉再开还能继续"用：只有真走 `AppExit` 这条路，才验得到
     /// `save_on_exit`（`OnExit(Play)` 在关窗口时不跑）。
     pub quit_at: Option<u32>,
+    /// `MJ3D_CLOSE_AT=N`：牌局第 N 帧模拟**点窗口的 X**（走 `WindowCloseRequested`）
+    pub close_at: Option<u32>,
     /// `MJ3D_SCRIPT_KEY=菜单:60-160:down`：替玩家按键（`菜单` / `牌局` + 帧号 + 键）。
     ///
     /// 为什么不是 `xdotool`：这台机器跑原生 Wayland，注入不进去。这里直接写
@@ -215,6 +217,7 @@ impl Default for Tuning {
             menu_back: None,
             menu_resume: None,
             quit_at: None,
+            close_at: None,
             script_key: None,
             peek_after: None,
             fast: false,
@@ -295,6 +298,9 @@ impl Tuning {
             menu_resume: std::env::var("MJ3D_MENU_RESUME")
                 .ok()
                 .and_then(|v| v.trim().parse::<u32>().ok()),
+            close_at: std::env::var("MJ3D_CLOSE_AT")
+                .ok()
+                .and_then(|v| v.trim().parse().ok()),
             quit_at: std::env::var("MJ3D_QUIT_AT")
                 .ok()
                 .and_then(|v| v.trim().parse::<u32>().ok()),

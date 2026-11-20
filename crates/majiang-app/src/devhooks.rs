@@ -48,6 +48,31 @@ pub fn scripted_quit(
     }
 }
 
+/// `MJ3D_CLOSE_AT=200`：牌局第 N 帧**模拟点窗口右上角的 X**。
+///
+/// 跟 `MJ3D_QUIT_AT` 不是一回事：那条自己写 `AppExit`（直接退），这条写
+/// `WindowCloseRequested`——走的是真 X 按钮那条路（`session::save_on_window_close`
+/// 就是靠它写盘的，以前只测 AppExit，把这条路漏了）。
+pub fn scripted_close(
+    state: Res<State<crate::AppState>>,
+    mut frames: Local<u32>,
+    windows: Query<Entity, With<bevy::window::PrimaryWindow>>,
+    mut close: MessageWriter<bevy::window::WindowCloseRequested>,
+) {
+    if *state.get() != crate::AppState::Play {
+        return;
+    }
+    *frames += 1;
+    if tuning().close_at.is_none_or(|n| n != *frames) {
+        return;
+    }
+    let Ok(window) = windows.single() else {
+        return;
+    };
+    info!("自动关窗口（牌局第 {} 帧，模拟点 X）", *frames);
+    close.write(bevy::window::WindowCloseRequested { window });
+}
+
 /// `MJ3D_MENU_RESUME=帧号`：进主菜单第 N 帧替玩家点「开始 / 继续对局」（验收用）。
 ///
 /// 跟 `MJ3D_MENU_BACK` 拼起来验的是这条闭环：牌局 → Esc 回菜单 → 点「继续对局」。
