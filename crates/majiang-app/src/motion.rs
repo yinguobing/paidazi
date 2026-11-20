@@ -1004,19 +1004,22 @@ fn spawn_ghost(
     dur: f32,
 ) -> Entity {
     let from = src.translation;
+    let ghost = Ghost {
+        from,
+        to,
+        dur,
+        arc: flight_arc(to - from),
+        delay,
+        elapsed: 0.0,
+    };
+    // 出生就跟"轮到没有"对齐：还没轮到的一律先藏着（见 `Ghost::visibility`）
+    let visibility = ghost.visibility();
     let entity = commands
         .spawn((
             // 牌墙上那张是**躺着**的：照抄它的朝向，不然飞行体在牌墙上站着
             Transform::from_translation(from).with_rotation(src.rotation),
-            Visibility::default(),
-            Ghost {
-                from,
-                to,
-                dur,
-                arc: flight_arc(to - from),
-                delay,
-                elapsed: 0.0,
-            },
+            visibility,
+            ghost,
         ))
         .id();
     commands.entity(entity).with_children(|p| {
@@ -1058,6 +1061,23 @@ pub struct Ghost {
     elapsed: f32,
 }
 
+impl Ghost {
+    /// 轮到它没有：没轮到就藏着。
+    ///
+    /// **生成实体时必须用这个值**，不能先让它露着等下一帧再藏 —— 命令要到这一帧
+    /// 末尾才落到世界上，而 `animate_ghost` 排在牌桌链的**前面**，这一帧根本不会
+    /// 轮到它。于是所有"还没轮到"的飞行体都在起点（牌墙那一格）明晃晃站一帧：
+    /// 开局时就是"牌墙先在桌上摆好、动画一开始它们瞬间消失"（用户 2026-11-20 报的
+    /// 残影，14 张，正好是他自己那手牌）。
+    pub fn visibility(&self) -> Visibility {
+        if self.elapsed < self.delay {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        }
+    }
+}
+
 /// 飞行体推进 + 收尾。
 pub fn animate_ghost(
     mut commands: Commands,
@@ -1067,11 +1087,7 @@ pub fn animate_ghost(
     for (entity, mut ghost, mut transform, mut visibility) in &mut ghosts {
         ghost.elapsed += time.delta_secs();
         // 还没到它的出发时刻：先别露头（否则发牌时会在牌墙上排一列等着）
-        let want = if ghost.elapsed < ghost.delay {
-            Visibility::Hidden
-        } else {
-            Visibility::Inherited
-        };
+        let want = ghost.visibility();
         if *visibility != want {
             *visibility = want;
         }
@@ -1579,6 +1595,37 @@ mod round_change_tests {
         if let Some(p) = still {
             assert!(entry_start(p).is_none());
         }
+    }
+
+    /// 飞行体（幽灵）出生时就得是"轮到没有"的那个可见性。
+    ///
+    /// 实测（用户 2026-11-20 的牌墙残影）：开局那次重建里，玩家自己那手牌要飞的
+    /// 14 张全在牌墙的格位上**露着**一帧 —— 因为 `animate_ghost` 排在牌桌链前面，
+    /// 生成这一帧轮不到它，下一帧才把它们藏起来。屏幕上看到的正是"牌墙先在桌上
+    /// 摆好、动画一开始就瞬间消失"。
+    #[test]
+    fn 幽灵出生就按轮没轮到藏好() {
+        let mut ghost = Ghost {
+            from: Vec3::ZERO,
+            to: Vec3::new(0.0, 0.0, 1.0),
+            dur: 0.2,
+            arc: 0.1,
+            delay: 0.5,
+            elapsed: 0.0,
+        };
+        assert_eq!(
+            ghost.visibility(),
+            Visibility::Hidden,
+            "还没轮到起飞：出生就不能露头"
+        );
+        ghost.elapsed = 0.4;
+        assert_eq!(ghost.visibility(), Visibility::Hidden, "差一点也还是藏着");
+        ghost.elapsed = 0.5001;
+        assert_eq!(ghost.visibility(), Visibility::Inherited, "轮到了才露头");
+        // 不等就飞的（打牌时那张弃牌）：出生就该是露着的
+        ghost.delay = 0.0;
+        ghost.elapsed = 0.0;
+        assert_eq!(ghost.visibility(), Visibility::Inherited);
     }
 
     /// 同一张牌身上挂着两个动画时，**沉降赢**：写 `pose.pos` 的顺序就是优先级。
