@@ -113,11 +113,12 @@ pub fn update_hover(
     windows: Query<&Window, With<PrimaryWindow>>,
     cameras: Query<(&Camera, &GlobalTransform), Without<crate::boot::WarmProbeCamera>>,
     tiles: Query<(Entity, &TileView, Has<InHand>)>,
+    gate: Res<crate::flow::BoardGate>,
     mut table: ResMut<Table>,
 ) {
-    // 发牌动画没演完，牌还在半空中：这时候不接受拾取（也别留着上一帧的悬停，
-    // 不然那张牌会一直抬着 4 mm）
-    if table.dealing() {
+    // 门禁说现在不能动手（发牌、收桌、离场）：不接受拾取，也别留着上一帧的悬停，
+    // 不然那张牌会一直抬着 4 mm
+    if !gate.input {
         table.hover = None;
         table.hover_tile = None;
         return;
@@ -139,6 +140,7 @@ pub fn click_select(
     windows: Query<&Window, With<PrimaryWindow>>,
     layout: Res<crate::ui::BarLayout>,
     tiles: Query<(&TileView, Has<InHand>)>,
+    gate: Res<crate::flow::BoardGate>,
     mut table: ResMut<Table>,
 ) {
     // 报听模式只在"轮到自己、还没出牌"时有意义；回合过去就自动关掉，
@@ -149,8 +151,8 @@ pub fn click_select(
     if !mouse.just_pressed(MouseButton::Left) {
         return;
     }
-    // 发牌动画还没演完：牌还在飞，这时候点下去等于瞎打一张
-    if table.dealing() {
+    // 发牌/收桌/离场：这时候点下去等于瞎打一张
+    if !gate.input {
         return;
     }
     // 点在按钮上就交给按钮处理，别同时又去点牌

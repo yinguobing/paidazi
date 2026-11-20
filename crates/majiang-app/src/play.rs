@@ -159,11 +159,6 @@ impl Table {
         }
     }
 
-    /// 现在不能接受输入（发牌动画中，或加载界面还扣着）。
-    pub fn dealing(&self) -> bool {
-        self.hold || self.deal_busy.is_some()
-    }
-
     /// 加载界面撤了，可以开始打了。
     pub fn release(&mut self) {
         self.hold = false;
@@ -289,6 +284,20 @@ fn deal_busy_timer(plan: &DealPlan) -> Timer {
 pub fn begin_deal(table: &mut Table, plan: DealPlan) {
     if !deal_animation_on() {
         return;
+    }
+    // 这一局的节拍：收桌 → 墙升起 → 停一下 → 发牌。将来问"怎么这么慢"，
+    // 第一眼看这一行；改节奏只改 `timeline.rs` / `deal.rs` 的常量。
+    if tuning().trace {
+        let beat = crate::timeline::round_beat(&plan);
+        let all: f32 = beat.iter().map(|(_, t)| *t).sum();
+        info!(
+            "本局节拍：{}（合计 {all:.2}s，动画倍率 {:.2}×）",
+            beat.iter()
+                .map(|(name, t)| format!("{name} {t:.2}s"))
+                .collect::<Vec<_>>()
+                .join(" → "),
+            tuning().anim_scale
+        );
     }
     table.deal_busy = Some(deal_busy_timer(&plan));
     table.deal = Some(plan);

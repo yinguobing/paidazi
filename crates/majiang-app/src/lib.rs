@@ -23,6 +23,7 @@ pub mod deal;
 pub mod devhooks;
 pub mod driver;
 pub mod face_offsets;
+pub mod flow;
 pub mod hint;
 pub mod input;
 pub mod layout;
@@ -43,6 +44,7 @@ pub mod settings;
 pub mod sideboard;
 pub mod sfx_manifest;
 pub mod tile_mesh;
+pub mod timeline;
 pub mod tuning;
 pub mod ui;
 
@@ -157,6 +159,7 @@ pub fn run() {
     .init_resource::<closeup::CloseUp>()
     .init_resource::<settle::SettleView>()
     .init_resource::<motion::RoundChange>()
+    .init_resource::<flow::BoardGate>()
     .init_resource::<debug_layout::DebugLayout>()
     .init_resource::<mechanism::PlateFocus>()
     // 主菜单：加载 → 菜单 → 牌局。`Boot` 是默认，`boot_gate` 把素材等齐了才切出来
@@ -341,6 +344,9 @@ pub fn run() {
             // 两条都必须在 `sync_scene` 前面 —— 它是删牌的那只手
             motion::begin_round_change,
             motion::finish_round_change,
+            // 门禁在收桌开始/结束的**同一帧**就要是对的：`sync_scene` 紧接着要用它决定
+            // 这一帧能不能重建。所以这里再算一次（每帧两次，纯推导，代价是几个比较）。
+            flow::update_gate,
             motion::sync_scene,
             // 标记跟着"牌落地"露出来：紧跟在重建后面，看的是那张牌的入场动画
             motion::sync_marker_visibility,
@@ -394,10 +400,21 @@ pub fn run() {
         Update,
         (settle::sync_settle, settle::animate_settle)
             .chain()
+            // 排在重建之后：门禁刚被刷新过，`sync_settle` 才不会在收桌开始时误删成就牌
+            .after(motion::sync_scene)
             .run_if(is_table)
             .run_if(resource_exists::<session::Live>),
     );
 
+    // 门禁：**每帧第一个算**。两条游戏链和结算牌的链都读它，所以它要排在它们前面。
+    app.add_systems(
+        Update,
+        flow::update_gate
+            .run_if(resource_exists::<crate::play::Table>)
+            .before(audio::play_event_sounds)
+            .before(debug_layout::hotkeys)
+            .before(settle::sync_settle),
+    );
     app.init_resource::<FpsMeter>()
         .add_systems(Update, measure_fps);
     // 关窗口也要写盘：`AppExit` 的消息在这一帧最后才被处理，`OnExit(Play)` 等不到，

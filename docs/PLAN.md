@@ -4805,3 +4805,44 @@ smoothstep 收尾），延迟按**发牌顺序**错开 4 ms —— 一整圈看�
   `result = None` 去记分、把一将的圈/庄多推一格。
 
 测试：`一局结束就算还挂着出牌动作也只给下一局`、`没打完的牌局不能点下一局`。
+
+#### 重构一、二期：门禁归一 + 时序/重建键（2026-11-20，用户同意）
+
+用户："随着我们的修改 BUG 开始陆续出现，我感觉又到了重构的时候了。" review 见
+`docs/REVIEW-2026-11-20.md`。这次只动"阶段与门禁"这一层，不碰 layout + motion 的骨架。
+
+**一期：`flow::BoardGate`（唯一门禁）**
+
+七个地方各自表达"桌面处于什么阶段"（`game.phase` / `dirty` / `deal_busy` / `hold` /
+`RoundChange.busy()` / `SettleView.switch` / `MenuLeave.active`），消费方各推各的。
+现在收成一个资源：
+
+- `Stage`：Idle / Menu / Leaving / Collecting / Dealing / Switching / Settling
+- `BoardGate { input, actions, rebuild, pieces, plaques, sink, hide }`
+- 每帧 `update_gate` 算一次（纯函数 `derive` 可单测）。收桌开始/结束的**同一帧**
+  在 board 链里再算一次 —— `sync_scene` 紧接着要用它决定能不能重建。
+- 消费方全部改读：`buttons_for`（现在接 `&BoardGate`）、机关、筹码、底条、
+  悬停/点击、AI、Esc、`sync_scene`、`sync_settle`。删掉 `Table::dealing`（它被
+  当成"能不能点牌/出按钮/让 AI 动"三件事，正是 bug 的来源）。
+- 结算牌链排到重建之后，收桌开始那一帧不会误删成就牌。
+- `tests/flow.rs` 4 条真系统测试：换局整段不出动作按钮 / 收桌不重建但牌还在 /
+  离场收牌入席再摆 / 结算只给下一局。
+
+**二期：时序集中 + 派生重建键**
+
+- `timeline.rs`：菜单离场 0.9、收桌 0.75（沉 0.55 + 涟漪 0.05 + 空档 0.15）、
+  结算沉 0.5、成就牌升 0.34 / 沉 0.45；`round_beat(&DealPlan)` 给出"收桌 → 墙升起 →
+  停一下 → 发牌"的四段；开局 TRACE 打一行 `本局节拍：…合计 3.78s`。
+- `RebuildKey`：`sync_scene` 不再只看 `table.dirty`，而是把布局输入（场景代次、
+  日志长度、阶段、结果、手牌层、pieces/plaques/sink/hide、调试偏移版本）揉成一个键，
+  键变就重建。`table.dirty` 保留为手动兜底；TRACE 会打"键变了但没人置脏位"和
+  "置了脏位但键没变"，以后找漏置位/多余重建有据可查。
+- 发牌计时器不再手工抄收桌时长：`COLLECT` 只有一处定义。
+
+验收：294 测试全过、clippy 0；真机跑过开局（菜单→入席）、自播整局、荒庄→自动换局
+（收桌 0.75 → 重建 → 墙升起 + 发牌），结算截图正常。
+
+**二期刻意没做的一件事**：把 `MenuLeave` / `RoundChange` / `SettleView.switch` /
+`deal_busy` 合成一个"步骤队列"。门禁已经让阶段只有一个来源；再合成队列等于重写三段
+已经验收过的动画驱动，收益是写法统一，风险是节奏和手感要重新验一遍。按 review 的
+分期，这件事留在第三期，等有别的需求顺路做。

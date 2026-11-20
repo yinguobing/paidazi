@@ -158,6 +158,7 @@ fn 点桌上的弃牌不会打出手里的牌() {
     let victim = from_counts(&game.players[0].hand)[0];
 
     let mut world = World::new();
+    world.insert_resource(crate::flow::BoardGate::open());
     world.insert_resource(Table::new(game, false, false)); // 玩家自己打：不 autoplay
     world.insert_resource(ButtonInput::<MouseButton>::default());
     world.insert_resource(crate::ui::BarLayout { rects: Vec::new() });
@@ -224,6 +225,7 @@ fn 牌没动就不写_transform() {
     use bevy::ecs::system::{IntoSystem, RunSystemOnce, System};
 
     let mut world = World::new();
+    world.insert_resource(crate::flow::BoardGate::open());
     let base = Vec3::new(0.10, 0.20, 0.30);
     let view = TileView {
         tile: Tile::new(0),
@@ -872,6 +874,7 @@ fn 按键调节奏会写进存档() {
     use bevy::ecs::system::RunSystemOnce;
 
     let mut world = World::new();
+    world.insert_resource(crate::flow::BoardGate::open());
     world.insert_resource(Time::<()>::default());
     let mut keys = ButtonInput::<KeyCode>::default();
     keys.press(KeyCode::BracketRight);
@@ -903,6 +906,7 @@ fn 按键调音量和提示档位() {
     use bevy::ecs::system::RunSystemOnce;
 
     let mut world = World::new();
+    world.insert_resource(crate::flow::BoardGate::open());
     world.insert_resource(Time::<()>::default());
     let mut keys = ButtonInput::<KeyCode>::default();
     keys.press(KeyCode::Equal);
@@ -949,6 +953,7 @@ fn 玩家想很久不会吃掉ai的思考时间() {
     table.ai_base_ms = 1000.0;
 
     let mut world = World::new();
+    world.insert_resource(crate::flow::BoardGate::open());
     world.insert_resource(Time::<()>::default());
     world.insert_resource(AudioClock::default());
     world.insert_resource(table);
@@ -1004,6 +1009,7 @@ fn 掉帧不会吃掉ai的思考时间() {
     let mut table = Table::new(game, false, false);
     table.ai_base_ms = 1000.0;
     let mut world = World::new();
+    world.insert_resource(crate::flow::BoardGate::open());
     world.insert_resource(Time::<()>::default());
     world.insert_resource(AudioClock::default());
     world.insert_resource(table);
@@ -1040,6 +1046,7 @@ fn 等声音念完才动手() {
     let mut table = Table::new(game, false, false);
     table.ai_base_ms = 100.0; // 手很快，好看出"等声音"那一段
     let mut world = World::new();
+    world.insert_resource(crate::flow::BoardGate::open());
     world.insert_resource(Time::<()>::default());
     world.insert_resource(table);
     let mut clock = AudioClock::default();
@@ -1137,7 +1144,7 @@ fn 报听之后点牌不响应() {
     let tile = drawn;
     assert_eq!(click_outcome(&t, Some(0), true, tile), ClickOutcome::Ignore);
     // 按钮栏也空着：没有可点的
-    assert!(crate::ui::buttons_for(&t).is_empty());
+    assert!(crate::ui::buttons_for(&t, &crate::flow::BoardGate::open()).is_empty());
 }
 
 /// 牌谱只记"决定"，不记报听之后白给的那一步（重放会自己补）。

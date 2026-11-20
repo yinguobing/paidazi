@@ -612,6 +612,7 @@ pub struct PlateFrame(#[allow(dead_code)] pub usize);
 /// 不做"就近分配"。
 pub fn sync_plates(
     table: Res<crate::play::Table>,
+    gate: Res<crate::flow::BoardGate>,
     assets: Option<Res<PlateAssets>>,
     mut plates: Query<&mut Plate>,
     mut backs: Query<(&PlateBack, &mut MeshMaterial3d<StandardMaterial>), Without<PlateBody>>,
@@ -620,7 +621,7 @@ pub fn sync_plates(
     let Some(assets) = assets else {
         return;
     };
-    let wanted = crate::ui::buttons_for(&table);
+    let wanted = crate::ui::buttons_for(&table, &gate);
     // 一局结束：**四块风位翻上来显示这把的账**（用户："翻机关吧，符合玩家的已有认知"）。
     // 桌心那块不动 —— 它还挂着「继续 / 重开一将」。
     // 这一手是 0 分的那家**不翻**（用户："如果分数为0，则该玩家记分牌不显示"）。

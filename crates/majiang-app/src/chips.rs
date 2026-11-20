@@ -240,6 +240,7 @@ pub fn chip_layout(n: usize) -> Vec<(Vec3, Vec3)> {
 pub fn sync_chips(
     mut commands: Commands,
     table: Res<crate::play::Table>,
+    gate: Res<crate::flow::BoardGate>,
     assets: Option<Res<ChipAssets>>,
     mut existing: Query<(Entity, &mut Chip)>,
 ) {
@@ -254,7 +255,7 @@ pub fn sync_chips(
         }
         return;
     }
-    let wanted = crate::ui::buttons_for(&table);
+    let wanted = crate::ui::buttons_for(&table, &gate);
 
     // 已有的先按"还想不想要"分：留着的 target = 1
     let mut keep: Vec<ButtonAction> = Vec::new();

@@ -230,15 +230,15 @@ pub struct Switch {
 }
 
 /// 旧内容沉进台呢用多久。
-pub const SINK_SECS: f32 = 0.50;
+pub const SINK_SECS: f32 = crate::timeline::SETTLE_SINK;
 /// 沉多深（米）：比牌厚大一点，沉完就在台呢下面看不见了
 const PLAQUE_SINK: f32 = 0.060;
 /// 升起前藏在台呢下面多深
 const PLAQUE_RISE: f32 = 0.060;
 /// 升上来用多久
-const PLAQUE_RISE_SECS: f32 = 0.34;
+const PLAQUE_RISE_SECS: f32 = crate::timeline::PLAQUE_RISE_SECS;
 /// 沉的时长
-const PLAQUE_SINK_SECS: f32 = 0.45;
+const PLAQUE_SINK_SECS: f32 = crate::timeline::PLAQUE_SINK_SECS;
 /// 沉完停一下，新的才升上来。
 pub const SWITCH_GAP: f32 = 0.15;
 
@@ -475,13 +475,13 @@ pub fn sync_settle(
     mut meshes: ResMut<Assets<Mesh>>,
     existing: Query<Entity, With<SettlePlaque>>,
     mut shown: ResMut<SettleShown>,
-    // 换局收桌：旧的一桌（含成就牌）正在往下沉，先别删
-    change: Option<Res<crate::motion::RoundChange>>,
+    // 门禁：换局收桌那 0.75 s 里旧的一桌（含成就牌）还要留在桌上沉下去，先别删
+    gate: Res<crate::flow::BoardGate>,
 ) {
     let Some(assets) = assets else {
         return;
     };
-    if change.as_ref().is_some_and(|c| c.busy()) {
+    if !gate.rebuild {
         return;
     }
     let (key, plaques) = wanted(&table);
@@ -632,6 +632,14 @@ pub fn drive_view_switch(
     mut table: ResMut<Table>,
     mut view: ResMut<SettleView>,
 ) {
+    // 一局已经翻篇了（点了「继续」/换局）：换视图这件事作废。
+    // 不收掉的话，收桌期间它还会翻一次面，白摆一桌牌。
+    if table.game.phase != Phase::Ended {
+        if view.switch.is_some() {
+            view.switch = None;
+        }
+        return;
+    }
     if advance_switch(&mut view, time.delta_secs()) {
         table.dirty = true;
     }

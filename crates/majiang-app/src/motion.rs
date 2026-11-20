@@ -63,12 +63,8 @@ pub struct RoundChange {
     total: f32,
 }
 
-/// 换局时牌往下沉多久（行程还是 `SINK_DEPTH` 那 60 mm）。
-const RETIRE_SINK: f32 = 0.55;
-/// 由桌心向外的一圈涟漪：最外圈比桌心晚这么多秒开始沉。
-const RETIRE_RIPPLE: f32 = 0.05;
-/// 沉完以后桌面空着多久才升新墙：这 0.15 s 是"洗牌"的呼吸。
-const RETIRE_GAP: f32 = 0.15;
+/// 收桌的时长全在 `timeline` 里（沉 / 涟漪 / 空档，合起来 0.75 s）。
+use crate::timeline::{COLLECT_GAP, COLLECT_RIPPLE, COLLECT_SINK};
 /// 涟漪归一用的半径：桌心到最外一圈（牌墙）的距离。
 const RETIRE_RADIUS: f32 = 0.45;
 
@@ -103,7 +99,7 @@ impl RoundChange {
 
 /// 收桌的总时长：沉 + 涟漪 + 空档（再乘动画倍率）。
 pub fn retire_total(scale: f32) -> f32 {
-    (RETIRE_SINK + RETIRE_RIPPLE + RETIRE_GAP) * scale
+    (COLLECT_SINK + COLLECT_RIPPLE + COLLECT_GAP) * scale
 }
 
 /// 这一次换局要不要演收桌：**换了一代 + 玩家坐在桌边 + 桌上还有牌**。
@@ -151,6 +147,62 @@ fn slide_with_dur(from: Vec3, to: Vec3, arc: f32, delay: f32, dur: Option<f32>) 
     })
 }
 
+/// 重建的"修订键"：布局的全部输入 —— 除了每帧都在变的时钟（`now` / `draw_pause`）。
+///
+/// 以前要不要重建只靠 `table.dirty` 一位，散在 8 个文件 12 处手动置位；
+/// 谁忘了写，谁的功能就"没反应"（切成就牌不隐藏弃牌就是这么来的）。
+/// 现在这里把输入揉成一个键，变了就重建 —— 忘记置位不再会坏事。
+/// `table.dirty` 保留为"手动兜底"（调试、以后可能有的外部触发）。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct RebuildKey {
+    scene: u32,
+    log: usize,
+    phase: u8,
+    result: u8,
+    hand_layer: bool,
+    pieces: bool,
+    plaques: bool,
+    sink: bool,
+    hide: Option<usize>,
+    /// 调试偏移（`debug_layout` 那三个毫米数）的版本
+    stamp: u32,
+}
+
+/// 从「这一帧的全部布局输入」算重建键（纯函数，好测）。
+fn rebuild_key(table: &Table, gate: &crate::flow::BoardGate, hand_layer: bool) -> RebuildKey {
+    RebuildKey {
+        scene: table.scene,
+        log: table.game.log.len(),
+        phase: phase_code(table.game.phase),
+        result: result_code(table.game.result.as_ref()),
+        hand_layer,
+        pieces: gate.pieces,
+        plaques: gate.plaques,
+        sink: gate.sink,
+        hide: gate.hide,
+        stamp: crate::debug_layout::stamp(),
+    }
+}
+
+fn phase_code(phase: majiang_core::engine::Phase) -> u8 {
+    use majiang_core::engine::Phase;
+    match phase {
+        Phase::Idle => 0,
+        Phase::Turn => 1,
+        Phase::Claim => 2,
+        Phase::Ended => 3,
+    }
+}
+
+fn result_code(result: Option<&majiang_core::engine::RoundResult>) -> u8 {
+    use majiang_core::engine::RoundResult;
+    match result {
+        None => 0,
+        Some(RoundResult::Win(_)) => 1,
+        Some(RoundResult::Draw) => 2,
+    }
+}
+
 /// 引擎状态一变就把桌上的牌重摆一遍。
 ///
 /// 桌上该有哪些牌是 `layout::layout()` 算出来的（纯函数，能单测）；这里只做两件事：
@@ -159,9 +211,8 @@ fn slide_with_dur(from: Vec3, to: Vec3, arc: f32, delay: f32, dur: Option<f32>) 
 #[allow(clippy::too_many_arguments)] // Bevy 系统参数多几个很正常
 pub fn sync_scene(
     mut commands: Commands,
-    state: Option<Res<State<crate::AppState>>>,
-    leave: Option<Res<crate::menu::MenuLeave>>,
-    view: Option<Res<crate::settle::SettleView>>,
+    // 门禁：这一帧能不能重建、牌该不该可见、结算看哪一面（唯一来源，见 `flow.rs`）
+    gate: Res<crate::flow::BoardGate>,
     mut table: ResMut<Table>,
     time: Res<Time>,
     clock: Res<AudioClock>,
@@ -180,13 +231,13 @@ pub fn sync_scene(
     rig: Option<Res<crate::scene::CameraRig>>,
     // 上一次用的手牌层开关
     mut layer_now: Local<Option<bool>>,
-    // 换局收桌：正在沉的时候这一帧不重建（旧牌还没删完）
-    change: Option<Res<RoundChange>>,
+    // 上一次重建时的修订键（见 `RebuildKey`）
+    mut key_now: Local<Option<RebuildKey>>,
 ) {
     // **换局收桌**：旧的一桌正在往台呢下面沉，这时候重建就是把它当场删掉、
-    // 桌面瞬间变空（用户 2026-11-20 报的"瞬间切换"）。等 `finish_round_change`
-    // 把沉降收完、催了 `dirty` 再重建。
-    if change.as_ref().is_some_and(|c| c.busy()) {
+    // 桌面瞬间变空（用户 2026-11-20 报的"瞬间切换"）。门禁在这一段把 `rebuild`
+    // 关掉，等 `finish_round_change` 把沉降收完、催了 `dirty` 再重建。
+    if !gate.rebuild {
         return;
     }
     // **顶视时手牌切回桌面上那一排**：手牌层是单独的正交相机、压在最前面，
@@ -217,9 +268,24 @@ pub fn sync_scene(
             );
         }
     }
-    if !table.dirty {
+    // 该不该重建：修订键变了，或者有人手动置了脏位。
+    //
+    // 键里**不放 `deal`**：发牌计划在重建时被取走，放进去会让下一帧又"变一次"，
+    // 白白多重建一遍、还可能把发牌动画打断。
+    let key = rebuild_key(&table, &gate, want_layer);
+    let key_changed = *key_now != Some(key);
+    if !key_changed && !table.dirty {
         return;
     }
+    if tuning().trace {
+        if key_changed && !table.dirty && key_now.is_some() {
+            info!("重建：修订键变了（没有代码置脏位 —— 键兜住了）");
+        }
+        if !key_changed && table.dirty {
+            info!("重建：置了脏位但键没变（多余的）");
+        }
+    }
+    *key_now = Some(key);
     table.dirty = false;
     let frame_no = frames.as_ref().map(|f| f.total_frames()).unwrap_or(0);
     // 开局发牌的计划只演一次（重建时取走；之后普通摸牌走"刚摸到的"那条路）
@@ -248,31 +314,13 @@ pub fn sync_scene(
         // 传**没缩放**的秒：`apply_anim` 会统一乘动画倍率。
         // 另外要等**声音落定**：念牌还没念完，下一家不该摸牌（用户："我牌还没念完他就动了"）
         draw_pause: draw_wait(&clock, time.elapsed_secs()),
-        // 结算视图：看成就牌的时候，赢家那侧的弃牌让位（用户 2026-11-19 定的切换）
         // 菜单**离场那 0.9 s** 先把牌墙收起来：入席（Play）那一刻它再从台呢下面
         // 长出来。菜单静置时照常显示（那时桌上摆的是存档那一局，不该空着）。
-        show_pieces: !(state.as_ref().is_some_and(|s| *s.get() == crate::AppState::Menu)
-            && leave.as_ref().is_some_and(|l| l.active)),
-        // 结算视图：当前看哪一面 + 牌河是不是正在沉下去
-        view_plaques: view.as_ref().is_some_and(|v| v.plaques),
-        settle_sink_discards: view
-            .as_ref()
-            .is_some_and(|v| crate::settle::discards_sinking(v)),
-        hide_discards: {
-            let view = view.as_ref();
-            let ended = table.game.phase == majiang_core::engine::Phase::Ended;
-            match (ended, view) {
-                (true, Some(v)) if v.plaques => table
-                    .game
-                    .result
-                    .as_ref()
-                    .map(|r| match r {
-                        majiang_core::engine::RoundResult::Win(w) => w.seat,
-                        majiang_core::engine::RoundResult::Draw => 0,
-                    }),
-                _ => None,
-            }
-        },
+        show_pieces: gate.pieces,
+        // 结算视图：当前看哪一面 + 牌河是不是正在沉下去 + 赢家那侧的弃牌要不要藏
+        view_plaques: gate.plaques,
+        settle_sink_discards: gate.sink,
+        hide_discards: gate.hide,
     };
     // 顶视过渡里手牌层整排正在往外滑：这一帧重建出来的牌得**出生就在滑到的位置**，
     // 不然它会闪一帧原位（`scene::peek_hand_exit` 下一帧才补上）。
@@ -459,12 +507,12 @@ pub fn begin_round_change(
     // 牌：离桌心越远越晚沉一点点，看着像整桌被"吸"下去
     for (e, tf) in &tiles {
         let r = Vec2::new(tf.translation.x, tf.translation.z).length();
-        let delay = RETIRE_RIPPLE * scale * (r / RETIRE_RADIUS).clamp(0.0, 1.0);
+        let delay = COLLECT_RIPPLE * scale * (r / RETIRE_RADIUS).clamp(0.0, 1.0);
         commands.entity(e).insert((
             Retiring,
             Sink {
                 delay,
-                dur: RETIRE_SINK * scale,
+                dur: COLLECT_SINK * scale,
                 elapsed: 0.0,
             },
         ));
@@ -1464,12 +1512,12 @@ mod round_change_tests {
         let sink = world.get::<Sink>(tile).expect("牌该挂上下沉");
         let scale = anim_scale();
         assert!(
-            (sink.dur - RETIRE_SINK * scale).abs() < 1e-6,
+            (sink.dur - COLLECT_SINK * scale).abs() < 1e-6,
             "沉的时长 {}",
             sink.dur
         );
         // 离桌心 0.2 m：涟漪按半径归一，桌心先沉、外圈稍晚
-        let want = RETIRE_RIPPLE * scale * (0.2 / RETIRE_RADIUS);
+        let want = COLLECT_RIPPLE * scale * (0.2 / RETIRE_RADIUS);
         assert!(
             (sink.delay - want).abs() < 1e-6,
             "涟漪延迟 {}（该 {want}）",
@@ -1483,6 +1531,51 @@ mod round_change_tests {
             world.get::<DiscardMarker>(marker).is_none(),
             "最新弃牌那支箭头是提示不是牌，跟着沉会浮在半空"
         );
+    }
+
+    /// 重建键要盯住布局的全部输入：没人置脏位也得能发现"该重摆了"。
+    ///
+    /// 以前只靠 `table.dirty` 一位，`table.dirty = true` 散在 8 个文件 12 处；
+    /// 漏一处就是"功能没反应"（切成就牌不隐藏弃牌那次）。
+    #[test]
+    fn 重建键盯得住布局输入() {
+        let gate = crate::flow::BoardGate::open();
+        let table = Table::new(game(), false, false);
+        let base = rebuild_key(&table, &gate, true);
+        assert_eq!(base, rebuild_key(&table, &gate, true), "同一个局面键要一样");
+
+        // 引擎动了（日志长一条）—— 即使没人置 dirty，键也得变
+        let mut t = Table::new(game(), false, false);
+        t.game.log.push(majiang_core::engine::Event {
+            kind: majiang_core::engine::EventKind::Draw,
+            seat: Some(0),
+            tile: None,
+            self_draw: false,
+            replacement: false,
+            kong_kind: None,
+            from: None,
+            reason: None,
+        });
+        assert_ne!(base, rebuild_key(&t, &gate, true), "日志变了键没变");
+
+        // 换一局（代次）
+        let mut t = Table::new(game(), false, false);
+        t.scene += 1;
+        assert_ne!(base, rebuild_key(&t, &gate, true), "换了代次键没变");
+
+        // 结算视图（看成就牌时赢家那侧弃牌要藏）
+        let mut g = crate::flow::BoardGate::open();
+        g.plaques = true;
+        g.hide = Some(0);
+        assert_ne!(base, rebuild_key(&table, &g, true), "换了视图键没变");
+
+        // 手牌层（正交相机那一层，坐标系都不一样）
+        assert_ne!(base, rebuild_key(&table, &gate, false), "换了手牌层键没变");
+
+        // 离场那 0.9 s（不摆牌）
+        let mut g = crate::flow::BoardGate::open();
+        g.pieces = false;
+        assert_ne!(base, rebuild_key(&table, &g, true), "离场键没变");
     }
 
     /// 菜单里换局不收桌：镜头在动、桌子本来就收着，再沉一遍只是挡镜头。

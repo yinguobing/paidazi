@@ -117,7 +117,7 @@ impl BarButton {
 }
 
 /// 现在该显示哪些按钮。纯函数，能直接测。
-pub fn buttons_for(table: &Table) -> Vec<BarButton> {
+pub fn buttons_for(table: &Table, gate: &crate::flow::BoardGate) -> Vec<BarButton> {
     // 打磨截图用：`MJ3D_UI_DEMO=1` 时固定把四颗主/次按钮钉出来
     if crate::tuning::tuning().ui_demo && table.game.phase != Phase::Ended {
         return vec![
@@ -140,8 +140,10 @@ pub fn buttons_for(table: &Table) -> Vec<BarButton> {
         ];
     }
     let mut out = Vec::new();
-    // 牌还在发，按不了（点了也只会被 click_select 吞掉，索性不显示）
-    if table.dealing() {
+    // 门禁说现在不能动手（发牌、收桌、离场、加载扣着）就一颗都不给。
+    // 以前这里读的是 `table.dealing()`，于是"能不能出按钮"和"能不能点牌"
+    // 是两套推断；现在统一由 `flow::BoardGate` 说话（见 `flow.rs`）。
+    if !gate.actions {
         return out;
     }
     // 一局已经结束了：桌上只剩「下一局 / 再来一将」。
@@ -583,6 +585,7 @@ pub fn sync_hud(
 pub fn sync_bar(
     mut commands: Commands,
     table: Res<Table>,
+    gate: Res<crate::flow::BoardGate>,
     ui: Option<ResMut<UiAssets>>,
     roots: Query<Entity, With<BarRoot>>,
     children: Query<&Children>,
@@ -590,7 +593,7 @@ pub fn sync_bar(
     let Some(mut ui) = ui else {
         return;
     };
-    let buttons = buttons_for(&table);
+    let buttons = buttons_for(&table, &gate);
     let wanted: Vec<(ButtonAction, &'static str)> =
         buttons.iter().map(|b| (b.action, b.label)).collect();
     if wanted == ui.last_buttons {
@@ -730,12 +733,13 @@ fn press_fill(action: ButtonAction) -> Color {
 pub fn update_bar_layout(
     windows: Query<&Window, With<PrimaryWindow>>,
     table: Res<Table>,
+    gate: Res<crate::flow::BoardGate>,
     mut layout: ResMut<BarLayout>,
 ) {
     let Ok(window) = windows.single() else {
         return;
     };
-    let buttons = buttons_for(&table);
+    let buttons = buttons_for(&table, &gate);
     let n = buttons.len();
     let total: f32 =
         buttons.iter().map(|b| b.size().0).sum::<f32>() + (n as f32 - 1.0).max(0.0) * BUTTON_GAP;
@@ -904,7 +908,7 @@ mod tests {
             },
         });
         // 出牌靠单击牌面，按钮栏此时是空的
-        assert!(labels(&buttons_for(&t)).is_empty());
+        assert!(labels(&buttons_for(&t, &crate::flow::BoardGate::open())).is_empty());
     }
 
     #[test]
@@ -922,11 +926,11 @@ mod tests {
                 ..Default::default()
             },
         });
-        assert_eq!(labels(&buttons_for(&t)), vec!["报听"]);
+        assert_eq!(labels(&buttons_for(&t, &crate::flow::BoardGate::open())), vec!["报听"]);
         // 按下去变成"取消报听"，再按一次回到原样
         assert!(resolve(&mut t, ButtonAction::Declare).is_ok());
         assert!(t.declare_mode);
-        assert_eq!(labels(&buttons_for(&t)), vec!["取消报听"]);
+        assert_eq!(labels(&buttons_for(&t, &crate::flow::BoardGate::open())), vec!["取消报听"]);
         assert!(resolve(&mut t, ButtonAction::Declare).is_ok());
         assert!(!t.declare_mode);
     }
@@ -945,7 +949,7 @@ mod tests {
                 kong: false,
             },
         });
-        assert_eq!(labels(&buttons_for(&t)), vec!["胡", "碰", "过"]);
+        assert_eq!(labels(&buttons_for(&t, &crate::flow::BoardGate::open())), vec!["胡", "碰", "过"]);
     }
 
     #[test]
@@ -953,7 +957,7 @@ mod tests {
         let mut t = table();
         t.game.phase = Phase::Ended;
         t.game.result = Some(RoundResult::Draw);
-        assert_eq!(labels(&buttons_for(&t)), vec!["下一局"]);
+        assert_eq!(labels(&buttons_for(&t, &crate::flow::BoardGate::open())), vec!["下一局"]);
         // 屏幕上不再有结算卡片：一局结束的信息全在桌上（番牌 / 荒庄牌 / 四块铜牌）
         assert!(matches!(crate::play::settle_plaques(&t), crate::play::Plaques::Draw));
     }
@@ -981,7 +985,7 @@ mod tests {
             },
         });
         assert_eq!(
-            labels(&buttons_for(&t)),
+            labels(&buttons_for(&t, &crate::flow::BoardGate::open())),
             vec!["下一局"],
             "结束时不能同时冒出「报听」和「下一局」"
         );
@@ -996,7 +1000,7 @@ mod tests {
         t.series.match_over = true;
         t.game.circle = 3;
         t.series.carry = [12, -4, 6, 0];
-        let buttons = buttons_for(&t);
+        let buttons = buttons_for(&t, &crate::flow::BoardGate::open());
         // 一将打完有两颗：再来一将（桌心）+ 主菜单（自己那一侧）
         assert_eq!(labels(&buttons), vec!["再来一将", "主菜单"]);
         assert_eq!(

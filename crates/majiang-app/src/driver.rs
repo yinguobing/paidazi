@@ -86,13 +86,13 @@ pub fn adjust_pace(
 /// `Esc`：暂停/继续。暂停时 AI 不动、点击不响应，屏幕上压一层说明。
 pub fn toggle_pause(
     keys: Res<ButtonInput<KeyCode>>,
-    table: Res<Table>,
+    gate: Res<crate::flow::BoardGate>,
     mut next_state: ResMut<NextState<crate::AppState>>,
 ) {
     // **Esc = 回主菜单**（用户 2026-11-19 定的）。离开不会再拆局，
     // 桌面上这一局原样留着，主菜单里会变成「继续对局」。
-    // 发牌那一下不响应，免得手滑把刚发的牌打断。
-    if keys.just_pressed(KeyCode::Escape) && !table.dealing() {
+    // 发牌/收桌/离场那一下不响应，免得手滑把刚发的牌打断。
+    if keys.just_pressed(KeyCode::Escape) && gate.input {
         info!("Esc：回主菜单（这一局留着）");
         next_state.set(crate::AppState::Menu);
     }
@@ -202,6 +202,7 @@ pub fn ai_driver(
     time: Res<Time>,
     clock: Res<AudioClock>,
     mut table: ResMut<Table>,
+    gate: Res<crate::flow::BoardGate>,
     mut auto_wait: Local<f32>,
 ) {
     // `MJ3D_AUTOPLAY` 自播：一局打完停 2.5 秒就开下一局。
@@ -225,8 +226,9 @@ pub fn ai_driver(
         return;
     };
     let seat = pending.acting_seat();
-    // 发牌动画还在演：等牌都落定了再动，不然一开局就看见有人把飞着的牌打出去
-    if table.dealing() {
+    // 门禁说现在不能动手（发牌/收桌）：等牌都落定了再动，
+    // 不然一开局就看见有人把飞着的牌打出去
+    if !gate.input {
         return;
     }
     // 玩家自己的回合/响应：等底部按钮，不替他做决定（autoplay 除外）。

@@ -74,6 +74,17 @@ static PLAQUE_ALONG_MM: AtomicI32 = AtomicI32::new(0);
 static PLAQUE_RADIAL_MM: AtomicI32 = AtomicI32::new(0);
 static GATHER_EXTRA_MM: AtomicI32 = AtomicI32::new(0);
 
+/// 调试偏移的"版本号"：三个毫米数揉成一个 u32。
+///
+/// `sync_scene` 的修订键拿它当输入 —— 在调试模式里按一下 Q/E，偏移变了、键就变了，
+/// 不用谁记得去置 `table.dirty`。
+pub fn stamp() -> u32 {
+    let a = PLAQUE_ALONG_MM.load(Ordering::Relaxed) as u32;
+    let b = PLAQUE_RADIAL_MM.load(Ordering::Relaxed) as u32;
+    let c = GATHER_EXTRA_MM.load(Ordering::Relaxed) as u32;
+    a.wrapping_mul(0x9E37_79B1) ^ b.wrapping_mul(0x85EB_CA77) ^ c.wrapping_mul(0xC2B2_AE3D)
+}
+
 /// 徽章群偏移（米）：沿桌沿、沿径向。
 pub fn plaque_offset() -> (f32, f32) {
     (

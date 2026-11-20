@@ -129,7 +129,7 @@ pub struct MenuLeave {
 }
 
 /// 过渡时长（秒）
-const LEAVE_SECS: f32 = 0.9;
+const LEAVE_SECS: f32 = crate::timeline::MENU_LEAVE;
 
 /// 反向过渡：从牌局坐姿退到菜单机位，0.9 s，文字淡入。
 ///
