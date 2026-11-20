@@ -47,21 +47,6 @@ const SINK_DEPTH: f32 = 0.060;
 
 // --- 换局收桌 ---------------------------------------------------------
 
-/// 换局收桌：点"下一局"以后，旧的那一桌先沉回台呢，新牌墙再从台呢下面升起来。
-///
-/// 用户 2026-11-20 定的：**开局是"墙从台呢下升起"，收场就该是"沉回去"**，两头对称。
-/// 以前引擎一建好新局，`sync_scene` 就在同一帧把 136 张牌删掉再重建 —— 桌面瞬间
-/// 空了，只有洗牌声在响，看着像"牌凭空没了"。现在中间垫一段 0.75 s 的收桌，
-/// 正好落在洗牌声（2.000 s）里：牌沉下去 = 被收进去洗了，墙升起来 = 洗好码上桌。
-#[derive(Resource, Default)]
-pub struct RoundChange {
-    /// 见过的最新场景代次（换局就是它变了）
-    seen: Option<u32>,
-    /// 收桌进度（秒）；`Some` = 正在收
-    elapsed: Option<f32>,
-    /// 这一次要收多久（已按动画倍率缩放）
-    total: f32,
-}
 
 /// 收桌的时长全在 `timeline` 里（沉 / 涟漪 / 空档，合起来 0.75 s）。
 use crate::timeline::{COLLECT_GAP, COLLECT_RIPPLE, COLLECT_SINK};
@@ -72,30 +57,6 @@ const RETIRE_RADIUS: f32 = 0.45;
 #[derive(Component)]
 pub struct Retiring;
 
-impl RoundChange {
-    pub fn busy(&self) -> bool {
-        self.elapsed.is_some()
-    }
-
-    fn start(&mut self, total: f32) {
-        self.total = total;
-        self.elapsed = Some(0.0);
-    }
-
-    /// 推一帧；返回"这一帧刚好收完"（只报一次）。
-    fn tick(&mut self, dt: f32) -> bool {
-        let Some(t) = self.elapsed.as_mut() else {
-            return false;
-        };
-        *t += dt;
-        if *t >= self.total {
-            self.elapsed = None;
-            true
-        } else {
-            false
-        }
-    }
-}
 
 /// 收桌的总时长：沉 + 涟漪 + 空档（再乘动画倍率）。
 pub fn retire_total(scale: f32) -> f32 {
@@ -235,6 +196,8 @@ pub fn sync_scene(
     mut key_now: Local<Option<RebuildKey>>,
     // 发牌开始时该响的洗牌声（绝对时刻由这里给，`audio` 负责排）
     mut shuffle_at: Option<ResMut<crate::audio::ShuffleAt>>,
+    // 桌面自己的过渡时间轴（第一局/重开一将在这里起"发牌"那一段）
+    mut flow: Option<ResMut<crate::flow::Flow>>,
 ) {
     // **换局收桌**：旧的一桌正在往台呢下面沉，这时候重建就是把它当场删掉、
     // 桌面瞬间变空（用户 2026-11-20 报的"瞬间切换"）。门禁在这一段把 `rebuild`
@@ -302,6 +265,14 @@ pub fn sync_scene(
             time.elapsed_secs()
                 + (crate::deal::WALL_RISE + crate::deal::DEAL_GAP) * anim_scale(),
         );
+    }
+    // 第一局/重开一将：没有"收桌"那一段（`finish_round_change` 不会替我们起发牌），
+    // 发牌的门禁从这一次重建起算。
+    if let Some(plan) = deal.as_ref()
+        && let Some(flow) = flow.as_mut()
+        && flow.stage() != crate::flow::Stage::Dealing
+    {
+        flow.play(crate::flow::Stage::Dealing, crate::play::dealing_secs(plan));
     }
 
     if table.game.log.len() < *shown_log {
@@ -472,14 +443,14 @@ pub fn sync_scene(
 /// 换局的第一帧：把这一桌交给"下沉"，**这一帧不重建**。
 ///
 /// 重建是 `sync_scene` 的事，它一跑就会把旧牌全删。所以这里先立个牌子
-/// （`RoundChange.busy()`），`sync_scene` 看到就让路，等 `finish_round_change`
-/// 把沉降收完再放行。
+/// （`flow::Flow` 的 `Collecting` 段），`sync_scene` 看到就让路，等
+/// `finish_round_change` 把沉降收完再放行。
 #[allow(clippy::too_many_arguments)]
 pub fn begin_round_change(
     mut commands: Commands,
     state: Option<Res<State<crate::AppState>>>,
-    mut change: ResMut<RoundChange>,
-    mut table: ResMut<Table>,
+    mut flow: ResMut<crate::flow::Flow>,
+    table: Res<Table>,
     tiles: Query<(Entity, &Transform), With<TileView>>,
     mut plaques: Query<(Entity, &Transform, &mut crate::settle::Laying), Without<Retiring>>,
     markers: Query<Entity, With<DiscardMarker>>,
@@ -487,27 +458,23 @@ pub fn begin_round_change(
     let at_table = state
         .as_ref()
         .is_some_and(|s| *s.get() == crate::AppState::Play);
-    let Some(seen) = change.seen else {
+    let Some(seen) = flow.seen_scene else {
         // 第一帧只记账：启动时桌上摆的是存档那一局，没有"上一局"可收
-        change.seen = Some(table.scene);
+        flow.seen_scene = Some(table.scene);
         return;
     };
     if seen == table.scene {
         return;
     }
     // 代次变了就记下来 —— 就算这次不演（在菜单里、桌上没牌），也不能留到下一帧再演
-    change.seen = Some(table.scene);
-    if change.busy() || !retire_wanted(Some(seen), table.scene, at_table, !tiles.is_empty()) {
+    flow.seen_scene = Some(table.scene);
+    if flow.busy() || !retire_wanted(Some(seen), table.scene, at_table, !tiles.is_empty()) {
         return;
     }
     let scale = anim_scale();
     let total = retire_total(scale);
-    change.start(total);
-    // 发牌动画那套"不受理点击/AI 不动"要跟着往后挪：牌还在往下沉、墙还没升起来，
-    // 这时候轮到谁出牌就是打飞牌
-    if let Some(timer) = table.deal_busy.as_mut() {
-        timer.set_duration(timer.duration() + std::time::Duration::from_secs_f32(total));
-    }
+    // 一条时间轴：收桌演 0.75 s。演完 `finish_round_change` 接手重建、把发牌那段接上。
+    flow.play(crate::flow::Stage::Collecting, total);
     // 最新弃牌旁边那支箭头是个提示，不是牌：跟着沉会浮在半空，直接收掉
     for e in &markers {
         commands.entity(e).despawn();
@@ -542,12 +509,11 @@ pub fn begin_round_change(
 /// 沉到底了：旧牌真的删掉，并且催一次重建 —— 新牌墙从台呢下面升起来。
 pub fn finish_round_change(
     mut commands: Commands,
-    time: Res<Time>,
-    mut change: ResMut<RoundChange>,
+    mut flow: ResMut<crate::flow::Flow>,
     mut table: ResMut<Table>,
     retiring: Query<Entity, With<Retiring>>,
 ) {
-    if !change.tick(time.delta_secs()) {
+    if flow.take_finished() != Some(crate::flow::Stage::Collecting) {
         return;
     }
     let swept = retiring.iter().count();
@@ -555,6 +521,10 @@ pub fn finish_round_change(
         commands.entity(e).despawn();
     }
     table.dirty = true;
+    // 重建就在这一帧；发牌的门禁从这一刻起算（墙升起 + 停顿 + 飞牌 + 余量）。
+    if let Some(plan) = table.deal.as_ref() {
+        flow.play(crate::flow::Stage::Dealing, crate::play::dealing_secs(plan));
+    }
     if tuning().trace {
         info!("收桌完毕：删掉 {swept} 张，重建新一局");
     }
@@ -1181,9 +1151,14 @@ pub fn debug_anims(
 
 /// 入场/落位：把"这张牌从哪儿来"算进 `Pose`。
 ///
-/// 只认三条路：`Appear`（从牌墙飞过来、从画面下方升上来）、`Slide`（手牌让位/重排）、
-/// `Fall`（一局结束摊牌倒下）。抬牌和缩放归 `animate_lift` —— 两条路各写 `Pose`
-/// 的不同字段，最后由 `apply_pose` 合成一次，谁也压不掉谁。
+/// 只认四条路：`Appear`（从牌墙飞过来、从画面下方升上来）、`Slide`（手牌让位/重排）、
+/// `Fall`（一局结束摊牌倒下）、`Sink`（沉进台呢）。抬牌和缩放归 `animate_lift`
+/// —— 两条路各写 `Pose` 的不同字段，最后由 `apply_pose` 合成一次，谁也压不掉谁。
+///
+/// **写 `pose.pos` 的顺序就是优先级**（后写的赢）：
+/// `Fall < Appear < Slide < Sink`。沉降必须最后 —— 换局收桌时牌身上还挂着没演完的
+/// `Slide`/`Fall`/`Appear`，它们都在往"静止位"上写位置。这条由
+/// `沉的优先级高于滑动` 钉住，加新动画时先想清楚该排在哪。
 pub fn animate_entry(time: Res<Time>, mut tiles: TileEntryQuery) {
     let dt = time.delta_secs();
     for (view, mut pose, mut visibility, appear, fall, slide, sink) in &mut tiles {
@@ -1468,17 +1443,20 @@ mod round_change_tests {
         assert!((retire_total(2.0) - 1.50).abs() < 1e-6);
     }
 
-    /// 到点才算收完，而且只报一次。
+    /// 时间轴：到点才算演完，`finished` 只留一帧。
     #[test]
     fn 收桌到点才结束() {
-        let mut c = RoundChange::default();
-        c.start(0.75);
-        assert!(c.busy());
-        assert!(!c.tick(0.30), "中途不该报完成");
-        assert!(c.busy());
-        assert!(c.tick(0.46), "到点该报完成");
-        assert!(!c.busy());
-        assert!(!c.tick(0.10), "收完了不再报");
+        use crate::flow::{Flow, Stage};
+        let mut f = Flow::default();
+        f.play(Stage::Collecting, 0.75);
+        assert!(f.busy());
+        f.advance_by(0.30);
+        assert_eq!(f.stage(), Stage::Collecting, "中途不该结束");
+        assert_eq!(f.take_finished(), None);
+        f.advance_by(0.46);
+        assert_eq!(f.take_finished(), Some(Stage::Collecting), "到点该报完成");
+        assert!(!f.busy());
+        assert_eq!(f.take_finished(), None, "只报一次");
     }
 
     /// 换局第一帧：牌挂上下沉，箭头当场收掉，重建先停手。
@@ -1488,10 +1466,7 @@ mod round_change_tests {
         let mut table = Table::new(game(), false, false);
         table.scene = 9;
         world.insert_resource(table);
-        world.insert_resource(RoundChange {
-            seen: Some(8),
-            ..Default::default()
-        });
+        world.insert_resource(crate::flow::Flow::with_seen(8));
         world.insert_resource(State::<crate::AppState>::new(crate::AppState::Play));
 
         // 一张已经停稳的牌（身上还挂着换面时留下的 `Slide`）
@@ -1518,9 +1493,17 @@ mod round_change_tests {
 
         world.run_system_once(begin_round_change).unwrap();
 
-        let change = world.resource::<RoundChange>();
-        assert!(change.busy(), "换局该开始收桌");
-        assert_eq!(change.seen, Some(9), "新代次要记下来，不能下一帧再演一遍");
+        let flow = world.resource::<crate::flow::Flow>();
+        assert_eq!(
+            flow.stage(),
+            crate::flow::Stage::Collecting,
+            "换局该开始收桌"
+        );
+        assert_eq!(
+            flow.seen_scene,
+            Some(9),
+            "新代次要记下来，不能下一帧再演一遍"
+        );
 
         let sink = world.get::<Sink>(tile).expect("牌该挂上下沉");
         let scale = anim_scale();
@@ -1543,6 +1526,55 @@ mod round_change_tests {
         assert!(
             world.get::<DiscardMarker>(marker).is_none(),
             "最新弃牌那支箭头是提示不是牌，跟着沉会浮在半空"
+        );
+    }
+
+    /// 同一张牌身上挂着两个动画时，**沉降赢**：写 `pose.pos` 的顺序就是优先级。
+    ///
+    /// 换局收桌时牌身上可能还挂着换视图留下的 `Slide`，它也会写 `pose.pos`；
+    /// 以前沉降写在前面，结果被滑动盖掉，牌沉到一半又弹回原位。
+    #[test]
+    fn 沉的优先级高于滑动() {
+        let mut world = World::new();
+        world.insert_resource(Time::<()>::default());
+        let base = Vec3::new(0.1, 0.02, 0.3);
+        let tile = world
+            .spawn((
+                TileView {
+                    tile: Tile::new(0),
+                    face_up: true,
+                    seat: Some(0),
+                    base,
+                    base_rot: Quat::IDENTITY,
+                },
+                crate::scene::Pose::default(),
+                Visibility::Inherited,
+                Transform::from_translation(base),
+                // 滑动：从 0.3 m 外滑回原位，已经演完
+                Slide {
+                    from: base + Vec3::X * 0.3,
+                    arc: 0.0,
+                    delay: 0.0,
+                    dur: 0.2,
+                    elapsed: 0.2,
+                },
+                // 沉降：已经沉到底
+                Sink {
+                    delay: 0.0,
+                    dur: 0.2,
+                    elapsed: 0.2,
+                },
+            ))
+            .id();
+        world
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_secs_f32(1.0 / 60.0));
+        world.run_system_once(animate_entry).unwrap();
+        let pose = world.get::<crate::scene::Pose>(tile).unwrap();
+        let pos = pose.pos.expect("两个动画总得有一个写位置");
+        assert!(
+            pos.y < base.y - 0.05,
+            "沉降被滑动盖掉了：pos={pos:?}，base={base:?}"
         );
     }
 
@@ -1598,10 +1630,7 @@ mod round_change_tests {
         let mut table = Table::new(game(), false, false);
         table.scene = 9;
         world.insert_resource(table);
-        world.insert_resource(RoundChange {
-            seen: Some(8),
-            ..Default::default()
-        });
+        world.insert_resource(crate::flow::Flow::with_seen(8));
         world.insert_resource(State::<crate::AppState>::new(crate::AppState::Menu));
         let tile = world
             .spawn((
@@ -1618,10 +1647,13 @@ mod round_change_tests {
 
         world.run_system_once(begin_round_change).unwrap();
 
-        assert!(!world.resource::<RoundChange>().busy(), "菜单里不该收桌");
+        assert!(
+            !world.resource::<crate::flow::Flow>().busy(),
+            "菜单里不该收桌"
+        );
         assert!(world.get::<Sink>(tile).is_none());
         assert_eq!(
-            world.resource::<RoundChange>().seen,
+            world.resource::<crate::flow::Flow>().seen_scene,
             Some(9),
             "代次照样要记账（进牌局时不能再补演一遍）"
         );
@@ -1635,14 +1667,13 @@ mod round_change_tests {
         table.dirty = false;
         world.insert_resource(table);
         world.insert_resource(Time::<()>::default());
-        let mut change = RoundChange::default();
-        change.start(0.60);
-        world.insert_resource(change);
+        let mut flow = crate::flow::Flow::default();
+        flow.play(crate::flow::Stage::Collecting, 0.60);
+        world.insert_resource(flow);
         let tile = world.spawn(Retiring).id();
 
-        world
-            .resource_mut::<Time>()
-            .advance_by(std::time::Duration::from_secs_f32(0.30));
+        // 时间轴推 0.30 s：还没演完，`finished` 是空的
+        world.resource_mut::<crate::flow::Flow>().advance_by(0.30);
         world.run_system_once(finish_round_change).unwrap();
         assert!(
             world.get::<Retiring>(tile).is_some(),
@@ -1650,15 +1681,13 @@ mod round_change_tests {
         );
         assert!(!world.resource::<Table>().dirty);
 
-        world
-            .resource_mut::<Time>()
-            .advance_by(std::time::Duration::from_secs_f32(0.31));
+        world.resource_mut::<crate::flow::Flow>().advance_by(0.31);
         world.run_system_once(finish_round_change).unwrap();
         assert!(world.get::<Retiring>(tile).is_none(), "沉完了才删");
         assert!(
             world.resource::<Table>().dirty,
             "删完要催重建：新墙从台呢下面升起来"
         );
-        assert!(!world.resource::<RoundChange>().busy());
+        assert!(!world.resource::<crate::flow::Flow>().busy());
     }
 }

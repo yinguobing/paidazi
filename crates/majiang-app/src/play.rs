@@ -19,7 +19,6 @@ use majiang_core::tile::Tile;
 
 
 use crate::deal::DealPlan;
-use crate::motion::anim_scale;
 use crate::rounds::Series;
 use crate::scene::{self, TileAssets};
 use crate::tuning::tuning;
@@ -115,9 +114,6 @@ pub struct Table {
     pub result_logged: bool,
     /// 开局发牌动画的计划。重建场景时演一次，演完取走。
     pub deal: Option<DealPlan>,
-    /// 发牌动画还没演完（这段时间不接受点击，AI 也不出牌 ——
-    /// 牌还在半空中就轮到人出牌，看着就像在打飞牌）
-    pub deal_busy: Option<Timer>,
     /// 这一局的牌谱（种子 + 动作序列）。F2 存一份，出问题能原样复现。
     pub record: crate::replay::Record,
     /// 听牌提示档位（`H` 循环切换；存进 settings.conf）
@@ -151,7 +147,6 @@ impl Table {
             autoplay,
             result_logged: false,
             deal: None,
-            deal_busy: None,
             hold,
         }
     }
@@ -268,12 +263,13 @@ fn deal_animation_on() -> bool {
     !tuning().no_deal
 }
 
-/// 发牌动画该占多久：最后一张飞完，再留一手（玩家手牌那半段是升上来的）。
-fn deal_busy_timer(plan: &DealPlan) -> Timer {
-    // 多留的一手：`total()` 按基准飞行时长（`deal::FLY`）算，而实际每张的时长看距离，
-    // 最远的那张会比基准多出 `FLY_MAX - FLY`，手牌层那半还要再等它飞完才升上来。
+/// 发牌这一段的门禁要压多久：墙升起 + 停顿 + 发牌（正好洗牌声那么长）+ 一点余量。
+///
+/// 余量是给"最后一张实际飞得比基准长"留的（`fly_secs` 最远 0.30 s，基准 0.20 s）。
+/// 这段时间里不发动作按钮、AI 不动 —— 牌还在半空就让人出牌，看着像在打飞牌。
+pub fn dealing_secs(plan: &DealPlan) -> f32 {
     let headroom = 0.24 + (crate::deal::FLY_MAX - crate::deal::FLY);
-    Timer::from_seconds((plan.total() + headroom) * anim_scale(), TimerMode::Once)
+    (plan.total() + headroom) * crate::motion::anim_scale()
 }
 
 /// 把发牌动画挂上去（`MJ3D_NO_DEAL` 时不演）。
@@ -295,7 +291,6 @@ pub fn begin_deal(table: &mut Table, plan: DealPlan) {
             tuning().anim_scale
         );
     }
-    table.deal_busy = Some(deal_busy_timer(&plan));
     table.deal = Some(plan);
     table.dirty = true;
 }
@@ -327,17 +322,6 @@ fn kong_at_start(game: &mut Game) {
             kind: Some(majiang_core::engine::KongKind::Concealed),
         },
     );
-}
-
-/// 发牌动画演完之前，不接受点击、AI 也不出牌。
-pub fn tick_deal(time: Res<Time>, mut table: ResMut<Table>) {
-    let Some(timer) = table.deal_busy.as_mut() else {
-        return;
-    };
-    timer.tick(time.delta());
-    if timer.is_finished() {
-        table.deal_busy = None;
-    }
 }
 
 /// 牌局结束后打一行结果，方便命令行验收。

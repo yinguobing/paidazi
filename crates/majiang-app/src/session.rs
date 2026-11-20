@@ -101,6 +101,9 @@ pub fn install_game(
     commands.insert_resource(crate::driver::Prefs(prefs));
     commands.insert_resource(table);
     commands.insert_resource(Live);
+    // 新的一局装进来，过渡时间轴必须是干净的：上一局可能停在"发牌/收桌"
+    // 那一段上（比如在结算画面点了重开），不清就会把新局当成还在演旧的那段。
+    commands.insert_resource(crate::flow::Flow::default());
     commands.init_resource::<crate::audio::DelayedSfx>();
     commands.init_resource::<crate::audio::AudioClock>();
     commands.insert_resource(crate::driver::SettingsFile(crate::settings::path()));

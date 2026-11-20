@@ -9,13 +9,12 @@
 //! - 一个早退要挡三件事，改一处得在四个文件里找出口；
 //! - 漏推一次就是"牌瞬间消失""按钮提前亮"这类 bug（2026-11-20 连着出了两个）。
 //!
-//! 现在只留一个 [`BoardGate`]：每帧由 [`update_gate`] 从上面那些状态**算一次**，
-//! 所有消费方（输入、AI、按钮表、机关、筹码、重建、结算牌）都读它，不许再自己推断。
-//! 新加一个阶段只改这一个文件。
+//! 现在：桌面自己的过渡（收桌 / 发牌）由 [`Flow`] 一个时间轴拥有，菜单离场和结算
+//! 换视图各自还是局部状态；[`BoardGate`] 每帧从这些状态**算一次**，所有消费方
+//! （输入、AI、按钮表、机关、筹码、重建、结算牌）都读它，不许再自己推断。
 
 use bevy::prelude::*;
 
-use crate::motion::RoundChange;
 use crate::play::Table;
 use crate::settle::SettleView;
 
@@ -37,6 +36,109 @@ pub enum Stage {
     Switching,
     /// 一局已结束：摊牌、结算牌、铜牌。
     Settling,
+}
+
+/// 桌面自己的过渡时间轴：一段一段演，一次只演一段。
+///
+/// 以前收桌是 `RoundChange.elapsed/total`，发牌是 `Table.deal_busy: Timer`，
+/// 而且后者要手工加上前者的时长（`begin_round_change` 里 `set_duration(+0.75)`）——
+/// 两个计时器各写一遍同一个节拍，改一处忘一处就是 bug。现在只有这一条时间轴：
+/// 谁开始演，谁 `play(阶段, 时长)`；每帧 `advance` 推；到点把阶段交回 `Idle`，
+/// 并在这一帧留下 `finished`，让收尾的系统（重建、翻面）知道自己该动了。
+#[derive(Resource, Default, Debug, Clone, Copy)]
+pub struct Flow {
+    stage: Stage,
+    /// 这一段已经演了多久
+    t: f32,
+    /// 这一段总共多长（秒，已按动画倍率缩放）
+    dur: f32,
+    /// 这一帧刚演完的阶段（只留一帧）
+    finished: Option<Stage>,
+    /// 这一帧刚开演的阶段（只留一帧）
+    started: Option<Stage>,
+    /// 见过的最新场景代次（换局就是它变了）
+    pub seen_scene: Option<u32>,
+}
+
+impl Flow {
+    /// 开始演一段。同帧再调会直接换段（旧的 `finished` 作废）。
+    pub fn play(&mut self, stage: Stage, dur: f32) {
+        self.stage = stage;
+        self.t = 0.0;
+        self.dur = dur.max(0.0);
+        self.started = Some(stage);
+        self.finished = None;
+    }
+
+    /// 造一个"已经见过某一代"的时间轴（安装牌局/测试用）。
+    pub fn with_seen(scene: u32) -> Self {
+        Self {
+            seen_scene: Some(scene),
+            ..Default::default()
+        }
+    }
+
+    /// 停手（回到 Idle）。
+    pub fn stop(&mut self) {
+        if self.busy() {
+            self.finished = Some(self.stage);
+        }
+        self.stage = Stage::Idle;
+        self.t = 0.0;
+        self.dur = 0.0;
+    }
+
+    pub fn stage(&self) -> Stage {
+        self.stage
+    }
+
+    pub fn busy(&self) -> bool {
+        self.stage != Stage::Idle
+    }
+
+    /// 0..1：这一段演到哪儿了。
+    pub fn progress(&self) -> f32 {
+        if self.dur <= 0.0 {
+            1.0
+        } else {
+            (self.t / self.dur).clamp(0.0, 1.0)
+        }
+    }
+
+    pub fn elapsed(&self) -> f32 {
+        self.t
+    }
+
+    /// 推一帧；刚演完的那一段会留在 `finished` 里（下一帧被清掉）。
+    pub fn advance_by(&mut self, dt: f32) {
+        if !self.busy() {
+            self.finished = None;
+            self.started = None;
+            return;
+        }
+        self.t += dt;
+        if self.t >= self.dur {
+            self.finished = Some(self.stage);
+            self.stage = Stage::Idle;
+            self.t = 0.0;
+            self.dur = 0.0;
+        }
+    }
+
+    /// 取走"这一帧刚演完"的阶段（只给一次）。
+    pub fn take_finished(&mut self) -> Option<Stage> {
+        self.finished.take()
+    }
+
+    /// 取走"这一帧刚开演"的阶段（只给一次）。
+    pub fn take_started(&mut self) -> Option<Stage> {
+        self.started.take()
+    }
+}
+
+/// 每帧推一次时间轴（**唯一**的 tick）。排在两条游戏链之前。
+pub fn advance(time: Res<Time>, mut flow: ResMut<Flow>) {
+    flow.advance_by(time.delta_secs());
 }
 
 /// 桌子的门禁。**唯一的写者是 [`update_gate`]**；其他系统只读。
@@ -138,7 +240,7 @@ pub fn derive(i: GateInput) -> BoardGate {
 pub fn update_gate(
     state: Option<Res<State<crate::AppState>>>,
     leave: Option<Res<crate::menu::MenuLeave>>,
-    change: Option<Res<RoundChange>>,
+    flow: Option<Res<Flow>>,
     view: Option<Res<SettleView>>,
     table: Option<Res<Table>>,
     mut gate: ResMut<BoardGate>,
@@ -147,15 +249,17 @@ pub fn update_gate(
         .as_ref()
         .is_none_or(|s| *s.get() != crate::AppState::Play);
     let leaving = leave.as_ref().is_some_and(|l| l.active);
-    let collecting = change.as_ref().is_some_and(|c| c.busy());
-    let (dealing, hold, ended) = match table.as_deref() {
-        Some(t) => (
-            t.deal_busy.is_some(),
-            t.hold,
-            t.game.phase == majiang_core::engine::Phase::Ended,
-        ),
-        None => (false, false, false),
+    let (collecting, dealing) = match flow.as_deref() {
+        Some(f) => (f.stage() == Stage::Collecting, f.stage() == Stage::Dealing),
+        None => (false, false),
     };
+    let (hold, ended) = match table.as_deref() {
+        Some(t) => (t.hold, t.game.phase == majiang_core::engine::Phase::Ended),
+        None => (false, false),
+    };
+    // 新一局已经建好、发牌计划还挂着（收桌前 / 还没重建）：这段也不能动手。
+    // 收桌那一段优先级更高，会盖住它。
+    let dealing = dealing || table.as_deref().is_some_and(|t| t.deal.is_some());
     let (plaques, switching, sink) = match view.as_deref() {
         Some(v) => (
             v.plaques,

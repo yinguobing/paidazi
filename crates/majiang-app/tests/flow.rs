@@ -8,7 +8,7 @@
 use bevy::ecs::system::RunSystemOnce;
 use bevy::prelude::*;
 
-use majiang_app::flow::{self, BoardGate, Stage};
+use majiang_app::flow::{self, BoardGate, Flow, Stage};
 use majiang_app::play::{Table, next_round, seats};
 use majiang_core::engine::{Game, Phase, RoundResult};
 use majiang_core::rules::Rules;
@@ -31,7 +31,7 @@ fn world() -> World {
         majiang_app::AppState::Play,
     ));
     world.insert_resource(majiang_app::menu::MenuLeave::default());
-    world.insert_resource(majiang_app::motion::RoundChange::default());
+    world.insert_resource(Flow::default());
     world.insert_resource(majiang_app::settle::SettleView::default());
     world.insert_resource(ended_table());
     // 桌上得有一张牌，`begin_round_change` 才会演收桌
@@ -53,11 +53,20 @@ fn step(world: &mut World, dt: f32) {
     world
         .resource_mut::<Time<()>>()
         .advance_by(std::time::Duration::from_secs_f32(dt));
-    // 真顺序：早一次门禁（给输入/按钮用）→ 计时 → 收桌开始/结束 → 再算一次门禁
+    // 真顺序：时间轴推一帧 → 早一次门禁（给输入/按钮用）→ 收桌开始/结束 →
+    // 重建（同步场景）→ 再算一次门禁。这里只跑到"收桌结束"，重建由 `sync_scene`
+    // 在做，测试里用"发牌那一段已经起来"来代替。
+    world.run_system_once(flow::advance).unwrap();
     world.run_system_once(flow::update_gate).unwrap();
-    world.run_system_once(majiang_app::play::tick_deal).unwrap();
     world.run_system_once(majiang_app::motion::begin_round_change).unwrap();
     world.run_system_once(majiang_app::motion::finish_round_change).unwrap();
+    // 收桌演完、`finish` 已经把发牌那一段接上；真 app 里紧接着 `sync_scene`
+    // 会把发牌计划取走（这里手动取走，模拟那一步）。
+    if world.resource::<Flow>().stage() == Stage::Dealing
+        && world.resource::<Table>().deal.is_some()
+    {
+        world.resource_mut::<Table>().deal = None;
+    }
     world.run_system_once(flow::update_gate).unwrap();
 }
 
@@ -86,7 +95,7 @@ fn 换局整段不许出动作按钮() {
             _ => {}
         }
         // 关键断言：发牌没结束之前，动作按钮必须是空的
-        if table.deal_busy.is_some() {
+        if gate.stage == Stage::Dealing {
             assert!(
                 majiang_app::ui::buttons_for(table, &gate).is_empty(),
                 "发牌还没演完就出按钮了（第 {i} 帧，stage={:?}）",
@@ -119,7 +128,7 @@ fn 收桌时门禁挡住重建但不收牌() {
     let mut checked = 0;
     for _ in 0..60 {
         step(&mut world, 0.05);
-        let busy = world.resource::<majiang_app::motion::RoundChange>().busy();
+        let busy = world.resource::<Flow>().stage() == Stage::Collecting;
         let gate = *world.resource::<BoardGate>();
         if busy {
             checked += 1;

@@ -4865,3 +4865,27 @@ smoothstep 收尾），延迟按**发牌顺序**错开 4 ms —— 一整圈看�
 
 **还没做**：收桌和墙升起目前没有音效。要加得先有素材（洗牌声是现成的 CC0 录音，
 这两段没有），合成一个假的牌声不如先空着。
+
+#### 重构三期（一）：过渡时间轴收成 `Flow`，沉降优先级钉住（2026-11-20）
+
+- `flow::Flow`：桌面自己的过渡只有**一条时间轴**（stage / t / dur / finished / started /
+  seen_scene）。谁开始演谁 `play(阶段, 时长)`；`flow::advance` 每帧推一次；到点把阶段
+  交回 Idle，并在那一帧留 `finished` 给收尾的系统（重建、接发牌）用。
+- 收桌：`motion::RoundChange` 删掉（计时并入 Flow）；发牌：`Table.deal_busy`、
+  `play::tick_deal`、以及"手工把发牌计时器 +0.75 s"那段全删掉 ——
+  `finish_round_change` 演完收桌直接把 `Dealing` 接上，时长用
+  `play::dealing_secs(plan)` 从发牌计划算。两个计时器变成一个。
+- 门禁的 Collecting / Dealing 从 Flow 取；另外"新局已建、发牌计划还挂着"也算 Dealing
+  —— 堵住"点了继续、收桌还没开始"的那一帧（门禁会误判成可以动手）。
+- `session::install_game` 把 Flow 重置：换一局不会把上一局停住的阶段带进来。
+- `animate_entry` 写明"写 `pose.pos` 的顺序就是优先级：Fall < Appear < Slide < Sink"，
+  并加测试 `沉的优先级高于滑动` 钉住（换局时牌身上还挂着 Slide，沉没沉下去全靠这个）。
+- 测试 297、clippy 0；真机验过开局、换局（收桌 0.75 → 重建 → 发牌 2.0）、结算截图。
+
+**三期剩下的、这次没做**：
+
+- `MenuLeave` 不并进 Flow：它的计时焊在镜头插值/菜单淡出里（5 个文件），并进来要重写
+  一段镜头动画，收益只是写法统一；`SettleView.switch` 同理，它是个局部子状态，
+  门禁已经能看见它。
+- 拆文件（`layout` 2 848 / `scene` 2 988 / `motion` 1 559）：纯搬家，等下次动到那些
+  文件时顺路做，单独为拆而拆只会让 review 变难。

@@ -158,7 +158,7 @@ pub fn run() {
     .init_resource::<chips::ChipFocus>()
     .init_resource::<closeup::CloseUp>()
     .init_resource::<settle::SettleView>()
-    .init_resource::<motion::RoundChange>()
+    .init_resource::<flow::Flow>()
     .init_resource::<flow::BoardGate>()
     .init_resource::<audio::ShuffleAt>()
     .init_resource::<debug_layout::DebugLayout>()
@@ -255,8 +255,7 @@ pub fn run() {
                 audio::play_event_sounds,
                 audio::play_delayed_sfx,
                 audio::play_shuffle,
-                play::tick_deal,
-                motion::tick_wall_taken,
+                                motion::tick_wall_taken,
                 motion::celebrate,
                 motion::update_sparks,
                 motion::animate_ghost,
@@ -360,7 +359,7 @@ pub fn run() {
             .chain()
             .after(audio::play_event_sounds)
             .after(input::update_hover)
-            .after(play::tick_deal)
+            .after(flow::advance)
             .run_if(is_table)
             .run_if(resource_exists::<session::Live>),
     );
@@ -410,7 +409,8 @@ pub fn run() {
     // 门禁：**每帧第一个算**。两条游戏链和结算牌的链都读它，所以它要排在它们前面。
     app.add_systems(
         Update,
-        flow::update_gate
+        (flow::advance, flow::update_gate)
+            .chain()
             .run_if(resource_exists::<crate::play::Table>)
             .before(audio::play_event_sounds)
             .before(debug_layout::hotkeys)
