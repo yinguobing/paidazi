@@ -844,11 +844,15 @@ pub fn exit(
         // 牌局不要辉光和景深（牌面的字必须清楚）。这两个值在离场那 0.9 s 里已经
         // 被 `fade_menu_post` 淡到 0 了，所以这里摘掉组件是"无感"的 ——
         // 直接摘会让最后那一帧从虚变实、从亮变暗，正好落在"镜头停住"上。
+        // **`Hdr` 必须一起摘掉**：主相机带着 HDR 的时候，手牌层相机（order 1，
+        // 往同一个窗口叠加）会把牌画两遍 —— 每张牌旁边多出半张，手牌一动画就是
+        // 一串残影（用户 2026-11-20 报的"所有手牌动画都会留残影"）。
+        // 这条以前写过，2026-11-20 查"镜头停住闪一下"时被我临时去掉忘了还回来。
         commands
             .entity(entity)
             .remove::<DepthOfField>()
-            .remove::<Bloom>();
-        let _ = entity;
+            .remove::<Bloom>()
+            .remove::<bevy::camera::Hdr>();
         // **镜头要交回牌局机位**：菜单把它拉到平视了，不还回去的话开局是"盯着墙打球"。
         // `camera_control` 只在顶视过渡时写镜头，平时不写，所以这里得显式还原。
         *tf = crate::scene::camera_transform(rig.pitch_deg, rig.height, rig.back, rig.overhead);
