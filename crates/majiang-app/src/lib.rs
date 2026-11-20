@@ -173,6 +173,7 @@ pub fn run() {
     .init_resource::<session::FreshGame>()
     .init_resource::<session::PendingResume>()
     // 主菜单：电影式标题画面（平视 + 景深 + 灯 + 文字菜单）
+    .init_resource::<menu::LampSway>()
     .add_systems(OnEnter(AppState::Menu), menu::enter)
     .add_systems(OnExit(AppState::Menu), menu::exit)
     // 牌局页：进来建牌局、发牌；出去把这一局的东西全收掉
@@ -191,6 +192,8 @@ pub fn run() {
             // 而不是"点了继续才开始加载"。放在最前面 —— 同一帧里菜单就开始画了
             session::preload_saved_session,
             menu::idle_sway,
+            // 鼠标划过吊灯：灯像被碰了一下（单摆 + 冲向鼠标移动的方向）
+            menu::sway_lamp,
             devhooks::scripted_click,
             devhooks::scripted_resume,
             menu::tune_keys,

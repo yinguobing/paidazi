@@ -399,114 +399,92 @@ pub fn enter(
     let lamp_dx = envf("MJ3D_LAMP_DX", 0.0);
     let lamp_dz = envf("MJ3D_LAMP_DZ", 0.0);
     let lamp_gain = envf("MJ3D_LAMP_I", 1.0);
-    let lamp_at = |y: f32| Vec3::new(lamp_dx, y, lamp_dz);
-    backdrop.props.push(
-        commands
-            .spawn((
-                MenuProp,
-                Mesh3d(meshes.add(frustum(0.072, 0.128, shade_h, 48))),
-                MeshMaterial3d(paper_outer),
-                Transform::from_translation(lamp_at(LAMP_LIGHT_Y - 0.02 + shade_h / 2.0)),
-                // 罩子不投影：聚光灯就在罩口里，罩子投影会在桌上扣一个黑圈
-                bevy::light::NotShadowCaster,
-            ))
-            .id(),
-    );
-    // 上口收口：纸罩顶上一块圆片（比上口径略大一点，像折边）
-    backdrop.props.push(
-        commands
-            .spawn((
-                MenuProp,
-                Mesh3d(meshes.add(Circle::new(0.074).mesh())),
-                MeshMaterial3d(paper_cap),
-                Transform::from_translation(lamp_at(LAMP_LIGHT_Y - 0.02 + shade_h))
-                    .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
-                bevy::light::NotShadowCaster,
-            ))
-            .id(),
-    );
-
-    // 灯泡：罩口里露出来的那一小颗
-    backdrop.props.push(
-        commands
-            .spawn((
-                MenuProp,
-                Mesh3d(meshes.add(Sphere::new(0.026).mesh())),
-                MeshMaterial3d(bulb_mat),
-                Transform::from_translation(lamp_at(LAMP_LIGHT_Y + 0.03)),
-                bevy::light::NotShadowCaster,
-            ))
-            .id(),
-    );
-    // **罩子里那盏灯**：它才是"照亮周围"的那一个（纸罩的亮靠材质自发光，
-    // 自发光不照明，见上面那段注释）。不投影 —— 罩子自己就在它上面。
-    backdrop.props.push(
-        commands
-            .spawn((
-                MenuProp,
-                PointLight {
-                    color: Color::srgb(1.0, 0.84, 0.60),
-                    // 用户 2026-11-18：外表面比内表面还亮，把罩内这盏灯翻一倍看看
-                    // 罩内那盏点光：照亮墙、吊线、周围。实测它对台呢的贡献很小
-                    // （台呢主要是头顶那盏聚光在照），所以别指望靠它提亮桌面
-                    intensity: 1800.0 * lamp_gain,
-                    range: 6.0,
-                    shadow_maps_enabled: false,
-                    ..default()
-                },
-                Transform::from_translation(lamp_at(LAMP_LIGHT_Y + 0.03)),
-            ))
-            .id(),
-    );
-
-    // ---- 电线和拉绳：**没有这两根，灯就是飘在空中的**（用户 2026-11-20）----
+    // 老式编织线：近黑的褐，粗糙，不吃高光
     let cord_mat = materials.add(StandardMaterial {
-        // 老式编织线：近黑的褐，粗糙，不吃高光
         base_color: Color::srgb(0.10, 0.082, 0.068),
         perceptual_roughness: 0.95,
         ..default()
     });
-    // 吊线：从罩顶一直吊到画面上方
-    backdrop.props.push(
-        commands
-            .spawn((
-                MenuProp,
-                Mesh3d(meshes.add(Cylinder::new(0.0032, 2.2).mesh())),
-                MeshMaterial3d(cord_mat.clone()),
-                Transform::from_translation(lamp_at(LAMP_LIGHT_Y + 0.11 + 1.1)),
-                bevy::light::NotShadowCaster,
-            ))
-            .id(),
-    );
-    // 吊线跟罩顶之间那段**灯头**（黄铜的，灯罩就卡在它上面）
-    backdrop.props.push(
-        commands
-            .spawn((
-                MenuProp,
-                Mesh3d(meshes.add(Cylinder::new(0.0105, 0.035).mesh())),
+    // 吊灯挂点：灯绳顶端。整盏灯（罩、灯泡、罩内点光、铜箍、灯头、灯绳）都是它的子实体 ——
+    // 鼠标蹭过灯罩时按这个点摆一下（`menu::sway_lamp`），灯是"从房顶吊下来的"，
+    // 不是几块各自飘着的零件（用户 2026-11-20：划过要像被碰了一下）。
+    let pivot_y = LAMP_LIGHT_Y + 0.11 + 2.2;
+    let pivot = commands
+        .spawn((
+            MenuProp,
+            crate::menu::LampPivot,
+            Transform::from_xyz(lamp_dx, pivot_y, lamp_dz),
+        ))
+        .id();
+    backdrop.props.push(pivot);
+    // 子实体用**相对挂点**的坐标（挂点的 xz 已经带上了构图平移）
+    let local = |y: f32| Vec3::new(0.0, y - pivot_y, 0.0);
+
+    commands.entity(pivot).with_children(|lamp| {
+        // 罩身（`LampShade`：鼠标命中判定拿它当球心）
+        lamp.spawn((
+            crate::menu::LampShade,
+            Mesh3d(meshes.add(frustum(0.072, 0.128, shade_h, 48))),
+            MeshMaterial3d(paper_outer),
+            Transform::from_translation(local(LAMP_LIGHT_Y - 0.02 + shade_h / 2.0)),
+            // 罩子不投影：聚光灯就在罩口里，罩子投影会在桌上扣一个黑圈
+            bevy::light::NotShadowCaster,
+        ));
+        // 上口收口：纸罩顶上一块圆片（比上口径略大一点，像折边）
+        lamp.spawn((
+            Mesh3d(meshes.add(Circle::new(0.074).mesh())),
+            MeshMaterial3d(paper_cap),
+            Transform::from_translation(local(LAMP_LIGHT_Y - 0.02 + shade_h))
+                .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
+            bevy::light::NotShadowCaster,
+        ));
+        // 灯泡：罩口里露出来的那一小颗
+        lamp.spawn((
+            Mesh3d(meshes.add(Sphere::new(0.026).mesh())),
+            MeshMaterial3d(bulb_mat),
+            Transform::from_translation(local(LAMP_LIGHT_Y + 0.03)),
+            bevy::light::NotShadowCaster,
+        ));
+        // **罩子里那盏灯**：它才是"照亮周围"的那一个（纸罩的亮靠材质自发光，
+        // 自发光不照明，见上面那段注释）。不投影 —— 罩子自己就在它上面。
+        // 挂在吊灯底下，灯一晃光跟着晃，桌面上那块亮区也就跟着動。
+        lamp.spawn((
+            PointLight {
+                color: Color::srgb(1.0, 0.84, 0.60),
+                intensity: 1800.0 * lamp_gain,
+                range: 6.0,
+                shadow_maps_enabled: false,
+                ..default()
+            },
+            Transform::from_translation(local(LAMP_LIGHT_Y + 0.03)),
+        ));
+        // 吊线：从罩顶一直吊到画面上方（顶端就是挂点）
+        lamp.spawn((
+            Mesh3d(meshes.add(Cylinder::new(0.0032, 2.2).mesh())),
+            MeshMaterial3d(cord_mat.clone()),
+            Transform::from_translation(local(LAMP_LIGHT_Y + 0.11 + 1.1)),
+            bevy::light::NotShadowCaster,
+        ));
+        // 吊线跟罩顶之间那段**灯头**（黄铜的，灯罩就卡在它上面）
+        lamp.spawn((
+            Mesh3d(meshes.add(Cylinder::new(0.0105, 0.035).mesh())),
+            MeshMaterial3d(brass.clone()),
+            Transform::from_translation(local(LAMP_LIGHT_Y + 0.128)),
+            bevy::light::NotShadowCaster,
+        ));
+        // 上下两道铜箍：近看时是"这盏灯有做工"的唯一暗示
+        for (y, r) in [
+            (LAMP_LIGHT_Y - 0.02 + shade_h, 0.074),
+            (LAMP_LIGHT_Y - 0.02, 0.130),
+        ] {
+            lamp.spawn((
+                Mesh3d(meshes.add(Cylinder::new(r, 0.008).mesh())),
                 MeshMaterial3d(brass.clone()),
-                Transform::from_translation(lamp_at(LAMP_LIGHT_Y + 0.128)),
+                Transform::from_translation(local(y)),
                 bevy::light::NotShadowCaster,
-            ))
-            .id(),
-    );
-    // 上下两道铜箍：近看时是"这盏灯有做工"的唯一暗示
-    for (y, r) in [
-        (LAMP_LIGHT_Y - 0.02 + shade_h, 0.074),
-        (LAMP_LIGHT_Y - 0.02, 0.130),
-    ] {
-        backdrop.props.push(
-            commands
-                .spawn((
-                    MenuProp,
-                    Mesh3d(meshes.add(Cylinder::new(r, 0.008).mesh())),
-                    MeshMaterial3d(brass.clone()),
-                    Transform::from_translation(lamp_at(y)),
-                    bevy::light::NotShadowCaster,
-                ))
-                .id(),
-        );
-    }
+            ));
+        }
+    });
 
     // ---- 文字菜单 ----
     spawn_text(&mut commands, &assets, &server, &mut backdrop);
