@@ -284,8 +284,25 @@ pub fn setup_loading(
 /// 为什么不报进度：这一段实测 0.6~1 s（素材在本地盘，真正等的是 3D 第一帧），
 /// 百分比来不及看清就没了；报"件数"更没意义。玩家只需要知道"在准备，没卡死"——
 /// 那根细进度条负责证明它还活着，字只需要一句人话。
-fn progress_label(font_ok: bool) -> &'static str {
-    if font_ok { "正在摆桌…" } else { "setting the table…" }
+///
+/// 为什么是"数牌"：开局前数一遍牌确认不缺，是牌桌上真有的动作；而加载界面**真的**
+/// 在一件一件数素材 —— 字面意思和实际动作对得上，不是修辞。
+///
+/// 等太久（老机器编译着色器）就换成一句玩笑：这是**挣来的**彩蛋 ——
+/// 顺的人看到的是一句安静的牌桌话，卡的人得到一点补偿。
+const SLOW_LOAD_SECS: f32 = 3.0;
+
+/// 卡住时那句玩笑。想换一句话，只改这一行。
+const SLOW_LOAD_JOKE: &str = "正在贿赂仓鼠…";
+
+fn progress_label(font_ok: bool, slow: bool) -> &'static str {
+    match (font_ok, slow) {
+        // 字体没到之前只能说英文（内嵌字体只有 ASCII）
+        (false, false) => "counting the tiles…",
+        (false, true) => "still counting…",
+        (true, false) => "正在数牌…",
+        (true, true) => SLOW_LOAD_JOKE,
+    }
 }
 
 /// 探针：每几帧把那张小图读回来，看里面有没有"不是黑"的像素。
@@ -367,7 +384,7 @@ pub fn boot_gate(
     let warming = boot.phase == BootPhase::Waking;
     for (kind, mut text, mut font) in &mut texts {
         let want = match kind {
-            LoadingText::Progress => progress_label(font_ok).to_string(),
+            LoadingText::Progress => progress_label(font_ok, now > SLOW_LOAD_SECS).to_string(),
         };
         if text.0 != want {
             text.0 = want;
@@ -554,12 +571,16 @@ fn ready_at_reached(boot: &mut BootAssets, now: f32) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::progress_label;
+    use super::{progress_label, SLOW_LOAD_JOKE};
 
-    /// 加载界面只有**一句话**：字体到了说中文，没到先说英文（内嵌字体只有 ASCII）。
+    /// 加载界面只有一句话：**数牌**；等太久才换成玩笑（彩蛋是挣来的）。
     #[test]
-    fn 加载界面只有一句话() {
-        assert_eq!(progress_label(false), "setting the table…");
-        assert_eq!(progress_label(true), "正在摆桌…");
+    fn 加载界面先数牌卡久了才开玩笑() {
+        assert_eq!(progress_label(false, false), "counting the tiles…");
+        assert_eq!(progress_label(true, false), "正在数牌…");
+        assert_eq!(progress_label(false, true), "still counting…");
+        assert_eq!(progress_label(true, true), SLOW_LOAD_JOKE);
+        // 玩笑只有等到 3 s 之后才出现，短加载永远看不到
+        assert_ne!(progress_label(true, false), SLOW_LOAD_JOKE);
     }
 }

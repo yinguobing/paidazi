@@ -340,7 +340,7 @@ pub fn setup(
         children![
             (
                 LoadingText::Progress,
-                Text::new("正在摆桌…"),
+                Text::new("正在数牌…"),
                 TextFont {
                     font_size: FontSize::Px(22.0),
                     ..default()
