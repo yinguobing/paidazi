@@ -246,18 +246,14 @@ pub fn compose(table_rgba: &[u8], w: u32, h: u32, text: &SheetText, honor: &Hono
     );
 
     // —— 二维码 + 产品名（出站用；码要大，扫得到）
-    let qr = 220u32;
-    let qx = POSTER_W - MARGIN as u32 - qr;
-    let qy = POSTER_H - MARGIN as u32 - qr;
-    let code = qr_image_on_paper(qr);
-    image::imageops::replace(&mut out, &code, qx as i64, qy as i64);
-    // 一圈极细的墨线：二维码的白底和纸色太接近，没有边界时右边距看着就不齐
-    hairline_rect_on(
+    // 码面直接画在纸上：不贴图、不加框。贴图会留下一块"背景色"的方块，
+    // 和带噪点的纸一对比就是一圈看得见的框（用户看到的就是这个）。
+    // 四周的纸（72 px，远大于规范要求的 4 个模块）就是二维码的安静区。
+    qr_draw(
         &mut out,
-        qx as i32 - 1,
-        qy as i32 - 1,
-        qr + 2,
-        Rgba([0x1c, 0x1a, 0x17, 60]),
+        QR_SIZE,
+        POSTER_W as i32 - MARGIN as i32,
+        POSTER_H as i32 - MARGIN as i32,
     );
     // 产品名跟二维码底边对齐（不是"差不多高"，是同一个底）
     draw_text_spaced(
@@ -266,7 +262,7 @@ pub fn compose(table_rgba: &[u8], w: u32, h: u32, text: &SheetText, honor: &Hono
         44.0,
         MARGIN - optical_left(BRAND, 44.0),
         // 字有 3~4 px 的收笔会落到基线下面，抬一点让"字的底"和二维码的底对齐
-        (qy + qr - 4) as f32,
+        (POSTER_H - MARGIN as u32 - 4) as f32,
         6.0,
         MUTED,
     );
@@ -293,6 +289,9 @@ fn optical_left(text: &str, px: f32) -> f32 {
         None => 0.0,
     }
 }
+
+/// 二维码的目标边长（实际会取整到模块整数倍，略小一点）
+const QR_SIZE: u32 = 220;
 
 /// 称号字号：一行放得下为上限，最小保到手机上还能看清
 fn title_size(title: &str) -> f32 {
@@ -332,6 +331,45 @@ fn hairline(img: &mut RgbaImage, y: u32, x0: u32, x1: u32, color: Rgba<u8>) {
 }
 
 /// 量一行字的宽度（印章居中用）
+/// 画一行字（可带字距）。`y` 是基线。
+fn draw_text_spaced(
+    img: &mut RgbaImage,
+    text: &str,
+    px: f32,
+    x: f32,
+    y: f32,
+    tracking: f32,
+    color: Rgba<u8>,
+) {
+    use ab_glyph::{Font, FontRef, PxScale, ScaleFont, point};
+    let Ok(font) = FontRef::try_from_slice(MENU_FONT) else {
+        return;
+    };
+    let scaled = font.as_scaled(PxScale::from(px));
+    let mut caret = x;
+    for ch in text.chars() {
+        let gid = scaled.glyph_id(ch);
+        if let Some(g) =
+            scaled.outline_glyph(gid.with_scale_and_position(PxScale::from(px), point(caret, y)))
+        {
+            let bbox = g.px_bounds();
+            g.draw(|gx, gy, coverage| {
+                let px_x = bbox.min.x as i32 + gx as i32;
+                let py = bbox.min.y as i32 + gy as i32;
+                if px_x < 0 || py < 0 || px_x as u32 >= img.width() || py as u32 >= img.height() {
+                    return;
+                }
+                let dst = img.get_pixel_mut(px_x as u32, py as u32);
+                for i in 0..3 {
+                    dst[i] = (dst[i] as f32 * (1.0 - coverage) + color[i] as f32 * coverage) as u8;
+                }
+                dst[3] = 255;
+            });
+        }
+        caret += scaled.h_advance(gid) + tracking;
+    }
+}
+
 fn text_width(text: &str, px: f32) -> f32 {
     use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
     let Ok(font) = FontRef::try_from_slice(MENU_FONT) else {
@@ -360,104 +398,36 @@ fn vignette(img: &mut RgbaImage, strength: f32) {
     }
 }
 
-/// 二维码：白底换成纸色，安静区照留（扫描靠黑白对比，不靠白底）
-fn qr_image_on_paper(size: u32) -> RgbaImage {
-    let mut img = qr_image(size);
-    for px in img.pixels_mut() {
-        if px[0] > 200 {
-            *px = PAPER; // 和纸一个色：二维码看着像直接印在纸上，而不是贴了一块白
-        }
-    }
-    img
-}
-
-/// 任意位置的细线框（不给整个画布居中用）
-fn hairline_rect_on(img: &mut RgbaImage, x: i32, y: i32, side: u32, color: Rgba<u8>) {
-    for i in 0..side as i32 {
-        for (dx, dy) in [
-            (0, 0),
-            (i, 0),
-            (0, i),
-            (i, side as i32 - 1),
-            (side as i32 - 1, i),
-        ] {
-            let (xx, yy) = (x + dx, y + dy);
-            if xx >= 0 && yy >= 0 && (xx as u32) < img.width() && (yy as u32) < img.height() {
-                img.put_pixel(xx as u32, yy as u32, color);
-            }
-        }
-    }
-}
-
-/// 二维码画成 RGBA 图（带安静区）
-fn qr_image(size: u32) -> RgbaImage {
+/// 把二维码**直接画到海报上**，返回码面边长。
+///
+/// 贴一张带背景色的图会留下方块的痕迹（纸有噪点、贴图没有），
+/// 所以这里只往纸上点深色模块，浅色区域保持原纸不变。
+fn qr_draw(img: &mut RgbaImage, size: u32, right: i32, bottom: i32) -> u32 {
     use qrcode::QrCode;
     let code = QrCode::new(SHARE_URL.as_bytes()).expect("二维码内容编不出来");
     let modules = code.width() as u32;
-    let quiet = 2u32; // 每个模块 2 格安静区，够扫码
-    let total = modules + quiet * 2;
-    let scale = (size / total).max(1);
-    let drawn = total * scale;
-    let mut img = RgbaImage::from_pixel(drawn, drawn, Rgba([255, 255, 255, 255]));
+    let scale = (size / modules).max(1);
+    let drawn = modules * scale;
+    let x0 = right - drawn as i32;
+    let y0 = bottom - drawn as i32;
     let colors = code.to_colors();
-    for y in 0..modules {
-        for x in 0..modules {
-            if colors[(y * modules + x) as usize] != qrcode::types::Color::Dark {
+    for my in 0..modules {
+        for mx in 0..modules {
+            if colors[(my * modules + mx) as usize] != qrcode::types::Color::Dark {
                 continue;
             }
             for dy in 0..scale {
                 for dx in 0..scale {
-                    img.put_pixel(
-                        (x + quiet) * scale + dx,
-                        (y + quiet) * scale + dy,
-                        Rgba([0x12, 0x21, 0x1a, 255]),
-                    );
+                    let x = x0 + (mx * scale + dx) as i32;
+                    let y = y0 + (my * scale + dy) as i32;
+                    if x >= 0 && y >= 0 && (x as u32) < img.width() && (y as u32) < img.height() {
+                        img.put_pixel(x as u32, y as u32, INK);
+                    }
                 }
             }
         }
     }
-    // 白底圆角（这里不做圆角：扫码更稳）
-    img
-}
-
-/// 用朱雀仿宋把一行字画上去（左上角对齐到 `x, y` 的基线附近）。
-fn draw_text_spaced(
-    img: &mut RgbaImage,
-    text: &str,
-    px: f32,
-    x: f32,
-    y: f32,
-    tracking: f32,
-    color: Rgba<u8>,
-) {
-    use ab_glyph::{Font, FontRef, PxScale, ScaleFont, point};
-    let Ok(font) = FontRef::try_from_slice(MENU_FONT) else {
-        return;
-    };
-    let scaled = font.as_scaled(PxScale::from(px));
-    let mut caret = x;
-    for ch in text.chars() {
-        let gid = scaled.glyph_id(ch);
-        if let Some(g) =
-            scaled.outline_glyph(gid.with_scale_and_position(PxScale::from(px), point(caret, y)))
-        {
-            let bbox = g.px_bounds();
-            g.draw(|gx, gy, coverage| {
-                let px_x = bbox.min.x as i32 + gx as i32;
-                let px_y = bbox.min.y as i32 + gy as i32;
-                if px_x < 0 || px_y < 0 || px_x as u32 >= img.width() || px_y as u32 >= img.height()
-                {
-                    return;
-                }
-                let dst = img.get_pixel_mut(px_x as u32, px_y as u32);
-                for i in 0..3 {
-                    dst[i] = (dst[i] as f32 * (1.0 - coverage) + color[i] as f32 * coverage) as u8;
-                }
-                dst[3] = 255;
-            });
-        }
-        caret += scaled.h_advance(gid) + tracking;
-    }
+    drawn
 }
 
 /// 默认的保存位置（`~/图片` 或 `~/Pictures`，没有就放家目录）
@@ -713,10 +683,27 @@ mod tests {
     }
 
     #[test]
-    fn 二维码能编出来而且有安静的边() {
-        let qr = qr_image(220);
-        assert!(qr.width() > 0);
-        assert_eq!(qr.get_pixel(0, 0)[0], 255);
+    fn 二维码直接画在纸上且贴住右边和下边() {
+        let mut img = paper();
+        let drawn = qr_draw(&mut img, QR_SIZE, 1008, 1278);
+        assert!(drawn > 150, "码面太小：{drawn}");
+        // 深色模块的右下边界应该正好落在给定的右边/下边
+        let mut right = 0;
+        let mut bottom = 0;
+        for y in 1000..1350 {
+            for x in 700..1080 {
+                let px = img.get_pixel(x, y);
+                if px[0] < 100 {
+                    right = right.max(x);
+                    bottom = bottom.max(y);
+                }
+            }
+        }
+        assert!((right as i32 - 1008).abs() <= 2, "右边没贴住：{right}");
+        assert!((bottom as i32 - 1278).abs() <= 2, "下边没贴住：{bottom}");
+        // 安静区由纸提供：码面之外还应该是纸色
+        let outside = img.get_pixel(1008 + 8, 1100);
+        assert!(outside[0] > 200, "码面外应该还是纸：{outside:?}");
     }
 
     #[test]
