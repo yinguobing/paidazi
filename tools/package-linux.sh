@@ -34,6 +34,11 @@ cp "$ROOT/target/release/majiang-app" "$OUT/"
 
 # 素材许可要跟着二进制一起走（ElevenLabs 免费方案要求署名，见 assets/NOTICE.md）
 cp "$ROOT/assets/NOTICE.md" "$OUT/NOTICE.md"
+# 桌面项 + 安装脚本：Linux 的任务栏图标靠 .desktop 配对（见 tools/install-linux.sh）
+cp "$ROOT/packaging/paidazi.desktop" "$OUT/"
+cp "$ROOT/tools/install-linux.sh" "$OUT/"
+mkdir -p "$OUT/icons"
+cp "$ROOT/assets/icons/icon-"*.png "$OUT/icons/" 2>/dev/null || true
 
 echo "==> 验证资源能被找到（离仓库跑一次截屏）"
 # 截图只是自检，别留在包里（3 MB 的 PNG 不该跟着发布）。

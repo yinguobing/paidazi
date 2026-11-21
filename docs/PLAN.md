@@ -5675,3 +5675,28 @@ CI 唯一不可替代的价值：**干净 checkout 能不能从零编出来**。
 
 实测本地出包：`majiang-3d-0.2.0-linux-x86_64.tar.gz` 49 MB +
 `latest.json`（sha256 `688b943e…`）。上传要等用户给 bucket 和 RAM 凭据。
+
+#### 任务栏图标 + 素材瘦身（2026-11-21）
+
+用户：①运行时任务栏的图标还是没有；②安装包里素材是明文？还有不少没用的素材。
+
+**任务栏图标**：Linux 的任务栏图标不是程序自己画的 —— 桌面环境拿窗口的
+`app_id`/`WM_CLASS` 去找同名 `.desktop`，再读里面的 `Icon=`。所以补三处：
+
+- `Window.name = Some("paidazi")`（Wayland 的 app_id / X11 的 WM_CLASS）；
+- `packaging/paidazi.desktop`（`Icon=paidazi`、`StartupWMClass=paidazi`）；
+- `tools/install-linux.sh`：把程序和 7 个尺寸的图标装进 `~/.local`（不需要 sudo），
+  再刷 desktop/icon 缓存；`--uninstall` 可撤。包内也带 `.desktop` + `icons/`。
+
+实测：临时 `XDG_DATA_HOME` 安装通过、`desktop-file-validate` 合法。
+
+**素材瘦身**：`assets/` 里 504 个文件，一半是仓库留档（`faces/svg`、`fonts/src`）
+和 2D 时代没人读的贴字。新增 `tools/asset-manifest.py` 生成 `assets.manifest`：
+按代码里的字符串字面量（子串 + 去扩展名的词干 + 目录前缀）匹配，外加一份
+`ALWAYS`（动态拼路径、`MJ3D_WOOD` 的几种木料）。打包只拷清单里的文件。
+
+- 504 → 424 个（38.6 → 41.5 MB……因为留了木料变体），不进包 80 个：`room_pano.jpg`
+  （死图）、`labels/胡_red.png`、`textures/labels/menu_rule_榆次_*.png` 等旧贴字；
+- **验收方式**：打包后跑 `strace -e openat`，统计"打开失败且不是 `.meta`"的素材 ——
+  0 个；启动日志 `素材就绪（218/218）`。
+- 包体积没变（还是 49 MB）：大头是 92 MB 的 Bevy 二进制（strip 过），素材 41.5 MB 只是其中一段。

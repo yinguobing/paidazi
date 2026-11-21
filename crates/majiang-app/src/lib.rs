@@ -137,6 +137,11 @@ pub fn run() {
                     // 中文在部分窗口环境（X11/WSLg 转发的标题栏）会挑不到字形，
                     // 显示成两个方框（用户 2026-11-20 报的）。
                     title: "Paidazi".into(),
+                    // **任务栏/程序坞靠这个名认图标**：Wayland 用 `app_id`、X11 用
+                    // `WM_CLASS`，桌面环境拿它去配对同名 .desktop 文件里的 `Icon=`。
+                    // 不设的话窗口图标只在标题栏里（我们自己在 `icon.rs` 里装的），
+                    // 任务栏那一格还是白纸（用户 2026-11-21 报的）。
+                    name: Some("paidazi".into()),
                     resolution: (1920u32, 1080u32).into(),
                     ..default()
                 }),

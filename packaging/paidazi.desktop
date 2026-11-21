@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=牌搭子
+Name[en]=Paidazi
+GenericName=麻将
+Comment=一个人也能打的三维麻将
+Exec=paidazi
+Icon=paidazi
+Terminal=false
+Categories=Game;BoardGame;
+StartupWMClass=paidazi
