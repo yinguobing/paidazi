@@ -105,20 +105,20 @@ ffmpeg -i 05-declare.mkv -vf "crop=1080:1920:0:0,scale=1080:1920" ...
 
 字幕区在画面下方；**最底部留 20%**（手势条和账号信息会盖住）。
 
-## 一条命令拍一个镜头
+## 录屏用哪条路（2026-11-21 实测）
 
-```bash
-sudo apt install wf-recorder        # 只装一次
-tools/shoot.sh all                  # 挨个拍：起录 → 启动对应镜头 → 到点停机
-tools/shoot.sh 06                   # 只补拍 06
-```
+| 方案 | 结论 |
+|---|---|
+| 引擎自己截屏 → ffmpeg | ❌ **只能拍静帧**：GPU 读回 + PNG，实测 **0.3~2 帧/秒**、每帧 3.3 MB（1920x1440）。60fps 视频要 60 次读回/秒，差两个数量级 |
+| `wf-recorder` | ❌ 本机 compositor 不支持 `wlr-screencopy`（报错原文：`compositor doesn't support wlr-screencopy-unstable-v1`），只有 wlroots 系（sway/hyprland）能用 |
+| **OBS（已装 32.1）** | ✅ 走 PipeWire portal，能同时录声音；**obs-websocket 默认关闭**（`~/.config/obs-studio/plugin_config/obs-websocket/config.json` 里 `server_enabled: false`） |
 
-为什么用 `wf-recorder` 而不是 OBS：它录的是**屏幕区域**，游戏每次重启都不影响录制；
-OBS 的窗口抓取在窗口关掉后要重新选一次窗口。它**能录声音**，但必须显式给 monitor
-源（`-a "$(pactl get-default-sink).monitor"`），否则文件是哑的 —— 脚本已经带上了。
+所以：**开 OBS 的 WebSocket**（工具 → WebSocket 服务器设置 → 启用，端口 4455，可只监听
+127.0.0.1），`tools/shoot.sh` 才能替我起录/停录；不开就只能你手动点录制，我把每条
+镜头要敲的命令打印出来。
 
-窗口固定在左上角（`MJ3D_WINDOW_POS=0,0`），抓取区域就是 `1920x1440`（逻辑 1440x1080
-× 1.333 缩放），正好铺满 2560x1440 的屏幕。
+窗口钉在左上角（`MJ3D_WINDOW_POS=0,0`），逻辑 `1440x1080` → 物理 `1920x1440`，
+正好铺满 2560x1440 的屏幕；OBS 的「屏幕采集（PipeWire）」选这块区域即可。
 
 ## 两个现成的脚本
 
