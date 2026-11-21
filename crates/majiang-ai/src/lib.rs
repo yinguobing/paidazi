@@ -104,6 +104,175 @@ impl Difficulty {
     }
 }
 
+/// **我这双眼睛看得见的所有牌**（34 张计数）。
+///
+/// 跟 `Game::seen_by()` 的区别：那个是"场上亮出来的牌"（四家的弃牌和副露），
+/// 用来算有效张时还要单独加自己的手牌。**判危险要看的是"还有几张没露面"**，
+/// 所以这里把自己手里那几张也算进去 —— 我攥着两张五万，对家就不可能再有四张。
+///
+/// 这是"不许偷看"的边界：只数自己的手牌 + 所有人亮出来的牌，不碰别人暗牌。
+pub fn visible_counts(game: &Game, seat: usize) -> Counts {
+    let mut seen = game.seen_by();
+    for (i, &n) in game.players[seat].hand.iter().enumerate() {
+        seen[i] += n;
+    }
+    seen
+}
+
+/// 壁：某张牌四张全见了，含它的搭子就不存在 —— 这是**逻辑**，不是启发式。
+///
+/// 一张牌 `t` 被两面听，只有两种搭子：`(t-2,t-1)` 和 `(t+1,t+2)`。两边的牌只要
+/// 有一张已经绝张（4 张全见），这个搭子就搭不起来。两个都被堵死时，`t` 只剩
+/// 嵌张/单吊/对碰能听 —— 安全度大降。
+///
+/// 返回一个 ≤1 的系数（越小越安全）。
+fn wall_factor(tile: Tile, visible: &Counts) -> f64 {
+    if visible[tile.id()] >= 4 {
+        return 0.0; // 自己绝张：四张都在明面/手里，不可能再有人等它
+    }
+    if tile.is_honor() {
+        return 1.0;
+    }
+    let suit = tile.id() / 9;
+    let rank = (tile.id() % 9) as i32 + 1;
+    let blocked_or_missing = |a: i32, b: i32| -> bool {
+        for r in [a, b] {
+            if !(1..=9).contains(&r) {
+                return true; // 出界的搭子本来就不存在
+            }
+            let id = suit * 9 + (r - 1) as usize;
+            if visible[id] >= 4 {
+                return true;
+            }
+        }
+        false
+    };
+    let blocked = [(-2, -1), (1, 2)]
+        .iter()
+        .filter(|(a, b)| blocked_or_missing(rank + a, rank + b))
+        .count();
+    match blocked {
+        2 => 0.45, // 两面听法全没了，只剩嵌张/单吊
+        1 => 0.75, // 少一半
+        _ => 1.0,
+    }
+}
+
+/// 这家对手"现在有多危险"。只看公开信息：
+/// 报听 = 1.0（确定在等牌）；副露每多一组加一点（牌姿露出来了）；
+/// 没报听也没副露 = 0（牌桌上没人像在等牌，就别自己吓自己）。
+///
+/// **不要给底板**：第一版给了 0.25 的底，结果开局就人人自危 —— 缺门率 50%→34%、
+/// 摸 16 张听牌 45.5%→42.2%、荒庄率 6.5%→7.8%，全在往坏处走。危险度只有在
+/// "有人露了牌姿/报了听"之后才该压过效率。
+fn threat_of(p: &majiang_core::engine::Player) -> f64 {
+    if p.declared {
+        return 1.0;
+    }
+    (p.melds.len() as f64 * 0.15).min(0.45)
+}
+
+/// 一个对手读出来的线索：他打过哪些牌（原样安全牌 + 筋）。
+struct OppRead {
+    /// 他打过几张（>0 就是"他打过这张"）
+    river: Counts,
+    /// 筋：他打过 r，则同花色 r±3 是筋（两面听法被削掉一半）
+    suji: [bool; TILE_TYPES],
+    /// 这家现在像不像在等牌（报听 1.0 / 副露 0.15×组数）
+    threat: f64,
+}
+
+impl OppRead {
+    fn new(p: &majiang_core::engine::Player) -> OppRead {
+        let mut river = [0u8; TILE_TYPES];
+        let mut suji = [false; TILE_TYPES];
+        for d in &p.discards {
+            river[d.id()] += 1;
+            if d.is_honor() {
+                continue;
+            }
+            let suit = d.id() / 9;
+            let rank = (d.id() % 9) as i32;
+            for dr in [-3, 3] {
+                let r = rank + dr;
+                if (0..9).contains(&r) {
+                    suji[suit * 9 + r as usize] = true;
+                }
+            }
+        }
+        OppRead {
+            river,
+            suji,
+            threat: threat_of(p),
+        }
+    }
+}
+
+/// 弃和的门槛（见 `choose_discard` 里那段注释）。
+const FOLD_THREAT: f64 = 1.0;
+const FOLD_TRIGGER: f64 = 0.55;
+const FOLD_PERSONA_MIN_RISK: f64 = 1.0;
+
+/// 危险度的工作表：可见矩阵 + 每个对手读出来的线索，一次算好给所有候选牌用。
+struct DangerTable {
+    visible: Counts,
+    opps: Vec<OppRead>,
+}
+
+impl DangerTable {
+    fn new(game: &Game, seat: usize) -> DangerTable {
+        DangerTable {
+            visible: visible_counts(game, seat),
+            opps: game
+                .players
+                .iter()
+                .filter(|p| p.seat != seat)
+                .map(OppRead::new)
+                .collect(),
+        }
+    }
+
+    /// 全桌威胁之和（报听 1.0/家，副露 0.15/组，封顶 1.6）。
+    fn threat_total(&self) -> f64 {
+        self.opps.iter().map(|o| o.threat).sum::<f64>().min(1.6)
+    }
+
+    /// 这张牌打出去的危险度（0..1）：**按对手分别读，再取"最难受的那个"**。
+    fn of(&self, tile: Tile) -> f64 {
+        let seen = &self.visible;
+        let left = 4 - seen[tile.id()] as i32;
+        if left <= 0 {
+            return 0.0; // 绝张
+        }
+        let mut threat = 0.0;
+        for o in &self.opps {
+            if o.threat <= 0.0 {
+                continue; // 这家没露牌姿，不打紧
+            }
+            let mut f = o.threat;
+            if o.river[tile.id()] > 0 {
+                // 他打过这张：他要么已经有别的听法，要么这张对他没用。
+                // 我们的规则**没有振听**，所以不能算绝对安全，给个大折扣而不是零。
+                f *= 0.4;
+            } else if o.suji[tile.id()] {
+                // 筋：他打过 r，两面听 r±3 的搭子就少了 —— 这是先验，不是逻辑，
+                // 系数只能在自播里调，不能拍脑袋。
+                f *= 0.65;
+            }
+            threat += f;
+        }
+        let threat = threat.min(1.6);
+        if threat <= 0.0 {
+            return 0.0; // 桌上没人像在等牌：只比效率，不自己吓自己
+        }
+        let mut d = base_danger(tile) * wall_factor(tile, seen);
+        if seen[tile.id()] >= 2 {
+            d *= 0.5; // 见过两张，安全不少
+        }
+        d * threat
+    }
+}
+
 /// 这张牌相对"安全"的粗略估计。0 = 很安全，1 = 很危险。
 ///
 /// 没有真正的危险度表，只按牌型分档：字牌、幺九偏安全，中张危险。
@@ -121,45 +290,12 @@ pub fn base_danger(tile: Tile) -> f64 {
     }
 }
 
-/// 桌上有多危险：**只看打得出来的信息**。
-///
-/// 以前这里读别家的 `p.hand` 算向听 —— 那是偷看暗牌，AI 会"提前知道"对家快听牌了。
-/// 现在只认两样看得见的东西：谁报了听（确定危险），谁副露多（露了牌姿，越来越近）。
-fn table_pressure(game: &Game, seat: usize) -> f64 {
-    let mut n: f64 = 0.0;
-    for p in &game.players {
-        if p.seat == seat {
-            continue;
-        }
-        if p.declared {
-            n += 1.0;
-        } else {
-            // 副露每多一组，牌姿就多露一分；四组封顶（再多也是同一手牌）
-            n += (p.melds.len() as f64 * 0.18).min(0.5);
-        }
-    }
-    n.min(1.6)
-}
-
 /// 有几个对手已经报听（这个数在桌面上是公开的）。
 fn declared_opponents(game: &Game, seat: usize) -> usize {
     game.players
         .iter()
         .filter(|p| p.seat != seat && p.declared)
         .count()
-}
-
-/// 这张牌打出去的危险度（0..1）。
-fn danger_of(tile: Tile, seen: &Counts) -> f64 {
-    let left = 4 - seen[tile.id()] as i32;
-    if left <= 0 {
-        return 0.0; // 已经绝张，绝对安全
-    }
-    let mut d = base_danger(tile);
-    if seen[tile.id()] >= 2 {
-        d *= 0.5; // 已经见过两张，安全不少
-    }
-    d.min(1.0)
 }
 
 /// 缺门倾向：手里哪一门最少，打那门。软性缺门时用来加分。
@@ -204,7 +340,7 @@ fn choose_discard(
     let p = &game.players[seat];
     let meld_count = p.melds.len();
     let seen = game.seen_by();
-    let pressure = table_pressure(game, seat);
+    let danger_table = DangerTable::new(game, seat);
     let win_opts = game.win_opts();
 
     // 先只算向听数（便宜），只在向听数最优的几个候选上算有效牌（贵）。
@@ -245,12 +381,12 @@ fn choose_discard(
                 ..ev.clone()
             }
         };
-        let danger = danger_of(*tile, &seen);
+        let danger = danger_table.of(*tile);
         let qb = quemen_bonus(game, &p.hand, *tile);
 
         // 向听数是硬门槛（上面已筛过），同向听时比有效牌，再扣危险度
         let score = pers.efficiency * full.ukeire as f64 * 0.35 + qb * 10.0
-            - pers.risk_weight * danger * pressure * 12.0;
+            - pers.risk_weight * danger * 12.0;
 
         if best.as_ref().is_none_or(|b| score > b.score) {
             best = Some(Choice {
@@ -260,6 +396,47 @@ fn choose_discard(
                 danger,
                 ukeire: full.ukeire,
             });
+        }
+    }
+
+    // **弃和**：桌上已经有人报听、自己还没听牌时，允许为"安全"退一步向听。
+    //
+    // 为什么必须有这一步：上面的循环只在**同向听**的候选里比危险度 —— 也就是说
+    // 只要手里是一向听，它永远会往听牌冲，安全牌再安全也进不了候选。实测（1500 局）
+    // 光有危险度表，"未报听点炮"只从 50.7% 降到 49.9%，因为 AI 根本没在防守。
+    //
+    // 门槛给得保守：有人报听、自己 ≥1 向听、性格不是"不怕死"的老炮，才考虑弃和。
+    // 三个旋钮：威胁够高、自己够远、手上那张"效率选择"够危险，才值得弃和。
+    // 全部量过（800 局一轮）：门槛放开（只看 threat>=1）时荒庄率从 8% 涨到 15% ——
+    // 人人弃和，牌墙摸完都没人胡，比放铳更糟。
+    if difficulty.use_ukeire()
+        && pers.risk_weight >= FOLD_PERSONA_MIN_RISK
+        && danger_table.threat_total() >= FOLD_THREAT
+        && min_shanten >= 1
+        && best.as_ref().is_some_and(|b| b.danger >= FOLD_TRIGGER)
+    {
+        let mut fold: Option<(Tile, f64, bool)> = None; // (牌, 代价, 是否退向听)
+        for (tile, ev) in &rough {
+            let delta = ev.shanten - min_shanten;
+            if delta > 1 {
+                continue;
+            }
+            let cost = danger_table.of(*tile) + 0.18 * delta as f64;
+            if fold.as_ref().is_none_or(|(_, best, _)| cost < *best) {
+                fold = Some((*tile, cost, delta > 0));
+            }
+        }
+        if let Some((tile, cost, regressed)) = fold {
+            return (
+                Action::discard(tile),
+                Some(Choice {
+                    tile,
+                    score: -cost,
+                    eval: evaluate_discard(&p.hand, tile, meld_count, win_opts, Some(&seen), false),
+                    danger: danger_table.of(tile),
+                    ukeire: if regressed { 0 } else { -1 },
+                }),
+            );
         }
     }
 
@@ -541,5 +718,118 @@ impl GameOutcome {
             },
             _ => GameOutcome::default(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use majiang_core::engine::SeatSpec;
+    use majiang_core::rules::Rules;
+
+    fn game() -> Game {
+        let seats: Vec<SeatSpec> = ["A", "B", "C", "D"]
+            .iter()
+            .map(|n| SeatSpec::new(*n))
+            .collect();
+        let mut g = Game::new(Rules::shanxi(), 7, seats, 0);
+        g.start();
+        g
+    }
+
+    /// 可见矩阵必须把自己手里那几张算进去 —— 我攥着两张五万，对家就不可能再有四张。
+    ///
+    /// 这是 `seen_by()` 和"危险度用的可见牌"的分界线：前者给有效张用（自己手牌另行相加），
+    /// 后者给危险度用（自己手牌也算已知）。
+    #[test]
+    fn 可见矩阵包含自己的手牌() {
+        let g = game();
+        let seen = g.seen_by();
+        let visible = visible_counts(&g, 0);
+        let own: u8 = g.players[0].hand.iter().sum();
+        assert!(own > 0);
+        let diff: i32 = (0..TILE_TYPES)
+            .map(|i| visible[i] as i32 - seen[i] as i32)
+            .sum();
+        assert_eq!(diff, own as i32, "差额应当正好是自己的手牌张数");
+    }
+
+    /// 壁：某张四张全见 → 含它的两面搭子不存在。
+    #[test]
+    fn 壁让相邻的牌变安全() {
+        let tile = Tile::new(1); // 二万（0 是一万）
+        let mut visible = [0u8; TILE_TYPES];
+        let open = wall_factor(tile, &visible);
+        // 三万（id 2）四张全见 → (3,4) 这个两面搭子搭不起来
+        visible[2] = 4;
+        let blocked = wall_factor(tile, &visible);
+        assert!(blocked < open, "有壁应该更安全：{blocked} < {open}");
+        // 四张全见的那张牌自己：绝对安全
+        assert_eq!(wall_factor(Tile::new(2), &visible), 0.0);
+    }
+
+    /// 没人露牌姿时危险度是 0：开局不该自己吓自己（实测给底板会让缺门率掉 15 个点）。
+    #[test]
+    fn 没人报听就不算危险() {
+        let mut g = game();
+        for p in &mut g.players {
+            p.declared = false;
+            p.melds.clear();
+        }
+        let table = DangerTable::new(&g, 0);
+        assert_eq!(table.threat_total(), 0.0);
+        assert_eq!(table.of(Tile::new(4)), 0.0);
+    }
+
+    /// 报听那家打过的牌，对他就更安全（我们没有振听，所以是折扣不是零）。
+    #[test]
+    fn 打过这张牌就更安全() {
+        let mut g = game();
+        g.players[1].declared = true;
+        let tile = Tile::new(4); // 五万
+        g.players[1].discards.clear();
+        g.players[1].discards.push(Tile::new(4));
+        let danger = DangerTable::new(&g, 0).of(tile);
+
+        g.players[1].discards.clear();
+        g.players[1].discards.push(Tile::new(0)); // 换成打过一万
+        let worse = DangerTable::new(&g, 0).of(tile);
+        assert!(
+            danger < worse,
+            "他打过五万，五万应该更安全：{danger} < {worse}"
+        );
+    }
+
+    /// 筋：他打过一万 → 四万是筋（两面听四万的 2-3 搭子，被"打过一"削掉一半概率）。
+    #[test]
+    fn 筋比生牌安全() {
+        let mut g = game();
+        g.players[1].declared = true;
+        g.players[1].discards.clear();
+        g.players[1].discards.push(Tile::new(0)); // 一万
+        let suji = DangerTable::new(&g, 0).of(Tile::new(3)); // 四万
+        g.players[1].discards.clear();
+        g.players[1].discards.push(Tile::new(8)); // 九万
+        let fresh = DangerTable::new(&g, 0).of(Tile::new(3));
+        assert!(suji < fresh, "四万对打过一万的人该更安全：{suji} < {fresh}");
+    }
+
+    /// **不许偷看**：把对手的暗牌整副对调，AI 的弃牌必须一模一样。
+    ///
+    /// 这条比注释管用 —— 以前这里真的读过 `p.hand` 算向听，正是被"只在可见信息上
+    /// 做决策"这件事逼出来的。
+    #[test]
+    fn 换掉对手暗牌不改变决策() {
+        let g = game();
+        assert!(matches!(g.pending, Some(Pending::Turn { seat: 0, .. })));
+        let a = choose_turn_action(&g, 0, Persona::Susu, Difficulty::Normal);
+
+        // Game 没实现 Clone：拿同一副牌重开一局，再对调两家暗牌
+        let mut other = game();
+        let (h1, h2) = (other.players[1].hand, other.players[2].hand);
+        other.players[1].hand = h2;
+        other.players[2].hand = h1;
+        let b = choose_turn_action(&other, 0, Persona::Susu, Difficulty::Normal);
+        assert_eq!(a, b, "对手暗牌换了，决策却变了 —— 有人在偷看");
     }
 }

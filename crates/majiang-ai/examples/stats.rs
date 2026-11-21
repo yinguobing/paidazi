@@ -50,6 +50,8 @@ fn main() {
     let mut declared = 0usize;
     let mut declared_won = 0usize;
     let mut declared_dealt_in = 0usize;
+    // 未报听者点炮：这才是危险度建模真正能影响的那一半（报听者锁死，没得选）
+    let mut undeclared_dealt_in = 0usize;
     let mut events = 0usize;
     let mut draw_shanten: BTreeMap<i32, usize> = BTreeMap::new();
     let mut sampled16 = 0usize;
@@ -125,10 +127,12 @@ fn main() {
                 if declared_seats.contains(&w.seat) {
                     declared_won += 1;
                 }
-                if let Some(from) = w.from
-                    && declared_seats.contains(&from)
-                {
-                    declared_dealt_in += 1;
+                if let Some(from) = w.from {
+                    if declared_seats.contains(&from) {
+                        declared_dealt_in += 1;
+                    } else {
+                        undeclared_dealt_in += 1;
+                    }
                 }
                 let p = &g.players[w.seat];
                 if is_quemen(&p.hand, &p.melds) {
@@ -184,6 +188,10 @@ fn main() {
     println!(
         "报听后点炮    {}   ← 报听即锁死，降不到 0；看趋势",
         pct(declared_dealt_in, wins)
+    );
+    println!(
+        "未报听点炮    {}   ← 危险度建模真正能动的那一半",
+        pct(undeclared_dealt_in, wins)
     );
     println!();
     println!(
