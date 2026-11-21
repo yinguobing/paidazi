@@ -103,6 +103,21 @@ ffmpeg -i 05-declare.mkv -vf "crop=1080:1920:0:0,scale=1080:1920" ...
 
 字幕区在画面下方；**最底部留 20%**（手势条和账号信息会盖住）。
 
+## 两个现成的脚本
+
+```bash
+# 录完先验一遍：分辨率/帧率/时长/有没有声音/有没有闪黑
+tools/check-footage.sh footage/*.mkv
+tools/check-footage.sh --allow-silent footage/out/loop-6s.mp4   # 落地页循环是故意静音的
+
+# 剪成 48 秒母片（1080x1920，画面区 4:5，字幕烧在下方，声音自动对齐混进来）
+tools/assemble-video.sh footage/
+```
+
+`assemble-video.sh` 的目录约定和每条时间线都写在脚本开头；字幕文本在
+`footage/out/subtitles.srt`，**改文字不用重剪画面**，重跑脚本就行。素材不够长
+（比如 07 只录了 10 秒）会当场警告并缩短那一段，不会闷声剪错。
+
 ## 声音
 
 - OBS：「桌面音频」勾上；`wf-recorder` 必须自己加 `-a "$(pactl get-default-sink).monitor"`，默认不录；
