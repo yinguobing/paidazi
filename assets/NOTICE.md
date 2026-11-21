@@ -28,17 +28,25 @@
 - https://codeberg.org/amenoasa/mahjong_assets —— 公共领域，含 **Blender 工程与 3D 牌模型**。
   如果以后要更真实的厚度/圆角/材质，可以参考它的模型。
 
-## 字体
+## 字体（都做过子集化）
 
-牌面已烘成图片，3D 场景里不排中文字。旧 2D 版用的霞鹜文楷（OFL）不随本项目分发；
-界面文字用的是下面的 Noto Sans SC。
+界面文字用两个 OFL 1.1 字体，**都随产物分发的是子集**（只保留游戏用到的 1135 个
+字符，19.4 MB → 0.95 MB）：
 
+| 文件 | 上游 | 版权/授权 | 说明 |
+|---|---|---|---|
+| `fonts/NotoSansSC-Medium.ttf` | https://github.com/notofonts/noto-cjk | SIL OFL 1.1（全文 `LICENSE-NotoSansSC.txt`） | 牌局 HUD、提示、日志 |
+| `fonts/ZhuqueFangsong-Regular.ttf` | 朱雀仿宋（技术预览版，JadeFoci） | SIL OFL 1.1（全文 `LICENSE-OFL-1.1.txt`） | 主菜单文字 |
 
-## 字体
-
-`assets/fonts/NotoSansSC-Medium.ttf` —— Noto Sans SC (Google/Adobe, **OFL 1.1**)。
-只用于界面文字（3D 场景里的牌面是烘好的图，不排字）。授权全文在
-`assets/fonts/LICENSE-NotoSansSC.txt`。
+- **子集也是修改版**：OFL 要求修改版不得继续使用上游的保留字体名（RFN），
+  所以子集的内部字体名改成了 `Paidazi UI` / `Paidazi Menu`（运行时按文件路径加载，
+  改名不影响任何显示）。许可证全文随字体一起分发。
+- 生成脚本：`tools/subset-fonts.py`（扫源码里的字符串字面量算出用到的字，裁完
+  用 cmap 逐个校验覆盖，缺一个字就报错）。
+- **原始字库不进仓库、不进安装包**：放在 `assets/fonts/src/`（gitignore），换字库
+  或加字时重新下载上游原件后重跑脚本。
+- 牌面已烘成图片（见上），3D 场景里不排中文字；旧 2D 版用的霞鹜文楷不随本项目分发。
+- `assets/labels/` 里的界面贴图是烘好的 PNG，不含字体。
 
 ## 三维牌模型（CC BY 4.0）
 
@@ -121,36 +129,6 @@
 本项目按免费方案处理，所以发行说明里要保留下面这一行；买了付费方案才可以删。
 
 > Sound effects by [elevenlabs.io](https://elevenlabs.io/zh/sound-effects/nature).
-
-## 音效（记录在案，CC0）
-
-牌本身的声音（落桌、摸牌、碰、杠、洗牌）来自实录，全部 Freesound **CC0**
-（页面明确写 "Creative Commons 0"，无署名义务）。两批都出自同一位录音者，
-所以 8 个 take 是同一个房间、同一支麦的声音 —— 混着用不会"串味"。
-
-| Freesound | 作者 | 用在哪 | 下载日期 |
-|---|---|---|---|
-| https://freesound.org/s/505963/ | jedg | 落桌 take 1–5（`small single plastic impacts`） | 2026-11-16 |
-| https://freesound.org/s/505964/ | jedg | 落桌 take 6–8；摸牌（`small plastic object impacts`） | 2026-11-16 |
-| https://freesound.org/s/220839/ | RobertWulfman | 洗牌（`Shuffling Dominos`，取最密 2 s） | 2026-11-16 |
-
-处理链见 `tools/sfx-import.py`（切片 → 按响度对齐 → 补低频体 → 转 ogg），
-生成清单在 `assets/sfx/manifest.json`。原始 mp3 不进仓库，按上表链接可重新下载。
-
-## 音效（合成）
-
-`assets/sfx/{win,ting,deadwall}.ogg` 由 `tools/gen-sfx.mjs` 算出来，无外部素材。
-合成放在"非叙事"的提示音上（胡牌、报听、荒庄）—— 这三件事牌桌上没有对应实物，
-要的是可控和可复现；牌和桌是实物，用实录。
-
-## 主菜单字体（OFL 1.1）
-
-`fonts/ZhuqueFangsong-Regular.ttf` —— **朱雀仿宋（预览测试版）**
-
-- 版权：Copyright 2023 JadeFoci
-- 许可：SIL Open Font License 1.1（`http://scripts.sil.org/OFL`）
-- 用途：主菜单那一层文字（"传统菜单"的字面）。牌局里的字仍用 Noto Sans SC。
-- 体积 8.6 MB；菜单是封闭词汇，以后子集化能压到几 KB（还没做，见 PLAN §44）
 
 ## 背景墙：永乐宫《朝元图》壁画（公有领域）
 
