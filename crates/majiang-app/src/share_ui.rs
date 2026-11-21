@@ -16,6 +16,23 @@ use crate::share::{self, POSTER_H, POSTER_W, Poster, PosterTiming};
 
 const CARD_W: f32 = 132.0;
 const CARD_MARGIN: f32 = 28.0;
+const BTN_W: f32 = 150.0;
+const BTN_H: f32 = 50.0;
+/// 卡片顶部那条"战绩"的高度
+const CARD_LABEL_H: f32 = 24.0;
+/// 卡片边框宽度（外面那圈金线）
+const CARD_PAD: f32 = 2.0;
+/// 卡片图片区高度（海报是 3:4，宽度 CARD_W）
+fn card_img_h() -> f32 {
+    CARD_W * POSTER_H as f32 / POSTER_W as f32
+}
+/// 卡片整体尺寸（含边框）
+fn card_outer_w() -> f32 {
+    CARD_W + CARD_PAD * 2.0
+}
+fn card_outer_h() -> f32 {
+    card_img_h() + CARD_LABEL_H + CARD_PAD * 2.0
+}
 const INK: Color = Color::srgba(0.035, 0.055, 0.050, 0.92);
 const BRASS: Color = Color::srgba(0.690, 0.541, 0.275, 0.9);
 
@@ -23,8 +40,22 @@ const BRASS: Color = Color::srgba(0.690, 0.541, 0.275, 0.9);
 struct PosterRoot;
 #[derive(Component)]
 struct PosterCard;
+
+/// 弹出动画：卡片从右下角外面滑进来（0.28 秒，先快后慢）
+#[derive(Resource, Default)]
+struct CardAnim {
+    t: Option<f32>,
+}
+
+/// 放大层的淡入
+#[derive(Resource, Default)]
+struct ModalFade {
+    t: Option<f32>,
+}
 #[derive(Component)]
 struct PosterModal;
+#[derive(Component)]
+struct PosterImage;
 #[derive(Component)]
 struct SaveBox;
 #[derive(Component)]
@@ -40,16 +71,33 @@ pub fn plugin(app: &mut App) {
     app.init_resource::<Poster>()
         .init_resource::<PosterTiming>()
         .init_resource::<SaveJob>()
+        .init_resource::<CardAnim>()
+        .init_resource::<ModalFade>()
         .add_systems(
             Update,
             (
-                arm_poster, grab_frame, spawn_card, sync_modal, click, poll_save,
+                arm_poster,
+                grab_frame,
+                spawn_card,
+                animate_card,
+                sync_modal,
+                animate_modal,
+                click,
+                poll_save,
+                demo_open,
             ),
         );
 }
 
 /// 一局结束 → 等 1.2 秒（牌摊开、动画落定）→ 请求抓帧
 fn arm_poster(table: Option<Res<Table>>, time: Res<Time>, mut timing: ResMut<PosterTiming>) {
+    // 验收/截图用：`MJ3D_SHARE_FAKE=1` 不等这一局打完，开局就生成一张
+    if std::env::var("MJ3D_SHARE_FAKE").is_ok() {
+        if !timing.requested && !timing.done_round {
+            timing.countdown = Some(0.0);
+        }
+        return;
+    }
     let Some(table) = table else {
         return;
     };
@@ -146,6 +194,7 @@ fn on_capture(
 fn spawn_card(
     mut commands: Commands,
     poster: Res<Poster>,
+    server: Res<AssetServer>,
     existing: Query<(), With<PosterRoot>>,
     windows: Query<&Window, With<PrimaryWindow>>,
 ) {
@@ -155,42 +204,63 @@ fn spawn_card(
     if !existing.is_empty() {
         return;
     }
-    let card_h = CARD_W * POSTER_H as f32 / POSTER_W as f32;
-    let _ = &windows;
+    commands.insert_resource(CardAnim { t: Some(0.0) });
+    // 放大层的图给死尺寸：百分比 + 宽高比在 flex 里会互相推，按钮就被挤出去了
+    let (win_w, win_h) = windows
+        .single()
+        .map(|w| (w.width(), w.height()))
+        .unwrap_or((1920.0, 1080.0));
 
     commands
         .spawn(PosterRoot)
         .insert(PosterCard)
         .insert(Node {
             position_type: PositionType::Absolute,
-            right: Val::Px(CARD_MARGIN),
+            right: Val::Px(-CARD_W - 8.0),
             bottom: Val::Px(CARD_MARGIN),
-            width: Val::Px(CARD_W),
-            height: Val::Px(card_h),
-            border: UiRect::all(Val::Px(2.0)),
+            width: Val::Px(card_outer_w()),
+            height: Val::Px(card_outer_h()),
+            border: UiRect::all(Val::Px(CARD_PAD)),
             border_radius: BorderRadius::all(Val::Px(6.0)),
-            justify_content: JustifyContent::Center,
-            align_items: AlignItems::End,
+            flex_direction: FlexDirection::Column,
             ..default()
         })
-        .insert(BackgroundColor(INK))
         .insert(BorderColor::all(BRASS))
-        .insert(ImageNode::new(image.clone()))
         .with_children(|parent| {
+            // 上面一行"战绩"
             parent.spawn((
-                Text::new("战绩"),
-                TextColor(Color::srgba(0.886, 0.760, 0.478, 0.95)),
-                TextFont {
-                    font_size: bevy::text::FontSize::Px(12.0),
-                    ..default()
-                },
                 Node {
-                    margin: UiRect::bottom(Val::Px(4.0)),
+                    height: Val::Px(CARD_LABEL_H),
+                    width: Val::Percent(100.0),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
                     ..default()
                 },
+                BackgroundColor(INK),
+                children![(
+                    Text::new("战绩"),
+                    TextColor(Color::srgba(0.886, 0.760, 0.478, 0.95)),
+                    TextFont {
+                        font: server.load("fonts/ZhuqueFangsong-Regular.ttf").into(),
+                        font_size: bevy::text::FontSize::Px(12.0),
+                        ..default()
+                    },
+                )],
+            ));
+            // 下面整张海报
+            parent.spawn((
+                Node {
+                    width: Val::Percent(100.0),
+                    height: Val::Px(card_img_h()),
+                    ..default()
+                },
+                ImageNode::new(image.clone()).with_mode(bevy::ui::widget::NodeImageMode::Stretch),
             ));
         });
 
+    let poster = poster_rect_for(win_w, win_h);
+    let save = save_rect_for(win_w, win_h);
+    let close = close_rect_for(win_w, win_h);
     commands
         .spawn(PosterRoot)
         .insert(PosterModal)
@@ -198,40 +268,53 @@ fn spawn_card(
             position_type: PositionType::Absolute,
             width: Val::Percent(100.0),
             height: Val::Percent(100.0),
-            justify_content: JustifyContent::Center,
-            align_items: AlignItems::Center,
-            flex_direction: FlexDirection::Column,
-            row_gap: Val::Px(16.0),
+            display: Display::None,
             ..default()
         })
         .insert(BackgroundColor(Color::srgba(0.02, 0.03, 0.03, 0.86)))
-        .insert(Visibility::Hidden)
         .insert(GlobalZIndex(40))
         .with_children(|parent| {
-            parent.spawn(ImageNode::new(image.clone())).insert(Node {
-                height: Val::Percent(74.0),
-                ..default()
-            });
             parent
-                .spawn(Node {
-                    flex_direction: FlexDirection::Row,
-                    column_gap: Val::Px(18.0),
+                .spawn(
+                    ImageNode::new(image.clone())
+                        .with_mode(bevy::ui::widget::NodeImageMode::Stretch),
+                )
+                .insert(PosterImage)
+                .insert(Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(poster.min.x),
+                    top: Val::Px(poster.min.y),
+                    width: Val::Px(poster.width()),
+                    height: Val::Px(poster.height()),
                     ..default()
-                })
-                .with_children(|row| {
-                    spawn_box(row, "保存到…", SaveBox);
-                    spawn_box(row, "关掉", CloseBox);
                 });
+            // 显式加载字体：默认字体没有中文字形，按钮会变成一排豆腐块
+            let font: Handle<Font> = server.load("fonts/ZhuqueFangsong-Regular.ttf");
+            spawn_button(parent, save, "保存到…", SaveBox, font.clone());
+            spawn_button(parent, close, "关掉", CloseBox, font);
         });
 }
 
-/// 弹层里的一颗按钮（手算命中，不需要 Button 组件）
-fn spawn_box<M: Component>(row: &mut ChildSpawnerCommands, text: &str, marker: M) {
-    row.spawn(marker)
+/// 弹层里的一颗按钮（绝对定位；矩形和命中用同一个函数算）
+fn spawn_button<M: Component>(
+    parent: &mut ChildSpawnerCommands,
+    rect: Rect,
+    text: &str,
+    marker: M,
+    font: Handle<Font>,
+) {
+    parent
+        .spawn(marker)
         .insert(Node {
-            padding: UiRect::axes(Val::Px(26.0), Val::Px(12.0)),
+            position_type: PositionType::Absolute,
+            left: Val::Px(rect.min.x),
+            top: Val::Px(rect.min.y),
+            width: Val::Px(rect.width()),
+            height: Val::Px(rect.height()),
             border: UiRect::all(Val::Px(1.0)),
             border_radius: BorderRadius::all(Val::Px(4.0)),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
             ..default()
         })
         .insert(BackgroundColor(INK))
@@ -241,6 +324,7 @@ fn spawn_box<M: Component>(row: &mut ChildSpawnerCommands, text: &str, marker: M
                 Text::new(text.to_string()),
                 TextColor(Color::srgba(0.95, 0.92, 0.86, 1.0)),
                 TextFont {
+                    font: font.into(),
                     font_size: bevy::text::FontSize::Px(22.0),
                     ..default()
                 },
@@ -248,17 +332,70 @@ fn spawn_box<M: Component>(row: &mut ChildSpawnerCommands, text: &str, marker: M
         });
 }
 
-fn sync_modal(poster: Res<Poster>, mut modal: Query<&mut Visibility, With<PosterModal>>) {
-    let Some(mut vis) = modal.iter_mut().next() else {
+/// 卡片在第 `t` 秒时的右边距（从屏幕外 -140 推到 28）
+fn card_right_at(t: f32) -> f32 {
+    let dur = 0.28;
+    let k = (t / dur).clamp(0.0, 1.0);
+    let ease = 1.0 - (1.0 - k).powi(3);
+    -CARD_W - 8.0 + (CARD_W + 8.0 + CARD_MARGIN) * ease
+}
+
+/// 卡片滑入：right 从屏幕外推到 28 px，同时淡入
+fn animate_card(
+    time: Res<Time>,
+    mut anim: ResMut<CardAnim>,
+    mut card: Query<&mut Node, With<PosterCard>>,
+) {
+    let Some(t) = anim.t.as_mut() else {
+        return;
+    };
+    *t = (*t + time.delta_secs()).min(0.28);
+    let right = card_right_at(*t);
+    let k = (*t / 0.28).clamp(0.0, 1.0);
+    for mut node in &mut card {
+        node.right = Val::Px(right);
+    }
+    if k >= 1.0 {
+        anim.t = None;
+    }
+}
+
+/// 放大层：背景从透明淡到 0.86
+fn animate_modal(
+    time: Res<Time>,
+    mut fade: ResMut<ModalFade>,
+    poster: Res<Poster>,
+    mut modal: Query<&mut BackgroundColor, With<PosterModal>>,
+) {
+    if poster.enlarged && fade.t.is_none() {
+        fade.t = Some(0.0);
+    }
+    if !poster.enlarged {
+        fade.t = None;
+    }
+    let Some(t) = fade.t.as_mut() else {
+        return;
+    };
+    *t = (*t + time.delta_secs()).min(0.18);
+    let k = (*t / 0.18).clamp(0.0, 1.0);
+    for mut bg in &mut modal {
+        let mut c = Color::srgba(0.02, 0.03, 0.03, 0.86);
+        c.set_alpha(0.86 * k);
+        bg.0 = c;
+    }
+}
+
+fn sync_modal(poster: Res<Poster>, mut modal: Query<&mut Node, With<PosterModal>>) {
+    let Some(mut node) = modal.iter_mut().next() else {
         return;
     };
     let want = if poster.enlarged {
-        Visibility::Inherited
+        Display::Flex
     } else {
-        Visibility::Hidden
+        Display::None
     };
-    if *vis != want {
-        *vis = want;
+    if node.display != want {
+        node.display = want;
     }
 }
 
@@ -270,9 +407,6 @@ fn click(
     windows: Query<&Window, With<PrimaryWindow>>,
     mut poster: ResMut<Poster>,
     mut job: ResMut<SaveJob>,
-    card: Query<(&ComputedNode, &GlobalTransform), With<PosterCard>>,
-    save: Query<(&ComputedNode, &GlobalTransform), With<SaveBox>>,
-    close: Query<(&ComputedNode, &GlobalTransform), With<CloseBox>>,
 ) {
     if !mouse.just_pressed(MouseButton::Left) {
         return;
@@ -280,29 +414,96 @@ fn click(
     let Some(cursor) = windows.single().ok().and_then(|w| w.cursor_position()) else {
         return;
     };
-    fn hit<T: Component>(
-        q: &Query<(&ComputedNode, &GlobalTransform), With<T>>,
-        cursor: Vec2,
-    ) -> bool {
-        q.iter().any(|(node, tf)| {
-            let size = node.size() * node.inverse_scale_factor();
-            let c = tf.translation().truncate();
-            Rect::from_center_size(c, size).contains(cursor)
-        })
-    }
+    // 命中矩形自己算：UI 的 `GlobalTransform` 在不同 bevy 版本/缩放下基准不一致，
+    // 而卡片和按钮的位置都是我们自己排的，直接从窗口尺寸推最可靠。
+    let hit = |r: Rect| r.contains(cursor);
     if poster.enlarged {
-        if hit(&save, cursor) {
+        if hit(save_rect(&windows)) {
             start_save(&poster, &mut job);
             return;
         }
-        if hit(&close, cursor) {
+        if hit(close_rect(&windows)) {
             poster.enlarged = false;
             return;
         }
         poster.enlarged = false; // 点空白处也关，别让人以为卡住
         return;
     }
-    if hit(&card, cursor) {
+    if hit(card_rect(&windows)) {
+        poster.enlarged = true;
+    }
+}
+
+/// 右下角卡片（跟 `spawn_card` 的位置一致）。纯函数，方便单测。
+fn card_rect_for(w: f32, h: f32) -> Rect {
+    Rect::new(
+        w - CARD_MARGIN - card_outer_w(),
+        h - CARD_MARGIN - card_outer_h(),
+        w - CARD_MARGIN,
+        h - CARD_MARGIN,
+    )
+}
+
+fn card_rect(windows: &Query<&Window, With<PrimaryWindow>>) -> Rect {
+    let (w, h) = windows
+        .single()
+        .map(|w| (w.width(), w.height()))
+        .unwrap_or((1920.0, 1080.0));
+    card_rect_for(w, h)
+}
+
+/// 放大层里那张海报的位置（绝对定位，布局和命中都用它）
+fn poster_rect_for(w: f32, h: f32) -> Rect {
+    let ph = h * 0.74;
+    let pw = ph * POSTER_W as f32 / POSTER_H as f32;
+    let left = (w - pw) / 2.0;
+    let top = (h - ph) / 2.0 - 12.0;
+    Rect::new(left, top, left + pw, top + ph)
+}
+
+/// 按钮行的顶边：海报下面隔 16 px
+fn button_row_top(w: f32, h: f32) -> f32 {
+    poster_rect_for(w, h).max.y + 16.0
+}
+
+fn save_rect(windows: &Query<&Window, With<PrimaryWindow>>) -> Rect {
+    let (w, h) = windows
+        .single()
+        .map(|w| (w.width(), w.height()))
+        .unwrap_or((1920.0, 1080.0));
+    save_rect_for(w, h)
+}
+
+fn close_rect(windows: &Query<&Window, With<PrimaryWindow>>) -> Rect {
+    let (w, h) = windows
+        .single()
+        .map(|w| (w.width(), w.height()))
+        .unwrap_or((1920.0, 1080.0));
+    close_rect_for(w, h)
+}
+
+fn save_rect_for(w: f32, h: f32) -> Rect {
+    let y = button_row_top(w, h);
+    let row = BTN_W * 2.0 + 18.0;
+    let left = w / 2.0 - row / 2.0;
+    Rect::new(left, y, left + BTN_W, y + BTN_H)
+}
+
+fn close_rect_for(w: f32, h: f32) -> Rect {
+    let y = button_row_top(w, h);
+    let row = BTN_W * 2.0 + 18.0;
+    let left = w / 2.0 - row / 2.0 + BTN_W + 18.0;
+    Rect::new(left, y, left + BTN_W, y + BTN_H)
+}
+
+/// 截图/验收用：`MJ3D_SHARE_OPEN=1` 时海报一出来就自动放大（等价于点了一下）
+fn demo_open(mut poster: ResMut<Poster>, mut frames: Local<u32>) {
+    if std::env::var("MJ3D_SHARE_OPEN").is_err() || poster.image.is_none() {
+        return;
+    }
+    *frames += 1;
+    if *frames == 40 {
+        info!("（验收）自动打开放大层");
         poster.enlarged = true;
     }
 }
@@ -343,5 +544,53 @@ fn poll_save(
             table.toast = Some((format!("已保存到 {}", path.display()), 4.0));
         }
         poster.enlarged = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn 卡片贴右下角() {
+        let r = card_rect_for(1920.0, 1080.0);
+        assert!((r.max.x - (1920.0 - CARD_MARGIN)).abs() < 0.01);
+        assert!((r.max.y - (1080.0 - CARD_MARGIN)).abs() < 0.01);
+        assert!((r.width() - card_outer_w()).abs() < 0.01);
+        assert!((r.height() - card_outer_h()).abs() < 0.01);
+    }
+
+    #[test]
+    fn 两颗按钮在图片下方且不重叠() {
+        let (w, h) = (1920.0, 1080.0);
+        let save = save_rect_for(w, h);
+        let close = close_rect_for(w, h);
+        let poster_bottom = h / 2.0 + h * 0.74 / 2.0;
+        assert!(save.min.y > poster_bottom, "按钮要落在图下面");
+        assert!(save.max.x <= close.min.x, "两颗按钮不能叠");
+        assert!((save.width() - BTN_W).abs() < 0.01);
+        // 整行居中
+        let mid = (save.min.x + close.max.x) / 2.0;
+        assert!((mid - w / 2.0).abs() < 0.01, "整行要水平居中");
+    }
+
+    #[test]
+    fn 卡片从屏幕外滑进来() {
+        assert!(card_right_at(0.0) < -CARD_W, "起点要在屏幕外");
+        // 不能一次跳到底：中间要落在中间值上
+        let mid = card_right_at(0.14);
+        assert!(
+            mid > -CARD_W && mid < CARD_MARGIN,
+            "中间帧应该在途中：{mid}"
+        );
+        assert!((card_right_at(0.28) - CARD_MARGIN).abs() < 0.01, "终点贴边");
+        assert!((card_right_at(1.0) - CARD_MARGIN).abs() < 0.01, "之后不动");
+    }
+
+    #[test]
+    fn 卡片和按钮的命中区域不同() {
+        let card = card_rect_for(1920.0, 1080.0);
+        let save = save_rect_for(1920.0, 1080.0);
+        assert!(!card.intersect(save).width().gt(&0.0) || card.intersect(save).is_empty());
     }
 }

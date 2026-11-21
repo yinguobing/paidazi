@@ -62,12 +62,17 @@ pub fn compose(table_rgba: &[u8], w: u32, h: u32, caption: &str) -> RgbaImage {
     let src = image::RgbaImage::from_raw(w, h, table_rgba.to_vec()).expect("截图尺寸对不上");
     let cropped =
         image::imageops::crop_imm(&src, (w - side) / 2, (h - side) / 2, side, side).to_image();
-    let table = image::imageops::resize(
+    let mut table = image::imageops::resize(
         &cropped,
         POSTER_W,
         POSTER_W,
         image::imageops::FilterType::Lanczos3,
     );
+    // 窗口截图可能带透明像素（首帧/未渲染区域）。海报是给人看的不透明图，
+    // 一律压成不透明——否则小卡片上会透出台呢，看着像"图片没加载"。
+    for px in table.pixels_mut() {
+        px[3] = 255;
+    }
     image::imageops::replace(&mut out, &table, 0, 0);
 
     // 底部：墨色信息条
