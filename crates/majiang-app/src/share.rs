@@ -226,20 +226,20 @@ pub fn compose(table_rgba: &[u8], w: u32, h: u32, text: &SheetText, honor: &Hono
         &mut out,
         honor.title,
         size,
-        72.0,
+        MARGIN - optical_left(honor.title, size),
         title_y,
         size * 0.06,
         title_color,
     );
     // 朱红短线：称号下面压一道，别的不加
-    fill_rect(&mut out, 72, (title_y + 34.0) as u32, 96, 6, ZHU);
+    fill_rect(&mut out, MARGIN as u32, (title_y + 34.0) as u32, 96, 6, ZHU);
 
     // —— 战绩一行（第二重要的信息）
     draw_text_spaced(
         &mut out,
         text.caption,
         58.0,
-        72.0,
+        MARGIN - optical_left(text.caption, 58.0),
         title_y + 142.0,
         2.0,
         INK,
@@ -247,22 +247,51 @@ pub fn compose(table_rgba: &[u8], w: u32, h: u32, text: &SheetText, honor: &Hono
 
     // —— 二维码 + 产品名（出站用；码要大，扫得到）
     let qr = 220u32;
-    let qx = POSTER_W - 72 - qr;
-    let qy = POSTER_H - 88 - qr;
-    let code = qr_image(qr);
+    let qx = POSTER_W - MARGIN as u32 - qr;
+    let qy = POSTER_H - MARGIN as u32 - qr;
+    let code = qr_image_on_paper(qr);
     image::imageops::replace(&mut out, &code, qx as i64, qy as i64);
-    // 产品名单独落在左下角，跟二维码同一行收尾，不挤在称号下面
+    // 一圈极细的墨线：二维码的白底和纸色太接近，没有边界时右边距看着就不齐
+    hairline_rect_on(
+        &mut out,
+        qx as i32 - 1,
+        qy as i32 - 1,
+        qr + 2,
+        Rgba([0x1c, 0x1a, 0x17, 60]),
+    );
+    // 产品名跟二维码底边对齐（不是"差不多高"，是同一个底）
     draw_text_spaced(
         &mut out,
         BRAND,
         44.0,
-        72.0,
-        (qy + qr - 8) as f32,
+        MARGIN - optical_left(BRAND, 44.0),
+        // 字有 3~4 px 的收笔会落到基线下面，抬一点让"字的底"和二维码的底对齐
+        (qy + qr - 4) as f32,
         6.0,
         MUTED,
     );
 
     out
+}
+
+/// 版心到画布边缘的距离（四边同一数值，眼睛才觉得齐）
+const MARGIN: f32 = 72.0;
+
+/// 一行字"看起来"的左边界：CJK 字形自带左留白，直接按 x 画会显得缩进去
+fn optical_left(text: &str, px: f32) -> f32 {
+    use ab_glyph::{Font, FontRef, PxScale, ScaleFont, point};
+    let Ok(font) = FontRef::try_from_slice(MENU_FONT) else {
+        return 0.0;
+    };
+    let scaled = font.as_scaled(PxScale::from(px));
+    let Some(ch) = text.chars().next() else {
+        return 0.0;
+    };
+    let gid = scaled.glyph_id(ch);
+    match scaled.outline_glyph(gid.with_scale_and_position(PxScale::from(px), point(0.0, 0.0))) {
+        Some(g) => g.px_bounds().min.x,
+        None => 0.0,
+    }
 }
 
 /// 称号字号：一行放得下为上限，最小保到手机上还能看清
@@ -327,6 +356,35 @@ fn vignette(img: &mut RgbaImage, strength: f32) {
         let k = 1.0 - strength * (r * r);
         for i in 0..3 {
             px[i] = (px[i] as f32 * k).clamp(0.0, 255.0) as u8;
+        }
+    }
+}
+
+/// 二维码：白底换成纸色，安静区照留（扫描靠黑白对比，不靠白底）
+fn qr_image_on_paper(size: u32) -> RgbaImage {
+    let mut img = qr_image(size);
+    for px in img.pixels_mut() {
+        if px[0] > 200 {
+            *px = PAPER; // 和纸一个色：二维码看着像直接印在纸上，而不是贴了一块白
+        }
+    }
+    img
+}
+
+/// 任意位置的细线框（不给整个画布居中用）
+fn hairline_rect_on(img: &mut RgbaImage, x: i32, y: i32, side: u32, color: Rgba<u8>) {
+    for i in 0..side as i32 {
+        for (dx, dy) in [
+            (0, 0),
+            (i, 0),
+            (0, i),
+            (i, side as i32 - 1),
+            (side as i32 - 1, i),
+        ] {
+            let (xx, yy) = (x + dx, y + dy);
+            if xx >= 0 && yy >= 0 && (xx as u32) < img.width() && (yy as u32) < img.height() {
+                img.put_pixel(xx as u32, yy as u32, color);
+            }
         }
     }
 }
@@ -505,6 +563,60 @@ mod tests {
         let in_photo = p.get_pixel(40, photo_h / 2);
         let in_paper = p.get_pixel(40, POSTER_H - 40);
         assert!(in_photo[0] < in_paper[0], "照片和纸要分得开");
+    }
+
+    #[test]
+    fn 四边留白一样宽() {
+        let p = compose(
+            &frame(90, 1600, 900),
+            1600,
+            900,
+            &sheet(),
+            &Honor {
+                title: "自己摸的路",
+                rare: false,
+            },
+        );
+        let ink = |x: u32, y: u32| {
+            let px = p.get_pixel(x, y);
+            px[0] < 110 && px[1] < 110 && px[2] < 110
+        };
+        // 标题/战绩/品牌这三行字，左边的像素应该落在同一列（72 上下 ±3）
+        let mut lefts = Vec::new();
+        for band in [(640u32, 900u32), (900, 1000), (1180, 1340)] {
+            let mut found = None;
+            for x in 0..POSTER_W {
+                if (band.0..band.1).any(|y| ink(x, y)) {
+                    found = Some(x);
+                    break;
+                }
+            }
+            lefts.push(found.expect("这一段应该有字"));
+        }
+        for x in &lefts {
+            assert!((*x as i32 - 72).abs() <= 3, "左边界不齐：{lefts:?}");
+        }
+        // 二维码右边和下边也落在 72
+        let mut qr_right = 0;
+        let mut qr_bottom = 0;
+        for y in 1000..POSTER_H {
+            for x in 700..POSTER_W {
+                if ink(x, y) {
+                    qr_right = qr_right.max(x);
+                    qr_bottom = qr_bottom.max(y);
+                }
+            }
+        }
+        assert!(
+            (POSTER_W as i32 - 1 - qr_right as i32 - 72).abs() <= 2,
+            "二维码右距 {}≠72",
+            POSTER_W - 1 - qr_right
+        );
+        assert!(
+            (POSTER_H as i32 - 1 - qr_bottom as i32 - 72).abs() <= 2,
+            "二维码下距 {}≠72",
+            POSTER_H - 1 - qr_bottom
+        );
     }
 
     #[test]
