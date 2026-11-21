@@ -145,9 +145,21 @@ pub fn run() {
                     name: Some("paidazi".into()),
                     // `MJ3D_WINDOW=1920x1440` 可以固定成 4:3：竖屏片要裁得下牌桌，
                     // 16:9 裁成 9:16 只剩中间一条
-                    resolution: {
+                    // 全屏时**不要**再给分辨率：两者同时设，winit 会按分辨率开一个"窗口化
+                    // 的全屏"（我们实测就是 1920x1440 贴在 4K 屏中间，画面里还带着桌面）
+                    resolution: if tuning::tuning().fullscreen {
+                        bevy::window::WindowResolution::default()
+                    } else {
                         let (w, h) = tuning::tuning().window;
                         (w, h).into()
+                    },
+                    // 录屏：整屏采集时全屏能盖住桌面，画面干净且是原生分辨率
+                    mode: if tuning::tuning().fullscreen {
+                        bevy::window::WindowMode::BorderlessFullscreen(
+                            bevy::window::MonitorSelection::Primary,
+                        )
+                    } else {
+                        bevy::window::WindowMode::Windowed
                     },
                     // 录屏时把窗口钉在固定位置，抓取区域才稳定
                     position: match tuning::tuning().window_pos {

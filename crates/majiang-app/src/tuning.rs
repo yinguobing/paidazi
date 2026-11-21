@@ -154,6 +154,9 @@ pub struct Tuning {
     /// `MJ3D_WINDOW_POS=0,0`：窗口位置（逻辑像素）。录屏时把窗口钉在左上角，
     /// `wf-recorder -g` 的抓取区域才是固定的。
     pub window_pos: Option<(i32, i32)>,
+    /// `MJ3D_FULLSCREEN=1`：无边框全屏。录屏时用 —— 整屏采集不会带进桌面/其它窗口，
+    /// 而且是全屏原生分辨率（2560x1440），比窗口化再裁更清楚。
+    pub fullscreen: bool,
     /// `MJ3D_HAND=tenpai`：开局把玩家手牌换成一幅**已经听牌**的 13 张，并标成报听。
     /// 只给拍摄/截图用（"报听之后摸什么打什么"那条镜头需要画面里有牌在等）。
     pub hand_tenpai: bool,
@@ -245,6 +248,7 @@ impl Default for Tuning {
             ui_demo: false,
             window: (1920, 1080),
             window_pos: None,
+            fullscreen: false,
             hand_tenpai: false,
             rec: false,
             wind_frame: true,
@@ -351,6 +355,7 @@ impl Tuning {
                 let (x, y) = v.trim().split_once(',')?;
                 Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
             }),
+            fullscreen: flag("MJ3D_FULLSCREEN"),
             hand_tenpai: std::env::var("MJ3D_HAND").is_ok_and(|v| v == "tenpai"),
             rec: flag("MJ3D_REC"),
             wind_frame: !flag("MJ3D_WIND_FRAME_OFF"),

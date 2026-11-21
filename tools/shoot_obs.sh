@@ -42,7 +42,7 @@ shoot_one() {
 
   $OBS start >/dev/null
   sleep 0.6
-  env XDG_CONFIG_HOME="$dir" MJ3D_REC=1 MJ3D_WINDOW="$WIN" MJ3D_WINDOW_POS="$POS" \
+  env XDG_CONFIG_HOME="$dir" MJ3D_REC=1 MJ3D_FULLSCREEN=1 MJ3D_WINDOW="$WIN" \
       MJ3D_FPS_CAP=60 $envs "$BIN" >/dev/null 2>&1 &
   local app=$!
   sleep "$secs"
