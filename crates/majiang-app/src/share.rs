@@ -14,11 +14,9 @@ use image::{Rgba, RgbaImage};
 
 /// 海报尺寸：竖版 3:4，微信里看刚好一屏（朋友圈缩略图也不会裁到字）
 pub const POSTER_W: u32 = 1080;
-pub const POSTER_H: u32 = 1440;
+/// 4:5——朋友圈/小红书都给满屏，比 3:4 更像"一张帖"
+pub const POSTER_H: u32 = 1350;
 /// 底部信息条高度（牌桌图占上面 1080x1080 的方图）
-#[allow(dead_code)] // 版面重构后不再按"信息条"切分，留着给外部引用
-pub const BAND_H: u32 = 360;
-
 /// 落地页（二维码指向这里）
 pub const SHARE_URL: &str = "https://yinguobing.cn/tools/paidazi/";
 
@@ -56,16 +54,17 @@ pub struct PosterCaption {
     pub line: String,
 }
 
-/// 版面（都是 1080x1440 画布上的绝对坐标）
-const MARGIN: u32 = 56; // 最外层留白
-const FRAME_IN: u32 = 40; // 双线外框
-const PHOTO: u32 = 904; // 照片边长（方形裁切）
-const PHOTO_AT: u32 = 88;
-const RULE_Y: u32 = 1032; // 分隔线
-const TITLE_Y: u32 = 1128; // 产品名的基线
-const CAPTION_Y: u32 = 1204; // 结果行的基线
-const QR_BLOCK: u32 = 228; // 二维码白底块（含留白）
-const SEAL: u32 = 96; // 印章边长
+/// 版面常量（1080x1350 画布上的绝对坐标）
+const MARGIN: u32 = 56;
+const FRAME_IN: u32 = 40;
+const PHOTO_X: u32 = 40;
+const PHOTO_Y: u32 = 48;
+const PHOTO_W: u32 = 1000;
+/// 照片最高多少（4:3 的帧会顶到这个上限）
+const PHOTO_MAX_H: u32 = 680;
+const LEFT: u32 = 72;
+const SEAL: u32 = 96;
+const QR_BLOCK: u32 = 170;
 
 const INK: Rgba<u8> = Rgba([0x12, 0x1f, 0x19, 255]);
 const INK_DEEP: Rgba<u8> = Rgba([0x0b, 0x13, 0x10, 255]);
@@ -73,119 +72,268 @@ const IVORY: Rgba<u8> = Rgba([0xf3, 0xed, 0xe1, 255]);
 const BRASS: Rgba<u8> = Rgba([0xc9, 0xb8, 0x92, 255]);
 const VERMILION: Rgba<u8> = Rgba([0xa6, 0x2b, 0x22, 255]);
 
-/// 拼一张海报。`table_rgba` 是牌桌那部分的整帧（中心裁成正方形贴进相框）。
+/// 本局称号：玩家这一局"挣"到的身份。
 ///
-/// 版面是"印出来的战绩帖"：双线外框、带象牙边的方照片、一道分隔线、
-/// 大字产品名、结果一行、右下角白底二维码、左下角一枚朱红「战绩」印章。
-pub fn compose(table_rgba: &[u8], w: u32, h: u32, caption: &str) -> RgbaImage {
+/// 原则：必须由**这一局真实发生的事**推出（可复现、可解释），否则第二次就不信了。
+/// 优先级从上往下取第一条命中；`rare` 的称号用朱红题签排（稀有度直接长在版面上）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Honor {
+    pub title: &'static str,
+    pub rare: bool,
+}
+
+/// 判定称号要用到的事实（由 `share_ui` 从 `Table` 里摘出来，纯数据，方便单测）
+#[derive(Clone, Debug, Default)]
+pub struct HonorFacts {
+    pub you_won: bool,
+    pub self_draw: bool,
+    /// 胡牌前最后一次杠之后补的牌（杠上开花）
+    pub after_kong: bool,
+    /// 你本局杠了几组
+    pub your_kongs: u32,
+    pub you_declared: bool,
+    /// 牌墙被摸空
+    pub wall_empty: bool,
+    pub first_round: bool,
+    /// 你点的炮
+    pub you_dealt_in: bool,
+    pub draw: bool,
+    /// 番种名字（你胡的时候才有）
+    pub fan_names: Vec<&'static str>,
+}
+
+/// 按优先级给这一局定一个称号
+pub fn honor_for(f: &HonorFacts) -> Honor {
+    // —— 稀有（朱红题签）
+    if f.you_won && f.after_kong {
+        return Honor {
+            title: "杠上开花",
+            rare: true,
+        };
+    }
+    if f.you_won && f.self_draw && f.wall_empty {
+        return Honor {
+            title: "海底捞月",
+            rare: true,
+        };
+    }
+    // —— 普通
+    if f.your_kongs >= 2 {
+        return Honor {
+            title: "杠牌收割师",
+            rare: false,
+        };
+    }
+    if f.you_won && f.fan_names.contains(&"缺门") {
+        return Honor {
+            title: "缺门道友",
+            rare: false,
+        };
+    }
+    if f.you_won && f.you_declared {
+        return Honor {
+            title: "说到做到",
+            rare: false,
+        };
+    }
+    if f.you_won && f.self_draw {
+        return Honor {
+            title: "自己摸的路",
+            rare: false,
+        };
+    }
+    if f.you_won && f.fan_names.contains(&"青龙") {
+        return Honor {
+            title: "青龙在手",
+            rare: false,
+        };
+    }
+    if f.you_won && f.first_round {
+        return Honor {
+            title: "开门红",
+            rare: false,
+        };
+    }
+    if f.you_dealt_in {
+        return Honor {
+            title: "送温暖慈善家",
+            rare: false,
+        };
+    }
+    if f.you_declared && !f.you_won {
+        return Honor {
+            title: "差一张先生",
+            rare: false,
+        };
+    }
+    if f.draw {
+        return Honor {
+            title: "守到最后的人",
+            rare: false,
+        };
+    }
+    Honor {
+        title: "牌桌上的人",
+        rare: false,
+    }
+}
+
+/// 拼一张海报。
+///
+/// 版面分三块：
+/// 1. 上面是**横幅照片**（牌桌视角宽大于高，方图会把两边裁掉）；
+/// 2. 下面左栏：本局称号（稀有称号用朱红题签）+ 战绩一行；
+/// 3. 下面右栏：产品名 + 二维码，作为"出站"的一组。
+pub fn compose(table_rgba: &[u8], w: u32, h: u32, caption: &str, honor: &Honor) -> RgbaImage {
     let mut out = ink_background();
 
-    // —— 照片：中心裁方形 → 缩放 → 暗角 → 贴进象牙"相框"
-    let side = w.min(h);
+    // —— 照片（保持原始比例，宽度铺满，高度封顶）
+    let photo_h = ((PHOTO_W as u64 * h as u64) / w.max(1) as u64) as u32;
+    let photo_h = photo_h.min(PHOTO_MAX_H);
     let src = image::RgbaImage::from_raw(w, h, table_rgba.to_vec()).expect("截图尺寸对不上");
-    let cropped =
-        image::imageops::crop_imm(&src, (w - side) / 2, (h - side) / 2, side, side).to_image();
-    let mut photo = image::imageops::resize(
-        &cropped,
-        PHOTO,
-        PHOTO,
+    // 按目标比例居中裁一刀（帧比 1000x680 更高时只从中间取）
+    let target_ratio = PHOTO_W as f32 / photo_h as f32;
+    let (cw, ch) = if (w as f32 / h as f32) > target_ratio {
+        ((h as f32 * target_ratio) as u32, h)
+    } else {
+        (w, (w as f32 / target_ratio) as u32)
+    };
+    let x0 = (w - cw) / 2;
+    let y0 = (h - ch) / 2;
+    let mut photo = image::imageops::crop_imm(&src, x0, y0, cw, ch).to_image();
+    photo = image::imageops::resize(
+        &photo,
+        PHOTO_W,
+        photo_h,
         image::imageops::FilterType::Lanczos3,
     );
-    // 截图可能带透明像素；海报是不透明印刷品
     for px in photo.pixels_mut() {
-        px[3] = 255;
+        px[3] = 255; // 截图可能带透明像素；海报是不透明印刷品
     }
-    vignette(&mut photo, 0.20);
+    vignette(&mut photo, 0.18);
 
-    // 相框底影（往下偏 10 px 的暗块）
+    // 照片后面压一道影子，贴上去
     fill_rect(
         &mut out,
-        PHOTO_AT + 10,
-        PHOTO_AT + 10,
-        PHOTO + 16,
-        PHOTO + 16,
+        PHOTO_X + 8,
+        PHOTO_Y + 8,
+        PHOTO_W + 8,
+        photo_h + 8,
         Rgba([0, 0, 0, 90]),
     );
-    // 象牙相框 8 px
-    fill_rect(
+    image::imageops::replace(&mut out, &photo, PHOTO_X as i64, PHOTO_Y as i64);
+    hairline_rect_at(
         &mut out,
-        PHOTO_AT - 8,
-        PHOTO_AT - 8,
-        PHOTO + 16,
-        PHOTO + 16,
-        IVORY,
+        PHOTO_X,
+        PHOTO_W.max(photo_h),
+        1,
+        Rgba([0xf3, 0xed, 0xe1, 60]),
     );
-    image::imageops::replace(&mut out, &photo, PHOTO_AT as i64, PHOTO_AT as i64);
-    hairline_rect_at(&mut out, PHOTO_AT, PHOTO, 1, Rgba([0xf3, 0xed, 0xe1, 70]));
 
-    // —— 双线外框
+    // —— 双线外框（照片压在框上，只在下方露出来）
     hairline_rect(&mut out, FRAME_IN, 2, BRASS);
     hairline_rect(&mut out, FRAME_IN + 8, 1, Rgba([0xc9, 0xb8, 0x92, 110]));
 
-    // —— 分隔线 + 中间一颗菱形
-    hairline(&mut out, RULE_Y, MARGIN + 32, POSTER_W - MARGIN - 32, BRASS);
-    diamond(&mut out, POSTER_W / 2, RULE_Y, 9, BRASS);
-    diamond(&mut out, MARGIN + 32, RULE_Y, 5, BRASS);
-    diamond(&mut out, POSTER_W - MARGIN - 32, RULE_Y, 5, BRASS);
+    // —— 分隔线
+    let rule_y = PHOTO_Y + photo_h + 44;
+    hairline(&mut out, rule_y, MARGIN + 16, POSTER_W - MARGIN - 16, BRASS);
+    diamond(&mut out, POSTER_W / 2, rule_y, 8, BRASS);
+    diamond(&mut out, MARGIN + 16, rule_y, 5, BRASS);
+    diamond(&mut out, POSTER_W - MARGIN - 16, rule_y, 5, BRASS);
 
-    // —— 产品名（字距拉开一点，像烫金标题）
+    // —— 页脚线（先把位置算出来，标题块在它上面居中）
+    let footer_y = (rule_y + 300).max(POSTER_H - MARGIN - 190);
+
+    // —— 左栏：称号 + 战绩（在分隔线和页脚线之间垂直居中）
+    let block_h = 240u32;
+    let top = rule_y + (footer_y - rule_y).saturating_sub(block_h) / 2;
     draw_text_spaced(
         &mut out,
-        BRAND,
-        104.0,
-        (MARGIN + 32) as f32,
-        TITLE_Y as f32,
-        16.0,
-        IVORY,
+        "本 局 称 号",
+        22.0,
+        LEFT as f32,
+        (top + 24) as f32,
+        4.0,
+        Rgba([0x8f, 0x84, 0x6a, 255]),
     );
-
-    // —— 结果一行
+    if honor.rare {
+        let (bx, by, bw, bh) = (LEFT - 4, top + 48, 400, 104);
+        fill_rect(&mut out, bx, by, bw, bh, VERMILION);
+        draw_text_spaced(
+            &mut out,
+            honor.title,
+            72.0,
+            (bx + 24) as f32,
+            (by + 76) as f32,
+            4.0,
+            IVORY,
+        );
+    } else {
+        draw_text_spaced(
+            &mut out,
+            honor.title,
+            84.0,
+            LEFT as f32,
+            (top + 132) as f32,
+            6.0,
+            IVORY,
+        );
+    }
     if !caption.is_empty() {
         draw_text_spaced(
             &mut out,
             caption,
-            40.0,
-            (MARGIN + 32) as f32,
-            CAPTION_Y as f32,
-            3.0,
+            38.0,
+            LEFT as f32,
+            (top + 206) as f32,
+            2.0,
             BRASS,
         );
+        fill_rect(&mut out, LEFT, top + 232, 96, 3, VERMILION);
     }
 
-    // —— 结果下面一道朱红短线：把印章的红和标题区分开，视觉上收口
-    if !caption.is_empty() {
-        fill_rect(&mut out, MARGIN + 32, CAPTION_Y + 34, 120, 3, VERMILION);
-    }
+    hairline(
+        &mut out,
+        footer_y,
+        MARGIN + 16,
+        POSTER_W - MARGIN - 16,
+        Rgba([0xc9, 0xb8, 0x92, 90]),
+    );
 
-    // —— 左下角朱红印章「战绩」（竖排两个字）
-    let seal_x = MARGIN + 32;
     let seal_y = POSTER_H - MARGIN - SEAL;
-    fill_rect(&mut out, seal_x, seal_y, SEAL, SEAL, VERMILION);
-    // 印章里两个字竖排，按实际字宽居中
+    fill_rect(&mut out, LEFT, seal_y, SEAL, SEAL, VERMILION);
     for (i, ch) in ["战", "绩"].iter().enumerate() {
-        let w = text_width(ch, 42.0);
+        let tw = text_width(ch, 42.0);
         draw_text_spaced(
             &mut out,
             ch,
             42.0,
-            seal_x as f32 + (SEAL as f32 - w) / 2.0,
-            seal_y as f32 + 56.0 + i as f32 * 44.0,
+            (LEFT as f32) + (SEAL as f32 - tw) / 2.0,
+            (seal_y + 56 + i as u32 * 44) as f32,
             0.0,
             IVORY,
         );
     }
 
-    // —— 右下角二维码：白底块 + 细铜线边
-    let qr = qr_image(QR_BLOCK - 20);
     let qx = POSTER_W - MARGIN - QR_BLOCK;
     let qy = POSTER_H - MARGIN - QR_BLOCK;
-    fill_rect(&mut out, qx - 2, qy - 2, QR_BLOCK + 4, QR_BLOCK + 4, BRASS);
+    let qr = qr_image(QR_BLOCK - 20);
+    draw_text_spaced(
+        &mut out,
+        BRAND,
+        38.0,
+        (qx + QR_BLOCK) as f32 - text_width(BRAND, 38.0) - 6.0,
+        (qy - 18) as f32,
+        3.0,
+        Rgba([0xcd, 0xc3, 0xb0, 255]),
+    );
+    fill_rect(&mut out, qx - 4, qy - 4, QR_BLOCK + 8, QR_BLOCK + 8, BRASS);
     fill_rect(
         &mut out,
-        qx,
-        qy,
-        QR_BLOCK,
-        QR_BLOCK,
+        qx - 2,
+        qy - 2,
+        QR_BLOCK + 4,
+        QR_BLOCK + 4,
         Rgba([0xfa, 0xf7, 0xf0, 255]),
     );
     let inner = (QR_BLOCK - qr.width()) / 2;
@@ -448,53 +596,170 @@ pub fn ask_save_path(default: &Path) -> Option<PathBuf> {
 mod tests {
     use super::*;
 
+    fn table(color: u8, w: u32, h: u32) -> Vec<u8> {
+        let mut v = vec![0u8; (w * h * 4) as usize];
+        for px in v.chunks_mut(4) {
+            px[0] = color;
+            px[1] = color;
+            px[2] = color;
+            px[3] = 255;
+        }
+        v
+    }
+
+    fn normal() -> Honor {
+        honor_for(&HonorFacts::default())
+    }
+
     #[test]
-    fn 海报是一张1080x1440的竖图() {
-        let table = vec![0u8; 400 * 300 * 4];
-        let p = compose(&table, 400, 300, "东圈 第 1 局 · 自摸");
+    fn 海报是一张1080x1350的竖图() {
+        let p = compose(
+            &table(90, 400, 300),
+            400,
+            300,
+            "你 · 自摸 · 4 番",
+            &normal(),
+        );
         assert_eq!(p.dimensions(), (POSTER_W, POSTER_H));
+    }
+
+    #[test]
+    fn 照片是横幅而不是方图() {
+        // 输入 16:9 的帧：照片区应该宽大于高（方图会把两侧牌墙裁掉）
+        let p = compose(&table(90, 1600, 900), 1600, 900, "", &normal());
+        let photo_h = ((PHOTO_W as u64 * 900) / 1600) as u32;
+        assert!(photo_h < PHOTO_W, "照片高 {photo_h} 不应该 >= 宽 {PHOTO_W}");
+        // 照片下沿之上仍是画面，之下是墨色底
+        let inside = p.get_pixel(PHOTO_X + 10, PHOTO_Y + photo_h - 10);
+        let below = p.get_pixel(PHOTO_X + 10, PHOTO_Y + photo_h + 60);
+        assert!(inside[1] > below[1], "照片和底色要分得开");
+    }
+
+    #[test]
+    fn 海报有外框和印章() {
+        let p = compose(
+            &table(90, 400, 300),
+            400,
+            300,
+            "你 · 自摸 · 4 番",
+            &normal(),
+        );
+        // 双线外框（底部那块没被照片盖住）
+        let frame = p.get_pixel(FRAME_IN, POSTER_H - 140);
+        assert!(
+            frame[0] > 0x80 && frame[1] > 0x70,
+            "外框应该是铜色：{frame:?}"
+        );
+        // 左下角朱红印章
+        let seal = p.get_pixel(LEFT + 40, POSTER_H - MARGIN - SEAL + 40);
+        assert!(seal[0] > 0x80 && seal[2] < 0x60, "印章应该是朱红：{seal:?}");
+    }
+
+    #[test]
+    fn 照片四角有暗角() {
+        let p = compose(&table(200, 1600, 900), 1600, 900, "", &normal());
+        let photo_h = ((PHOTO_W as u64 * 900) / 1600) as u32;
+        let corner = p.get_pixel(PHOTO_X + 4, PHOTO_Y + 4)[1];
+        let mid = p.get_pixel(PHOTO_X + PHOTO_W / 2, PHOTO_Y + photo_h / 2)[1];
+        assert!(corner < mid, "暗角没压下来：角 {corner} 中心 {mid}");
+    }
+
+    #[test]
+    fn 称号按优先级取最亮的那条() {
+        // 杠上开花压过其它一切
+        let h = honor_for(&HonorFacts {
+            you_won: true,
+            after_kong: true,
+            self_draw: true,
+            your_kongs: 2,
+            you_declared: true,
+            ..Default::default()
+        });
+        assert_eq!(h.title, "杠上开花");
+        assert!(h.rare);
+
+        // 两杠 → 杠牌收割师
+        let h = honor_for(&HonorFacts {
+            you_won: true,
+            your_kongs: 2,
+            ..Default::default()
+        });
+        assert_eq!(h.title, "杠牌收割师");
+
+        // 报听之后胡了 → 说到做到
+        let h = honor_for(&HonorFacts {
+            you_won: true,
+            you_declared: true,
+            ..Default::default()
+        });
+        assert_eq!(h.title, "说到做到");
+
+        // 点炮 → 自嘲称号
+        let h = honor_for(&HonorFacts {
+            you_dealt_in: true,
+            ..Default::default()
+        });
+        assert_eq!(h.title, "送温暖慈善家");
+
+        // 报听没胡
+        let h = honor_for(&HonorFacts {
+            you_declared: true,
+            ..Default::default()
+        });
+        assert_eq!(h.title, "差一张先生");
+
+        // 荒庄
+        let h = honor_for(&HonorFacts {
+            draw: true,
+            ..Default::default()
+        });
+        assert_eq!(h.title, "守到最后的人");
+
+        // 什么都没有也要有个称号
+        let h = honor_for(&HonorFacts::default());
+        assert_eq!(h.title, "牌桌上的人");
+        assert!(!h.rare);
+    }
+
+    #[test]
+    fn 称号里不出现麻将两个字() {
+        let cases = [
+            HonorFacts {
+                you_won: true,
+                after_kong: true,
+                ..Default::default()
+            },
+            HonorFacts {
+                you_won: true,
+                self_draw: true,
+                wall_empty: true,
+                ..Default::default()
+            },
+            HonorFacts {
+                your_kongs: 2,
+                ..Default::default()
+            },
+            HonorFacts {
+                you_dealt_in: true,
+                ..Default::default()
+            },
+            HonorFacts {
+                draw: true,
+                ..Default::default()
+            },
+        ];
+        for f in cases {
+            let t = honor_for(&f).title;
+            assert!(!t.contains("麻将"), "称号里不能有麻将：{t}");
+            assert!(!t.contains("专家") && !t.contains("大师"), "别用泛词：{t}");
+        }
     }
 
     #[test]
     fn 二维码能编出来而且有安静的边() {
         let qr = qr_image(220);
         assert!(qr.width() > 0);
-        // 左上角应该是白的（安静区）
         assert_eq!(qr.get_pixel(0, 0)[0], 255);
-    }
-
-    #[test]
-    fn 结果行会被画到信息条里() {
-        let table = vec![0u8; 300 * 300 * 4];
-        let a = compose(&table, 300, 300, "");
-        let b = compose(&table, 300, 300, "东圈 第 1 局 · 自摸");
-        // 有字的那张，信息条里应该多出亮像素
-        let lit = |img: &RgbaImage| {
-            (POSTER_W..POSTER_H)
-                .flat_map(|y| (0..POSTER_W).map(move |x| (x, y)))
-                .filter(|(x, y)| img.get_pixel(*x, *y)[0] > 120)
-                .count()
-        };
-        assert!(lit(&b) > lit(&a));
-    }
-
-    #[test]
-    fn 海报有外框和印章() {
-        let table = vec![128u8; 400 * 400 * 4];
-        let p = compose(&table, 400, 400, "东圈 第 1 局 · 自摸");
-        // 双线外框：最外那条在 FRAME_IN 处
-        let frame = p.get_pixel(FRAME_IN, FRAME_IN + 100);
-        assert!(
-            frame[0] > 0x80 && frame[1] > 0x70,
-            "外框应该是铜色：{frame:?}"
-        );
-        // 印章：左下角一块朱红
-        let seal = p.get_pixel(MARGIN + 60, POSTER_H - MARGIN - SEAL + 40);
-        assert!(seal[0] > 0x80 && seal[2] < 0x60, "印章应该是朱红：{seal:?}");
-        // 照片有暗角：角落比中心暗
-        let corner = p.get_pixel(PHOTO_AT + 4, PHOTO_AT + 4)[0];
-        let mid = p.get_pixel(PHOTO_AT + PHOTO / 2, PHOTO_AT + PHOTO / 2)[0];
-        assert!(corner < mid, "暗角没压下来：角 {corner} 中心 {mid}");
     }
 
     #[test]

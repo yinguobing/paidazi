@@ -144,20 +144,31 @@ fn on_capture(
         return;
     };
     let (w, h) = (ev.image.width(), ev.image.height());
+    // 战绩行以"你"为主语：这是你的海报，不是赢家的
     let caption = match table.as_deref().and_then(|t| t.game.result.clone()) {
+        Some(majiang_core::engine::RoundResult::Win(w)) if w.seat == 0 => {
+            let how = if w.self_draw { "自摸" } else { "胡了" };
+            format!("你 · {how} · {} 番", w.fan.len())
+        }
         Some(majiang_core::engine::RoundResult::Win(w)) => {
             let who = crate::play::SEAT_NAMES[w.seat];
-            if w.self_draw {
-                format!("{who} · 自摸 · {} 番", w.fan.len())
+            if w.from == Some(0) {
+                format!("你点炮 · {who}胡 · {} 番", w.fan.len())
             } else {
-                let from = w.from.map(|s| crate::play::SEAT_NAMES[s]).unwrap_or("点炮");
-                format!("{who} · 点炮（{from}）· {} 番", w.fan.len())
+                format!("{who} · 胡了 · {} 番", w.fan.len())
             }
         }
-        Some(majiang_core::engine::RoundResult::Draw) => "荒庄".to_string(),
+        Some(majiang_core::engine::RoundResult::Draw) => "荒庄 · 牌墙摸空".to_string(),
         None => String::new(),
     };
-    let table_png = share::compose(&bytes, w, h, &caption);
+    let facts = honor_facts(table.as_deref());
+    let honor = share::honor_for(&facts);
+    info!(
+        "本局称号：{}（{}）",
+        honor.title,
+        if honor.rare { "稀有" } else { "普通" }
+    );
+    let table_png = share::compose(&bytes, w, h, &caption, &honor);
     let mut png = Vec::new();
     if table_png
         .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
@@ -187,6 +198,43 @@ fn on_capture(
     poster.png = Some(png);
     poster.enlarged = false;
     timing.done_round = true;
+}
+
+/// 从牌桌上摘出判定称号要用的事实（只读，不改状态）
+fn honor_facts(table: Option<&Table>) -> share::HonorFacts {
+    let Some(table) = table else {
+        return share::HonorFacts::default();
+    };
+    let game = &table.game;
+    let me = &game.players[0];
+    let mut f = share::HonorFacts {
+        you_declared: me.declared,
+        your_kongs: game
+            .log
+            .iter()
+            .filter(|e| {
+                matches!(e.kind, majiang_core::engine::EventKind::Kong) && e.seat == Some(0)
+            })
+            .count() as u32,
+        wall_empty: game.wall.is_empty(),
+        first_round: table.series.round_no == 0,
+        ..Default::default()
+    };
+    match game.result.as_ref() {
+        Some(majiang_core::engine::RoundResult::Win(w)) => {
+            if w.seat == 0 {
+                f.you_won = true;
+                f.self_draw = w.self_draw;
+                f.after_kong = w.after_kong;
+                f.fan_names = w.fan.iter().map(|fan| fan.name).collect();
+            } else {
+                f.you_dealt_in = w.from == Some(0);
+            }
+        }
+        Some(majiang_core::engine::RoundResult::Draw) => f.draw = true,
+        None => {}
+    }
+    f
 }
 
 /// 有海报了就在右下角挂一张小卡片 + 一层放大弹层

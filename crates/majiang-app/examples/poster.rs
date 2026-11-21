@@ -9,7 +9,15 @@ fn main() {
         .unwrap_or_else(|| "/tmp/poster.png".into());
     let img = image::open(&src).expect("读不到输入图").to_rgba8();
     let (w, h) = img.dimensions();
-    let poster = majiang_app::share::compose(img.as_raw(), w, h, "东圈 第 3 局 · 自摸 · 4 番");
+    let rare = std::env::var("POSTER_RARE").is_ok();
+    let honor = majiang_app::share::honor_for(&majiang_app::share::HonorFacts {
+        you_won: true,
+        self_draw: !rare,
+        after_kong: rare,
+        first_round: false,
+        ..Default::default()
+    });
+    let poster = majiang_app::share::compose(img.as_raw(), w, h, "你 · 自摸 · 4 番", &honor);
     poster.save(&dst).expect("存不了");
     println!("{dst}（{w}x{h} → 1080x1440）");
 }
