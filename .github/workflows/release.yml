@@ -153,8 +153,13 @@ jobs:
         run: |
           cd dist
           Compress-Archive -Path $env:NAME -DestinationPath "$env:NAME.zip"
-          (Get-FileHash "$env:NAME.zip" -Algorithm SHA256).Hash.ToLower() + "  $env:NAME.zip" |
-            Out-File -Encoding ascii "$env:NAME.zip.sha256"
+          $files = @("$env:NAME.zip")
+          $files += Get-ChildItem *.exe | ForEach-Object { $_.Name }
+          foreach ($f in $files) {
+            # 安装包和便携 zip 都要有校验和：发出去以后玩家能自己验
+            (Get-FileHash $f -Algorithm SHA256).Hash.ToLower() + "  $f" |
+              Out-File -Encoding ascii "$f.sha256"
+          }
 
       - uses: actions/upload-artifact@v4
         with:

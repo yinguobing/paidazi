@@ -29,6 +29,21 @@ dist/releases/latest.json                            版本 / 大小 / sha256 / 
 包里带 `NOTICE.md`（素材许可要求随二进制走）和 `assets/`，不含仓库里才需要的
 `faces/svg`、`fonts/src`。
 
+## Windows：两种产物
+
+Windows 包**必须在 Windows 上打**（exe 图标要用 MSVC 资源段，安装器是 Inno Setup 的
+ISCC.exe）。两条路：
+
+- **CI（默认）**：`gh workflow run release` → artifact 里两个文件
+  - `majiang-3d-0.2.0-win64-setup.exe`（安装器，开始菜单 + 卸载，每用户安装不弹 UAC）
+  - `majiang-3d-0.2.0-windows-x86_64.zip`（便携）
+  各自带 `.sha256`。私有仓库的 artifact 只有成员能下。
+- **本机 Windows**：`powershell -ExecutionPolicy Bypass -File tools\package-windows.ps1`
+  （需要 Rust MSVC 工具链；装了 Inno Setup 6 就出安装器，没装只出 zip）。
+
+**没有代码签名**：无论哪种格式，首次运行都会有 SmartScreen 的"未知发布者"提示，
+要点"更多信息 → 仍要运行"。这只能靠证书解决。
+
 ## 第一次用要先配 ossutil
 
 ```bash
@@ -60,6 +75,12 @@ ossutil config
 | `SHA256SUMS.txt` | 长缓存 | 跟着版本走 |
 
 传完记得在 CDN 控制台刷新 `releases/` 目录（如果挂了 CDN）。
+
+Windows/macOS 的产物不是本机打的，用通用上传脚本一起发：
+
+```bash
+OSS_BUCKET=你的bucket tools/upload-oss.sh dist/releases/*.zip dist/releases/*.exe
+```
 
 ## 更新检查（以后）
 
