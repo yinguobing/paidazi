@@ -33,31 +33,7 @@ echo "==> 打包 $NAME"
 tools/package-linux.sh
 
 echo "==> 写清单"
-python3 - "$REL" "$VER" "$ARCH" <<'PY'
-import hashlib, json, pathlib, sys, datetime
-rel, ver, arch = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
-files = []
-for p in sorted(rel.iterdir()):
-    # 只列**当前版本**的产物：别的平台（Windows/macOS）的包放同一目录时，
-    # 由各自的版本号决定列不列，不靠目录里躺了什么
-    if p.suffix in {".gz", ".zip"} and p.is_file() and ver in p.name:
-        digest = hashlib.sha256(p.read_bytes()).hexdigest()
-        files.append({
-            "platform": f"linux-{arch}" if "linux" in p.name else p.name,
-            "name": p.name,
-            "size": p.stat().st_size,
-            "sha256": digest,
-        })
-manifest = {
-    "version": ver,
-    "released": datetime.date.today().isoformat(),
-    "files": files,
-    # 更新说明单独一个文件，客户端以后想做"检查更新"直接拿这个链接
-    "notes": "CHANGELOG.md",
-}
-(rel / "latest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
-print((rel / "latest.json").read_text())
-PY
+python3 "$ROOT/tools/make-manifest.py"
 
 if [[ -z "${OSS_BUCKET:-}" ]]; then
   echo
