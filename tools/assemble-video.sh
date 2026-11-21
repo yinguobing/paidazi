@@ -98,16 +98,16 @@ if [[ $LOOP_ONLY -eq 0 ]]; then
   # 08：静帧做三次 1.5 秒局部推拉（zoompan）
   if [[ -f "$DIR/08-plates.png" ]]; then
     ffmpeg -y -hide_banner -v error -loop 1 -t 6.5 -i "$DIR/08-plates.png" \
-      -vf "crop=iw*0.55:ih*0.55,scale=${W}:${PLATE_H},fps=30,zoompan=z='1.02+0.02*sin(on/30)':d=1:s=${W}x${PLATE_H}" \
-      -an -c:v libx264 -crf 16 -preset medium -pix_fmt yuv420p "$OUT/p08.mp4"
+      -vf "crop=iw*0.55:ih*0.55,scale=${W}:${PLATE_H},fps=30,zoompan=z='1.02+0.02*sin(on/30)':d=1:s=${W}x${PLATE_H},fps=30" \
+      -r 30 -an -c:v libx264 -crf 16 -preset medium -pix_fmt yuv420p "$OUT/p08.mp4"
   else
     echo "    （没有 08-plates.png，跳过名牌段）"
     ffmpeg -y -hide_banner -v error -f lavfi -i "color=c=${BG}:s=${W}x${PLATE_H}:d=6" \
       -c:v libx264 -crf 16 -preset medium -pix_fmt yuv420p "$OUT/p08.mp4"
   fi
   # 09–10：黑底字卡
-  ffmpeg -y -hide_banner -v error -f lavfi -i "color=c=black:s=${W}x${PLATE_H}:d=7" \
-    -c:v libx264 -crf 16 -preset medium -pix_fmt yuv420p "$OUT/p09.mp4"
+  ffmpeg -y -hide_banner -v error -f lavfi -i "color=c=black:s=${W}x${PLATE_H}:r=30:d=7" \
+    -r 30 -c:v libx264 -crf 16 -preset medium -pix_fmt yuv420p "$OUT/p09.mp4"
 
   : > "$OUT/_list.txt"
   for p in p01 p02 p03 p04 p05 p06 p07 p08 p09; do

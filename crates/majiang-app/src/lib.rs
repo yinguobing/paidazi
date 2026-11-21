@@ -16,6 +16,7 @@ pub mod ambience_manifest;
 pub mod audio;
 pub mod audio_durations;
 pub mod boot;
+pub mod video;
 pub mod chips;
 pub mod closeup;
 pub mod deal;
@@ -468,6 +469,10 @@ pub fn run() {
             .before(settle::sync_settle),
     );
     app.add_systems(Update, (seq_shot, icon::set_window_icon));
+    if let Some(pipe) = video::FramePipe::from_env() {
+        app.insert_resource(pipe);
+        app.add_systems(Update, (video::request_frames, video::exit_when_done));
+    }
     app.init_resource::<FpsMeter>()
         .add_systems(Update, measure_fps);
     // 关窗口也要写盘：`AppExit` 的消息在这一帧最后才被处理，`OnExit(Play)` 等不到，

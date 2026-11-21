@@ -16,6 +16,7 @@ ALLOW_SILENT=0
 [[ "${1:-}" == "--allow-silent" ]] && { ALLOW_SILENT=1; shift; }
 
 fail=0
+RENDERED=""
 for f in "$@"; do
   if [[ ! -f "$f" ]]; then
     echo "✗ 找不到 $f"
@@ -29,7 +30,11 @@ for f in "$@"; do
   rawfps=$(echo "$vinfo" | sed -n 3p)
   fps=$(awk -v r="${rawfps:-0/1}" 'BEGIN { split(r, a, "/"); printf "%.2f", (a[2] > 0 ? a[1] / a[2] : 0) }')
   dur=$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 "$f" 2>/dev/null | head -1)
-  dur=$(printf '%.2f' "${dur:-0}")
+  # 有时 ffprobe 读不出时长（文件还没收尾）——别让 printf 炸掉，当成 0 报出来
+  case "${dur:-}" in
+    ""|N/A|nan) dur="0" ; echo "    ⚠ $(basename "$f") 读不出时长（文件可能没收尾）" >&2 ;;
+  esac
+  dur=$(printf '%.2f' "$dur" 2>/dev/null || echo 0)
   audio=$(ffprobe -v error -select_streams a -show_entries stream=index -of csv=p=0 "$f" | wc -l)
 
   # 音频电平：-inf 就是"有音轨但全是静音"，跟"没音轨"一样废
@@ -62,8 +67,10 @@ for f in "$@"; do
   # 只有 ✗ 才算失败（"OK · 静音（允许）"这类是提示）
   if [[ "$status" == ✗* ]]; then fail=1; fi
 
-  printf '%-26s %sx%s @%sfps %6ss 音轨:%s(%s)  %s\n' \
-    "$(basename "$f")" "$w" "$h" "$fps" "$dur" "$audio" "$level" "$status"
+  line=$(printf '%-26s %sx%s @%sfps %6ss 音轨:%s(%s)  %s' \
+    "$(basename "$f")" "$w" "$h" "$fps" "$dur" "$audio" "$level" "$status")
+  echo "$line"
+  RENDERED+="$line"$'\n' 
 done
 
 echo
@@ -71,4 +78,8 @@ if [[ $fail -ne 0 ]]; then
   echo "有问题，先别剪（上面带 ✗ 的）" >&2
   exit 1
 fi
-echo "全部通过：分辨率、声音、无闪黑。"
+if grep -q "⚠" <<<"$RENDERED"; then
+  echo "基本可用，但上面带 ⚠ 的几处要人眼过一遍。"
+else
+  echo "全部通过：分辨率、声音、无闪黑。"
+fi
