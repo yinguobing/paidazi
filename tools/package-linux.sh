@@ -21,8 +21,8 @@ VER="$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/Cargo.toml" | head -1)"
 ARCH="$(uname -m)"
 NAME="majiang-3d-$VER-linux-$ARCH"
 
-echo "==> 编译 release（版本 $VER · $ARCH）"
-cargo build --release -p majiang-app
+echo "==> 编译 dist 配置（版本 $VER · $ARCH；薄 LTO，7 分钟）"
+cargo build --profile dist -p majiang-app
 
 echo "==> 拷产物到 $OUT"
 rm -rf "$OUT"
@@ -30,7 +30,7 @@ mkdir -p "$OUT/assets"
 # 整份 assets 拷过去，再剔掉只在仓库里留档的 SVG 原图和原字库（它们不参与运行）
 cp -r "$ROOT/assets/." "$OUT/assets/"
 rm -rf "$OUT/assets/faces/svg" "$OUT/assets/fonts/src"
-cp "$ROOT/target/release/majiang-app" "$OUT/"
+cp "$ROOT/target/dist/majiang-app" "$OUT/"
 
 # 素材许可要跟着二进制一起走（ElevenLabs 免费方案要求署名，见 assets/NOTICE.md）
 cp "$ROOT/assets/NOTICE.md" "$OUT/NOTICE.md"

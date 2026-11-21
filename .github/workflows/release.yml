@@ -64,8 +64,8 @@ jobs:
             echo "v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: 编译
-        run: cargo build --release -p majiang-app
+      - name: 编译（dist：薄 LTO）
+        run: cargo build --profile dist -p majiang-app
 
       # 包里的东西跟 tools/package-linux.sh 一致：可执行文件 + assets（去掉仓库里
       # 才需要的原始素材）+ NOTICE（素材许可要求随二进制分发）
@@ -78,7 +78,7 @@ jobs:
           mkdir -p "$OUT/assets"
           cp -r assets/. "$OUT/assets/"
           rm -rf "$OUT/assets/faces/svg" "$OUT/assets/fonts/src"
-          cp target/release/majiang-app "$OUT/"
+          cp target/dist/majiang-app "$OUT/"
           cp assets/NOTICE.md "$OUT/NOTICE.md"
           chmod +x "$OUT/majiang-app"
           echo "NAME=$NAME" >> "$GITHUB_ENV"
@@ -92,7 +92,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path "$out/assets" | Out-Null
           Copy-Item -Recurse -Force assets/* "$out/assets/"
           Remove-Item -Recurse -Force "$out/assets/faces/svg", "$out/assets/fonts/src" -ErrorAction SilentlyContinue
-          Copy-Item target/release/majiang-app.exe "$out/"
+          Copy-Item target/dist/majiang-app.exe "$out/"
           Copy-Item assets/NOTICE.md "$out/NOTICE.md"
           "NAME=$name" | Out-File -FilePath $env:GITHUB_ENV -Append
 

@@ -36,7 +36,6 @@ bevy = { version = "0.20", default-features = false, features = [
     "async_executor",
     "multi_threaded",
     "std",
-    "reflect_auto_register",
     # 窗口与输入（x11 + wayland 都留：本机是 Wayland，别人的机器可能只有 X）
     "bevy_winit",
     "bevy_window",
@@ -70,7 +69,6 @@ bevy = { version = "0.20", default-features = false, features = [
     # 音频与图片格式
     "bevy_audio",
     "vorbis",
-    "wav",
     "png",
     "jpeg",
 ] }
@@ -96,3 +94,12 @@ opt-level = 3
 strip = true
 lto = false
 codegen-units = 16
+
+# **发版专用**：薄 LTO + 单 codegen unit。跨 crate 内联能删掉没用到的泛型实例，
+# 实测二进制 92.3 MB → 72.6 MB（-21%）。代价是编译 7 分钟（这台机器），所以单独
+# 一个 profile：日常闸门 `tools/check.sh` 仍然用 `--release`（秒级增量），只有
+# `tools/publish.sh` 打包时才付这 7 分钟。
+[profile.dist]
+inherits = "release"
+lto = "thin"
+codegen-units = 1

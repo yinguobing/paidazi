@@ -5700,3 +5700,41 @@ CI 唯一不可替代的价值：**干净 checkout 能不能从零编出来**。
 - **验收方式**：打包后跑 `strace -e openat`，统计"打开失败且不是 `.meta`"的素材 ——
   0 个；启动日志 `素材就绪（218/218）`。
 - 包体积没变（还是 49 MB）：大头是 92 MB 的 Bevy 二进制（strip 过），素材 41.5 MB 只是其中一段。
+
+#### 体积：dist 专用 profile（薄 LTO）—— 92.3 MB → 72.6 MB（2026-11-21）
+
+用户："做 feature 裁剪"。
+
+先看现状：Bevy 的**特性早就裁过了**（`default-features = false`，只开 asset/log/
+state/winit/render/pbr/light/anti_alias/post_process/ui/text/audio + png/jpeg/vorbis），
+gltf、scene、animation、picking、gilrs、gizmos、sprite 一个都没编进来。再砍特性收益
+微乎其微（这次去掉 `wav`、`reflect_auto_register` 只省了 **14 KB**）。
+
+**真正的大头是链接配置**：
+
+| 配置 | 二进制 | 编译时间 |
+|---|---|---|
+| `lto = false, codegen-units = 16`（原） | 92.3 MB | 秒级增量 |
+| `lto = "thin", codegen-units = 1` | **72.6 MB（-21%）** | 7 分 11 秒 |
+
+所以拆成两个 profile：
+
+```toml
+[profile.release]        # 日常闸门（tools/check.sh）用这个：快
+lto = false
+codegen-units = 16
+
+[profile.dist]           # 只有打包时用：小
+inherits = "release"
+lto = "thin"
+codegen-units = 1
+```
+
+`tools/package-linux.sh` / `publish.sh` / `release.yml` 全部改成
+`cargo build --profile dist`，从 `target/dist/` 取二进制；日常 `cargo build` 和
+`tools/check.sh` 不受影响（还是秒级增量）。
+
+**包体积**：49 MB → **45 MB**（tar.gz）。实测 dist 二进制跑完整一局：零报错、
+`素材就绪 218/218`、窗口图标、念牌音色都在。
+
+注：`panic = "abort"` 能再省几个点，但会让 `#[should_panic]` 测试失效，不做。
