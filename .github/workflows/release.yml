@@ -28,22 +28,35 @@ env:
   CARGO_PROFILE_TEST_DEBUG: "0"
 
 jobs:
+  # 按 `platforms` 输入生成 matrix：job 级 `if` 里**不能用 matrix 上下文**，
+  # 用了整个 workflow 会变成无效文件（GitHub 直接把名字显示成文件路径、0 秒失败）。
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.pick.outputs.matrix }}
+    steps:
+      - id: pick
+        shell: bash
+        run: |
+          all='[
+            {"os":"ubuntu-latest","name":"linux-x86_64","short":"linux"},
+            {"os":"windows-latest","name":"windows-x86_64","short":"windows"},
+            {"os":"macos-latest","name":"macos-arm64","short":"macos"}
+          ]'
+          want='${{ inputs.platforms }}'
+          if [ -z "$want" ] || [ "$want" = "all" ]; then
+            echo "matrix=$all" >> "$GITHUB_OUTPUT"
+          else
+            picked=$(echo "$all" | jq -c --arg want "$want" '[.[] | select(($want | split(",") | map(gsub(" ";"")) | index(.short)))]')
+            echo "matrix=$picked" >> "$GITHUB_OUTPUT"
+          fi
+
   build:
+    needs: plan
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-            name: linux-x86_64
-            short: linux
-          - os: windows-latest
-            name: windows-x86_64
-            short: windows
-          - os: macos-latest
-            name: macos-arm64
-            short: macos
-    # `platforms` 可以只打一个平台：改完 macOS 打包就不要陪着 Windows 重编半小时
-    if: inputs.platforms == 'all' || inputs.platforms == '' || contains(inputs.platforms, matrix.short)
+        include: ${{ fromJson(needs.plan.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
