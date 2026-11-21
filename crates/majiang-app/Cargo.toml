@@ -10,4 +10,11 @@ license.workspace = true
 majiang-core = { workspace = true }
 majiang-ai = { path = "../majiang-ai" }
 bevy = { workspace = true }
+# 窗口图标：Bevy 0.20 的 `Window` 没有 icon 字段，得自己去 winit 的窗口上设。
+# 版本跟 bevy_winit 依赖的一致（Cargo 会合并成同一份）。
+winit = "0.30"
 serde_json = { workspace = true }
+
+# Windows 的 exe 图标要在编译期嵌进资源段（见 build.rs）
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"

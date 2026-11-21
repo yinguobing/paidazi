@@ -92,6 +92,38 @@ jobs:
           Copy-Item assets/NOTICE.md "$out/NOTICE.md"
           "NAME=$name" | Out-File -FilePath $env:GITHUB_ENV -Append
 
+      # macOS 的图标和"双击就能开"都靠 .app 包：Dock 图标读 Contents/Resources/AppIcon.icns，
+      # 可执行文件必须在 Contents/MacOS/ 里。Bevy 按"exe 同目录下的 assets"找素材，
+      # 所以 assets 也跟着放进 Contents/MacOS/（不常规，但省得改运行时代码）。
+      - name: macOS 应用包
+        if: matrix.os == 'macos-latest'
+        shell: bash
+        run: |
+          APP="dist/$NAME/majiang-3d.app"
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+          mv "dist/$NAME/majiang-app" "$APP/Contents/MacOS/majiang-app"
+          mv "dist/$NAME/assets" "$APP/Contents/MacOS/assets"
+          cp assets/icons/icon.icns "$APP/Contents/Resources/AppIcon.icns"
+          cat > "$APP/Contents/Info.plist" <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key><string>Paidazi</string>
+            <key>CFBundleDisplayName</key><string>牌搭子</string>
+            <key>CFBundleExecutable</key><string>majiang-app</string>
+            <key>CFBundleIconFile</key><string>AppIcon</string>
+            <key>CFBundleIdentifier</key><string>cn.yinguobing.paidazi</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>VER_PLACEHOLDER</string>
+            <key>NSHighResolutionCapable</key><true/>
+          </dict>
+          </plist>
+          PLIST
+          sed -i '' "s/VER_PLACEHOLDER/${{ steps.ver.outputs.v }}/" "$APP/Contents/Info.plist"
+          # 未签名：去隔离标记后才能双击（否则 Gatekeeper 会拦），解压后由用户执行
+          chmod +x "$APP/Contents/MacOS/majiang-app"
+
       - name: 压缩（unix）
         if: matrix.os != 'windows-latest'
         shell: bash

@@ -5592,3 +5592,66 @@ CI 唯一不可替代的价值：**干净 checkout 能不能从零编出来**。
 碰、杠、洗牌、胡、报听、荒庄八种，既不是"只有洗牌"，也不是"桌子/房间的声"。
 按游戏里的通用说法叫 **音效**（跟「玩家人声」「环境声」并列，正好三条音轨），
 页脚写清它到底包含什么：`牌落桌、摸牌、碰、杠、洗牌、胡，全在这条`。
+
+#### 私有试玩：字体子集化 + 三平台打包（2026-11-21）
+
+用户定了 **A（私有试玩）**：国内公开发行需要版号（棋牌类还是最难的一档），所以不做
+公开下载页、不做内置升级；技术活照做，只用于"发给熟人"。
+
+**字体子集化**（`tools/subset-fonts.py`）：两个界面字体都是全字库（Noto Sans SC
+10.6 MB + 朱雀仿宋 8.8 MB），而游戏里用到的中文只有 **1135 个字符**。
+
+| | 之前 | 之后 |
+|---|---|---|
+| Noto Sans SC | 10.6 MB | **0.36 MB** |
+| 朱雀仿宋 | 8.8 MB | **0.60 MB** |
+
+- "用到的字" = 扫 `crates/**/*.rs` 里的字符串字面量 + ASCII + 常用标点 + 一份保险名单；
+- 裁完**用 cmap 逐个校验覆盖**，缺一个字就报错退出（不生成半成品）；
+  唯一例外是 `｜`（只出现在日志里，不上屏 —— 这条也写进了脚本注释，等于提醒未来"界面里不能用它"）；
+- **子集也是修改版**：OFL 要求修改版不得沿用上游保留字体名（RFN），所以内部字体名
+  改成 `Paidazi UI` / `Paidazi Menu`（运行时按路径加载，改名不影响显示）；
+- 原始字库移到 `assets/fonts/src/`（gitignore），不进仓库也不进安装包；
+- `assets/NOTICE.md` 的字体段落重写（并顺手拆掉了原来重复的两段"音效"、把游
+  戏内"素材"页也指向同一份说明），补上 OFL 1.1 全文 `LICENSE-OFL-1.1.txt`。
+
+**打包**：`tools/package-linux.sh` 改成产物带版本号 ——
+`dist/releases/majiang-3d-0.2.0-linux-x86_64.tar.gz` + `SHA256SUMS.txt`，包内附
+`NOTICE.md`（素材许可要跟二进制一起走）；`assets/faces/svg`、`assets/fonts/src`
+不进包。**实测：84 MB 的目录 → 49 MB 的 tar.gz**。
+
+**三平台**：新增 `.github/workflows/release.yml`（手动触发），矩阵 linux/windows/macos，
+产物作为 **Actions artifact** 上传 —— 私有仓库的 artifact 只有仓库成员能下载，
+发给朋友正好，公网上不会留一个"未版号下载页"。包里带 `.exe` / 可执行文件、
+`assets/`、`NOTICE.md`，并各自生成 sha256。
+
+更新检查、公开落地页、CDN 全部**暂缓**（见上：没有公开发布就没有"新版"要给谁）。
+
+#### 图标：窗口 / exe / .app 三处都补上（2026-11-21）
+
+用户："我们忘记给游戏设置图标了。"
+
+**图样**：一张"中"字麻将牌（`tools/gen-icon.py` 用 `assets/faces/png/33-Chun.png` 抠出
+红"中"，合成圆角象牙牌面 + 一点墨绿牌背 + 投影）。为什么是"中"：麻将里辨识度最高的
+一个字，缩到 16×16 也还是块红方块；一索那只鸟缩下去就糊了。
+
+产物在 `assets/icons/`：`icon-1024..16.png`、`icon.ico`（Windows 多尺寸）、
+`icon.icns`（macOS）、`icon-128.rgba`（Bevy 装窗口图标要裸 RGBA，省得运行时解 PNG）。
+
+**三处，一个都不能少**：
+
+| 平台 | 读哪里 | 怎么补 |
+|---|---|---|
+| 运行时（三平台） | 窗口的 titlebar/任务栏 | `icon.rs`：`WINIT_WINDOWS` 线程局部静态里取 winit 窗口 → `set_window_icon` |
+| Windows 资源管理器 | **exe 里的资源段** | `build.rs` + `winresource`（只在 `cfg(windows)` 编）|
+| macOS Dock | **.app 包里的 .icns** | `release.yml` 组装 `majiang-3d.app/Contents/{MacOS,Resources}` + `Info.plist` |
+
+**踩了两个 Bevy 0.20 的坑**（都写进 `icon.rs` 的注释了）：
+
+1. `Window` **没有 `icon` 字段**了（0.14 时代有），`bevy_winit` 也不设窗口图标 —— 只能
+   自己去 winit 窗口上设；
+2. `WinitWindows` 从 NonSend 资源改成了 **thread_local 静态**（`WINIT_WINDOWS`）。
+   普通系统会被派到任务池线程，那边看到的是空的副本（实测"已登记 0 个窗口"）；
+   加一个 `NonSendMarker` 参数把系统钉在主线程上才拿得到。
+
+验证：日志 `窗口图标已装好（128×128）`。

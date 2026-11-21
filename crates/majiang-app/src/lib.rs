@@ -25,6 +25,7 @@ pub mod driver;
 pub mod face_offsets;
 pub mod flow;
 pub mod hint;
+mod icon;
 pub mod input;
 pub mod layout;
 pub mod loading;
@@ -447,7 +448,7 @@ pub fn run() {
             .before(debug_layout::hotkeys)
             .before(settle::sync_settle),
     );
-    app.add_systems(Update, seq_shot);
+    app.add_systems(Update, (seq_shot, icon::set_window_icon));
     app.init_resource::<FpsMeter>()
         .add_systems(Update, measure_fps);
     // 关窗口也要写盘：`AppExit` 的消息在这一帧最后才被处理，`OnExit(Play)` 等不到，
