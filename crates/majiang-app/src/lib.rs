@@ -16,7 +16,6 @@ pub mod ambience_manifest;
 pub mod audio;
 pub mod audio_durations;
 pub mod boot;
-pub mod video;
 pub mod chips;
 pub mod closeup;
 pub mod deal;
@@ -44,11 +43,14 @@ pub mod session;
 pub mod settings;
 pub mod settle;
 pub mod sfx_manifest;
+pub mod share;
+pub mod share_ui;
 pub mod sideboard;
 pub mod tile_mesh;
 pub mod timeline;
 pub mod tuning;
 pub mod ui;
+pub mod video;
 
 /// 资源目录。开发时指向仓库里的 `assets/`，打包后留给 M8 处理。
 /// 素材目录：返回**绝对路径**，省得 Bevy 自己拿 `CARGO_MANIFEST_DIR` 去猜。
@@ -188,6 +190,7 @@ pub fn run() {
             .unwrap_or(15.0),
         ..default()
     })
+    .add_plugins(share_ui::plugin)
     .init_resource::<chips::ChipFocus>()
     .init_resource::<closeup::CloseUp>()
     .init_resource::<settle::SettleView>()

@@ -79,15 +79,37 @@ impl FramePipe {
         let encoder = std::env::var("MJ3D_PIPE_ENCODER").unwrap_or_else(|_| "nvenc".into());
         let mut cmd = Command::new("ffmpeg");
         cmd.args([
-            "-y", "-hide_banner", "-loglevel", "error",
-            "-f", "rawvideo", "-pix_fmt", "rgba",
-            "-s", &format!("{w}x{h}"),
-            "-r", &fps, "-i", "-", "-an",
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgba",
+            "-s",
+            &format!("{w}x{h}"),
+            "-r",
+            &fps,
+            "-i",
+            "-",
+            "-an",
         ]);
         if encoder == "x264" {
             cmd.args(["-c:v", "libx264", "-preset", "veryfast", "-crf", "16"]);
         } else {
-            cmd.args(["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", "19", "-b:v", "0"]);
+            cmd.args([
+                "-c:v",
+                "h264_nvenc",
+                "-preset",
+                "p5",
+                "-rc",
+                "vbr",
+                "-cq",
+                "19",
+                "-b:v",
+                "0",
+            ]);
         }
         cmd.args(["-pix_fmt", "yuv420p", "-movflags", "+faststart", &self.out]);
         let mut child = cmd
@@ -126,7 +148,10 @@ impl FramePipe {
         }
         self.buffered.insert(id, data);
         while let Some(frame) = self.buffered.remove(&self.next_write) {
-            let sent = self.tx.as_ref().is_some_and(|tx| tx.try_send(frame).is_ok());
+            let sent = self
+                .tx
+                .as_ref()
+                .is_some_and(|tx| tx.try_send(frame).is_ok());
             if !sent {
                 // 队列满了：丢掉这一帧（渲染继续，画面不卡）
                 self.dropped += 1;
@@ -159,10 +184,7 @@ impl FramePipe {
 
 /// 拍够了就自己退出：`MJ3D_PIPE_FRAMES` 是"这一条镜头多少帧"，
 /// 拍完让进程退出，外面的脚本才知道什么时候停录音、收工。
-pub fn exit_when_done(
-    pipe: Option<Res<FramePipe>>,
-    mut exit: MessageWriter<AppExit>,
-) {
+pub fn exit_when_done(pipe: Option<Res<FramePipe>>, mut exit: MessageWriter<AppExit>) {
     if let Some(pipe) = pipe
         && pipe.closed
     {
@@ -171,10 +193,7 @@ pub fn exit_when_done(
 }
 
 /// 每帧要一张截图；读回来的数据交给 `FramePipe` 排队写盘。
-pub fn request_frames(
-    mut commands: Commands,
-    pipe: Option<ResMut<FramePipe>>,
-) {
+pub fn request_frames(mut commands: Commands, pipe: Option<ResMut<FramePipe>>) {
     let Some(mut pipe) = pipe else {
         return;
     };
@@ -187,13 +206,13 @@ pub fn request_frames(
     }
     let id = pipe.requested;
     pipe.requested += 1;
-    commands
-        .spawn(Screenshot::primary_window())
-        .observe(move |ev: On<ScreenshotCaptured>, mut pipe: ResMut<FramePipe>| {
+    commands.spawn(Screenshot::primary_window()).observe(
+        move |ev: On<ScreenshotCaptured>, mut pipe: ResMut<FramePipe>| {
             let Some(bytes) = ev.image.data.as_ref() else {
                 return;
             };
             let (w, h) = (ev.image.width(), ev.image.height());
             pipe.push(id, w, h, bytes.clone());
-        });
+        },
+    );
 }
