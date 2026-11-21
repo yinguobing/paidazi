@@ -17,6 +17,10 @@ on:
       version:
         description: "版本号（留空就用 Cargo.toml 里的）"
         required: false
+      platforms:
+        description: "只打某些平台：all（默认）/ linux / windows / macos，可逗号分隔"
+        required: false
+        default: all
 
 env:
   CARGO_TERM_COLOR: always
@@ -31,13 +35,15 @@ jobs:
         include:
           - os: ubuntu-latest
             name: linux-x86_64
-            ext: tar.gz
+            short: linux
           - os: windows-latest
             name: windows-x86_64
-            ext: zip
+            short: windows
           - os: macos-latest
             name: macos-arm64
-            ext: zip
+            short: macos
+    # `platforms` 可以只打一个平台：改完 macOS 打包就不要陪着 Windows 重编半小时
+    if: inputs.platforms == 'all' || inputs.platforms == '' || contains(inputs.platforms, matrix.short)
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
@@ -128,13 +134,23 @@ jobs:
           # 未签名：去隔离标记后才能双击（否则 Gatekeeper 会拦），解压后由用户执行
           chmod +x "$APP/Contents/MacOS/majiang-app"
 
-      - name: 压缩（unix）
-        if: matrix.os != 'windows-latest'
+      - name: 压缩（linux）
+        if: matrix.short == 'linux'
         shell: bash
         run: |
           cd dist
-          tar -czf "$NAME.${{ matrix.ext }}" "$NAME"
-          sha256sum "$NAME.${{ matrix.ext }}" > "$NAME.${{ matrix.ext }}.sha256"
+          tar -czf "$NAME.tar.gz" "$NAME"
+          sha256sum "$NAME.tar.gz" > "$NAME.tar.gz.sha256"
+
+      # macOS 的 zip 必须用 `ditto`：它认识 .app 包的元数据（`tar -czf` 出的
+      # 是 tar.gz，改后缀成 .zip 会得到"文件名骗人"的包 —— 第一次就踩了）
+      - name: 压缩（macOS）
+        if: matrix.short == 'macos'
+        shell: bash
+        run: |
+          cd dist
+          ditto -c -k --sequesterRsrc --keepParent "$NAME" "$NAME.zip"
+          shasum -a 256 "$NAME.zip" > "$NAME.zip.sha256"
 
       # Windows 玩家期待的是"安装程序"，不是解压一个目录。Inno Setup 6 在
       # windows runner 上现装（choco），用同一个目录打 setup.exe。
