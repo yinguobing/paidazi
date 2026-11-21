@@ -1,0 +1,81 @@
+# 录制说明（48 秒竖屏片 / 落地页循环）
+
+配 `paidazi-shooting-script.md` 用。这里只记**命令和坑**，分镜和文案在那个文件里。
+
+## 通用三条
+
+```bash
+export PATH="$HOME/.cargo/bin:$PATH"
+cargo build --release -p majiang-app      # 先编译，别让 30 秒编译混进 take
+
+# 每一条 take 都用一个全新的配置目录：否则历史设置（音量、提示档位）会污染画面与声音
+export XDG_CONFIG_HOME=$(mktemp -d)
+
+# 录制用参数
+export MJ3D_REC=1            # 不弹 toast、不显示帧率/调试行
+export MJ3D_WINDOW=1920x1440 # 4:3：竖屏裁切能留住牌桌（16:9 裁完只剩中间一条）
+export MJ3D_FPS_CAP=60
+unset MJ3D_TRACE             # trace 会把规则名和相机参数打到屏幕上（还带"麻将"二字）
+```
+
+直接跑 `./target/release/majiang-app`，不要 `cargo run`（每次都会检查一遍编译）。
+
+## 各条命令
+
+| 镜头 | 命令 | 注意 |
+|---|---|---|
+| 01 加载 | `MJ3D_LOAD_HOLD=8 ./target/release/majiang-app` | 素材齐后**再扣 8 秒**，总长约 9 秒；取最后 4 秒 |
+| 02+03 入席发牌 | `MJ3D_MENU_CLICK=start ./target/release/majiang-app` | 一条素材出两个镜头 + 落地页 6 秒循环 |
+| 04 桌心机关 | `MJ3D_UI_DEMO=1 MJ3D_AUTOSTART=1 MJ3D_NO_DEAL=1 MJ3D_ANIM_SCALE=0.5 ./target/release/majiang-app` | `UI_DEMO` 钉出四颗按钮，机关**由按钮状态驱动**，所以四块一起翻 |
+| 05 报听 | `MJ3D_HAND=tenpai MJ3D_AUTOSTART=1 ./target/release/majiang-app` | 手牌换成"等五筒"的 13 张并标成报听；提示在**左上角** |
+| 06 杠近景 | `MJ3D_KONG_AT_START=1 MJ3D_AUTOSTART=1 MJ3D_ANIM_SCALE=0.6 ./target/release/majiang-app` | 近景在**开局的第 1 秒内**就演完（约 1 秒），先开录再启动 |
+| 07 胡牌 | 见下 | 先录一局，再无限重放 |
+| 08 名牌 | `MJ3D_SHOT=/tmp/plates.png MJ3D_SHOT_FRAMES=600 MJ3D_AUTOSTART=1 ./target/release/majiang-app` | 静态图做推拉 |
+
+**07 胡牌**（胡牌靠运气，不要赌）：
+
+```bash
+# 存一局：自播到胡，自动落盘
+MJ3D_AUTOSTART=1 MJ3D_AUTOPLAY=1 MJ3D_RECORD=/tmp/win-01.json ./target/release/majiang-app
+
+# 以后每条 take 都重放这一局（实时，不能加速）
+MJ3D_REPLAY=/tmp/win-01.json MJ3D_REC=1 MJ3D_WINDOW=1920x1440 ./target/release/majiang-app
+```
+
+挑局看 `/tmp/win-01.json` 里的 `self_draw`（自摸）和副露数。
+
+## 竖屏裁切（每段单独裁，别统一缩放）
+
+4:3 的源素材裁成竖屏，三种取法：
+
+```bash
+# 桌面全景：取中心 4:5（小红书/视频号都吃），保留大半个桌面
+ffmpeg -i 02-entry.mkv -vf "crop=1440:1800:560:60,scale=1080:1350" ...
+
+# 带提示的镜头（05 报听）：**左对齐**裁，否则左上角那行"等 X（余 N 张）"会被切掉
+ffmpeg -i 05-declare.mkv -vf "crop=1200:1500:0:0,scale=1080:1350" ...
+
+# 特写（06 杠 / 08 名牌）：中心 1:1
+ffmpeg -i 06-kong.mkv -vf "crop=1400:1400:580:260,scale=1080:1080" ...
+
+# 9:16 只在"竖长构图"时用（手牌 + 桌沿），整桌会太窄
+ffmpeg -i 05-declare.mkv -vf "crop=1080:1920:0:0,scale=1080:1920" ...
+```
+
+字幕区在画面下方；**最底部留 20%**（手势条和账号信息会盖住）。
+
+## 声音
+
+- OBS：「桌面音频」勾上；`wf-recorder` 必须自己加 `-a "$(pactl get-default-sink).monitor"`，默认不录；
+- 用了 `XDG_CONFIG_HOME=$(mktemp -d)` 就是干净的音量（牌声/念牌/环境声都是默认 100/100/62%）；
+- 想单独放大念牌音再录，可以在设置里调，但**一条 take 里别改**，剪辑时对不上。
+
+## 拍完自查（在原文基础上补两条）
+
+1. 前 3 秒有没有让人停下来？
+2. 静音看一遍能不能看懂？
+3. 全片有没有出现「麻将」两个字？（`MJ3D_TRACE` 会带出来，别设）
+4. 念牌音留住了吗？
+5. 有没有一帧闪白/闪黑？
+6. **HUD 是不是被裁掉了**：提示/侧板都在画面左上角，裁切时先看一遍这一角
+7. **每段的比例是不是同一个**：4:3 的源，混着 4:5 和 1:1 输出没问题，但成片里别一会儿竖一会儿横

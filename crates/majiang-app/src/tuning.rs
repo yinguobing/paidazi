@@ -148,6 +148,15 @@ pub struct Tuning {
     pub fps_cap: u32,
     /// `MJ3D_UI_DEMO=1`：动作栏固定显示 碰/杠/胡/过（只给 UI 打磨截图用）
     pub ui_demo: bool,
+    /// `MJ3D_WINDOW=1920x1440`：窗口尺寸。录制要固定比例时用它，
+    /// 免得每条 take 手动拖窗口、比例还不一样（4:3 适合裁竖屏）。
+    pub window: (u32, u32),
+    /// `MJ3D_HAND=tenpai`：开局把玩家手牌换成一幅**已经听牌**的 13 张，并标成报听。
+    /// 只给拍摄/截图用（"报听之后摸什么打什么"那条镜头需要画面里有牌在等）。
+    pub hand_tenpai: bool,
+    /// `MJ3D_REC=1`：录制模式 —— 不弹操作提示（调音量那种 toast）、不显示帧率。
+    /// 画面里只留牌桌本身。
+    pub rec: bool,
     /// `MJ3D_WIND_FRAME=0`：关掉"庄家用圆角框标出来"，退回旧的"庄家用金色"。
     /// 只给对照截图用 —— 平时都开。
     pub wind_frame: bool,
@@ -231,6 +240,9 @@ impl Default for Tuning {
             hint: crate::hint::Hint::default(),
             fps_cap: 60,
             ui_demo: false,
+            window: (1920, 1080),
+            hand_tenpai: false,
+            rec: false,
             wind_frame: true,
             firefly_force: false,
             replay_path: None,
@@ -324,6 +336,15 @@ impl Tuning {
                 .and_then(|v| v.trim().parse().ok())
                 .unwrap_or(60),
             ui_demo: flag("MJ3D_UI_DEMO"),
+            window: std::env::var("MJ3D_WINDOW")
+                .ok()
+                .and_then(|v| {
+                    let (w, h) = v.trim().split_once(['x', 'X', '*'])?;
+                    Some((w.trim().parse().ok()?, h.trim().parse().ok()?))
+                })
+                .unwrap_or((1920, 1080)),
+            hand_tenpai: std::env::var("MJ3D_HAND").is_ok_and(|v| v == "tenpai"),
+            rec: flag("MJ3D_REC"),
             wind_frame: !flag("MJ3D_WIND_FRAME_OFF"),
             firefly_force: flag("MJ3D_FIREFLY_FORCE"),
             replay_path: std::env::var("MJ3D_REPLAY").ok(),

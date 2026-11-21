@@ -451,7 +451,9 @@ pub fn spawn_ui(commands: &mut Commands, font: Handle<Font>) {
                 Text::new(""),
                 TextFont {
                     font: font_for_overlay.clone().into(),
-                    font_size: FontSize::Px(15.0),
+                    // 22 px：这条不是旁注，是打牌时唯一要看的动态信息（在等哪几张）。
+                    // 以前 15 px，在 1440p 上基本读不出来 —— 录屏时更是看不见。
+                    font_size: FontSize::Px(22.0),
                     ..default()
                 },
                 TextColor(TEXT_BRASS),
@@ -527,11 +529,14 @@ pub fn sync_hud(
     // 调音量/节奏的反馈、`MJ3D_TRACE` 的调试行。`round_label` 里带圈风的那版
     // 还给日志和结算用。
     let mut status = String::new();
-    // 刚调完节奏：把新值亮出来一秒多，不然按了没反馈
-    if let Some((text, _)) = &table.toast {
+    // 刚调完节奏：把新值亮出来一秒多，不然按了没反馈。
+    // 录制模式（`MJ3D_REC=1`）里一律不显示 —— 画面里只留牌桌。
+    if !crate::tuning::tuning().rec
+        && let Some((text, _)) = &table.toast
+    {
         status.push_str(text);
     }
-    if crate::tuning::tuning().trace {
+    if crate::tuning::tuning().trace && !crate::tuning::tuning().rec {
         if !status.is_empty() {
             status.push_str(" · ");
         }

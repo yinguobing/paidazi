@@ -239,6 +239,22 @@ pub fn start_game(
         player.declared = declare_demo.covers(seat);
     }
 
+    // 只为了拍摄/截图：把玩家手牌换成一幅已经听牌的 13 张（等五筒，余三张），
+    // 并停住回合 —— 这样"报听之后在等什么"那条提示有东西可显示。
+    if tuning().hand_tenpai {
+        let mut hand = [0u8; 34];
+        hand[18..27].fill(1); // 一条到九条
+        hand[9] = 1;
+        hand[10] = 1;
+        hand[11] = 1; // 一筒二筒三筒
+        hand[13] = 1; // 单吊五筒
+        game.players[0].hand = hand;
+        game.players[0].last_drawn = None;
+        game.players[0].declared = true;
+        game.pending = None; // 停住：录像时不会自己往下打
+        info!("拍摄模式：玩家手牌换成听牌（等五筒），回合停住");
+    }
+
     // 发牌动画不在这儿挂：开局那一秒 3D 还可能画不出来（黑屏），
     // 由加载界面（boot）等到画面真的出来之后再 begin_deal
     let mut table = Table::new(game, tuning().autoplay, true);

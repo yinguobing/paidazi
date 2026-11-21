@@ -142,7 +142,12 @@ pub fn run() {
                     // 不设的话窗口图标只在标题栏里（我们自己在 `icon.rs` 里装的），
                     // 任务栏那一格还是白纸（用户 2026-11-21 报的）。
                     name: Some("paidazi".into()),
-                    resolution: (1920u32, 1080u32).into(),
+                    // `MJ3D_WINDOW=1920x1440` 可以固定成 4:3：竖屏片要裁得下牌桌，
+                    // 16:9 裁成 9:16 只剩中间一条
+                    resolution: {
+                        let (w, h) = tuning::tuning().window;
+                        (w, h).into()
+                    },
                     ..default()
                 }),
                 ..default()

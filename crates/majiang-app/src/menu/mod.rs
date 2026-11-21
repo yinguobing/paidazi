@@ -472,9 +472,10 @@ pub fn setting_value(act: MenuAct, settings: &MenuSettings, rule: usize) -> Stri
             // 只给"快/中/慢"：毫秒是工程单位，玩家看不出 700 和 850 的区别
             pace_name(settings.inner.ai_delay_ms.unwrap_or(700.0)).to_string()
         }
-        MenuAct::HintCycle => {
-            hint_name(settings.inner.hint.unwrap_or(crate::hint::Hint::Off)).to_string()
-        }
+        // 默认值必须跟**实际行为**一致：`hint.rs` 里 `Hint::default()` 是 Tenpai
+        // （不给设置文件时，桌面上的确会提示"在等哪几张"）。以前菜单按 Off 显示，
+        // 玩家会以为提示是关的 —— 用户 2026-11-21 就说过"听牌提示我好像从没见过"。
+        MenuAct::HintCycle => hint_name(settings.inner.hint.unwrap_or_default()).to_string(),
         MenuAct::FpsCycle => fps_name(settings.inner.fps_cap.unwrap_or_else(default_fps)),
         _ => {
             let _ = rule;
@@ -779,7 +780,7 @@ impl MenuSettings {
             crate::hint::Hint::Tenpai,
             crate::hint::Hint::Full,
         ];
-        let now = self.inner.hint.unwrap_or(crate::hint::Hint::Off);
+        let now = self.inner.hint.unwrap_or_default();
         let at = order.iter().position(|h| *h == now).unwrap_or(0) as i8;
         let next = order[(at + dir.signum()).rem_euclid(order.len() as i8) as usize];
         self.inner.hint = Some(next);
