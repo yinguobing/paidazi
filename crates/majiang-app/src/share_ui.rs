@@ -162,13 +162,48 @@ fn on_capture(
         None => String::new(),
     };
     let facts = honor_facts(table.as_deref());
+    // 番种一行（只有你胡的时候才有意义）
+    let fan_line = table
+        .as_deref()
+        .and_then(|t| match t.game.result.as_ref() {
+            Some(majiang_core::engine::RoundResult::Win(w)) if w.seat == 0 => {
+                Some(w.fan.iter().map(|f| f.name).collect::<Vec<_>>().join(" · "))
+            }
+            _ => None,
+        })
+        .unwrap_or_default();
     let honor = share::honor_for(&facts);
     info!(
         "本局称号：{}（{}）",
         honor.title,
         if honor.rare { "稀有" } else { "普通" }
     );
-    let table_png = share::compose(&bytes, w, h, &caption, &honor);
+    let wind = crate::scene::circle_name(table.as_deref().map(|t| t.game.circle).unwrap_or(0));
+    let round_no = table.as_deref().map(|t| t.series.round_no).unwrap_or(0);
+    let seat = crate::play::SEAT_NAMES[0];
+    let (fan_n, base, how) = match table.as_deref().and_then(|t| t.game.result.clone()) {
+        Some(majiang_core::engine::RoundResult::Win(w)) => (
+            w.fan.len().to_string(),
+            w.base.to_string(),
+            if w.self_draw { "自摸" } else { "点炮" }.to_string(),
+        ),
+        Some(majiang_core::engine::RoundResult::Draw) => ("—".into(), "—".into(), "荒庄".into()),
+        None => ("—".into(), "—".into(), "—".into()),
+    };
+    let round_text = format!("{wind} 圈 · 第 {} 局", round_no + 1);
+    let sheet = share::SheetText {
+        round: &round_text,
+        caption: &caption,
+        fan_line: &fan_line,
+        note: honor_note(&facts, &honor),
+        stats: [
+            ("番", fan_n),
+            ("底分", base),
+            ("座位", seat.chars().take(1).collect()),
+            ("结果", how),
+        ],
+    };
+    let table_png = share::compose(&bytes, w, h, &sheet, &honor);
     let mut png = Vec::new();
     if table_png
         .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
@@ -198,6 +233,30 @@ fn on_capture(
     poster.png = Some(png);
     poster.enlarged = false;
     timing.done_round = true;
+}
+
+/// 朱批小注：为什么是这个称号（竖排写在称号下面）
+fn honor_note(f: &share::HonorFacts, h: &share::Honor) -> &'static str {
+    match h.title {
+        "杠上开花" => "杠后补牌",
+        "海底捞月" => "摸到最后",
+        "杠牌收割师" => "两杠在手",
+        "缺门道友" => "缺一门牌",
+        "说到做到" => "报听即胡",
+        "自己摸的路" => "自摸",
+        "青龙在手" => "青龙",
+        "开门红" => "第一局胡",
+        "送温暖慈善家" => {
+            if f.you_dealt_in {
+                "你点的炮"
+            } else {
+                "点炮"
+            }
+        }
+        "差一张先生" => "报听未胡",
+        "守到最后的人" => "荒庄",
+        _ => "",
+    }
 }
 
 /// 从牌桌上摘出判定称号要用的事实（只读，不改状态）

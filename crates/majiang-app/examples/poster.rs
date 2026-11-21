@@ -17,7 +17,21 @@ fn main() {
         first_round: false,
         ..Default::default()
     });
-    let poster = majiang_app::share::compose(img.as_raw(), w, h, "你 · 自摸 · 4 番", &honor);
+    let round = "东 圈 · 第 三 局".to_string();
+    let caption = "你 · 自 摸 · 4 番".to_string();
+    let sheet = majiang_app::share::SheetText {
+        round: &round,
+        caption: &caption,
+        fan_line: "缺门 · 杠上开花 · 自摸",
+        note: if rare { "杠后补牌" } else { "自摸" },
+        stats: [
+            ("番", "4".into()),
+            ("底分", "3".into()),
+            ("座位", "你 · 东".into()),
+            ("结果", "自摸".into()),
+        ],
+    };
+    let poster = majiang_app::share::compose(img.as_raw(), w, h, &sheet, &honor);
     poster.save(&dst).expect("存不了");
     println!("{dst}（{w}x{h} → 1080x1440）");
 }
