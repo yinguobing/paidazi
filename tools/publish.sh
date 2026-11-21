@@ -25,6 +25,10 @@ NAME="majiang-3d-$VER-linux-$ARCH"
 REL="$ROOT/dist/releases"
 PREFIX="${OSS_PREFIX:-releases}"
 
+echo "==> 清理同平台的旧版本包"
+# 不清的话 latest.json 会把上一个版本也列进去（"发一版"变成了"攒一摞"）
+rm -f "$REL"/majiang-3d-*-linux-"$ARCH".tar.gz "$REL"/SHA256SUMS.txt
+
 echo "==> 打包 $NAME"
 tools/package-linux.sh
 
@@ -34,7 +38,9 @@ import hashlib, json, pathlib, sys, datetime
 rel, ver, arch = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
 files = []
 for p in sorted(rel.iterdir()):
-    if p.suffix in {".gz", ".zip"} and p.is_file():
+    # 只列**当前版本**的产物：别的平台（Windows/macOS）的包放同一目录时，
+    # 由各自的版本号决定列不列，不靠目录里躺了什么
+    if p.suffix in {".gz", ".zip"} and p.is_file() and ver in p.name:
         digest = hashlib.sha256(p.read_bytes()).hexdigest()
         files.append({
             "platform": f"linux-{arch}" if "linux" in p.name else p.name,
@@ -46,6 +52,8 @@ manifest = {
     "version": ver,
     "released": datetime.date.today().isoformat(),
     "files": files,
+    # 更新说明单独一个文件，客户端以后想做"检查更新"直接拿这个链接
+    "notes": "CHANGELOG.md",
 }
 (rel / "latest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
 print((rel / "latest.json").read_text())

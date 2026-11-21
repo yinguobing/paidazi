@@ -21,7 +21,7 @@ OSS_PUBLIC=1 OSS_BUCKET=... tools/publish.sh
 产物：
 
 ```
-dist/releases/majiang-3d-0.2.0-linux-x86_64.tar.gz   49 MB
+dist/releases/majiang-3d-<版本>-linux-x86_64.tar.gz   49 MB
 dist/releases/SHA256SUMS.txt
 dist/releases/latest.json                            版本 / 大小 / sha256 / 日期
 ```
@@ -35,8 +35,8 @@ Windows 包**必须在 Windows 上打**（exe 图标要用 MSVC 资源段，安�
 ISCC.exe）。两条路：
 
 - **CI（默认）**：`gh workflow run release` → artifact 里两个文件
-  - `majiang-3d-0.2.0-win64-setup.exe`（安装器，开始菜单 + 卸载，每用户安装不弹 UAC）
-  - `majiang-3d-0.2.0-windows-x86_64.zip`（便携）
+  - `majiang-3d-<版本>-win64-setup.exe`（安装器，开始菜单 + 卸载，每用户安装不弹 UAC）
+  - `majiang-3d-<版本>-windows-x86_64.zip`（便携）
   各自带 `.sha256`。私有仓库的 artifact 只有成员能下。
 - **本机 Windows**：`powershell -ExecutionPolicy Bypass -File tools\package-windows.ps1`
   （需要 Rust MSVC 工具链；装了 Inno Setup 6 就出安装器，没装只出 zip）。
@@ -62,7 +62,7 @@ ossutil config
 - **给朋友试玩**：bucket 保持**私有**，用预签名链接（默认最长 7 天）：
   ```bash
   ossutil presign oss://bucket/releases/latest.json --expires-duration 7d
-  ossutil presign oss://bucket/releases/majiang-3d-0.2.0-linux-x86_64.tar.gz --expires-duration 7d
+  ossutil presign oss://bucket/releases/majiang-3d-<版本>-linux-x86_64.tar.gz --expires-duration 7d
   ```
 - **以后真要公开**：先把版号/发行路径理清楚，再考虑 `public-read` 或者前面挂 CDN。
 

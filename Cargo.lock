@@ -3200,7 +3200,7 @@ dependencies = [
 
 [[package]]
 name = "majiang-ai"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "majiang-core",
  "serde_json",
@@ -3208,7 +3208,7 @@ dependencies = [
 
 [[package]]
 name = "majiang-app"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bevy",
  "majiang-ai",
@@ -3220,7 +3220,7 @@ dependencies = [
 
 [[package]]
 name = "majiang-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "serde_json",
  "sha2",
