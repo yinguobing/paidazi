@@ -10,9 +10,18 @@
 
 #define MyAppName "牌搭子"
 #define MyAppNameEn "Paidazi"
-#define MyAppVersion "0.0.0"
-#define MyAppDir "..\..\dist\majiang-3d"
-#define MyOutDir "..\..\dist"
+
+; 三个可以在命令行覆盖（ISCC /DName=Value）。**必须带 #ifndef**：
+; 重复 #define 同名符号，ISCC 会直接报错退出（第一次就是这么失败的）。
+#ifndef MyAppVersion
+  #define MyAppVersion "0.0.0"
+#endif
+#ifndef MyAppDir
+  #define MyAppDir "..\..\dist\majiang-3d"
+#endif
+#ifndef MyOutDir
+  #define MyOutDir "..\..\dist"
+#endif
 
 [Setup]
 ; AppId 决定"同一个程序"的身份：升级时靠它认旧版本，**永远不要改**。
