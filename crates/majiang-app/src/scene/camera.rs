@@ -25,13 +25,16 @@ pub(crate) fn spawn_cameras(
         Some(boot) if !crate::tuning::tuning().autostart => boot.0,
         _ => camera_transform(rig.pitch_deg, rig.height, rig.back, rig.overhead),
     };
-    // PLAN 的 58° 按**水平**视野理解；Bevy 的 fov 是垂直的，从实际窗口比例换算。
+    // PLAN 的 58° 按**水平**视野理解；Bevy 的 fov 是垂直的，按**设计基准 16:9** 换算。
     //
-    // 以前这里写死 16:9：窗口一改成 4:3（录竖屏素材用），水平视野就会被悄悄压到
-    // 45°，桌面两侧的牌墙和名牌被裁掉。按实际比例换算才是"横着看到多宽"可控。
+    // 这里**故意不看实际窗口比例**：竖直方向取景（桌面在画面里的上下位置、手牌层
+    // 跟桌沿的贴合、远处墙根露不露）全是按 16:9 调好的。改成按实际比例换算过一版，
+    // 4:3 时竖直视野从 34.6° 变成 45°，墙根和木框都冒出来、手牌看着浮空
+    // （用户 2026-11-21 一眼看出）。窗口更窄时只该**横向裁**，不该改竖直取景。
     let hfov = env_f32("MJ3D_HFOV", 58.0).to_radians();
-    let aspect = if aspect > 0.05 { aspect } else { 16.0 / 9.0 };
-    let vfov = 2.0 * (hfov / 2.0).tan().atan2(aspect);
+    let design_aspect = 16.0 / 9.0;
+    let _ = aspect;
+    let vfov = 2.0 * (hfov / 2.0).tan().atan2(design_aspect);
 
     // 诊断开关：逐项关掉相机上的特效，用来二分"谁把影子吃掉了"
     let mut camera_entity = commands.spawn((
