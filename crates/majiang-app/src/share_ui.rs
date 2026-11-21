@@ -20,6 +20,10 @@ const BTN_W: f32 = 150.0;
 const BTN_H: f32 = 50.0;
 /// 卡片顶部那条"战绩"的高度
 const CARD_LABEL_H: f32 = 24.0;
+/// 放大层两颗按钮的文案（用户定的：两个字，不带省略号）
+const SAVE_LABEL: &str = "保存";
+const CLOSE_LABEL: &str = "关闭";
+
 /// 卡片边框宽度（外面那圈金线）
 const CARD_PAD: f32 = 2.0;
 /// 卡片图片区高度（海报是 3:4，宽度 CARD_W）
@@ -85,6 +89,7 @@ pub fn plugin(app: &mut App) {
                 click,
                 poll_save,
                 demo_open,
+                dismiss_on_next_round,
             ),
         );
 }
@@ -290,8 +295,8 @@ fn spawn_card(
                 });
             // 显式加载字体：默认字体没有中文字形，按钮会变成一排豆腐块
             let font: Handle<Font> = server.load("fonts/ZhuqueFangsong-Regular.ttf");
-            spawn_button(parent, save, "保存到…", SaveBox, font.clone());
-            spawn_button(parent, close, "关掉", CloseBox, font);
+            spawn_button(parent, save, SAVE_LABEL, SaveBox, font.clone());
+            spawn_button(parent, close, CLOSE_LABEL, CloseBox, font);
         });
 }
 
@@ -405,6 +410,8 @@ fn sync_modal(poster: Res<Poster>, mut modal: Query<&mut Node, With<PosterModal>
 fn click(
     mouse: Res<ButtonInput<MouseButton>>,
     windows: Query<&Window, With<PrimaryWindow>>,
+    mut commands: Commands,
+    roots: Query<Entity, With<PosterRoot>>,
     mut poster: ResMut<Poster>,
     mut job: ResMut<SaveJob>,
 ) {
@@ -423,10 +430,10 @@ fn click(
             return;
         }
         if hit(close_rect(&windows)) {
-            poster.enlarged = false;
+            dismiss(&mut commands, &mut poster, &roots);
             return;
         }
-        poster.enlarged = false; // 点空白处也关，别让人以为卡住
+        poster.enlarged = false; // 点空白处只收弹层（卡片留着）
         return;
     }
     if hit(card_rect(&windows)) {
@@ -508,6 +515,36 @@ fn demo_open(mut poster: ResMut<Poster>, mut frames: Local<u32>) {
     }
 }
 
+/// 收掉卡片和弹层（关闭按钮、或进入下一局时调用）
+fn dismiss(commands: &mut Commands, poster: &mut Poster, roots: &Query<Entity, With<PosterRoot>>) {
+    for e in roots {
+        commands.entity(e).despawn();
+    }
+    poster.image = None;
+    poster.path = None;
+    poster.enlarged = false;
+}
+
+/// 点「继续」进下一局 → 卡片自己消失（不然一直挂在转角，像没关干净的窗口）
+fn dismiss_on_next_round(
+    mut commands: Commands,
+    table: Option<Res<Table>>,
+    roots: Query<Entity, With<PosterRoot>>,
+    mut poster: ResMut<Poster>,
+    mut anim: ResMut<CardAnim>,
+    mut fade: ResMut<ModalFade>,
+) {
+    let Some(table) = table else {
+        return;
+    };
+    if poster.image.is_none() || table.game.phase == majiang_core::engine::Phase::Ended {
+        return;
+    }
+    dismiss(&mut commands, &mut poster, &roots);
+    *anim = CardAnim::default();
+    *fade = ModalFade::default();
+}
+
 fn start_save(poster: &Poster, job: &mut SaveJob) {
     if job.rx.is_some() {
         return;
@@ -572,6 +609,12 @@ mod tests {
         // 整行居中
         let mid = (save.min.x + close.max.x) / 2.0;
         assert!((mid - w / 2.0).abs() < 0.01, "整行要水平居中");
+    }
+
+    #[test]
+    fn 按钮文案就是两个字() {
+        assert_eq!(SAVE_LABEL, "保存");
+        assert_eq!(CLOSE_LABEL, "关闭");
     }
 
     #[test]
