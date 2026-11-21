@@ -1,3 +1,7 @@
+# ⚠️ 现在**日常发版不走这里**：`tools/publish.sh` 在本地出包并传 OSS（见
+# `docs/DISTRIBUTION.md`）。这个 workflow 保留的唯一理由是 **macOS 包** —— Linux 上
+# 交叉编不了 macOS，需要 Apple SDK 的 runner。
+#
 # 打三平台的可运行包，作为 **Actions artifact** 上传。
 #
 # 为什么是 artifact 而不是 Release：项目暂时只做**私有试玩**（国内公开发行需要版号，

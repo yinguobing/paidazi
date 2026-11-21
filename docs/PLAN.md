@@ -5655,3 +5655,23 @@ CI 唯一不可替代的价值：**干净 checkout 能不能从零编出来**。
    加一个 `NonSendMarker` 参数把系统钉在主线程上才拿得到。
 
 验证：日志 `窗口图标已装好（128×128）`。
+
+#### 分发：本地构建 + OSS（2026-11-21）
+
+用户："不用等 GitHub 了，release 分发本地构建然后传 OSS。"
+
+**为什么改**：Bevy 在 GitHub runner 上从零编一次 15 分钟起（还吃 private 仓库额度），
+而本地 `tools/publish.sh` 两分钟就出包。CI 保留为"干净机器能编出来"的冒烟闸门；
+`release.yml` 只在需要 **macOS 包**时手动跑（Linux 上交叉编不了 macOS）。
+
+- `tools/publish.sh`：打包 → 写 `latest.json`（版本/大小/sha256/日期）→ 上传 OSS
+  （`OSS_BUCKET`/`OSS_PREFIX`/`OSS_ENDPOINT`/`OSS_PUBLIC` 四个环境变量控制）；
+  bucket 私有就打印 `ossutil presign` 命令，公共读就打印公开链接；
+- `docs/DISTRIBUTION.md`：一条命令怎么发、ossutil 怎么装怎么配（RAM 子账号）、
+  缓存策略（安装包 immutable、`latest.json` no-cache）、以及**合规前提**——
+  国内公开下载属网络出版需版号，所以默认私有 bucket + 7 天预签名链接；
+- 修了 ossutil 2.x 的参数名字：不是 `--meta` 而是 `--metadata key=value`，
+  预签名是 `presign oss://... --expires-duration`（原来按 1.x 写的，跑不通）。
+
+实测本地出包：`majiang-3d-0.2.0-linux-x86_64.tar.gz` 49 MB +
+`latest.json`（sha256 `688b943e…`）。上传要等用户给 bucket 和 RAM 凭据。
