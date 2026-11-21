@@ -51,17 +51,20 @@ impl FramePipe {
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(0);
+        let skip: u64 = std::env::var("MJ3D_PIPE_SKIP")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(6);
         Some(FramePipe {
             out,
             tx: None,
             writer: None,
             limit,
-            skip: std::env::var("MJ3D_PIPE_SKIP")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(6),
+            skip,
             requested: 0,
-            next_write: 0,
+            // 开头要丢掉的帧不会进队列，所以写指针得从 skip 开始，
+            // 否则永远在等 id=0 那帧（它被丢了）——第一次录制就卡在这儿
+            next_write: skip,
             buffered: BTreeMap::new(),
             wrote: 0,
             closed: false,
@@ -118,7 +121,7 @@ impl FramePipe {
             .expect("起不了 ffmpeg（PATH 里没有？）");
         let mut stdin = child.stdin.take().expect("ffmpeg stdin");
         // 有界队列：渲染线程只 try_send，满了就这一帧不要（宁可丢帧也不卡画面）
-        let (tx, rx): (SyncSender<Vec<u8>>, Receiver<Vec<u8>>) = sync_channel(6);
+        let (tx, rx): (SyncSender<Vec<u8>>, Receiver<Vec<u8>>) = sync_channel(16);
         let writer = std::thread::spawn(move || {
             let mut wrote = 0u64;
             while let Ok(frame) = rx.recv() {
@@ -160,7 +163,9 @@ impl FramePipe {
             }
             self.next_write += 1;
         }
-        if self.limit > 0 && self.wrote >= self.limit {
+        // 收尾看"请求过的帧都处理完了"，不是"写出去的帧数"：
+        // 队列满时丢帧会让 wrote 永远追不上 limit，进程就永远不退出。
+        if self.limit > 0 && self.next_write >= self.limit {
             self.finish();
         }
     }

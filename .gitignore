@@ -13,3 +13,6 @@ __pycache__/
 # 音效试听（临时，选定后再导入 assets/sfx）
 /sfx-audition
 assets/fonts/src/
+
+# 录制素材（体积大，不进仓库）
+/footage/
