@@ -47,7 +47,9 @@ jobs:
           if [ -z "$want" ] || [ "$want" = "all" ]; then
             echo "matrix=$all" >> "$GITHUB_OUTPUT"
           else
-            picked=$(echo "$all" | jq -c --arg want "$want" '[.[] | select(($want | split(",") | map(gsub(" ";"")) | index(.short)))]')
+            # jq 里 `.short` 在 select 内会被数组覆盖，先绑成 $s 再比
+            picked=$(echo "$all" | jq -c --arg want "$want" \
+              '[.[] | select(.short as $s | ($want | split(",") | map(gsub(" ";"")) | index($s)))]')
             echo "matrix=$picked" >> "$GITHUB_OUTPUT"
           fi
 
