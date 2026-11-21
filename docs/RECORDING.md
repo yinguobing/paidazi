@@ -74,12 +74,14 @@ MJ3D_HFOV=62         # 水平视野：越大两侧越多（4:3 下会裁得少�
 | 04 机关 | `... MJ3D_SHOT_FRAMES=300` | 碰/胡/杠/过 四块同时翻起（中间是东） |
 | 05 报听 | `... MJ3D_SHOT_FRAMES=260` | 左上角"等 五筒（余 3 张）"，手牌 13 张 |
 | 06 杠近景 | `... MJ3D_SHOT_FRAMES=90` | 四张一萬推到眼前（**90 帧就到最近**，之后 1 秒内拉回） |
-| 07 胡牌 | `MJ3D_REPLAY=牌谱.json MJ3D_AUTOSTART=1 MJ3D_AI_DELAY_MS=0` + `MJ3D_SHOT_FRAMES=560` | 结算机位：三家摊牌、中间是"扣/继续/添"按钮 |
+| 07 胡牌 | `MJ3D_REPLAY=footage/win.json MJ3D_AUTOSTART=1` + `MJ3D_SHOT_FRAMES=560` | 结算机位：三家摊牌、中间是"扣/继续/添"按钮 |
 | 08 名牌 | `MJ3D_AUTOSTART=1 MJ3D_SHOT_FRAMES=600` | 常规坐姿，三家名牌都在 |
 
 两个坑：
 
 - **07 必须带 `MJ3D_AUTOSTART=1`**：只给 `MJ3D_REPLAY` 会停在主菜单（重放在 `start_game` 里）；
+- 07 用的牌谱要**先录出来**：`tools/find-win.sh` 会试若干种子、挑一局自摸存到
+  `footage/win-<seed>.json`（自摸比点炮上镜）；找不到就多加次数；
 - 07 的结算画面正中是"扣4 / 继续 / 添4"三颗按钮，拍宣传片时要么取按钮出现**之前**的翻牌瞬间，
   要么构图时把中间裁掉（只留摊开的牌）。
 
@@ -102,6 +104,21 @@ ffmpeg -i 05-declare.mkv -vf "crop=1080:1920:0:0,scale=1080:1920" ...
 ```
 
 字幕区在画面下方；**最底部留 20%**（手势条和账号信息会盖住）。
+
+## 一条命令拍一个镜头
+
+```bash
+sudo apt install wf-recorder        # 只装一次
+tools/shoot.sh all                  # 挨个拍：起录 → 启动对应镜头 → 到点停机
+tools/shoot.sh 06                   # 只补拍 06
+```
+
+为什么用 `wf-recorder` 而不是 OBS：它录的是**屏幕区域**，游戏每次重启都不影响录制；
+OBS 的窗口抓取在窗口关掉后要重新选一次窗口。它**能录声音**，但必须显式给 monitor
+源（`-a "$(pactl get-default-sink).monitor"`），否则文件是哑的 —— 脚本已经带上了。
+
+窗口固定在左上角（`MJ3D_WINDOW_POS=0,0`），抓取区域就是 `1920x1440`（逻辑 1440x1080
+× 1.333 缩放），正好铺满 2560x1440 的屏幕。
 
 ## 两个现成的脚本
 

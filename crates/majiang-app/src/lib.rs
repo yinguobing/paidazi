@@ -148,6 +148,15 @@ pub fn run() {
                         let (w, h) = tuning::tuning().window;
                         (w, h).into()
                     },
+                    // 录屏时把窗口钉在固定位置，抓取区域才稳定
+                    position: match tuning::tuning().window_pos {
+                        Some((x, y)) => {
+                            bevy::window::WindowPosition::At(bevy::math::IVec2::new(x, y))
+                        }
+                        None => bevy::window::WindowPosition::Centered(
+                            bevy::window::MonitorSelection::Primary,
+                        ),
+                    },
                     ..default()
                 }),
                 ..default()

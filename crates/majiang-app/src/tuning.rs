@@ -151,6 +151,9 @@ pub struct Tuning {
     /// `MJ3D_WINDOW=1920x1440`：窗口尺寸。录制要固定比例时用它，
     /// 免得每条 take 手动拖窗口、比例还不一样（4:3 适合裁竖屏）。
     pub window: (u32, u32),
+    /// `MJ3D_WINDOW_POS=0,0`：窗口位置（逻辑像素）。录屏时把窗口钉在左上角，
+    /// `wf-recorder -g` 的抓取区域才是固定的。
+    pub window_pos: Option<(i32, i32)>,
     /// `MJ3D_HAND=tenpai`：开局把玩家手牌换成一幅**已经听牌**的 13 张，并标成报听。
     /// 只给拍摄/截图用（"报听之后摸什么打什么"那条镜头需要画面里有牌在等）。
     pub hand_tenpai: bool,
@@ -241,6 +244,7 @@ impl Default for Tuning {
             fps_cap: 60,
             ui_demo: false,
             window: (1920, 1080),
+            window_pos: None,
             hand_tenpai: false,
             rec: false,
             wind_frame: true,
@@ -343,6 +347,10 @@ impl Tuning {
                     Some((w.trim().parse().ok()?, h.trim().parse().ok()?))
                 })
                 .unwrap_or((1920, 1080)),
+            window_pos: std::env::var("MJ3D_WINDOW_POS").ok().and_then(|v| {
+                let (x, y) = v.trim().split_once(',')?;
+                Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
+            }),
             hand_tenpai: std::env::var("MJ3D_HAND").is_ok_and(|v| v == "tenpai"),
             rec: flag("MJ3D_REC"),
             wind_frame: !flag("MJ3D_WIND_FRAME_OFF"),
