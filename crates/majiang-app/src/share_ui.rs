@@ -241,6 +241,14 @@ fn honor_note(f: &share::HonorFacts, h: &share::Honor) -> &'static str {
         "杠上开花" => "杠后补牌",
         "海底捞月" => "摸到最后",
         "杠牌收割师" => "两杠在手",
+        "三杠到底" => "三杠",
+        "坐庄自摸" => "坐庄",
+        "满堂彩" => "六番以上",
+        "接了个炮" => "接炮胡",
+        "杠完就放炮" => "杠后放炮",
+        "热心肠" => "放铳",
+        "开门荒庄" => "首局荒庄",
+        "碰碰车" => "碰出来的",
         "缺门道友" => "缺一门牌",
         "说到做到" => "报听即胡",
         "自己摸的路" => "自摸",
@@ -268,6 +276,14 @@ fn honor_facts(table: Option<&Table>) -> share::HonorFacts {
     let me = &game.players[0];
     let mut f = share::HonorFacts {
         you_declared: me.declared,
+        dealer: game.dealer == 0,
+        your_pongs: game
+            .log
+            .iter()
+            .filter(|e| {
+                matches!(e.kind, majiang_core::engine::EventKind::Pong) && e.seat == Some(0)
+            })
+            .count() as u32,
         your_kongs: game
             .log
             .iter()
@@ -285,9 +301,11 @@ fn honor_facts(table: Option<&Table>) -> share::HonorFacts {
                 f.you_won = true;
                 f.self_draw = w.self_draw;
                 f.after_kong = w.after_kong;
+                f.fan_count = w.fan.len() as u32;
                 f.fan_names = w.fan.iter().map(|fan| fan.name).collect();
             } else {
                 f.you_dealt_in = w.from == Some(0);
+                f.dealt_in_ron = w.from == Some(0) && !w.self_draw;
             }
         }
         Some(majiang_core::engine::RoundResult::Draw) => f.draw = true,

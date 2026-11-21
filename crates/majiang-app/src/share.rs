@@ -75,114 +75,139 @@ pub struct Honor {
 #[derive(Clone, Debug, Default)]
 pub struct HonorFacts {
     pub you_won: bool,
+    /// 你是庄家
+    pub dealer: bool,
     pub self_draw: bool,
+    /// 你点炮（不论是点炮还是自摸的对手）
+    pub you_dealt_in: bool,
+    /// 别人接你的炮胡的（放铳）
+    pub dealt_in_ron: bool,
     pub after_kong: bool,
     pub your_kongs: u32,
+    pub your_pongs: u32,
     pub you_declared: bool,
     pub wall_empty: bool,
     pub first_round: bool,
-    pub you_dealt_in: bool,
     pub draw: bool,
+    /// 番数（你胡的时候才准）
+    pub fan_count: u32,
     pub fan_names: Vec<&'static str>,
 }
 
 /// 按优先级给这一局定一个称号
 pub fn honor_for(f: &HonorFacts) -> Honor {
+    // —— 稀有（朱红）
     if f.you_won && f.after_kong {
-        return Honor {
-            title: "杠上开花",
-            rare: true,
-        };
+        return rare("杠上开花");
     }
     if f.you_won && f.self_draw && f.wall_empty {
-        return Honor {
-            title: "海底捞月",
-            rare: true,
-        };
-    }
-    if f.your_kongs >= 2 {
-        return Honor {
-            title: "杠牌收割师",
-            rare: false,
-        };
-    }
-    if f.you_won && f.fan_names.contains(&"缺门") {
-        return Honor {
-            title: "缺门道友",
-            rare: false,
-        };
-    }
-    if f.you_won && f.you_declared {
-        return Honor {
-            title: "说到做到",
-            rare: false,
-        };
-    }
-    if f.you_won && f.self_draw {
-        return Honor {
-            title: "自己摸的路",
-            rare: false,
-        };
+        return rare("海底捞月");
     }
     if f.you_won && f.fan_names.contains(&"青龙") {
-        return Honor {
-            title: "青龙在手",
-            rare: false,
-        };
+        return rare("青龙在手");
+    }
+    if f.you_won && f.fan_count >= 6 {
+        return rare("满堂彩");
+    }
+
+    // —— 赢：按"这件事有多值得说"排
+    if f.your_kongs >= 3 {
+        return plain("三杠到底");
+    }
+    if f.your_kongs >= 2 {
+        return plain("杠牌收割师");
+    }
+    if f.dealer && f.self_draw {
+        return plain("坐庄自摸");
+    }
+    if f.you_won && f.you_declared {
+        return plain("说到做到");
+    }
+    if f.you_won && f.fan_names.contains(&"缺门") {
+        return plain("缺门道友");
+    }
+    if f.you_won && f.self_draw {
+        return plain("自己摸的路");
     }
     if f.you_won && f.first_round {
-        return Honor {
-            title: "开门红",
-            rare: false,
-        };
+        return plain("开门红");
+    }
+    if f.you_won {
+        return plain("接了个炮");
+    }
+
+    // —— 输：自嘲才有人愿意发
+    if f.you_dealt_in && f.dealt_in_ron {
+        return plain("送温暖慈善家");
+    }
+    if f.your_kongs >= 1 && f.you_dealt_in {
+        return plain("杠完就放炮");
     }
     if f.you_dealt_in {
-        return Honor {
-            title: "送温暖慈善家",
-            rare: false,
-        };
+        return plain("热心肠");
     }
-    if f.you_declared && !f.you_won {
-        return Honor {
-            title: "差一张先生",
-            rare: false,
-        };
+    if f.you_declared {
+        return plain("差一张先生");
+    }
+    if f.first_round && f.draw {
+        return plain("开门荒庄");
     }
     if f.draw {
-        return Honor {
-            title: "守到最后的人",
-            rare: false,
-        };
+        return plain("守到最后的人");
     }
-    Honor {
-        title: "牌桌上的人",
-        rare: false,
+    if f.your_pongs >= 2 {
+        return plain("碰碰车");
     }
+    plain("牌桌上的人")
 }
+
+fn plain(title: &'static str) -> Honor {
+    Honor { title, rare: false }
+}
+fn rare(title: &'static str) -> Honor {
+    Honor { title, rare: true }
+}
+
+/// 版心到画布边缘的距离（四边同一数值，眼睛才觉得齐）
+const MARGIN: f32 = 72.0;
+/// 二维码目标边长（实际取模块整数倍）
+const QR_SIZE: u32 = 220;
 
 /// 海报上要写的字（都由 `share_ui` 从这一局里摘出来）
 pub struct SheetText<'a> {
-    /// 页眉右上：`东 圈 · 第 三 局`
+    /// 页眉右上：`东 圈 · 第 三 局`（当前版式没用上，留给回放/其它版式）
     pub round: &'a str,
     /// 收尾一行：`你 · 自 摸 · 4 番`
     pub caption: &'a str,
-    /// 番种：`缺门 · 杠上开花 · 自摸`
+    /// 番种：`缺门 · 杠上开花 · 自摸`（当前版式没用上）
     pub fan_line: &'a str,
-    /// 朱批小注（竖排）：`杠后补牌`
+    /// 朱批小注：`杠后补牌`（当前版式没用上）
     pub note: &'a str,
-    /// 数据表四格：标签 + 值
+    /// 数据表四格（当前版式没用上）
     pub stats: [(&'a str, String); 4],
 }
 
-/// 拼一张海报。
-///
-/// 设计取向：这张图不该是"游戏截图 + 装饰"，而应该像**一张手填的牌谱**——
-/// 暖白纸、墨线、一栏朱丝；称号竖排在最右一栏（中文特有的竖排，横向版式做不到），
-/// 稀有称号用**朱批**（红圈 + 竖排小注）标记，而不是一个色块。
+/// 一行字"看起来"的左边界：CJK 字形自带左留白，直接按 x 画会显得缩进去
+fn optical_left(text: &str, px: f32) -> f32 {
+    use ab_glyph::{Font, FontRef, PxScale, ScaleFont, point};
+    let Ok(font) = FontRef::try_from_slice(MENU_FONT) else {
+        return 0.0;
+    };
+    let scaled = font.as_scaled(PxScale::from(px));
+    let Some(ch) = text.chars().next() else {
+        return 0.0;
+    };
+    let gid = scaled.glyph_id(ch);
+    match scaled.outline_glyph(gid.with_scale_and_position(PxScale::from(px), point(0.0, 0.0))) {
+        Some(g) => g.px_bounds().min.x,
+        None => 0.0,
+    }
+}
+
+/// 拼一张海报：照片 + 称号 + 战绩 + 二维码，就这四样。
 pub fn compose(table_rgba: &[u8], w: u32, h: u32, text: &SheetText, honor: &Honor) -> RgbaImage {
-    // 手机上这张图大概只占 380 pt 宽，1080 的图缩到 1/3：
-    // 所有字号都得按"缩完还能一眼看清"来定。所以只留四样东西——
-    // 牌桌照片、称号（最大）、一行战绩、二维码。别的全砍掉。
+    // 手机上这张图大约只占 380 pt 宽，1080 的图缩到 1/3：
+    // 字号都按"缩完还一眼看清"定，元素越少越好。
     let mut out = paper();
 
     // —— 照片：铺满顶部整宽（牌桌宽大于高，方图会裁掉两侧牌墙）
@@ -207,20 +232,10 @@ pub fn compose(table_rgba: &[u8], w: u32, h: u32, text: &SheetText, honor: &Hono
     }
     vignette(&mut photo, 0.10);
     image::imageops::replace(&mut out, &photo, 0, 0);
-    // 照片与白纸之间一道金线，别的线一概不加
     hairline(&mut out, photo_h, 0, POSTER_W, BRASS);
-    hairline(
-        &mut out,
-        photo_h + 1,
-        0,
-        POSTER_W,
-        Rgba([0xa9, 0x8b, 0x4f, 90]),
-    );
 
     // —— 称号：整张图的主角（稀有 = 朱红，普通 = 墨）
-    let title_color = if honor.rare { ZHU } else { INK };
     let size = title_size(honor.title);
-    // 照片下面留一口气，再落称号
     let title_y = photo_h as f32 + 44.0 + size * 0.92;
     draw_text_spaced(
         &mut out,
@@ -229,12 +244,11 @@ pub fn compose(table_rgba: &[u8], w: u32, h: u32, text: &SheetText, honor: &Hono
         MARGIN - optical_left(honor.title, size),
         title_y,
         size * 0.06,
-        title_color,
+        if honor.rare { ZHU } else { INK },
     );
-    // 朱红短线：称号下面压一道，别的不加
     fill_rect(&mut out, MARGIN as u32, (title_y + 34.0) as u32, 96, 6, ZHU);
 
-    // —— 战绩一行（第二重要的信息）
+    // —— 战绩一行
     draw_text_spaced(
         &mut out,
         text.caption,
@@ -245,23 +259,18 @@ pub fn compose(table_rgba: &[u8], w: u32, h: u32, text: &SheetText, honor: &Hono
         INK,
     );
 
-    // —— 二维码 + 产品名（出站用；码要大，扫得到）
-    // 码面直接画在纸上：不贴图、不加框。贴图会留下一块"背景色"的方块，
-    // 和带噪点的纸一对比就是一圈看得见的框（用户看到的就是这个）。
-    // 四周的纸（72 px，远大于规范要求的 4 个模块）就是二维码的安静区。
+    // —— 二维码直接画在纸上，右下贴边；产品名与它同底
     qr_draw(
         &mut out,
         QR_SIZE,
         POSTER_W as i32 - MARGIN as i32,
         POSTER_H as i32 - MARGIN as i32,
     );
-    // 产品名跟二维码底边对齐（不是"差不多高"，是同一个底）
     draw_text_spaced(
         &mut out,
         BRAND,
         44.0,
         MARGIN - optical_left(BRAND, 44.0),
-        // 字有 3~4 px 的收笔会落到基线下面，抬一点让"字的底"和二维码的底对齐
         (POSTER_H - MARGIN as u32 - 4) as f32,
         6.0,
         MUTED,
@@ -269,29 +278,6 @@ pub fn compose(table_rgba: &[u8], w: u32, h: u32, text: &SheetText, honor: &Hono
 
     out
 }
-
-/// 版心到画布边缘的距离（四边同一数值，眼睛才觉得齐）
-const MARGIN: f32 = 72.0;
-
-/// 一行字"看起来"的左边界：CJK 字形自带左留白，直接按 x 画会显得缩进去
-fn optical_left(text: &str, px: f32) -> f32 {
-    use ab_glyph::{Font, FontRef, PxScale, ScaleFont, point};
-    let Ok(font) = FontRef::try_from_slice(MENU_FONT) else {
-        return 0.0;
-    };
-    let scaled = font.as_scaled(PxScale::from(px));
-    let Some(ch) = text.chars().next() else {
-        return 0.0;
-    };
-    let gid = scaled.glyph_id(ch);
-    match scaled.outline_glyph(gid.with_scale_and_position(PxScale::from(px), point(0.0, 0.0))) {
-        Some(g) => g.px_bounds().min.x,
-        None => 0.0,
-    }
-}
-
-/// 二维码的目标边长（实际会取整到模块整数倍，略小一点）
-const QR_SIZE: u32 = 220;
 
 /// 称号字号：一行放得下为上限，最小保到手机上还能看清
 fn title_size(title: &str) -> f32 {
@@ -494,8 +480,8 @@ mod tests {
         SheetText {
             round: "东 圈 · 第 三 局",
             caption: "你 · 自 摸 · 4 番",
-            fan_line: "缺门 · 杠上开花 · 自摸",
-            note: "杠后补牌",
+            fan_line: "",
+            note: "",
             stats: [
                 ("番", "4".into()),
                 ("底分", "3".into()),
@@ -505,31 +491,240 @@ mod tests {
         }
     }
 
-    fn normal() -> Honor {
-        honor_for(&HonorFacts::default())
+    /// 一排"能触发某个称号"的事实，方便逐条测
+    fn all_titles() -> Vec<(&'static str, HonorFacts)> {
+        vec![
+            (
+                "杠上开花",
+                HonorFacts {
+                    you_won: true,
+                    after_kong: true,
+                    ..Default::default()
+                },
+            ),
+            (
+                "海底捞月",
+                HonorFacts {
+                    you_won: true,
+                    self_draw: true,
+                    wall_empty: true,
+                    ..Default::default()
+                },
+            ),
+            (
+                "青龙在手",
+                HonorFacts {
+                    you_won: true,
+                    fan_names: vec!["青龙"],
+                    ..Default::default()
+                },
+            ),
+            (
+                "满堂彩",
+                HonorFacts {
+                    you_won: true,
+                    fan_count: 6,
+                    ..Default::default()
+                },
+            ),
+            (
+                "三杠到底",
+                HonorFacts {
+                    your_kongs: 3,
+                    ..Default::default()
+                },
+            ),
+            (
+                "杠牌收割师",
+                HonorFacts {
+                    your_kongs: 2,
+                    ..Default::default()
+                },
+            ),
+            (
+                "坐庄自摸",
+                HonorFacts {
+                    you_won: true,
+                    dealer: true,
+                    self_draw: true,
+                    ..Default::default()
+                },
+            ),
+            (
+                "说到做到",
+                HonorFacts {
+                    you_won: true,
+                    you_declared: true,
+                    ..Default::default()
+                },
+            ),
+            (
+                "缺门道友",
+                HonorFacts {
+                    you_won: true,
+                    fan_names: vec!["缺门"],
+                    ..Default::default()
+                },
+            ),
+            (
+                "自己摸的路",
+                HonorFacts {
+                    you_won: true,
+                    self_draw: true,
+                    ..Default::default()
+                },
+            ),
+            (
+                "开门红",
+                HonorFacts {
+                    you_won: true,
+                    first_round: true,
+                    ..Default::default()
+                },
+            ),
+            (
+                "接了个炮",
+                HonorFacts {
+                    you_won: true,
+                    ..Default::default()
+                },
+            ),
+            (
+                "送温暖慈善家",
+                HonorFacts {
+                    you_dealt_in: true,
+                    dealt_in_ron: true,
+                    ..Default::default()
+                },
+            ),
+            (
+                "热心肠",
+                HonorFacts {
+                    you_dealt_in: true,
+                    ..Default::default()
+                },
+            ),
+            (
+                "杠完就放炮",
+                HonorFacts {
+                    you_dealt_in: true,
+                    your_kongs: 1,
+                    ..Default::default()
+                },
+            ),
+            (
+                "差一张先生",
+                HonorFacts {
+                    you_declared: true,
+                    ..Default::default()
+                },
+            ),
+            (
+                "开门荒庄",
+                HonorFacts {
+                    draw: true,
+                    first_round: true,
+                    ..Default::default()
+                },
+            ),
+            (
+                "守到最后的人",
+                HonorFacts {
+                    draw: true,
+                    ..Default::default()
+                },
+            ),
+            (
+                "碰碰车",
+                HonorFacts {
+                    your_pongs: 2,
+                    ..Default::default()
+                },
+            ),
+            ("牌桌上的人", HonorFacts::default()),
+        ]
     }
 
     #[test]
-    fn 海报是4比5的竖图() {
-        let p = compose(&frame(90, 1600, 900), 1600, 900, &sheet(), &normal());
-        assert_eq!(p.dimensions(), (POSTER_W, POSTER_H));
-    }
-
-    #[test]
-    fn 手机屏幕上称号要看得清() {
-        // 手机里这张图大约占 380 pt 宽，1080 的图缩到 1/3
-        for title in ["杠上开花", "杠牌收割师", "守到最后的人"] {
-            let pt = title_size(title) * 380.0 / POSTER_W as f32;
-            assert!(pt >= 34.0, "「{title}」缩到手机上只有 {pt:.1} pt，太小");
+    fn 每条称号都能被触发() {
+        for (want, facts) in all_titles() {
+            let got = honor_for(&facts);
+            assert_eq!(got.title, want, "这条规则没生效，拿到的是「{}」", got.title);
         }
     }
 
     #[test]
+    fn 称号池里没有重名也没有违禁词() {
+        let titles: Vec<&str> = all_titles().into_iter().map(|(t, _)| t).collect();
+        let mut sorted = titles.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted.len(), titles.len(), "称号重名了：{sorted:?}");
+        for t in titles {
+            assert!(!t.contains("麻将"), "称号里不能出现「麻将」：{t}");
+            assert!(!t.contains("专家") && !t.contains("大师"), "别用泛词：{t}");
+        }
+    }
+
+    #[test]
+    fn 稀有称号是少数() {
+        let rares: Vec<&str> = all_titles()
+            .into_iter()
+            .map(|(t, f)| (t, honor_for(&f)))
+            .filter(|(_, h)| h.rare)
+            .map(|(t, _)| t)
+            .collect();
+        assert!(
+            rares.len() >= 2 && rares.len() <= 5,
+            "稀有称号数量失衡：{rares:?}"
+        );
+    }
+
+    #[test]
+    fn 每个称号的每个字都在字体里() {
+        use ab_glyph::{Font, FontRef};
+        let font = FontRef::try_from_slice(MENU_FONT).expect("字体读不出来");
+        for (title, _) in all_titles() {
+            for ch in title.chars() {
+                assert!(
+                    font.glyph_id(ch).0 != 0,
+                    "「{title}」里的「{ch}」不在子集字体里"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn 手机屏幕上称号要看得清() {
+        for title in ["三杠到底", "杠完就放炮", "送温暖慈善家"] {
+            let pt = title_size(title) * 380.0 / POSTER_W as f32;
+            assert!(pt >= 34.0, "「{title}」缩到手机上只有 {pt:.1} pt");
+        }
+    }
+
+    #[test]
+    fn 海报是4比5的竖图() {
+        let p = compose(
+            &frame(90, 1600, 900),
+            1600,
+            900,
+            &sheet(),
+            &honor_for(&HonorFacts::default()),
+        );
+        assert_eq!(p.dimensions(), (POSTER_W, POSTER_H));
+    }
+
+    #[test]
     fn 照片铺在顶部而且在文字之上() {
-        let p = compose(&frame(90, 1600, 900), 1600, 900, &sheet(), &normal());
+        let p = compose(
+            &frame(90, 1600, 900),
+            1600,
+            900,
+            &sheet(),
+            &honor_for(&HonorFacts::default()),
+        );
         let photo_h = (POSTER_W as u64 * 900 / 1600) as u32;
         assert!(photo_h < POSTER_W, "照片应该宽大于高");
-        // 照片区是画面（灰），下面是纸（暖白）
         let in_photo = p.get_pixel(40, photo_h / 2);
         let in_paper = p.get_pixel(40, POSTER_H - 40);
         assert!(in_photo[0] < in_paper[0], "照片和纸要分得开");
@@ -551,7 +746,6 @@ mod tests {
             let px = p.get_pixel(x, y);
             px[0] < 110 && px[1] < 110 && px[2] < 110
         };
-        // 标题/战绩/品牌这三行字，左边的像素应该落在同一列（72 上下 ±3）
         let mut lefts = Vec::new();
         for band in [(640u32, 900u32), (900, 1000), (1180, 1340)] {
             let mut found = None;
@@ -566,7 +760,6 @@ mod tests {
         for x in &lefts {
             assert!((*x as i32 - 72).abs() <= 3, "左边界不齐：{lefts:?}");
         }
-        // 二维码右边和下边也落在 72
         let mut qr_right = 0;
         let mut qr_bottom = 0;
         for y in 1000..POSTER_H {
@@ -577,24 +770,18 @@ mod tests {
                 }
             }
         }
-        assert!(
-            (POSTER_W as i32 - 1 - qr_right as i32 - 72).abs() <= 2,
-            "二维码右距 {}≠72",
-            POSTER_W - 1 - qr_right
-        );
-        assert!(
-            (POSTER_H as i32 - 1 - qr_bottom as i32 - 72).abs() <= 2,
-            "二维码下距 {}≠72",
-            POSTER_H - 1 - qr_bottom
-        );
+        assert!((POSTER_W as i32 - 1 - qr_right as i32 - 72).abs() <= 2);
+        assert!((POSTER_H as i32 - 1 - qr_bottom as i32 - 72).abs() <= 2);
     }
 
     #[test]
     fn 稀有称号用朱红() {
-        let rare = Honor {
-            title: "杠上开花",
-            rare: true,
-        };
+        let rare = honor_for(&HonorFacts {
+            you_won: true,
+            after_kong: true,
+            ..Default::default()
+        });
+        assert!(rare.rare);
         let p = compose(&frame(90, 1600, 900), 1600, 900, &sheet(), &rare);
         let photo_h = (POSTER_W as u64 * 900 / 1600) as u32;
         let mut found = false;
@@ -614,86 +801,15 @@ mod tests {
     }
 
     #[test]
-    fn 称号按优先级取最亮的那条() {
-        let h = honor_for(&HonorFacts {
-            you_won: true,
-            after_kong: true,
-            your_kongs: 2,
-            ..Default::default()
-        });
-        assert_eq!(h.title, "杠上开花");
-        assert!(h.rare);
-
-        let h = honor_for(&HonorFacts {
-            your_kongs: 2,
-            ..Default::default()
-        });
-        assert_eq!(h.title, "杠牌收割师");
-
-        let h = honor_for(&HonorFacts {
-            you_won: true,
-            you_declared: true,
-            ..Default::default()
-        });
-        assert_eq!(h.title, "说到做到");
-
-        let h = honor_for(&HonorFacts {
-            you_dealt_in: true,
-            ..Default::default()
-        });
-        assert_eq!(h.title, "送温暖慈善家");
-
-        let h = honor_for(&HonorFacts::default());
-        assert_eq!(h.title, "牌桌上的人");
-        assert!(!h.rare);
-    }
-
-    #[test]
-    fn 称号里不出现麻将两个字() {
-        let cases = [
-            HonorFacts {
-                you_won: true,
-                after_kong: true,
-                ..Default::default()
-            },
-            HonorFacts {
-                you_won: true,
-                self_draw: true,
-                wall_empty: true,
-                ..Default::default()
-            },
-            HonorFacts {
-                your_kongs: 2,
-                ..Default::default()
-            },
-            HonorFacts {
-                you_dealt_in: true,
-                ..Default::default()
-            },
-            HonorFacts {
-                draw: true,
-                ..Default::default()
-            },
-        ];
-        for f in cases {
-            let t = honor_for(&f).title;
-            assert!(!t.contains("麻将"), "称号里不能有麻将：{t}");
-            assert!(!t.contains("专家") && !t.contains("大师"), "别用泛词：{t}");
-        }
-    }
-
-    #[test]
     fn 二维码直接画在纸上且贴住右边和下边() {
         let mut img = paper();
         let drawn = qr_draw(&mut img, QR_SIZE, 1008, 1278);
         assert!(drawn > 150, "码面太小：{drawn}");
-        // 深色模块的右下边界应该正好落在给定的右边/下边
         let mut right = 0;
         let mut bottom = 0;
         for y in 1000..1350 {
             for x in 700..1080 {
-                let px = img.get_pixel(x, y);
-                if px[0] < 100 {
+                if img.get_pixel(x, y)[0] < 100 {
                     right = right.max(x);
                     bottom = bottom.max(y);
                 }
@@ -701,7 +817,6 @@ mod tests {
         }
         assert!((right as i32 - 1008).abs() <= 2, "右边没贴住：{right}");
         assert!((bottom as i32 - 1278).abs() <= 2, "下边没贴住：{bottom}");
-        // 安静区由纸提供：码面之外还应该是纸色
         let outside = img.get_pixel(1008 + 8, 1100);
         assert!(outside[0] > 200, "码面外应该还是纸：{outside:?}");
     }
