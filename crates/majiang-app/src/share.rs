@@ -31,7 +31,9 @@ const MENU_FONT: &[u8] = include_bytes!("../../../assets/fonts/ZhuqueFangsong-Re
 #[derive(Resource, Default)]
 pub struct Poster {
     pub image: Option<Handle<Image>>,
-    pub path: Option<PathBuf>,
+    /// 海报的 PNG 字节。**不自动落盘**（用户 2026-11-21：不要自动存到数据目录），
+    /// 只有玩家点「保存」时才写文件，所以字节留在内存里。
+    pub png: Option<Vec<u8>>,
     /// 大图弹层是否打开
     pub enlarged: bool,
 }
@@ -177,24 +179,17 @@ fn draw_text(img: &mut RgbaImage, text: &str, px: f32, x: f32, y: f32, color: Rg
     }
 }
 
-/// 落盘：`~/.local/share/paidazi/share/局-时间.png`，返回路径
-pub fn save_png(data: &[u8]) -> std::io::Result<PathBuf> {
-    let dir = share_dir();
-    std::fs::create_dir_all(&dir)?;
-    let stamp = time_stamp();
-    let path = dir.join(format!("战绩-{stamp}.png"));
-    std::fs::write(&path, data)?;
-    Ok(path)
-}
-
-pub fn share_dir() -> PathBuf {
-    if let Ok(dir) = std::env::var("XDG_DATA_HOME") {
-        PathBuf::from(dir).join("paidazi").join("share")
-    } else if let Ok(home) = std::env::var("HOME") {
-        PathBuf::from(home).join(".local/share/paidazi/share")
-    } else {
-        PathBuf::from("share")
-    }
+/// 默认的保存位置（`~/图片` 或 `~/Pictures`，没有就放家目录）
+pub fn default_save_path() -> PathBuf {
+    let home = std::env::var("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("."));
+    let pictures = ["Pictures", "图片", "图片集"]
+        .iter()
+        .map(|d| home.join(d))
+        .find(|p| p.is_dir())
+        .unwrap_or_else(|| home.clone());
+    pictures.join(format!("牌搭子-战绩-{}.png", time_stamp()))
 }
 
 fn time_stamp() -> String {
@@ -207,15 +202,15 @@ fn time_stamp() -> String {
     format!("{secs}")
 }
 
-/// 让用户挑一个位置保存（zenity 有就用，没有就退回到"已经存到默认目录"）
-pub fn ask_save_as(src: &Path) -> Option<PathBuf> {
+/// 让用户挑一个位置（zenity），返回目标路径；取消就 None。
+pub fn ask_save_path(default: &Path) -> Option<PathBuf> {
     let out = std::process::Command::new("zenity")
         .args([
             "--file-selection",
             "--save",
             "--confirm-overwrite",
             "--title=保存战绩海报",
-            &format!("--filename={}", src.display()),
+            &format!("--filename={}", default.display()),
         ])
         .output()
         .ok()?;
@@ -226,7 +221,6 @@ pub fn ask_save_as(src: &Path) -> Option<PathBuf> {
     if target.is_empty() {
         return None;
     }
-    std::fs::copy(src, &target).ok()?;
     Some(PathBuf::from(target))
 }
 
@@ -265,8 +259,9 @@ mod tests {
     }
 
     #[test]
-    fn 海报目录在数据目录下() {
-        let dir = share_dir();
-        assert!(dir.ends_with("paidazi/share"), "{dir:?}");
+    fn 默认保存路径是个png() {
+        let p = default_save_path();
+        assert_eq!(p.extension().and_then(|e| e.to_str()), Some("png"));
+        assert!(p.to_string_lossy().contains("牌搭子-战绩"), "{p:?}");
     }
 }

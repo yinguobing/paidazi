@@ -167,16 +167,10 @@ fn on_capture(
         timing.done_round = true;
         return;
     }
-    let path = match share::save_png(&png) {
-        Ok(p) => {
-            info!("战绩海报：{}", p.display());
-            Some(p)
-        }
-        Err(err) => {
-            warn!("海报存不下：{err}");
-            None
-        }
-    };
+    info!(
+        "战绩海报已生成（{} KB，未落盘；点保存才写文件）",
+        png.len() / 1024
+    );
     let rgba = table_png.into_raw();
     let img = Image::new(
         bevy::render::render_resource::Extent3d {
@@ -190,7 +184,7 @@ fn on_capture(
         bevy::asset::RenderAssetUsages::default(),
     );
     poster.image = Some(images.add(img));
-    poster.path = path;
+    poster.png = Some(png);
     poster.enlarged = false;
     timing.done_round = true;
 }
@@ -521,7 +515,7 @@ fn dismiss(commands: &mut Commands, poster: &mut Poster, roots: &Query<Entity, W
         commands.entity(e).despawn();
     }
     poster.image = None;
-    poster.path = None;
+    poster.png = None;
     poster.enlarged = false;
 }
 
@@ -549,12 +543,27 @@ fn start_save(poster: &Poster, job: &mut SaveJob) {
     if job.rx.is_some() {
         return;
     }
-    let Some(src) = poster.path.clone() else {
+    let Some(bytes) = poster.png.clone() else {
         return;
     };
     let (tx, rx) = std::sync::mpsc::channel();
+    // 在后台线程里弹 zenity（阻塞式），选好路径直接把字节写过去；
+    // 不预写临时文件——用户取消了就不该在磁盘上留东西
     std::thread::spawn(move || {
-        let _ = tx.send(share::ask_save_as(&src));
+        let default = share::default_save_path();
+        let Some(target) = share::ask_save_path(&default) else {
+            let _ = tx.send(None);
+            return;
+        };
+        match std::fs::write(&target, &bytes) {
+            Ok(()) => {
+                let _ = tx.send(Some(target));
+            }
+            Err(err) => {
+                bevy::log::warn!("海报写盘失败：{err}");
+                let _ = tx.send(None);
+            }
+        }
     });
     job.rx = Some(std::sync::Mutex::new(rx));
 }
