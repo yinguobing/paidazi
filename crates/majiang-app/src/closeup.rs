@@ -71,6 +71,8 @@ pub fn trigger_closeups(
     mut close: ResMut<CloseUp>,
     table: Option<Res<Table>>,
     mut seen: Local<usize>,
+    // 上一次看到的"桌子的代次"（`Table.scene`）。换了代次说明是新一局/刚进牌局
+    mut seen_scene: Local<Option<u32>>,
     mut demo_done: Local<bool>,
     frames: Option<Res<crate::FpsMeter>>,
 ) {
@@ -81,6 +83,15 @@ pub fn trigger_closeups(
         return;
     };
     let log = &table.game.log;
+    // 刚进牌局 / 换了一局：游标直接推到日志末尾，**不重演历史**。
+    //
+    // 从存档继续时日志里已经有碰/杠，而 `seen` 是从 0 起算的 ——
+    // 第一帧就把最后一次副露当成"刚发生"，镜头一进牌局就推过去（玩家还没摸牌）。
+    if *seen_scene != Some(table.scene) {
+        *seen_scene = Some(table.scene);
+        *seen = log.len();
+        return;
+    }
     if *seen > log.len() {
         *seen = log.len();
     }
@@ -187,8 +198,22 @@ pub fn drive_closeup(
         }
         if let Ok(mut tf) = camera.single_mut() {
             *tf = match rig.as_deref() {
+                // 收尾这一帧也得走 `camera_control` 那条"基础机位 + 顶视插值"，
+                // 否则按住 Shift 顶视时来个碰/杠，收尾一帧镜头跳回斜视、下一帧再荡回去
+                // （`camera_control` 在本帧更早跑过，它写的是插值后的机位）。
                 Some(rig) => {
-                    scene::camera_transform(rig.pitch_deg, rig.height, rig.back, rig.overhead)
+                    let base =
+                        scene::camera_transform(rig.pitch_deg, rig.height, rig.back, rig.overhead);
+                    if rig.peek_t > 0.0 {
+                        let t = scene::smooth01(rig.peek_t);
+                        let peek = scene::peek_transform();
+                        let mut blended = base;
+                        blended.translation = base.translation.lerp(peek.translation, t);
+                        blended.rotation = base.rotation.slerp(peek.rotation, t);
+                        blended
+                    } else {
+                        base
+                    }
                 }
                 None => *tf,
             };

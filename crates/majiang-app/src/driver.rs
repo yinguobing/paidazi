@@ -313,7 +313,23 @@ pub fn ai_driver(
     }
     match crate::play::apply_action(&mut table, seat, action) {
         Ok(()) => table.dirty = true,
-        Err(err) => warn!("座位 {seat} 动作失败：{err}"),
+        Err(err) => {
+            // **引擎拒绝了 AI 的动作。**
+            //
+            // 以前这里只 warn 一句就完了：`pace_action` 已经 take 走，`pace_key`
+            // 却还是"这一手"，于是下一帧认为"算过了"、`pace_action` 又是 `None`
+            // —— 每帧直接 return，**整局永久停摆**，屏幕上什么都点不动，日志里
+            // 只有一行 warn（太原立四那种"全剩立牌"的死局必现）。
+            //
+            // 现在：把决策缓存清掉（下一帧重新想），并且隔半秒再试 —— 不重算的话
+            // 同一个局面会给出同一个非法动作，60 帧/秒地刷日志。同时弹一行字告诉
+            // 玩家"卡住了"，而不是让他对着不动的桌子发呆。
+            warn!("座位 {seat} 动作失败：{err}（重新决策）");
+            table.pace_key = None;
+            table.pace_action = None;
+            table.ai_timer = Timer::from_seconds(0.5, TimerMode::Once);
+            table.toast = Some((format!("电脑 {seat} 号动作被拒：{err}"), 3.0));
+        }
     }
 }
 

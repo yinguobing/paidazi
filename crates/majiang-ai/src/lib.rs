@@ -441,9 +441,16 @@ fn choose_discard(
     }
 
     match best {
-        // 极端情况（全是立牌），随便打一张能打的
+        // 极端情况（手里没有"能打"的候选）：优先打一张**没锁**的。
+        //
+        // 以前这里直接 `from_counts(&p.hand)[0]` —— 在太原立四里那张很可能正是
+        // 立牌，引擎会拒绝（"听牌前不能打"），而 `ai_driver` 拿到 Err 只会 warn，
+        // 之后既不重算也不重试：整局停在那里再也不动。
         None => {
-            let t = majiang_core::tile::from_counts(&p.hand)[0];
+            let t = candidates
+                .first()
+                .copied()
+                .unwrap_or_else(|| majiang_core::tile::from_counts(&p.hand)[0]);
             (Action::discard(t), None)
         }
         Some(choice) => (Action::discard(choice.tile), Some(choice)),

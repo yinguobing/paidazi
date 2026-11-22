@@ -713,13 +713,7 @@ pub fn apply(
             // 终端继承的 fd 上 —— Chrome 一说话就往我们的日志里写
             // `Opening in existing browser session.`、zygote 的 `Broken pipe`
             // （用户 2026-11-20 报的）。跟浏览器共用终端不是我们想要的。
-            if let Err(e) = std::process::Command::new("xdg-open")
-                .arg(HOME)
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn()
-            {
+            if let Err(e) = crate::menu::open_in_browser(HOME) {
                 warn!("打不开浏览器（{e}）");
             }
         }
@@ -866,6 +860,34 @@ fn hint_name(h: crate::hint::Hint) -> &'static str {
 
 /// 把焦点/悬停画出来：目标行加「› 」并提亮，其余压暗；同时按页切显隐、刷新规矩行。
 /// 菜单条目那条查询（Clippy：类型太长，拆个别名）
+/// 用系统浏览器打开一个网址。
+///
+/// 以前只有 `xdg-open`（Linux）。Windows 上没有这个命令，`spawn` 直接 Err ——
+/// 界面上就是"作者主页"这颗菜单项**按了没反应**，日志里一行 warn 玩家看不到。
+/// macOS 是 `open`，Windows 是 `cmd /C start`（`cmd` 自带，`start` 的第一个参数
+/// 是被打开的窗口标题，所以紧跟一个空串）。
+pub fn open_in_browser(url: &str) -> std::io::Result<std::process::Child> {
+    // **stdio 全接 /dev/null**：浏览器会继承我们这桌终端继承的 fd，一说话就往日志里
+    // 写 `Opening in existing browser session.` / zygote 的 `Broken pipe`（用户 2026-11-20 报的）。
+    let mut cmd = if cfg!(target_os = "windows") {
+        let mut c = std::process::Command::new("cmd");
+        c.args(["/C", "start", ""]).arg(url);
+        c
+    } else if cfg!(target_os = "macos") {
+        let mut c = std::process::Command::new("open");
+        c.arg(url);
+        c
+    } else {
+        let mut c = std::process::Command::new("xdg-open");
+        c.arg(url);
+        c
+    };
+    cmd.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

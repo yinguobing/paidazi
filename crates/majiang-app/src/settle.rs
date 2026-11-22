@@ -708,9 +708,13 @@ pub fn in_toggle_band(along: f32, radial: f32) -> bool {
 /// 点那块地方本身。判定用"射线打到桌面再换算到赢家本地坐标"，不依赖实体拾取：
 /// 结算时手牌本来就不可点，实体拾取那套用不上，而这块区域是一块固定的矩形。
 pub fn click_toggle_view(
+    state: Res<State<crate::AppState>>,
     mouse: Res<ButtonInput<MouseButton>>,
     windows: Query<&Window, With<PrimaryWindow>>,
-    cameras: Query<(&Camera, &GlobalTransform), Without<crate::boot::WarmProbeCamera>>,
+    // 只认**主相机**。以前是 `iter().next()`（随便一台，`Without<WarmProbeCamera>`
+    // 之后就剩主相机和手牌层相机），靠 archetype 顺序碰运气 —— 拿到手牌层那台，
+    // 换算出来的射线指向桌面外面，点哪都不翻。
+    cameras: Query<(&Camera, &GlobalTransform), With<crate::scene::MainCamera>>,
     mut table: ResMut<Table>,
     mut view: ResMut<SettleView>,
 ) {
@@ -719,7 +723,13 @@ pub fn click_toggle_view(
         view.round = table.series.round_no;
         view.plaques = std::env::var("MJ3D_SETTLE_VIEW").is_ok_and(|v| v == "plaques");
     }
-    if table.game.phase != Phase::Ended || !mouse.just_pressed(MouseButton::Left) {
+    // **只在牌局里**。这一组系统的门禁是"有局"（`Table` + `Live`），而回菜单时
+    // 那一局是故意留着的（再点「继续」还是它）—— 于是坐在菜单里点「设置」，
+    // 射线打进赢家弃牌带，`view.switch` 被翻一次；回到牌局结算画面，视图已经自己变过了。
+    if *state.get() != crate::AppState::Play
+        || table.game.phase != Phase::Ended
+        || !mouse.just_pressed(MouseButton::Left)
+    {
         return;
     }
     let Some(window) = windows.single().ok() else {

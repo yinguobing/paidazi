@@ -590,6 +590,19 @@ pub fn toss_on_deal(
     let Some(table) = table.as_mut() else {
         return;
     };
+    if table.dice_toss.is_none() {
+        return;
+    }
+    // **等牌墙立起来再掷。**
+    //
+    // `begin_deal` 在 `start_round` 里就登记了骰子，可换局时中间还隔着"收桌"
+    // （0.75 s × 动画倍率）——墙要等收桌演完、`sync_scene` 第一次拿到 `DealPlan`
+    // 那一帧才开始升。倒计时若从登记那一刻起算，第 2 局起的骰子就早了一个收桌的
+    // 时间：墙还没长到一半，骰子已经砸在桌上了（用户 2026-11-22 的要求是
+    // "牌墙立好之后才掷"）。`table.deal` 被取走 = 墙开始升的那一帧。
+    if table.deal.is_some() {
+        return;
+    }
     let Some(dice) = table.dice_toss.take() else {
         return;
     };
@@ -608,6 +621,7 @@ pub fn toss_on_deal(
     }
     spawn_dice(&mut commands, dice, &dice_assets);
     // 骰子在牌墙立起来之后才落下：计时从"墙升完"那一刻算 0
+    // （`t = -WALL_RISE`：墙升满的那一刻 t 正好归零）
     roll.dice = Some(dice);
     roll.t = -crate::deal::WALL_RISE;
     roll.spawned = true;

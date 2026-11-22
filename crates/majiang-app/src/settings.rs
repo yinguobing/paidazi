@@ -37,16 +37,26 @@ impl Settings {
             };
             let value = value.trim();
             match key.trim() {
-                "ai_delay_ms" => s.ai_delay_ms = value.parse::<f32>().ok(),
-                "sfx_volume" => s.sfx_volume = value.parse::<f32>().ok(),
-                "voice_volume" => s.voice_volume = value.parse::<f32>().ok(),
-                "ambience_volume" => s.ambience_volume = value.parse::<f32>().ok(),
+                "ai_delay_ms" => s.ai_delay_ms = Self::number(value),
+                "sfx_volume" => s.sfx_volume = Self::number(value),
+                "voice_volume" => s.voice_volume = Self::number(value),
+                "ambience_volume" => s.ambience_volume = Self::number(value),
                 "hint" => s.hint = Some(crate::hint::Hint::parse(Some(value))),
-                "fps_cap" => s.fps_cap = value.parse::<f32>().ok(),
+                "fps_cap" => s.fps_cap = Self::number(value),
                 _ => {}
             }
         }
         s
+    }
+
+    /// 手写的数字：只收**有限**值。
+    ///
+    /// `"NaN".parse::<f32>()` 和 `"inf".parse::<f32>()` 都是 `Ok` —— 照收的话
+    /// `fps_cap=NaN` 会让帧率上限那边 `Duration::from_secs_f32(1.0 / NaN)` 直接
+    /// panic（NaN 参与比较永远 false，`fps <= 0.0` 那道闸门关不上）。
+    /// 模块开头的承诺是"手改坏了不该让游戏起不来"，NaN 是反例。
+    fn number(value: &str) -> Option<f32> {
+        value.parse::<f32>().ok().filter(|v| v.is_finite())
     }
 
     /// 写成文本。只写非空项。
@@ -107,7 +117,8 @@ pub fn save_to(path: &std::path::Path, settings: &Settings) {
     {
         return;
     }
-    let _ = std::fs::write(path, settings.to_text());
+    // 原子写：设置写一半坏掉不该留下半截文件（读侧容错，但能不留就不留）
+    let _ = crate::paths::write_atomic(path, settings.to_text().as_bytes());
 }
 
 #[cfg(test)]

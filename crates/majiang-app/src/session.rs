@@ -149,6 +149,8 @@ pub fn table_from_saved(saved: &Saved) -> Option<Table> {
         saved.record.seed
     );
     let mut table = Table::new(game, crate::tuning::tuning().autoplay, false);
+    // 这一桌的规矩从牌谱里带回来（换局时照抄，别再去读环境变量）
+    table.rule_key = crate::play::rule_key_of(&saved.record.rule);
     table.record = saved.record.clone();
     table.series.round_no = saved.round_no;
     table.series.zhuang_done = saved.zhuang_done;
@@ -216,7 +218,12 @@ pub fn enter_play(
     mut plates: Query<&mut crate::mechanism::Plate>,
     mut resume: ResMut<PendingResume>,
 ) {
-    match plan_enter(table.is_some(), fresh.0, resume.0.is_some()) {
+    // `MJ3D_AUTOSTART` / `MJ3D_FAST` 是"撤了加载屏就开局"的验收开关 —— 它跳过了菜单，
+    // 也就跳过了"要不要继续"这一步。不强制新开的话，磁盘上任何一份旧档都会被
+    // **悄悄接着打**：`MJ3D_SEED` / `MJ3D_DICE` 全部失效，截图和录像拍的是上一局的残局，
+    // 而且看起来一切正常（日志里只有一行「从存档继续」）。验收要的是可复现的新局。
+    let want_fresh = fresh.0 || crate::tuning::tuning().autostart;
+    match plan_enter(table.is_some(), want_fresh, resume.0.is_some()) {
         // 1）继续：旧局还在（可能是启动时预载的），什么都不用建（镜头由 `enter_play_camera` 摆）
         EnterAction::ResumeInMemory => {
             fresh.0 = false;
@@ -632,17 +639,7 @@ mod tests {
         // 拿掉"有局"：链就不该跑（`Table` 还在也一样 —— 判据是 `Live`）
         app.world_mut().remove_resource::<Live>();
         app.world_mut().resource_mut::<Hit>().0 = false;
-        eprintln!(
-            "移除后 Live 在? {}",
-            app.world().get_resource::<Live>().is_some()
-        );
-        eprintln!("更新前 Hit = {}", app.world().resource::<Hit>().0);
         app.update();
-        eprintln!("更新后 Hit = {}", app.world().resource::<Hit>().0);
-        eprintln!(
-            "更新后 Live 在? {}",
-            app.world().get_resource::<Live>().is_some()
-        );
         assert!(!app.world().resource::<Hit>().0, "没局时这条链不该跑");
     }
 }

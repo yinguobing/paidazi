@@ -1226,7 +1226,14 @@ pub fn animate_entry(time: Res<Time>, mut tiles: TileEntryQuery) {
                 *visibility = want;
             }
             let t = (appear.elapsed - appear.delay).max(0.0);
-            let k = t / appear.dur;
+            // 时长为 0（`MJ3D_ANIM_SCALE=0` / `MJ3D_SLIDE_MS=0`）时 `0/0 = NaN`：
+            // `f32::clamp` 对 NaN 原样返回，NaN 一路写进 Transform 以后这一整段
+            // 延迟内牌都是不可见的。0 就是"立刻到终点"。
+            let k = if appear.dur > 0.0 {
+                t / appear.dur
+            } else {
+                1.0
+            };
             let pos = appear_pos_arc(view.base, appear.offset, appear.arc, k);
             if pose.pos != Some(pos) {
                 pose.pos = Some(pos);
@@ -1243,7 +1250,8 @@ pub fn animate_entry(time: Res<Time>, mut tiles: TileEntryQuery) {
             slide.elapsed += dt;
             // 还没轮到它：先钉在起点不动（让位得等摸牌入场，别抢在上家弃牌前面）
             let t = (slide.elapsed - slide.delay).max(0.0);
-            let pos = slide_pos(slide.from, view.base, t / slide.dur, slide.arc);
+            let k = if slide.dur > 0.0 { t / slide.dur } else { 1.0 };
+            let pos = slide_pos(slide.from, view.base, k, slide.arc);
             if pose.pos != Some(pos) {
                 pose.pos = Some(pos);
             }

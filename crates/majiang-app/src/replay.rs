@@ -11,7 +11,7 @@
 
 use majiang_core::engine::{Action, Game, SeatSpec};
 use majiang_core::rules::Rules;
-use majiang_core::tile::Tile;
+use majiang_core::tile::{TILE_TYPES, Tile};
 use serde_json::{Value, json};
 
 /// 一条动作：谁、做了什么。
@@ -84,9 +84,11 @@ impl Record {
 
     pub fn from_json(v: &Value) -> Option<Self> {
         let mut rec = Record::new(
-            v["seed"].as_u64()? as u32,
-            v["dealer"].as_u64()? as usize,
-            v["circle"].as_u64().unwrap_or(0) as usize,
+            // 数字一律走 `try_from`：`as u32` / `as u8` 是**静默截断**，
+            // 一个 4294967303 会变成 7 —— 不报错，只是重放出来另一副牌。
+            u32::try_from(v["seed"].as_u64()?).ok()?,
+            seat_from_json(&v["dealer"])?,
+            usize::try_from(v["circle"].as_u64().unwrap_or(0)).ok()?,
             v["rule"].as_str().unwrap_or("shanxi"),
         );
         rec.hash = v["hash"].as_str().unwrap_or("").to_string();
@@ -98,7 +100,7 @@ impl Record {
         });
         for s in v["steps"].as_array()? {
             rec.steps.push(Step {
-                seat: s["s"].as_u64()? as usize,
+                seat: seat_from_json(&s["s"])?,
                 action: action_from_json(&s["a"])?,
             });
         }
@@ -173,14 +175,20 @@ fn action_from_json(v: &Value) -> Option<Action> {
     use majiang_core::engine::KongKind;
     Some(match v["type"].as_str()? {
         "discard" => Action::Discard {
-            tile: Tile::new(v["tile"].as_u64()? as u8),
+            tile: tile_from_json(&v["tile"])?,
             declare: v["declare"].as_bool().unwrap_or(false),
         },
         "win" => Action::Win,
         "pong" => Action::Pong,
         "pass" => Action::Pass,
         "kong" => Action::Kong {
-            tile: v["tile"].as_u64().map(|n| Tile::new(n as u8)),
+            // 杠可以没有具体牌（暗杠只记"我杠了"），所以"没有这个字段"是合法的；
+            // 但**写了却越界**就是坏档 —— 不能悄悄降级成 `None`（那会被当成暗杠，
+            // 重放出来多出一副刻子）。
+            tile: match v.get("tile") {
+                None | Some(Value::Null) => None,
+                Some(raw) => Some(tile_from_json(raw)?),
+            },
             kind: v["kind"].as_str().map(|k| match k {
                 "added" => KongKind::Added,
                 "concealed" => KongKind::Concealed,
@@ -189,6 +197,26 @@ fn action_from_json(v: &Value) -> Option<Action> {
         },
         _ => return None,
     })
+}
+
+/// JSON 里的牌编号（0 基，0..34）。
+///
+/// **不能直接 `Tile::new`**：那是 `assert!(id < 34)`，注释写的是"牌 id 越界是编程
+/// 错误，不是运行时输入"—— 可这里恰恰是运行时输入（牌谱文件、`MJ3D_REPLAY`、
+/// 别的工具转出来的档）。送一个 34 进去，`继续对局` 在**启动时** panic，
+/// 玩家看到的是"游戏打不开了"。
+///
+/// 越界就当这份牌谱坏了（`?` → `None` → "牌谱字段不全"）：宁可没有这一局，
+/// 也不能让一个数字把程序带走。
+fn tile_from_json(v: &Value) -> Option<Tile> {
+    let id = u8::try_from(v.as_u64()?).ok()?;
+    (id < TILE_TYPES as u8).then(|| Tile::new(id))
+}
+
+/// 座位号（0..4）。越界的座位会走到 `players[seat]` 上去 —— 同样是 panic 而不是报错。
+fn seat_from_json(v: &Value) -> Option<usize> {
+    let seat = usize::try_from(v.as_u64()?).ok()?;
+    (seat < 4).then_some(seat)
 }
 
 /// 牌谱存放目录：`$XDG_DATA_HOME/majiang-3d`（Windows：`%LOCALAPPDATA%\majiang-3d`）。
@@ -202,7 +230,8 @@ pub fn save_to(record: &Record, path: &std::path::Path) -> Result<(), String> {
         std::fs::create_dir_all(dir).map_err(|e| format!("建目录失败：{e}"))?;
     }
     let text = serde_json::to_string_pretty(&record.to_json()).map_err(|e| e.to_string())?;
-    std::fs::write(path, text + "\n").map_err(|e| format!("写牌谱失败：{e}"))
+    crate::paths::write_atomic(path, (text + "\n").as_bytes())
+        .map_err(|e| format!("写牌谱失败：{e}"))
 }
 
 /// 存一份牌谱，返回写到哪里。
@@ -215,7 +244,8 @@ pub fn save(record: &Record) -> Result<std::path::PathBuf, String> {
         .unwrap_or(0);
     let path = dir.join(format!("牌谱-{stamp}.json"));
     let text = serde_json::to_string_pretty(&record.to_json()).map_err(|e| e.to_string())?;
-    std::fs::write(&path, text + "\n").map_err(|e| format!("写牌谱失败：{e}"))?;
+    crate::paths::write_atomic(&path, (text + "\n").as_bytes())
+        .map_err(|e| format!("写牌谱失败：{e}"))?;
     Ok(path)
 }
 
@@ -285,6 +315,38 @@ mod tests {
         let text = serde_json::to_string(&rec.to_json()).unwrap();
         let back = Record::from_json(&serde_json::from_str(&text).unwrap()).unwrap();
         assert_eq!(back, rec);
+    }
+
+    /// 牌谱里的数字越界：**当这份牌谱坏了**，不许 panic。
+    ///
+    /// 踩过：`action_from_json` 直接把 JSON 里的数字送进 `Tile::new`，而那是
+    /// `assert!(id < 34)`（注释写"牌 id 越界是编程错误，不是运行时输入"）——
+    /// 可牌谱恰恰是运行时输入。外部工具用 1 基编号（1..=34）、手改、文件损坏，
+    /// 只要有一个 34，启动读档就 panic：**游戏直接打不开**。
+    #[test]
+    fn 牌谱里的越界数字算坏档不panic() {
+        let bad = |steps: &str| {
+            format!(r#"{{"v":1,"seed":7,"dealer":2,"circle":0,"rule":"yuci","steps":[{steps}]}}"#)
+        };
+        let parse = |text: &str| Record::from_json(&serde_json::from_str(text).unwrap());
+
+        // 34 = 1 基编号的最后一张；300 是随便乱写
+        assert!(parse(&bad(r#"{"s":0,"a":{"type":"discard","tile":34}}"#)).is_none());
+        assert!(parse(&bad(r#"{"s":0,"a":{"type":"discard","tile":300}}"#)).is_none());
+        assert!(parse(&bad(r#"{"s":0,"a":{"type":"kong","tile":34}}"#)).is_none());
+        // 座位越界同样不许进 `players[seat]`
+        assert!(parse(&bad(r#"{"s":4,"a":{"type":"pass"}}"#)).is_none());
+        // 合法的照收
+        let ok = parse(&bad(r#"{"s":3,"a":{"type":"discard","tile":33}}"#)).expect("合法牌谱");
+        assert_eq!(ok.steps.len(), 1);
+    }
+
+    /// 种子比 `u32::MAX` 大：`as u32` 会**静默截断**成另一个种子（另一副牌），
+    /// 只有一句 WARN 说指纹不一致。现在直接判坏档。
+    #[test]
+    fn 牌谱里的种子越界算坏档() {
+        let text = r#"{"v":1,"seed":4294967303,"dealer":0,"circle":0,"rule":"shanxi","steps":[]}"#;
+        assert!(Record::from_json(&serde_json::from_str(text).unwrap()).is_none());
     }
 
     /// 自播一整局再重放：`auto_play` 用的动作跟录下来的是同一套。

@@ -44,6 +44,19 @@ fn shuffle_seed(round_no: u32) -> u32 {
 }
 
 /// 规则预设：菜单选的优先，命令行/默认值兜底（`MJ3D_RULE`）。
+/// 规矩名 → `Rules::preset` 认的那个键（`&'static str`，好存进 `Table`）。
+///
+/// 牌谱里存的是**这个名字**，重放时 `Rules::preset(&record.rule)` 按它取规矩。
+/// 直接存 `Rules { name }` 那个显示名（"山西麻将"）是不行的 —— preset 不认。
+pub fn rule_key_of(key: &str) -> &'static str {
+    match key {
+        "taiyuan" => "taiyuan",
+        "yuci" => "yuci",
+        "changzhi" => "changzhi",
+        _ => "shanxi",
+    }
+}
+
 fn rules_from(key: &str) -> Rules {
     let rules = Rules::preset(key).unwrap_or_else(|| {
         warn!("未知规则 {key}，用山西");
@@ -111,6 +124,11 @@ pub struct Table {
     pub toast: Option<(String, f32)>,
     pub autoplay: bool,
     pub result_logged: bool,
+    /// 这一桌的规矩（`Rules::preset` 的键：`shanxi` / `taiyuan` / `yuci` / `changzhi`）。
+    ///
+    /// 存在桌上而不是每局重读 `tuning().rule`：那是**环境变量**，菜单里选的规矩
+    /// 根本不在里面。换局时重读一次，第 2 局起的牌谱就记成山西 —— 重放换规矩。
+    pub rule_key: &'static str,
     /// 开局发牌动画的计划。重建场景时演一次，演完取走。
     pub deal: Option<DealPlan>,
     /// 这一局还没掷的骰子（`begin_deal` 里塞进来，`dice_scene` 负责生成实体）
@@ -147,6 +165,7 @@ impl Table {
             toast: None,
             autoplay,
             result_logged: false,
+            rule_key: "shanxi",
             deal: None,
             dice_toss: None,
             hold,
@@ -190,6 +209,7 @@ pub fn start_game(
                         record.seed
                     );
                     let mut table = Table::new(game, tuning().autoplay, false);
+                    table.rule_key = rule_key_of(&record.rule);
                     table.record = record;
                     // 装世界这件事只走 `session::install_game` —— 顺手把音量设置也带上
                     crate::session::install_game(commands, asset_server, boot, table);
@@ -280,6 +300,9 @@ pub fn start_game(
     // 发牌动画不在这儿挂：开局那一秒 3D 还可能画不出来（黑屏），
     // 由加载界面（boot）等到画面真的出来之后再 begin_deal
     let mut table = Table::new(game, tuning().autoplay, true);
+    // 记住这一桌用的规矩：换局时照抄（牌谱里也要记这个，不是 `tuning().rule` ——
+    // 那是环境变量，菜单里选的规矩不在里面）
+    table.rule_key = rule_key_of(rule_key);
     // `MJ3D_ROUND=12` 直接从第 13 局开打（验收侧板上的两位数/三位数字）
     table.series.round_no = tuning().round;
     // `MJ3D_DRAW_DEMO=1`：开局就摆成荒庄 —— 真荒庄要把牌墙摸穿，验收时等不起
@@ -287,7 +310,8 @@ pub fn start_game(
         table.game.result = Some(RoundResult::Draw);
         table.game.phase = majiang_core::engine::Phase::Ended;
     }
-    table.record = crate::replay::Record::new(seed, dealer, tuning().circle, tuning().rule.clone());
+    table.record =
+        crate::replay::Record::new(seed, dealer, tuning().circle, table.rule_key.to_string());
     table.record.dice = Some(dice);
     // 装世界只有一份清单（见 `session::install_game`）：牌局 + 音效库 + 环境声 +
     // 念牌音 + 混音(带玩家设置) + 时钟。以前这段在这里、重放分支、
@@ -520,7 +544,12 @@ fn start_round(table: &mut Table, dealer: usize, circle: usize) {
     // （用户 2026-11-18："我胡牌，为何扣我5分"——那张截图里我明明是赢家）。
     // 累计只在 `Series::carry` 里攒，显示的时候由 `scores()` 相加。
 
-    table.record = crate::replay::Record::new(seed, dealer, circle, tuning().rule.clone());
+    table.record = crate::replay::Record::new(seed, dealer, circle, table.rule_key.to_string());
+    // 骰子（开牌位置）也得记进牌谱 —— 忘了这一行，第 2 局起的每一份存档/牌谱
+    // 重放出来都是**没切过的那副墙**：手牌、弃牌全变（`Record::replay` 用
+    // `Game::with_dice(…, self.dice)`，`None` 就是不转墙）。`start_game` 那边写了，
+    // 这里漏了整整一版。
+    table.record.dice = Some(dice);
     table.game = game;
     table.declare_mode = false;
     table.hover = None;
@@ -528,6 +557,11 @@ fn start_round(table: &mut Table, dealer: usize, circle: usize) {
     table.result_logged = false;
     begin_deal(table, deal);
     table.ai_timer.reset();
+    // 决策缓存也要清：`pace_key` 是 `(座位, 类型, 日志长度)`，新一局日志从 0 开始，
+    // 万一第一手就结束（庄家天胡），键会和上一局撞上 —— 撞上以后 `ai_driver` 每帧
+    // 都认为"这一手算过了"，`pace_action` 是 `None`，于是永远 return：牌局卡死。
+    table.pace_key = None;
+    table.pace_action = None;
 }
 
 /// "东圈 · 第 3 局"：圈和局是一将里最先要看的两件事。
@@ -602,6 +636,10 @@ pub type RoundDebris = (
     // 骰子：换局由 `dice_scene::toss_on_deal` 收，但"回菜单重新开一局"这条路
     // 根本不走换局，桌面上那两颗会孤零零留在菜单里
     With<crate::dice_scene::Die>,
+    // 胡牌烟花：`update_sparks` 只在牌局里跑，离开牌局就没人再动它们 ——
+    // 不在这儿收掉，回菜单会看见一堆亮色小方块**冻在桌心上方**，
+    // 换局时又会跟着新一局继续飞（寿命最长 1.4 s，庆祝中途按 Esc 就能撞上）
+    With<crate::motion::Spark>,
 );
 
 /// 收掉一局留下的东西（实体先收集好再传进来，方便在别的系统里复用）。

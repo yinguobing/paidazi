@@ -735,10 +735,22 @@ fn press_fill(action: ButtonAction) -> Color {
 /// 高亮留给 M8 打磨：现在只有"按下去发生什么"，没有"看起来按得下去"。
 pub fn update_bar_layout(
     windows: Query<&Window, With<PrimaryWindow>>,
+    // 默认构建里**没有**这条 2D 按钮栏（动作用桌上的 3D 筹码，见 `chips.rs`）
+    bars: Query<Entity, With<BarRoot>>,
     table: Res<Table>,
     gate: Res<crate::flow::BoardGate>,
     mut layout: ResMut<BarLayout>,
 ) {
+    // 没有 2D 栏就等于没有这块地方：命中矩形必须清空。
+    //
+    // 不清的话，屏幕下方 22% 那一条到处是**看不见的按钮**：`handle_clicks` 照样
+    // 按矩形派发（莫名其妙地「过」/「胡」/「下一局」），`input::click_select` 又用
+    // `cursor_on_bar` 把那一带的牌点击全挡掉 —— 玩家点自己的手牌没反应，
+    // 点空台面反而触发动作。
+    if bars.is_empty() {
+        layout.rects.clear();
+        return;
+    }
     let Ok(window) = windows.single() else {
         return;
     };

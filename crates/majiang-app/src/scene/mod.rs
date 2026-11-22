@@ -1244,23 +1244,11 @@ fn spawn_room(
     // 放玩家身后的话，照亮的地板全在画面外，等于没加。
     commands.spawn((
         PointLight {
-            // 远处的一点灯：只要让人相信"那边还有别的东西"，别抢桌上这盏
-            intensity: 12_000.0,
-            color: Color::srgb(1.0, 0.84, 0.66),
-            range: 12.0,
-            shadow_maps_enabled: false,
-            ..default()
-        },
-        Transform::from_xyz(-2.2, FLOOR_Y + 2.4, -2.6),
-        RenderLayers::layer(0),
-    ));
-
-    // 屋子里的灯：挂在**画面能看到的那一侧**（桌子远端上方）。
-    // 放玩家身后的话，照亮的地板全在画面外，等于没加。
-    commands.spawn((
-        PointLight {
-            // 远处的一点灯：只要让人相信"那边还有别的东西"，别抢桌上这盏
-            intensity: 12_000.0,
+            // 远处的一点灯：只要让人相信"那边还有别的东西"，别抢桌上这盏。
+            // 24_000 = 原来那两盏一模一样的光（同一个位置、同一个颜色）加起来：
+            // 它们是复制粘贴出来的两盏，点光源是叠加的，合并以后画面没有任何变化，
+            // 只是少一个实体。（删掉一盏而不加档，地板会暗一半。）
+            intensity: 24_000.0,
             color: Color::srgb(1.0, 0.84, 0.66),
             range: 12.0,
             shadow_maps_enabled: false,

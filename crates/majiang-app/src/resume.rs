@@ -55,7 +55,9 @@ pub fn save(saved: &Saved) -> Option<std::path::PathBuf> {
             "match_over": saved.match_over,
         }
     });
-    std::fs::write(&path, serde_json::to_string_pretty(&v).ok()?).ok()?;
+    let text = serde_json::to_string_pretty(&v).ok()?;
+    // 原子写：写一半出事不能把上一份存档先截断（见 `paths::write_atomic`）
+    crate::paths::write_atomic(&path, text.as_bytes()).ok()?;
     Some(path)
 }
 
@@ -64,26 +66,29 @@ pub fn load() -> Option<Saved> {
     let path = path()?;
     let text = std::fs::read_to_string(path).ok()?;
     let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+    // 版本号以前是写了不读：新版本写的档被旧版本打开，字段对不上也能"继续"。
+    // 现在只认 1 —— 以后的格式变了就改这个数，旧版本会老老实实说"没有存档"。
+    if v.get("version")?.as_u64()? != 1 {
+        return None;
+    }
     let record = Record::from_json(v.get("record")?)?;
     // 先试着重放一遍：引擎行为变过 / 文件被改过就当没有存档
     record.replay().ok()?;
-    let series = v.get("series");
+    // `series` 是同一版就开始写的，缺了就是文件坏了。以前这里 `unwrap_or(0)`，
+    // 一份丢了字段的档会被当成"第 1 局、四家不欠账"接着打 —— 局数和分数当场倒退。
+    let series = v.get("series")?;
     Some(Saved {
         record: record.clone(),
-        round_no: series
-            .and_then(|s| s.get("round_no"))
-            .and_then(|x| x.as_u64())
-            .unwrap_or(0) as u32,
+        // 后面这几个字段照旧给默认值：少一个 `match_over` 不该让整份档作废，
+        // 但 `series` 这一层不能缺（缺了说明文件被截断/改坏了）。
+        round_no: series.get("round_no").and_then(|x| x.as_u64()).unwrap_or(0) as u32,
         zhuang_done: series
-            .and_then(|s| s.get("zhuang_done"))
+            .get("zhuang_done")
             .and_then(|x| x.as_u64())
             .unwrap_or(0) as usize,
         carry: {
             let mut carry = [0i32; 4];
-            if let Some(arr) = series
-                .and_then(|s| s.get("carry"))
-                .and_then(|x| x.as_array())
-            {
+            if let Some(arr) = series.get("carry").and_then(|x| x.as_array()) {
                 for (i, v) in arr.iter().take(4).enumerate() {
                     carry[i] = v.as_i64().unwrap_or(0) as i32;
                 }
@@ -91,7 +96,7 @@ pub fn load() -> Option<Saved> {
             carry
         },
         match_over: series
-            .and_then(|s| s.get("match_over"))
+            .get("match_over")
             .and_then(|x| x.as_bool())
             .unwrap_or(false),
     })
