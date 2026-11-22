@@ -414,6 +414,21 @@ pub fn run() {
     // 顺序照抄原来在牌局链里的相对次序：重建 → 标记 → 入场/抬起 → 顶视滑动 → 写 Transform。
     // 额外钉两条："声音先起"（重建要用这一帧的 `AudioClock`）、"输入先落"
     // （`animate_lift` 读的是这一帧的悬停状态）。
+    // 骰子：建一次资源（网格/材质/落地声），每局由 `toss_on_deal` 抛。
+    // 单独一组：主链的元组已经到 Bevy 的上限（21 个），再塞会编译不过。
+    app.add_systems(
+        Update,
+        (
+            dice_scene::load_dice_assets,
+            dice_scene::toss_on_deal,
+            dice_scene::animate_dice,
+            dice_scene::push_in_on_landing,
+        )
+            .chain()
+            .run_if(is_table)
+            .run_if(in_state(AppState::Play)),
+    );
+
     app.add_systems(
         Update,
         (
