@@ -243,6 +243,18 @@ type RootQuery<'w, 's> = Query<
     ),
 >;
 
+/// 装饰线跟着文字一起淡。单独一条系统：`sync_menu` 的参数已经到 Bevy 的上限。
+pub fn fade_menu_deco(nav: Res<MenuNav>, mut deco: Query<(&MenuDeco, &mut BackgroundColor)>) {
+    let k = nav.fade.clamp(0.0, 1.0);
+    for (base, mut bg) in &mut deco {
+        let want = bevy::color::Srgba::from(bg.0).with_alpha(base.0 * k);
+        let want = Color::from(want);
+        if bg.0 != want {
+            bg.0 = want;
+        }
+    }
+}
+
 /// 把焦点/悬停画出来：目标行提亮、行首出 `›`，其余压暗；同时按页切显隐、刷新标题，
 /// 设置页还要刷「刻度条 + 当前值」，规矩页要刷底部那行说明。
 ///

@@ -269,6 +269,9 @@ pub fn run() {
             menu::fade_menu_post,
             menu::sync_version,
             menu::sync_menu,
+            // 装饰线跟着文字淡。**必须排在 sync_menu 之后**：它读 `nav.fade`，
+            // 早一帧就会比文字慢一拍（用户 2026-11-22 报的"细线消失得更慢"）
+            menu::fade_menu_deco,
         )
             .chain()
             .run_if(in_state(AppState::Menu)),

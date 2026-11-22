@@ -35,7 +35,7 @@ pub use lamp::{
     fade_menu_overlay, fade_menu_post, sway_lamp,
 };
 pub use room::{enter, exit};
-pub use ui::{menu_input, sync_menu, sync_sideboard, sync_version, tune_keys};
+pub use ui::{fade_menu_deco, menu_input, sync_menu, sync_sideboard, sync_version, tune_keys};
 
 use crate::tuning::tuning;
 
@@ -390,6 +390,13 @@ pub struct MenuPageRoot(pub u8);
 /// 那一行大标题（首页「麻将」，二级页是自己的名字）
 #[derive(Component)]
 pub struct MenuTitle;
+
+/// 菜单里的装饰线（标题下的铜线、刻度上的 100% 线）。
+///
+/// 值是不淡出时的 alpha；`fade_menu_deco` 按 `nav.fade` 乘上去 —— 文字淡到 0 时
+/// 这些线也必须一起消失（用户 2026-11-22："菜单里的分割线不会随着菜单文字消失"）。
+#[derive(Component)]
+pub struct MenuDeco(pub f32);
 
 /// 设置页的条目字面：带上当前值，一眼能看出调到多少
 pub fn item_label(act: MenuAct, settings: &MenuSettings, rule: usize) -> String {

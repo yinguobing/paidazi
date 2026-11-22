@@ -604,7 +604,10 @@ fn spawn_text(
             TextColor(TEXT),
             TextLayout::new(Justify::Left, LineBreak::WordBoundary),
         ));
+        // 标题下面那道铜线。**必须带 `MenuDeco`**：文字是按 `nav.fade` 淡的，
+        // 这道线以前什么都不带，于是字没了它还在（用户 2026-11-22 报的）。
         root.spawn((
+            MenuDeco(1.0),
             Node {
                 width: px(150),
                 height: px(1),
@@ -746,6 +749,7 @@ fn spawn_text(
                                 ));
                                 // 100% 刻度线：音量上限是 150%，没这根线 100% 看着像"没满"
                                 track.spawn((
+                                    MenuDeco(0.55),
                                     Node {
                                         position_type: PositionType::Absolute,
                                         left: percent(66.67),
