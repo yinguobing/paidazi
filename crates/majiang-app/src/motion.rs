@@ -263,8 +263,12 @@ pub fn sync_scene(
         && gate.pieces
         && let Some(at) = shuffle_at.as_mut()
     {
+        // 洗牌声要等到**真正开始发牌**那一刻：中间还夹着掷骰子（`lead_in`）。
+        // 以前只算 WALL_RISE + DEAL_GAP，骰子一加进来，洗牌声就和骰子落地声撞在一起。
+        let lead_in = deal.as_ref().map(|d| d.lead_in).unwrap_or(0.0);
         at.0 = Some(
-            time.elapsed_secs() + (crate::deal::WALL_RISE + crate::deal::DEAL_GAP) * anim_scale(),
+            time.elapsed_secs()
+                + (crate::deal::WALL_RISE + crate::deal::DEAL_GAP + lead_in) * anim_scale(),
         );
     }
     // 第一局/重开一将：没有"收桌"那一段（`finish_round_change` 不会替我们起发牌），

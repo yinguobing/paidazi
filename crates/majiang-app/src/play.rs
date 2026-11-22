@@ -314,6 +314,12 @@ pub fn begin_deal(table: &mut Table, plan: DealPlan) {
     if !deal_animation_on() {
         return;
     }
+    // 骰子要在牌墙立起来之后才掷，掷完才摸牌：把发牌整段往后推
+    let plan = if table.game.dice.is_some() {
+        plan.with_lead_in(crate::dice_scene::DICE_WAIT)
+    } else {
+        plan
+    };
     // 这一局的节拍：收桌 → 墙升起 → 停一下 → 发牌。将来问"怎么这么慢"，
     // 第一眼看这一行；改节奏只改 `timeline.rs` / `deal.rs` 的常量。
     if tuning().trace {
@@ -328,12 +334,7 @@ pub fn begin_deal(table: &mut Table, plan: DealPlan) {
             tuning().anim_scale
         );
     }
-    // 骰子要在牌墙立起来之后才掷，掷完才摸牌：把发牌整段往后推
-    let plan = if table.game.dice.is_some() {
-        plan.with_lead_in(crate::dice_scene::DICE_WAIT)
-    } else {
-        plan
-    };
+
     table.deal = Some(plan);
     table.dice_toss = table.game.dice;
     table.dirty = true;

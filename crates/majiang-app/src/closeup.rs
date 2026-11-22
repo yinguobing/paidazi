@@ -162,7 +162,8 @@ pub fn drive_closeup(
     let (pin, hold, pout) = match shot {
         Shot::Kong => (PUSH_IN, HOLD, PUSH_OUT),
         Shot::Pong => (0.08, 0.05, 0.12),
-        Shot::Dice => (0.20, 0.55, 0.30),
+        // 骰子：推近 0.2 → **停 1 秒**看懂点数 → 退回 0.3（用户 2026-11-22 定的节奏）
+        Shot::Dice => (0.20, 1.00, 0.30),
     };
     let dt = time.delta_secs();
     // 任意输入 = 我想自己看，立刻收回（碰的微推太短，不打断）

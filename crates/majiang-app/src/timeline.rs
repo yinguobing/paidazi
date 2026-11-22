@@ -38,7 +38,9 @@ pub const PLAQUE_SINK_SECS: f32 = 0.45;
 /// `DealPlan::total()` 里**已经含**墙升起和那一下停顿（`round_delay` 从
 /// `WALL_RISE + DEAL_GAP` 起算），所以这里把发牌那段减掉，四段加起来才是真的总时长。
 pub fn round_beat(deal: &crate::deal::DealPlan) -> Vec<(&'static str, f32)> {
-    let dealing = (deal.total() - crate::deal::WALL_RISE - crate::deal::DEAL_GAP).max(0.0);
+    // 发牌段要减掉掷骰子的 `lead_in`，否则日志里"发牌"会把骰子那 2 秒也算进去
+    let dealing =
+        (deal.total() - crate::deal::WALL_RISE - crate::deal::DEAL_GAP - deal.lead_in).max(0.0);
     let mut beat = vec![
         ("收桌", COLLECT),
         ("墙升起", crate::deal::WALL_RISE),

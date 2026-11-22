@@ -30,8 +30,14 @@ const BOUNCE: f32 = 0.34;
 const SETTLE: f32 = 0.26;
 /// 从开始抛到停稳
 pub const TOSS_SECS: f32 = FALL + BOUNCE + SETTLE;
-/// 发牌前要等多久：骰子停稳 + 镜头推近再退回来（镜头比骰子慢一拍，别在推镜头时发牌）
-pub const DICE_WAIT: f32 = 1.47;
+/// 发牌前要等多久。
+///
+/// 用户定的节奏（2026-11-22）：**骰子落地 → 镜头推进 → 停 1 秒 → 镜头收回 → 开始发牌**。
+/// 骰子从牌墙升完那一刻开始抛，1.02 s 完全静止（落地 0.42 + 弹跳 0.34 + 摆正 0.26）；
+/// **静止之后**镜头才推：0.20 推近、1.00 停、0.30 退回 = 1.50 s。
+/// 发牌在"墙升完 + DEAL_GAP + 本常量"之后开始，所以减去 DEAL_GAP，
+/// 让第一张牌正好在镜头退回来时出发。
+pub const DICE_WAIT: f32 = TOSS_SECS + 1.50 - crate::deal::DEAL_GAP;
 
 /// 骰子用的网格、材质、落地声（建一次，之后每局复用）
 #[derive(Resource)]
@@ -59,7 +65,9 @@ pub struct DiceRoll {
     pub dice: Option<Dice>,
     pub t: f32,
     pub spawned: bool,
-    /// 落地那一刻报一次，给 closeup 和落地声用
+    /// 第一次砸到桌面（响一声用）
+    pub touched: bool,
+    /// **完全静止**（摆正结束）——镜头这时候才推进
     pub landed: bool,
     /// 骰子落地声（`sfx/dice.ogg`，CC0）
     pub sound: Option<Handle<AudioSource>>,
@@ -311,6 +319,7 @@ pub fn toss_on_deal(
     roll.dice = Some(dice);
     roll.t = -crate::deal::WALL_RISE;
     roll.spawned = true;
+    roll.touched = false;
     roll.landed = false;
     roll.sound = Some(dice_assets.sound.clone());
     // 落地后推一下镜头（和杠的近景同一套），目标落在两颗骰子中间
@@ -392,5 +401,9 @@ pub fn animate_dice(
         let from = Quat::from_euler(EulerRot::XYZ, t * 0.6, t * 0.4, t * 0.5);
         tf.rotation = from.slerp(die.target, eased);
         tf.translation = rest;
+        if k >= 1.0 {
+            // 完全静止了：这时候才该推镜头（用户 2026-11-22："骰子还没静止，画面就推进了"）
+            roll.landed = true;
+        }
     }
 }
