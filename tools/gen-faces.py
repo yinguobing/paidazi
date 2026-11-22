@@ -224,11 +224,11 @@ def ink_mask(regions, size, scale, oy):
 def pin_palette(n: int) -> list[tuple[int, int, int]]:
     """筒子 n 颗点时，按"行优先"顺序的颜色（来源见文件头）。"""
     if n == 2:
-        return [GREEN, INK]
+        return [GREEN, RED]        # 用户那副牌：绿上红下（原先是"绿+墨"）
     if n == 3:
         return [GREEN, RED, INK]
     if n == 4:
-        return [INK, GREEN, GREEN, INK]          # 对角同色
+        return [RED, GREEN, GREEN, RED]          # 对角同色：绿 / 红（原先另一对是墨）
     if n == 5:
         return [INK, GREEN, GREEN, INK]          # 中心那颗另外给红
     if n == 6:
