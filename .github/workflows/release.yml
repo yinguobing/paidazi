@@ -39,9 +39,10 @@ jobs:
         shell: bash
         run: |
           all='[
-            {"os":"ubuntu-latest","name":"linux-x86_64","short":"linux"},
-            {"os":"windows-latest","name":"windows-x86_64","short":"windows"},
-            {"os":"macos-latest","name":"macos-arm64","short":"macos"}
+            {"os":"ubuntu-latest","name":"linux-x86_64","short":"linux","bin":"target/dist/majiang-app","target":""},
+            {"os":"windows-latest","name":"windows-x86_64","short":"windows","bin":"target/dist/majiang-app.exe","target":""},
+            {"os":"macos-latest","name":"macos-arm64","short":"macos","bin":"target/dist/majiang-app","target":""},
+            {"os":"macos-latest","name":"macos-x86_64","short":"macos","bin":"target/x86_64-apple-darwin/dist/majiang-app","target":"x86_64-apple-darwin"}
           ]'
           want='${{ inputs.platforms }}'
           if [ -z "$want" ] || [ "$want" = "all" ]; then
@@ -85,8 +86,19 @@ jobs:
             echo "v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: 交叉编译目标（Intel Mac）
+        if: matrix.target != ''
+        run: rustup target add ${{ matrix.target }}
+
       - name: 编译（dist：薄 LTO）
-        run: cargo build --profile dist -p majiang-app
+        shell: bash
+        run: |
+          if [ -n "${{ matrix.target }}" ]; then
+            # Intel Mac：在 arm 机器上交叉编 x86_64（Apple SDK 都有，比找 Intel runner 稳）
+            cargo build --profile dist -p majiang-app --target "${{ matrix.target }}"
+          else
+            cargo build --profile dist -p majiang-app
+          fi
 
       # 包里的东西跟 tools/package-linux.sh 一致：可执行文件 + assets（去掉仓库里
       # 才需要的原始素材）+ NOTICE（素材许可要求随二进制分发）
@@ -99,7 +111,7 @@ jobs:
           mkdir -p "$OUT/assets"
           cp -r assets/. "$OUT/assets/"
           rm -rf "$OUT/assets/faces/svg" "$OUT/assets/fonts/src"
-          cp target/dist/majiang-app "$OUT/"
+          cp "${{ matrix.bin }}" "$OUT/majiang-app"
           cp assets/NOTICE.md "$OUT/NOTICE.md"
           chmod +x "$OUT/majiang-app"
           echo "NAME=$NAME" >> "$GITHUB_ENV"
@@ -113,7 +125,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path "$out/assets" | Out-Null
           Copy-Item -Recurse -Force assets/* "$out/assets/"
           Remove-Item -Recurse -Force "$out/assets/faces/svg", "$out/assets/fonts/src" -ErrorAction SilentlyContinue
-          Copy-Item target/dist/majiang-app.exe "$out/"
+          Copy-Item "${{ matrix.bin }}" "$out/majiang-app.exe"
           Copy-Item assets/NOTICE.md "$out/NOTICE.md"
           "NAME=$name" | Out-File -FilePath $env:GITHUB_ENV -Append
 
