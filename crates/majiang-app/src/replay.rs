@@ -191,14 +191,9 @@ fn action_from_json(v: &Value) -> Option<Action> {
     })
 }
 
-/// 牌谱存放目录：`$XDG_DATA_HOME/majiang-3d`，没有就用 `~/.local/share/majiang-3d`。
+/// 牌谱存放目录：`$XDG_DATA_HOME/majiang-3d`（Windows：`%LOCALAPPDATA%\majiang-3d`）。
 pub fn data_dir() -> Option<std::path::PathBuf> {
-    std::env::var_os("XDG_DATA_HOME")
-        .map(std::path::PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local/share"))
-        })
-        .map(|base| base.join("majiang-3d"))
+    crate::paths::data()
 }
 
 /// 存到指定文件（`MJ3D_RECORD` / 验收用）。

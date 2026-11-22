@@ -427,9 +427,7 @@ fn qr_draw(img: &mut RgbaImage, size: u32, right: i32, bottom: i32) -> u32 {
 
 /// 默认的保存位置（`~/图片` 或 `~/Pictures`，没有就放家目录）
 pub fn default_save_path() -> PathBuf {
-    let home = std::env::var("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("."));
+    let home = crate::paths::home().unwrap_or_else(|| PathBuf::from("."));
     let pictures = ["Pictures", "图片", "图片集"]
         .iter()
         .map(|d| home.join(d))
@@ -449,6 +447,16 @@ fn time_stamp() -> String {
 }
 
 /// 让用户挑一个位置（zenity），返回目标路径；取消就 None。
+///
+/// Windows 上没有 zenity。以前这里共用一个实现，那边点「保存」就是**静默什么都不发生**
+/// （`Command::new("zenity").output()` 直接 Err）。也不想为一张海报引一个原生对话框依赖，
+/// 所以 Windows 退化成"存到默认位置"，路径由调用方弹 toast 告诉玩家。
+#[cfg(windows)]
+pub fn ask_save_path(default: &Path) -> Option<PathBuf> {
+    Some(default.to_path_buf())
+}
+
+#[cfg(not(windows))]
 pub fn ask_save_path(default: &Path) -> Option<PathBuf> {
     let out = std::process::Command::new("zenity")
         .args([

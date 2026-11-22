@@ -79,12 +79,10 @@ impl Settings {
     }
 }
 
-/// 配置文件路径：`$XDG_CONFIG_HOME/majiang-3d/settings.conf`，否则 `~/.config/...`。
+/// 配置文件路径：`$XDG_CONFIG_HOME/majiang-3d/settings.conf`；Windows 上是
+/// `%APPDATA%\majiang-3d\settings.conf`（见 `paths`：以前只认 `HOME`，Windows 上直接没有路径）。
 pub fn path() -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
-    Some(base.join("majiang-3d").join("settings.conf"))
+    crate::paths::config().map(|dir| dir.join("settings.conf"))
 }
 
 /// 读设置。文件不存在/读不动 = 默认值。

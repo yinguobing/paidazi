@@ -34,6 +34,7 @@ pub mod mechanism;
 pub mod menu;
 pub mod motion;
 pub mod pacing;
+mod paths;
 pub mod plate;
 pub mod play;
 pub mod replay;

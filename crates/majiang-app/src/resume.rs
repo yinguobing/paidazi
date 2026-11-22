@@ -20,14 +20,9 @@ pub struct Saved {
     pub match_over: bool,
 }
 
-/// 文件放哪：跟 `settings.conf` 同一个目录
+/// 文件放哪：跟 `settings.conf` 同一个目录（Windows 上是 `%APPDATA%\majiang-3d`）。
 pub fn path() -> Option<std::path::PathBuf> {
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .map(std::path::PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config"))
-        })?;
-    Some(base.join("majiang-3d").join("resume.json"))
+    crate::paths::config().map(|dir| dir.join("resume.json"))
 }
 
 /// 当前局面要不要存。

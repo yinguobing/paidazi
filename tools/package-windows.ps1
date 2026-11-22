@@ -46,9 +46,15 @@ if (Test-Path "assets.manifest") {
     Get-Content -Encoding UTF8 "assets.manifest" | ForEach-Object {
         $entry = $_.Trim()
         if (-not $entry) { return }
+        # 清单是 tools/asset-manifest.py 生成的，可能比 assets/ 旧（素材改名后就会这样）。
+        # 撞上不存在的文件别让整个打包中止：喊一声，跳过这一个。
+        if (-not (Test-Path -LiteralPath "assets\$entry")) {
+            Write-Warning "清单里的素材不存在：$entry（重跑 tools/asset-manifest.py）"
+            return
+        }
         $dst = Join-Path "$out\assets" $entry
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null
-        Copy-Item "assets\$entry" $dst
+        Copy-Item -LiteralPath "assets\$entry" $dst
     }
 } else {
     Write-Warning "没有 assets.manifest，全量拷素材（包会大几 MB）"
