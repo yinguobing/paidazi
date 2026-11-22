@@ -1,9 +1,15 @@
 # 分发：本地构建 → OSS（可选 CDN）
 
-**为什么不在 GitHub 上打 release 了**：Bevy 在 GitHub runner 上从零编一次 15 分钟起，
-而我们只是要一个 Linux 包；本地 `tools/publish.sh` 两分钟出包。CI（`.github/workflows/ci.yml`）
-仍然是"干净机器能编出来"的冒烟闸门，`release.yml` 只在需要 **macOS 包**时才手动跑
-（Linux 上交叉编不了 macOS）。
+**2026-11-22 定的分工**（GitHub Actions 额度快用完了）：
+
+| 平台 | 在哪打 | 命令 | 产物 |
+|---|---|---|---|
+| Linux | **本地** | `tools/package-linux.sh` | `.tar.gz`（便携）+ **`.deb`**（安装包） |
+| Windows | **Windows 机器上** | `powershell -File tools\package-windows.ps1` | `paidazi-<版本>-win64-setup.exe` + `.zip` |
+| macOS | **云端**（唯一） | `gh workflow run release` | `paidazi-<版本>-macos-{arm64,x86_64}.zip` |
+
+macOS 只能借 runner：Linux 上交叉编不了（要 Apple SDK）。Linux/Windows 在两分钟到十几分钟
+之间，本地打完直接上传，不占额度。`ci.yml` 仍然是"干净机器能编出来"的冒烟闸门。
 
 ## 一条命令
 
@@ -21,25 +27,57 @@ OSS_PUBLIC=1 OSS_BUCKET=... tools/publish.sh
 产物：
 
 ```
-dist/releases/majiang-3d-<版本>-linux-x86_64.tar.gz   49 MB
+dist/releases/paidazi-<版本>-linux-x86_64.tar.gz   47 MB   便携（解压即用）
+dist/releases/paidazi-<版本>-linux-amd64.deb       33 MB   安装包（图标 + 应用菜单 + 卸载）
 dist/releases/SHA256SUMS.txt
-dist/releases/latest.json                            版本 / 大小 / sha256 / 日期
+dist/releases/latest.json                           版本 / 大小 / sha256 / 日期
 ```
+
+## Linux 安装包（.deb）
+
+`tools/package-linux.sh` 打完 tar.gz 会顺手调 `tools/make-deb.sh`，布局是：
+
+```
+/opt/paidazi/                       程序 + assets（Bevy 按"exe 同目录下的 assets"找资源）
+/usr/bin/paidazi  →  /opt/paidazi/paidazi
+/usr/share/applications/paidazi.desktop     ← 应用菜单里那一项
+/usr/share/icons/hicolor/*/apps/paidazi.png ← 从 16 到 1024 七档
+/usr/share/doc/paidazi/              版权、素材许可、给玩家的说明
+```
+
+为什么非要做成包：Linux 的"任务栏图标 + 应用菜单"不是程序自己画的 —— 桌面环境拿窗口的
+app_id（`paidazi`）去 `/usr/share/applications` 找同名 `.desktop`，再按 `Icon=` 去 hicolor
+图标主题找图。这三样必须装进系统目录才生效，纯 tar.gz 永远做不到。免 sudo 的替代方案是
+`tools/install-linux.sh dist/paidazi`（装到 `~/.local`）。
+
+`Depends` 不是手写的：`make-deb.sh` 从二进制的动态符号里读出它要的**最高 GLIBC 版本**
+（`objdump -T | grep GLIBC_2.x`），写进 `libc6 (>= …)`。所以：
+
+- 包只能在 **glibc ≥ 构建机** 的系统上装（现在构建机是 Ubuntu 26.04 / glibc 2.43）；
+- 想支持更老的发行版，得在老的容器/发行版里编（`docker run ubuntu:22.04 …`），
+  这条没做 —— 需要的时候再说，别手改 `Depends` 骗过 dpkg，那是"装上了跑不起来"。
+
+卸载：`sudo apt remove paidazi`（程序和数据在 `/opt`、`/usr`，用户存档在 `~/.config/majiang-3d`
+不会被删）。
 
 包里带 `NOTICE.md`（素材许可要求随二进制走）和 `assets/`，不含仓库里才需要的
 `faces/svg`、`fonts/src`。
 
-## Windows：两种产物
+## Windows：两种产物（本地打）
 
 Windows 包**必须在 Windows 上打**（exe 图标要用 MSVC 资源段，安装器是 Inno Setup 的
-ISCC.exe）。两条路：
+ISCC.exe）—— 2026-11-22 起不再走 CI，发版时在 Windows 机器上跑一条：
 
-- **CI（默认）**：`gh workflow run release` → artifact 里两个文件
-  - `majiang-3d-<版本>-win64-setup.exe`（安装器，开始菜单 + 卸载，每用户安装不弹 UAC）
-  - `majiang-3d-<版本>-windows-x86_64.zip`（便携）
-  各自带 `.sha256`。私有仓库的 artifact 只有成员能下。
-- **本机 Windows**：`powershell -ExecutionPolicy Bypass -File tools\package-windows.ps1`
-  （需要 Rust MSVC 工具链；装了 Inno Setup 6 就出安装器，没装只出 zip）。
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\package-windows.ps1
+```
+
+产物（`dist/` 下，各自带 `.sha256`）：
+
+- `paidazi-<版本>-win64-setup.exe`（安装器，开始菜单 + 卸载，每用户安装不弹 UAC）
+- `paidazi-<版本>-windows-x86_64.zip`（便携）
+
+需要 Rust MSVC 工具链；装了 Inno Setup 6 就出安装器，没装只出 zip。
 
 **没有代码签名**：无论哪种格式，首次运行都会有 SmartScreen 的"未知发布者"提示，
 要点"更多信息 → 仍要运行"。这只能靠证书解决。
@@ -62,7 +100,8 @@ ossutil config
 - **给朋友试玩**：bucket 保持**私有**，用预签名链接（默认最长 7 天）：
   ```bash
   ossutil presign oss://bucket/releases/latest.json --expires-duration 7d
-  ossutil presign oss://bucket/releases/majiang-3d-<版本>-linux-x86_64.tar.gz --expires-duration 7d
+  ossutil presign oss://bucket/releases/paidazi-<版本>-linux-amd64.deb --expires-duration 7d
+  ossutil presign oss://bucket/releases/paidazi-<版本>-linux-x86_64.tar.gz --expires-duration 7d
   ```
 - **以后真要公开**：先把版号/发行路径理清楚，再考虑 `public-read` 或者前面挂 CDN。
 
@@ -70,7 +109,7 @@ ossutil config
 
 | 路径 | Cache-Control | 原因 |
 |---|---|---|
-| `releases/majiang-3d-<版本>-*.tar.gz` | `max-age=31536000, immutable` | 文件名带版本，永不失效 |
+| `releases/paidazi-<版本>-*` | `max-age=31536000, immutable` | 文件名带版本，永不失效 |
 | `releases/latest.json` | `no-cache` | 更新检查/清单必须实时 |
 | `SHA256SUMS.txt` | 长缓存 | 跟着版本走 |
 

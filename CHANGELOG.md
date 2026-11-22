@@ -63,6 +63,26 @@
 - **落地声**：`assets/sfx/dice.ogg`（Freesound "rolling dice 2.wav"，作者 nettimato，CC0 1.0），
   裁到 0.95 s、单声道、响度对齐到现有牌声；在第一次砸到桌面那一刻响。
 
+## 打包（2026-11-22，随 0.5.0）
+
+**GitHub Actions 只编 macOS 了**（额度快用完）：Linux/Windows 改成本地打包。
+
+- Linux：`tools/package-linux.sh` 一条命令出两个包
+  - `paidazi-<版本>-linux-x86_64.tar.gz` —— 便携，解压即用
+  - `paidazi-<版本>-linux-amd64.deb` —— **安装包**：`sudo dpkg -i` 之后才有应用菜单项和图标
+    （Linux 的菜单/任务栏图标不是程序自己画的，桌面环境要去找 `/usr/share/applications`
+    里的 `.desktop` 和 hicolor 图标主题 —— 纯 tar.gz 永远做不到）
+  - `Depends` 不是手写的：从二进制的动态符号里读出它要的最高 GLIBC 版本，写进
+    `libc6 (>= …)`；`apt-get -s install` 实测能装、无缺依赖
+- Windows：`tools/package-windows.ps1`（在 Windows 机器上跑，出 setup.exe + 便携 zip）。
+  顺手修了 0.4.2 改名后没跟着改的旧名字（`majiang-3d-*` → `paidazi-*`），
+  脚本原来等的安装包文件名和 Inno 实际输出对不上。
+- macOS：CI `release.yml` 默认只跑 macOS（arm64 + x86_64）。`platforms=all` 现在也
+  只挑 macOS —— 填 all 不会再把额度烧在 Linux/Windows 上。
+- `tools/install-linux.sh` 修好"在解压出来的包里直接跑"这条路：原来它按仓库结构算路径，
+  打包后 `ROOT` 指到包外面，图标和 .desktop 都找不到。
+- `tools/publish.sh` 的名字也统一到 `paidazi-*`，并把 `.deb` 一起传 OSS。
+
 ## 0.4.2 — 2026-11-22
 
 **改名，让玩家看到的名字和产品名一致**

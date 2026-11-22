@@ -24,6 +24,15 @@ Mac：压缩包分两种，先看一眼自己是哪种机器
   提示「已损坏」不是坏了，就是这个标记没清掉。
   安装说明书同目录：安装-Mac.png
 
+Linux：装安装包最省事（Debian / Ubuntu / 深度 / UOS 等）
+      sudo dpkg -i paidazi-<版本>-linux-amd64.deb
+      装完在应用菜单里找「牌搭子」（图标也是这时候才有的）。
+      卸载：sudo apt remove paidazi  （存档在 ~/.config/majiang-3d 不会被删）
+  不想用 sudo 也行：
+      解压 tar.gz，进目录跑 ./install-linux.sh —— 装到 ~/.local，效果一样。
+  只有 tar.gz 的话：解压后双击 paidazi 就能玩，但不会出现在应用菜单里。
+  （这个包是按编译机的系统库编的，太老的发行版会提示缺 GLIBC_2.x。）
+
 
 你可以
 ------

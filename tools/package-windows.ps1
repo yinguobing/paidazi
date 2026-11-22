@@ -1,5 +1,8 @@
 ﻿# 在 **Windows 机器**上打 windows 包（安装器 + 便携 zip）。
 #
+# 2026-11-22 起 Windows 不再走 CI（GitHub Actions 额度换成"只编 macOS"），
+# 发版时在 Windows 机器上跑这一条。
+#
 # 为什么要在 Windows 上打包：exe 图标要靠 MSVC 资源段（build.rs → winresource），
 # 安装器是 Inno Setup 的 ISCC.exe —— 两者都只在 Windows 上跑。Linux 上交叉编出来的
 # windows-gnu 版本能运行，但不是同一套产物，也不建议混着发。
@@ -18,7 +21,7 @@ $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 Set-Location $root
 
 $ver = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"' | Select-Object -First 1).Matches.Groups[1].Value
-$name = "majiang-3d-$ver-windows-x86_64"
+$name = "paidazi-$ver-windows-x86_64"
 $out = "dist\$name"
 $rel = "dist"
 
@@ -73,11 +76,11 @@ $iscc = @(
 if ($iscc) {
     & $iscc "/DMyAppVersion=$ver" "/DMyAppDir=$root\$out" "/DMyOutDir=$root\$rel" "packaging\inno\paidazi.iss"
     if ($LASTEXITCODE -ne 0) { throw "ISCC 失败" }
-    $setup = "$rel\majiang-3d-$ver-win64-setup.exe"
+    $setup = "$rel\paidazi-$ver-win64-setup.exe"
     $setupHash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
     "$setupHash  $(Split-Path -Leaf $setup)" | Out-File -Encoding ascii "$setup.sha256"
 } else {
     Write-Warning "没找到 Inno Setup 6，只出了便携 zip（装一个再跑就能出安装包）"
 }
 
-Get-ChildItem "$rel\majiang-3d-$ver-*" | ForEach-Object { "{0,8:N1} MB  {1}" -f ($_.Length/1MB), $_.Name }
+Get-ChildItem "$rel\paidazi-$ver-*" | ForEach-Object { "{0,8:N1} MB  {1}" -f ($_.Length/1MB), $_.Name }

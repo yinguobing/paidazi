@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # 本地构建 → 打包 → 写清单 → 传 OSS。一条命令发一个版本。
 #
-#   tools/publish.sh              # 打包 Linux 并写清单，然后按 OSS_BUCKET 决定传不传
+# 2026-11-22 起：Linux/Windows 都走**本地**打包（CI 额度换成"只编 macOS"）。
+#   tools/publish.sh              # 打包 Linux（tar.gz + deb）并写清单，然后按 OSS_BUCKET 决定传不传
 #   OSS_BUCKET=majiang OSS_PREFIX=releases tools/publish.sh
 #
 # 环境变量：
@@ -21,13 +22,14 @@ cd "$ROOT"
 
 VER="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
 ARCH="$(uname -m)"
-NAME="majiang-3d-$VER-linux-$ARCH"
+NAME="paidazi-$VER-linux-$ARCH"
 REL="$ROOT/dist/releases"
 PREFIX="${OSS_PREFIX:-releases}"
 
 echo "==> 清理同平台的旧版本包"
 # 不清的话 latest.json 会把上一个版本也列进去（"发一版"变成了"攒一摞"）
-rm -f "$REL"/majiang-3d-*-linux-"$ARCH".tar.gz "$REL"/SHA256SUMS.txt
+rm -f "$REL"/paidazi-*-linux-"$ARCH".tar.gz "$REL"/paidazi-*-linux-"$ARCH".deb \
+      "$REL"/SHA256SUMS.txt
 
 echo "==> 打包 $NAME"
 tools/package-linux.sh
@@ -49,6 +51,11 @@ echo "==> 上传到 $DEST"
 # ossutil 2.x 的元数据参数是 `--metadata key=value`（不是 --meta）
 ossutil cp -f "$REL/$NAME.tar.gz" "$DEST/$NAME.tar.gz" \
   --metadata "Cache-Control=max-age=31536000,immutable"
+# Linux 玩家更想要安装包（桌面图标 + 应用菜单），有就一起传
+if [[ -f "$REL/${NAME%.tar.gz}.deb" ]]; then
+  ossutil cp -f "$REL/${NAME%.tar.gz}.deb" "$DEST/${NAME%.tar.gz}.deb" \
+    --metadata "Cache-Control=max-age=31536000,immutable"
+fi
 ossutil cp -f "$REL/SHA256SUMS.txt" "$DEST/SHA256SUMS.txt" \
   --metadata "Cache-Control=max-age=31536000,immutable" || true
 # 清单：必须实时，不缓存

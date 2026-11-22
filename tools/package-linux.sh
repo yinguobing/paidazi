@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
-# 打一个能直接双击运行的 Linux 目录，并压成带版本号的包：
+# 本地打 Linux 包（**没走 CI**：Bevy 在 GitHub runner 上一次 15 分钟起，本地两分钟）：
 #
-#   dist/paidazi/{paidazi, assets/}                      ← 可直接跑
-#   dist/releases/paidazi-0.2.0-linux-x86_64.tar.gz          ← 发给人用的
-#   dist/releases/SHA256SUMS.txt                                ← 校验
+#   dist/paidazi/{paidazi, assets/}                    ← 可直接跑的目录
+#   dist/releases/paidazi-<版本>-linux-<arch>.tar.gz   ← 便携包（解压即用）
+#   dist/releases/paidazi-<版本>-linux-<arch>.deb      ← 安装包（图标 + 应用菜单 + 卸载）
+#   dist/releases/SHA256SUMS.txt                       ← 校验
 #
 # 带运行时真正会读的东西：assets/ 下除 SVG 原图外全部（牌面、字体、音效、桌面材质）。
 #
-#   tools/package-linux.sh
+#   tools/package-linux.sh            # 编译 + 目录 + tar.gz + deb
+#   tools/package-linux.sh --no-deb   # 只要 tar.gz（没装 dpkg-deb 的机器）
+#   tools/package-linux.sh --skip-build  # 复用 target/dist/paidazi（改完说明文字/打包脚本时用）
 #   dist/paidazi/paidazi
 set -euo pipefail
 
@@ -21,8 +24,24 @@ VER="$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/Cargo.toml" | head -1)"
 ARCH="$(uname -m)"
 NAME="paidazi-$VER-linux-$ARCH"
 
-echo "==> 编译 dist 配置（版本 $VER · $ARCH；薄 LTO，7 分钟）"
-cargo build --profile dist -p majiang-app
+SKIP_BUILD=0
+NO_DEB=0
+for arg in "$@"; do
+  case "$arg" in
+    --skip-build) SKIP_BUILD=1 ;;
+    --no-deb) NO_DEB=1 ;;
+    *) echo "不认识的参数：$arg" >&2; exit 2 ;;
+  esac
+done
+
+if [[ "$SKIP_BUILD" == "1" ]]; then
+  [[ -x "$ROOT/target/dist/paidazi" ]] || {
+    echo "--skip-build 要 target/dist/paidazi，先正常跑一次" >&2; exit 1; }
+  echo "==> 跳过编译（复用 target/dist/paidazi）"
+else
+  echo "==> 编译 dist 配置（版本 $VER · $ARCH；薄 LTO，7 分钟）"
+  cargo build --profile dist -p majiang-app
+fi
 
 echo "==> 拷产物到 $OUT"
 rm -rf "$OUT"
@@ -58,8 +77,24 @@ mkdir -p "$REL"
 tar -C "$ROOT/dist" -czf "$REL/$NAME.tar.gz" paidazi
 
 echo "==> 校验和"
+# 从这一版开始重写（不是追加）：同版本重打一次不该攒出两行
 (cd "$REL" && sha256sum "$NAME.tar.gz" > SHA256SUMS.txt)
 
-echo "==> 体积"
-du -sh "$REL/$NAME.tar.gz"
-cat "$REL/SHA256SUMS.txt"
+if [[ "$NO_DEB" == "0" ]]; then
+  echo
+  "$ROOT/tools/make-deb.sh" "$OUT"
+  echo
+  echo "==> 产物"
+  ls -lh "$REL/$NAME.tar.gz" "$REL"/*.deb 2>/dev/null | awk '{print $5, $9}'
+  echo
+  cat "$REL/SHA256SUMS.txt"
+  cat <<'TIP'
+
+装上以后：应用菜单里找「牌搭子」，或者命令行 `paidazi`。
+不想装到 /usr 的话：`tools/install-linux.sh dist/paidazi`（装到 ~/.local，不需要 sudo）。
+TIP
+else
+  echo "==> 体积"
+  du -sh "$REL/$NAME.tar.gz"
+  cat "$REL/SHA256SUMS.txt"
+fi
