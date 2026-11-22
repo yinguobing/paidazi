@@ -1901,12 +1901,19 @@ const WALL_CLOCKWISE: [usize; 4] = [0, 3, 2, 1];
 ///
 /// 发牌、摸牌、牌墙渲染全都用这一个映射，三处不会各算一套。
 ///
-/// `dealer` 决定从**哪一段**开牌：真实牌桌上牌墙是在庄家面前破开的，
-/// 所以顺时针那一圈从庄家面前起算（庄家换人，整圈位置跟着转）。
-pub fn wall_slot(index: usize, dealer: usize) -> Option<Transform> {
+/// `dealer` 决定一圈从**哪一段**起算，`cut` 是骰子定的开牌位置（张数，`Game::wall_cut`）。
+///
+/// 引擎的牌墙已经按 `cut` 左旋过了：`Game::wall[0]` 就是原序第 `cut` 张。
+/// 所以这里的 `index` 是**引擎里的第几张**，桌面位置是原序的 `index + cut`。
+/// 缺了这个偏移，骰子就成了摆设 —— 牌还是从庄家那段的第一摞开始取。
+///
+/// `cut` 永远是偶数（一墩两张，`Dice::cut` 只在墩边界上开牌），所以"先取上层、
+/// 再取下层"和下层的配对关系不受影响。
+pub fn wall_slot(index: usize, dealer: usize, cut: usize) -> Option<Transform> {
     if index >= WALL_TOTAL {
         return None;
     }
+    let index = (index + cut) % WALL_TOTAL;
     let segment = index / WALL_SIDE_TILES;
     // 段内倒着数：顺时针走的时候，下一段的起点正好接上一段的终点
     let within = WALL_SIDE_TILES - 1 - (index % WALL_SIDE_TILES);
@@ -2361,10 +2368,10 @@ mod mesh_tests {
     /// 牌墙槽位：编号越界返回 None；同一套编号下生成与动画取的必须是同一个点。
     #[test]
     fn 牌墙槽位是连续的一圈() {
-        assert!(wall_slot(WALL_TOTAL, 0).is_none());
+        assert!(wall_slot(WALL_TOTAL, 0, 0).is_none());
         let mut prev: Option<Vec3> = None;
         for i in 0..WALL_TOTAL {
-            let Some(t) = wall_slot(i, 0) else {
+            let Some(t) = wall_slot(i, 0, 0) else {
                 panic!("第 {i} 张取不到");
             };
             // 都在桌沿那一圈的半径上

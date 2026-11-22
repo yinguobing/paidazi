@@ -364,6 +364,19 @@ impl Game {
         Self::with_dice(rules, seed, seats, dealer, None)
     }
 
+    /// 这一局的牌墙是从原序第几张开牌的（骰子定的开牌位置）。
+    ///
+    /// 牌墙已经按它左旋过了，所以引擎里的第 0 张就是这里的第 `wall_cut()` 张。
+    /// 渲染那边用 `scene::wall_slot(index, dealer, cut)` 把"引擎里的第几张"
+    /// 换算回桌面上的位置 —— 缺了这个偏移，牌会从庄家面前那段开始取，
+    /// 骰子等于白掷（用户 2026-11-22："现在还是从牌墙的第一摞开始的"）。
+    pub fn wall_cut(&self) -> usize {
+        match self.dice {
+            Some(d) => d.cut(self.dealer),
+            None => 0,
+        }
+    }
+
     /// 带骰子的开局：洗牌之后按骰子点数把牌墙"切"到开牌位置。
     ///
     /// 忻州规矩（用户 2026-11-22 确认）：两颗骰子、每局都掷、只定开牌位置，

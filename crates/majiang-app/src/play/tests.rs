@@ -416,7 +416,7 @@ fn 换局会把圈和庄家带进新牌局() {
 /// 牌墙一圈是按**顺时针**取的，而且一墩里先取上层（不然上层那张会悬空）。
 #[test]
 fn 牌墙顺时针一圈且先取上层() {
-    let at = |i: usize| scene::wall_slot(i, 0).expect("取不到").translation;
+    let at = |i: usize| scene::wall_slot(i, 0, 0).expect("取不到").translation;
     let per = scene::WALL_SIDE_TILES;
 
     // 起点：自己面前那段、靠右手那一头
@@ -451,7 +451,7 @@ fn 牌墙顺时针一圈且先取上层() {
 /// 牌墙从**庄家**那段起算：庄家换人，开牌的位置跟着转，方向还是顺时针。
 #[test]
 fn 牌墙从庄家那段开牌() {
-    let start = |dealer: usize| scene::wall_slot(0, dealer).expect("取不到").translation;
+    let start = |dealer: usize| scene::wall_slot(0, dealer, 0).expect("取不到").translation;
     // 座位 0 面的近侧、座位 1 右手、座位 2 对面、座位 3 左手
     assert!(start(0).z > 0.2, "庄家 0：从自己面前起");
     assert!(start(1).x > 0.2, "庄家 1：从右手那段起");
@@ -460,13 +460,70 @@ fn 牌墙从庄家那段开牌() {
     // 方向还是同一个顺时针圈：近 → 左 → 对 → 右 → 近
     // 所以庄家 1（右手那段）的下一段是近侧，庄家 2（对面）的下一段是右手那段
     let next = |dealer: usize| {
-        scene::wall_slot(scene::WALL_SIDE_TILES, dealer)
+        scene::wall_slot(scene::WALL_SIDE_TILES, dealer, 0)
             .expect("取不到")
             .translation
     };
     assert!(next(1).z > 0.2, "庄家 1 之后是近侧");
     assert!(next(2).x > 0.2, "庄家 2 之后是右手那段");
     assert!(next(3).z < -0.2, "庄家 3 之后是对面");
+}
+
+/// 骰子决定**破口在哪一家的墙上**：数到谁，就从谁那面墙的右端数 N 墩破开。
+#[test]
+fn 骰子决定破口在哪一家墙上() {
+    use majiang_core::dice::Dice;
+    // 座位 0 面朝 -z：自己是 +z 的近侧，右手边是 +x
+    let side = |a: u8, b: u8| {
+        let cut = Dice::new(a, b).cut(0);
+        let p = scene::wall_slot(0, 0, cut).expect("取不到").translation;
+        // 侧边的墙沿着 z 铺开，不能只看 |z| 大不大，得比 |x| 和 |z|
+        if p.z.abs() > p.x.abs() {
+            if p.z > 0.0 { "近" } else { "对" }
+        } else if p.x > 0.0 {
+            "右"
+        } else {
+            "左"
+        }
+    };
+    assert_eq!(side(4, 5), "近", "9 点 = 自手");
+    assert_eq!(side(4, 6), "右", "10 点 = 出 1（下家就在屏幕右手边）");
+    assert_eq!(side(3, 4), "对", "7 点 = 打对");
+    assert_eq!(side(1, 1), "右", "2 点也数到下家");
+
+    // 数 N 墩：9 点 = 自己那条墙从右端数第 9 墩（下限在第 9 墩的上层）
+    let cut = Dice::new(4, 5).cut(0);
+    let got = scene::wall_slot(0, 0, cut).expect("取不到").translation;
+    let want = scene::wall_pose(0, 8, scene::WALL_SIDE_TILES, 1).translation;
+    assert!(
+        (got - want).length() < 1e-6,
+        "破口不在自己墙的第 9 墩：{got:?} vs {want:?}"
+    );
+
+    // 没掷骰子（cut = 0）还是从庄家面前的第一摞开始
+    let plain = scene::wall_slot(0, 0, 0).expect("取不到").translation;
+    assert!(plain.z > 0.2, "没有骰子时从自己面前起");
+}
+
+/// 发牌从破口那一墩开始，顺着牌墙一圈一张张走，不断档。
+#[test]
+fn 发牌从破口开始走一圈() {
+    use majiang_core::dice::Dice;
+    let cut = Dice::new(4, 6).cut(0); // 10 点 → 右手边那家的墙
+    let at = |i: usize| scene::wall_slot(i, 0, cut).expect("取不到").translation;
+    let want = scene::wall_pose(1, 7, scene::WALL_SIDE_TILES, 1).translation;
+    assert!(
+        (at(0) - want).length() < 1e-6,
+        "第一张不在右手那家的破口：{:?} vs {want:?}",
+        at(0)
+    );
+    for i in 1..scene::WALL_TOTAL {
+        let step = (at(i) - at(i - 1)).length();
+        assert!(
+            step < scene::TILE_PITCH * 3.0,
+            "第 {i} 张跟前一张隔了 {step:.3} m，破口之后断了"
+        );
+    }
 }
 
 /// 桌面标签的亮度层级：印点/印字 < 庄家金 / 报听暖红 < 轮到谁最亮。

@@ -301,6 +301,15 @@ pub fn back_draw_k(game: &Game) -> Option<usize> {
     k.checked_sub(1)
 }
 
+/// 引擎里第 `index` 张牌该摆在桌面哪里（含骰子开牌位置的偏移）。
+///
+/// 牌墙、发牌起点、摸牌飞行、杠后补张全都走这一个入口 —— 以前各自
+/// `scene::wall_slot(x, game.dealer)`，加了骰子以后少传一个参数就会
+/// "有的牌从破口飞、有的从庄家面前飞"。
+fn slot_pose(game: &Game, index: usize) -> Option<Transform> {
+    scene::wall_slot(index, game.dealer, game.wall_cut())
+}
+
 /// 摸牌起点在牌墙里占的那一格（普通摸牌从队头，杠后补张从队尾）。
 fn draw_source_slot(game: &Game) -> Option<usize> {
     match back_draw_k(game) {
@@ -648,8 +657,7 @@ fn layout_hands(
                 // 演完了才重建到这里：飞都飞完了，别再飞一遍（同一张牌飞两遍）
                 let seen = Some((game.log.len(), tile));
                 if mem.animated != seen
-                    && let Some(src) =
-                        draw_source_slot(game).and_then(|slot| scene::wall_slot(slot, game.dealer))
+                    && let Some(src) = draw_source_slot(game).and_then(|slot| slot_pose(game, slot))
                 {
                     mem.animated = seen;
                     let delay = draw_pause(game, cfg);
@@ -676,7 +684,7 @@ fn layout_hands(
                     ));
                 }
             } else if let Some((delay, index)) = deal_step
-                && let Some(src) = scene::wall_slot(index, game.dealer)
+                && let Some(src) = slot_pose(game, index)
             {
                 placement.anims.push(enter_anim(
                     hand_layer,
@@ -1088,7 +1096,7 @@ fn layout_discards(
                 .filter(|e| e.kind == EventKind::Draw && !e.replacement)
                 .count();
             let slot = k.checked_sub(1)?;
-            Some((seat, scene::wall_slot(slot, game.dealer)?))
+            Some((seat, slot_pose(game, slot)?))
         });
 
     // 这一手打出去以后手里还剩几张 → 摸进来那张本来是第几格（0 起）
@@ -1231,7 +1239,7 @@ fn layout_wall(game: &Game, new_round: bool, out: &mut Vec<Placement>) {
         let Some(slot) = slots.get(idx).copied() else {
             break;
         };
-        let Some(pose) = scene::wall_slot(slot, game.dealer) else {
+        let Some(pose) = slot_pose(game, slot) else {
             continue;
         };
         let mut placement = Placement::new(
@@ -1278,7 +1286,7 @@ fn layout_wall_keep(game: &Game, cfg: Cfg, mem: &mut SceneMemory, out: &mut Vec<
         return;
     }
     mem.wall_keep_seen = Some(key);
-    let Some(pose) = scene::wall_slot(slot, game.dealer) else {
+    let Some(pose) = slot_pose(game, slot) else {
         return;
     };
     let mut p = Placement::new(
@@ -1300,7 +1308,7 @@ fn layout_deal_overlay(game: &Game, deal: &DealPlan, new_round: bool, out: &mut 
         if step.source_index >= scene::WALL_TOTAL {
             continue;
         }
-        let Some(pose) = scene::wall_slot(step.source_index, game.dealer) else {
+        let Some(pose) = slot_pose(game, step.source_index) else {
             continue;
         };
         let mut placement = Placement::new(
