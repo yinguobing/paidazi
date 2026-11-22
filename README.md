@@ -10,7 +10,7 @@
 不再是约束（见文末「与 JS 版的关系」）。**
 计划见 [`docs/PLAN.md`](docs/PLAN.md)，规则验收表见 [`docs/RULES.md`](docs/RULES.md)。
 
-![开局局面](docs/m8-visual-pass.png)
+![开局局面](docs/m8-visual-pass.webp)
 
 > 坐下视角：牌是真引擎发的（不是摆拍）—— 自己的 14 张看得见，三家的牌背、牌墙、
 > 桌面尺寸都按 PLAN §3。
@@ -24,7 +24,7 @@
 
 34 张牌面的验收图（`MJ3D_SCENE=faces`）：牌面全认得出，字牌顺序也跟引擎编码一致。
 
-![34 张牌面](docs/m5-faces.png)
+![34 张牌面](docs/m5-faces.webp)
 
 ## 现在能跑什么
 

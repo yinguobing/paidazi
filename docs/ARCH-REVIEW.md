@@ -184,7 +184,7 @@ C7 的结论要修正：**不是系统顺序问题**。拾取用的是 `GlobalTr
 
 | 动画 | 验收方式 | 结果 |
 |---|---|---|
-| 发牌 | `MJ3D_SEED=11 MJ3D_ANIM_SCALE=5` 截中途（帧 340） | 牌在飞、墙上还留着已发的 53 张、状态栏"发牌中…"，与 `docs/m9-deal.png` 同形态 |
+| 发牌 | `MJ3D_SEED=11 MJ3D_ANIM_SCALE=5` 截中途（帧 340） | 牌在飞、墙上还留着已发的 53 张、状态栏"发牌中…"，与 `docs/m9-deal.webp` 同形态 |
 | 摸牌/让位 | `MJ3D_TRACE` 数每次重建挂了几张滑动 + 纯布局测试（打一张后整排重排） | 每次摸打 `手牌滑动` 13~14 张；`打一张以后整排重排` 断言 Slide 与 DiscardDrop 都会挂 |
 | 碰杠 | `MJ3D_KONG_AT_START=1` 截副露（帧 180/260） | 4 张暗杠摆在手牌前，trace 打出"副露飞行 4 张" |
 | 摊牌 | 自播到胡牌（`MJ3D_SEED=7`，帧 900） | 三家手牌倒下翻面、胡牌抬起、结算面板"东圈 · 第 1 局" |
@@ -202,7 +202,7 @@ C7 的结论要修正：**不是系统顺序问题**。拾取用的是 `GlobalTr
   `play::score_line` / `play::round_label` 各留一份（结算里的座位名不再写死）；
   HUD 只留"圈·局·牌墙 / 状态 / 本局（局末换累计）分数"，规则名与相机姿态收进 `MJ3D_TRACE`；
   `scene::hand_row_offset` 让桌面立牌和正交手牌层共用一条排法；PLAN 的重复 `## 9` 编成 `## 12`，
-  过期的"下一步（M6）"换成现在真正要做的事。截图 `docs/m10-hud.png` / `docs/m10-result.png`。
+  过期的"下一步（M6）"换成现在真正要做的事。截图 `docs/m10-hud.webp` / `docs/m10-result.webp`。
 - ✅ **B4 B5**（2026-11-17）：`Rules.house`（`HouseRules`）装旧引擎没有的本机选择，
   圈风刻搬进去（`with_circle_wind(points)`）；`fan` 只留 JS 那几项，四个预设逐项对齐，
   新测试钉住"预设不许动 house"。风牌编号/字面收回 core（`tile::wind_tile` / `WIND_NAMES`），
