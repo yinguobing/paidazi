@@ -310,6 +310,15 @@ fn slot_pose(game: &Game, index: usize) -> Option<Transform> {
     scene::wall_slot(index, game.dealer, game.wall_cut())
 }
 
+/// 墙升起动画的先后：按**桌面上的第几格**算，不按引擎里的第几张。
+///
+/// 破口跟着骰子挪，但"墙从哪一头开始长"必须固定 —— 否则墙会从破口那一摞长起来，
+/// 骰子还没露点数，答案已经写在桌上了（用户 2026-11-22："骰子掉落出数字正好卡在
+/// 切牌位置，暴露了"）。第 0 格就是庄家自己那段墙的起点，一圈顺时针数下去。
+fn rise_step(game: &Game, index: usize) -> usize {
+    (index + game.wall_cut()) % scene::WALL_TOTAL
+}
+
 /// 摸牌起点在牌墙里占的那一格（普通摸牌从队头，杠后补张从队尾）。
 fn draw_source_slot(game: &Game) -> Option<usize> {
     match back_draw_k(game) {
@@ -1252,10 +1261,11 @@ fn layout_wall(game: &Game, new_round: bool, out: &mut Vec<Placement>) {
         if new_round {
             // 延迟按**格位**算，不按"剩下的第几张"—— 否则墙从发牌吃进去的位置起长，
             // 前半圈（发牌覆盖层）是直接摆在那儿的（用户 2026-11-20 报的）。
+            // 而且格位是**含骰子偏移**的：破口怎么挪，墙都从庄家那一头长（`rise_step`）。
             placement.anims.push(Anim::Slide {
                 from: pose.translation - Vec3::Y * WALL_RISE_FROM,
                 arc: 0.0,
-                delay: slot as f32 * crate::deal::WALL_RISE_STAGGER,
+                delay: rise_step(game, slot) as f32 * crate::deal::WALL_RISE_STAGGER,
                 dur: Some(crate::deal::WALL_RISE_DUR),
             });
         }
@@ -1318,12 +1328,13 @@ fn layout_deal_overlay(game: &Game, deal: &DealPlan, new_round: bool, out: &mut 
             TileSpec::wall(),
             Role::DealOverlay,
         );
-        // 发牌覆盖层也是墙的一部分：墙升起的时候它得跟着长，不然前半圈是"直接出现"的
+        // 发牌覆盖层也是墙的一部分：墙升起的时候它得跟着长，不然前半圈是"直接出现"的。
+        // 延迟同样走 `rise_step`：跟剩下的墙用同一套格位，接缝才连得上。
         if new_round {
             placement.anims.push(Anim::Slide {
                 from: pose.translation - Vec3::Y * WALL_RISE_FROM,
                 arc: 0.0,
-                delay: step.source_index as f32 * crate::deal::WALL_RISE_STAGGER,
+                delay: rise_step(game, step.source_index) as f32 * crate::deal::WALL_RISE_STAGGER,
                 dur: Some(crate::deal::WALL_RISE_DUR),
             });
         }
@@ -2830,7 +2841,55 @@ mod tests {
         );
     }
 
-    /// 点"新开一局"时**局号会回到 0**，和上一局开头撞号 —— 牌墙入场不能靠局号判断。
+    /// 墙升起的位置**不跟着破口转**：换一副骰子（破口挪到别家墙上），
+    /// 第一张升起的牌还是同一格（庄家自己那段墙的起点）。
+    ///
+    /// 用户 2026-11-22："牌墙现在的升起动画是从切牌位置升起的，然后骰子掉落出数字
+    /// 正好卡在切牌位置 —— 暴露了。"
+    #[test]
+    fn 墙从庄家那头长起来不跟着破口转() {
+        use majiang_core::dice::Dice;
+        let mut first_pose = None;
+        for (a, b) in [(3u8, 6u8), (5, 5), (1, 1)] {
+            let mut game = Game::with_dice(
+                Rules::shanxi(),
+                7,
+                crate::play::seats(),
+                0,
+                Some(Dice::new(a, b)),
+            );
+            let plan = DealPlan::for_game(&game);
+            game.start();
+            let mut mem = SceneMemory::default();
+            let ps = layout(&game, 0, 1, Some(&plan), &mut mem, Cfg::default());
+            let mut rising: Vec<(f32, Vec3)> = ps
+                .iter()
+                .filter(|p| matches!(p.role, Role::Wall | Role::DealOverlay))
+                .filter_map(|p| {
+                    p.anims.iter().find_map(|a| match a {
+                        Anim::Slide { delay, .. } => Some((*delay, p.pose.translation)),
+                        _ => None,
+                    })
+                })
+                .collect();
+            rising.sort_by(|x, y| x.0.total_cmp(&y.0));
+            assert_eq!(rising.len(), crate::scene::WALL_TOTAL, "整圈都得长出来");
+            assert!(
+                rising[0].0.abs() < 1e-6,
+                "{a}+{b}：墙不是从第 0 格开始长，第一张延迟 {:.3}s",
+                rising[0].0
+            );
+            match first_pose {
+                None => first_pose = Some(rising[0].1),
+                Some(want) => assert!(
+                    (want - rising[0].1).length() < 1e-6,
+                    "{a}+{b}：第一张升起的位置跟着破口跑了：{:?} vs {want:?}",
+                    rising[0].1
+                ),
+            }
+        }
+    }
+
     /// 现在靠 `Table::scene`（单调递增的代次）：换代次就重演，同一代次不重演。
     #[test]
     fn 新开一局牌墙也要重新长出来() {
