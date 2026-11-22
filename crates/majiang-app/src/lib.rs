@@ -21,6 +21,7 @@ pub mod closeup;
 pub mod deal;
 pub mod debug_layout;
 pub mod devhooks;
+pub mod dice_scene;
 pub mod driver;
 pub mod face_offsets;
 pub mod flow;
@@ -208,6 +209,7 @@ pub fn run() {
     .add_plugins(share_ui::plugin)
     .init_resource::<chips::ChipFocus>()
     .init_resource::<closeup::CloseUp>()
+    .init_resource::<dice_scene::DiceRoll>()
     .init_resource::<settle::SettleView>()
     .init_resource::<flow::Flow>()
     .init_resource::<flow::BoardGate>()
@@ -373,6 +375,9 @@ pub fn run() {
                 scene::camera_control,
                 // 近景：跟着 `camera_control` 之后写镜头，它写的是"基础机位"，
                 // 我们在它上面叠推入的权重
+                dice_scene::toss_on_deal,
+                dice_scene::animate_dice,
+                dice_scene::push_in_on_landing,
                 closeup::drive_closeup,
                 closeup::trigger_closeups,
                 scene::pano_control,

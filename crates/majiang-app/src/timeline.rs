@@ -39,12 +39,16 @@ pub const PLAQUE_SINK_SECS: f32 = 0.45;
 /// `WALL_RISE + DEAL_GAP` 起算），所以这里把发牌那段减掉，四段加起来才是真的总时长。
 pub fn round_beat(deal: &crate::deal::DealPlan) -> Vec<(&'static str, f32)> {
     let dealing = (deal.total() - crate::deal::WALL_RISE - crate::deal::DEAL_GAP).max(0.0);
-    vec![
+    let mut beat = vec![
         ("收桌", COLLECT),
         ("墙升起", crate::deal::WALL_RISE),
         ("停一下", crate::deal::DEAL_GAP),
-        ("发牌", dealing),
-    ]
+    ];
+    if deal.lead_in > 0.0 {
+        beat.push(("掷骰子", deal.lead_in));
+    }
+    beat.push(("发牌", dealing));
+    beat
 }
 
 // 编译期就盯住两条硬约束：收桌要在洗牌声里，换视图要沉得够久。

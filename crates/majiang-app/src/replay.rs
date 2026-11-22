@@ -32,6 +32,8 @@ pub struct Record {
     pub circle: usize,
     /// 规则预设名（`shanxi` / `taiyuan` / `yuci` / `changzhi`）
     pub rule: String,
+    /// 开局掷的骰子（定开牌位置）。老牌谱没有这个字段 → `None`，照旧从牌头开
+    pub dice: Option<majiang_core::dice::Dice>,
     pub steps: Vec<Step>,
     /// 记录时的局面指纹（重放完要能对上；改动过引擎就会在这里报出来）
     pub hash: String,
@@ -44,6 +46,7 @@ impl Record {
             dealer,
             circle,
             rule: rule.into(),
+            dice: None,
             steps: Vec::new(),
             hash: String::new(),
         }
@@ -70,6 +73,7 @@ impl Record {
             "dealer": self.dealer,
             "circle": self.circle,
             "rule": self.rule,
+            "dice": self.dice.map(|d| vec![d.a, d.b]),
             "hash": self.hash,
             "steps": self.steps.iter().map(|s| json!({
                 "s": s.seat,
@@ -86,6 +90,12 @@ impl Record {
             v["rule"].as_str().unwrap_or("shanxi"),
         );
         rec.hash = v["hash"].as_str().unwrap_or("").to_string();
+        rec.dice = v["dice"].as_array().and_then(|a| {
+            Some(majiang_core::dice::Dice::new(
+                a.first()?.as_u64()? as u8,
+                a.get(1)?.as_u64()? as u8,
+            ))
+        });
         for s in v["steps"].as_array()? {
             rec.steps.push(Step {
                 seat: s["s"].as_u64()? as usize,
@@ -98,7 +108,7 @@ impl Record {
     /// 重放：造一局，把动作按顺序打一遍（报听那家白给的那一步补上）。
     pub fn replay(&self) -> Result<Game, String> {
         let rules = Rules::preset(&self.rule).ok_or_else(|| format!("未知规则 {}", self.rule))?;
-        let mut game = Game::new(rules, self.seed, seats(), self.dealer % 4);
+        let mut game = Game::with_dice(rules, self.seed, seats(), self.dealer % 4, self.dice);
         game.circle = self.circle;
         game.start();
         for step in &self.steps {

@@ -349,6 +349,8 @@ pub struct Game {
     pub last_discard: Option<(usize, Tile)>,
     pub log: Vec<Event>,
     pub result: Option<RoundResult>,
+    /// 开局掷的骰子（定开牌位置用；`None` = 没掷，按旧行为从牌头开始）
+    pub dice: Option<crate::dice::Dice>,
     pub round_ended: bool,
     pub players: Vec<Player>,
     claim_queue: Vec<ClaimEntry>,
@@ -359,9 +361,28 @@ pub struct Game {
 impl Game {
     /// 造一局。`seed` 决定洗牌，与旧引擎同 seed 同牌墙。
     pub fn new(rules: Rules, seed: u32, seats: Vec<SeatSpec>, dealer: usize) -> Self {
+        Self::with_dice(rules, seed, seats, dealer, None)
+    }
+
+    /// 带骰子的开局：洗牌之后按骰子点数把牌墙"切"到开牌位置。
+    ///
+    /// 忻州规矩（用户 2026-11-22 确认）：两颗骰子、每局都掷、只定开牌位置，
+    /// 摸牌永远是庄家先摸。切牌 = 把牌墙左旋 `dice.cut(dealer)` 张，
+    /// 之后照旧从庄家起轮流摸。
+    pub fn with_dice(
+        rules: Rules,
+        seed: u32,
+        seats: Vec<SeatSpec>,
+        dealer: usize,
+        dice: Option<crate::dice::Dice>,
+    ) -> Self {
         let mut wall = full_wall();
         let mut rng = Rng::new(seed);
         shuffle(&mut wall, &mut rng);
+        if let Some(d) = dice {
+            let cut = d.cut(dealer);
+            wall.rotate_left(cut);
+        }
 
         let players = seats
             .iter()
@@ -396,6 +417,7 @@ impl Game {
             claim_queue: Vec::new(),
             claim_index: 0,
             rob_kong: None,
+            dice,
         }
     }
 

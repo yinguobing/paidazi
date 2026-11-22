@@ -72,6 +72,8 @@ pub struct DealStep {
 #[derive(Clone, Debug, Default)]
 pub struct DealPlan {
     pub steps: Vec<DealStep>,
+    /// 发牌之前额外等多久（掷骰子用）。0 = 老行为，墙升完停一下直接发。
+    pub lead_in: f32,
 }
 
 impl DealPlan {
@@ -83,7 +85,20 @@ impl DealPlan {
         let wall_front: Vec<Tile> = game.wall.iter().take(deal_count * 4 + 1).copied().collect();
         Self {
             steps: deal_steps(&wall_front, deal_count, game.dealer),
+            lead_in: 0.0,
         }
+    }
+
+    /// 发牌前再等 `secs` 秒（骰子要在这段时间里抛完、停稳）。
+    /// 直接把每张牌的出发时刻往后推，`total()` 自然跟着变长。
+    pub fn with_lead_in(mut self, secs: f32) -> Self {
+        if secs > 0.0 {
+            for step in &mut self.steps {
+                step.delay += secs;
+            }
+            self.lead_in = secs;
+        }
+        self
     }
 
     /// 最后一张出发的时刻

@@ -113,6 +113,8 @@ pub struct Table {
     pub result_logged: bool,
     /// 开局发牌动画的计划。重建场景时演一次，演完取走。
     pub deal: Option<DealPlan>,
+    /// 这一局还没掷的骰子（`begin_deal` 里塞进来，`dice_scene` 负责生成实体）
+    pub dice_toss: Option<majiang_core::dice::Dice>,
     /// 这一局的牌谱（种子 + 动作序列）。F2 存一份，出问题能原样复现。
     pub record: crate::replay::Record,
     /// 听牌提示档位（`H` 循环切换；存进 settings.conf）
@@ -146,6 +148,7 @@ impl Table {
             autoplay,
             result_logged: false,
             deal: None,
+            dice_toss: None,
             hold,
         }
     }
@@ -190,7 +193,10 @@ pub fn start_game(
                     table.record = record;
                     // 装世界这件事只走 `session::install_game` —— 顺手把音量设置也带上
                     crate::session::install_game(commands, asset_server, boot, table);
-                    return DealPlan { steps: Vec::new() };
+                    return DealPlan {
+                        steps: Vec::new(),
+                        lead_in: 0.0,
+                    };
                 }
                 Err(err) => warn!("重放失败，退回正常开局：{err}"),
             },
@@ -224,7 +230,22 @@ pub fn start_game(
     }
     // 第一局的庄家。`MJ3D_DEALER=2` 可以直接坐对面开牌（验收牌墙从庄家那段起）
     let dealer = tuning().dealer;
-    let mut game = Game::new(rules, seed, seats, dealer);
+    // 骰子：定开牌位置（忻州规矩，两颗、每局掷）。默认由洗牌种子推出来（同种子同骰子），
+    // `MJ3D_DICE=3,6` 可以手工指定，验收/截图用。
+    let dice = std::env::var("MJ3D_DICE")
+        .ok()
+        .and_then(|v| majiang_core::dice::Dice::parse(&v))
+        .unwrap_or_else(|| majiang_core::dice::Dice::from_seed(seed));
+    info!(
+        "骰子 {} + {} = {} 点 · 从{}家数 {} 墩开牌（切 {} 张）",
+        dice.a,
+        dice.b,
+        dice.sum(),
+        SEAT_NAMES[dice.seat(dealer)],
+        dice.sum(),
+        dice.cut(dealer)
+    );
+    let mut game = Game::with_dice(rules, seed, seats, dealer, Some(dice));
     // 一将从东圈开始；`MJ3D_CIRCLE=1` 可以直接从南圈开打（验收圈风刻/圈的字）
     game.circle = tuning().circle;
     // 发牌计划要在 start() 之前算 —— 发完牌牌墙就短了
@@ -266,6 +287,7 @@ pub fn start_game(
         table.game.phase = majiang_core::engine::Phase::Ended;
     }
     table.record = crate::replay::Record::new(seed, dealer, tuning().circle, tuning().rule.clone());
+    table.record.dice = Some(dice);
     // 装世界只有一份清单（见 `session::install_game`）：牌局 + 音效库 + 环境声 +
     // 念牌音 + 混音(带玩家设置) + 时钟。以前这段在这里、重放分支、
     // 从存档继续分支各写一遍，三份还不一样
@@ -306,7 +328,14 @@ pub fn begin_deal(table: &mut Table, plan: DealPlan) {
             tuning().anim_scale
         );
     }
+    // 骰子要在牌墙立起来之后才掷，掷完才摸牌：把发牌整段往后推
+    let plan = if table.game.dice.is_some() {
+        plan.with_lead_in(crate::dice_scene::DICE_WAIT)
+    } else {
+        plan
+    };
     table.deal = Some(plan);
+    table.dice_toss = table.game.dice;
     table.dirty = true;
 }
 
@@ -476,7 +505,8 @@ fn start_round(table: &mut Table, dealer: usize, circle: usize) {
         round_label(circle, table.series.round_no),
         SEAT_NAMES[dealer]
     );
-    let mut game = Game::new(rules, seed, seats, dealer);
+    let dice = majiang_core::dice::Dice::from_seed(seed);
+    let mut game = Game::with_dice(rules, seed, seats, dealer, Some(dice));
     game.circle = circle;
     let deal = DealPlan::for_game(&game);
     game.start();

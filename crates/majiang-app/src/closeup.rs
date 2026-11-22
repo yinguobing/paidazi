@@ -37,6 +37,8 @@ pub enum Shot {
     Kong,
     /// 碰：不切，只往前探 5 cm 再回来（几乎察觉不到，只给一点重量）
     Pong,
+    /// 掷骰子：落地后推近看清点数，再退回来（和杠同一套节拍，短一点）
+    Dice,
 }
 
 /// 一次近景的状态机。
@@ -160,6 +162,7 @@ pub fn drive_closeup(
     let (pin, hold, pout) = match shot {
         Shot::Kong => (PUSH_IN, HOLD, PUSH_OUT),
         Shot::Pong => (0.08, 0.05, 0.12),
+        Shot::Dice => (0.20, 0.55, 0.30),
     };
     let dt = time.delta_secs();
     // 任意输入 = 我想自己看，立刻收回（碰的微推太短，不打断）
@@ -218,11 +221,24 @@ pub fn drive_closeup(
                 let forward = base.forward();
                 tf.translation = base.translation + *forward * (MICRO_PUSH * w);
             }
+            Shot::Dice => {
+                // 骰子：比杠低、比杠近，看清点数就够了（骰子很小，别推太狠）
+                let target = close.target;
+                let eye = target
+                    + Vec3::new(
+                        0.0,
+                        crate::dice_scene::DICE_EYE_H,
+                        crate::dice_scene::DICE_EYE_BACK,
+                    );
+                let want = Transform::from_translation(eye).looking_at(target, Vec3::Y);
+                tf.translation = base.translation.lerp(want.translation, w);
+                tf.rotation = base.rotation.slerp(want.rotation, w);
+            }
         }
     }
 
     // 近景期间关掉手牌层：那一层是"屏幕下方的一排牌"，会挡在近景前面
-    if shot == Shot::Kong
+    if matches!(shot, Shot::Kong | Shot::Dice)
         && let Ok(mut cam) = hand_cam.single_mut()
         && cam.is_active
     {
