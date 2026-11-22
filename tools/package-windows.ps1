@@ -1,4 +1,4 @@
-# 在 **Windows 机器**上打 windows 包（安装器 + 便携 zip）。
+﻿# 在 **Windows 机器**上打 windows 包（安装器 + 便携 zip）。
 #
 # 为什么要在 Windows 上打包：exe 图标要靠 MSVC 资源段（build.rs → winresource），
 # 安装器是 Inno Setup 的 ISCC.exe —— 两者都只在 Windows 上跑。Linux 上交叉编出来的
@@ -37,12 +37,15 @@ New-Item -ItemType Directory -Force -Path "$out\assets" | Out-Null
 # 只拷游戏真会读的素材（清单由 tools/asset-manifest.py 生成；这里不跑 python，
 # 直接读现成的 assets.manifest，缺失就退回全量拷贝）
 if (Test-Path "assets.manifest") {
-    Get-Content "assets.manifest" | ForEach-Object {
-        $rel = $_.Trim()
-        if (-not $rel) { return }
-        $dst = Join-Path "$out\assets" $rel
+    # 显式 UTF8：清单里有中文文件名，PS 5.1 默认按 ANSI 读会乱码
+    # 循环变量叫 $entry（以前叫 $rel，会把上面的 dist 目录变量覆盖掉，
+    # zip 就被写到 assets 的子目录里去，报"路径不存在"）
+    Get-Content -Encoding UTF8 "assets.manifest" | ForEach-Object {
+        $entry = $_.Trim()
+        if (-not $entry) { return }
+        $dst = Join-Path "$out\assets" $entry
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null
-        Copy-Item "assets\$rel" $dst
+        Copy-Item "assets\$entry" $dst
     }
 } else {
     Write-Warning "没有 assets.manifest，全量拷素材（包会大几 MB）"
@@ -61,7 +64,9 @@ $zipHash = (Get-FileHash "$rel\$name.zip" -Algorithm SHA256).Hash.ToLower()
 Write-Host "==> 安装包（Inno Setup）"
 $iscc = @(
     "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
-    "C:\Program Files\Inno Setup 6\ISCC.exe"
+    "C:\Program Files\Inno Setup 6\ISCC.exe",
+    # winget 装的 Inno 默认落在用户目录下
+    (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe")
 ) | Where-Object { Test-Path $_ } | Select-Object -First 1
 if ($iscc) {
     & $iscc "/DMyAppVersion=$ver" "/DMyAppDir=$root\$out" "/DMyOutDir=$root\$rel" "packaging\inno\paidazi.iss"

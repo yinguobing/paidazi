@@ -33,7 +33,7 @@ use std::f32::consts::PI;
 
 use majiang_core::tile::Tile;
 
-use crate::asset_root;
+use crate::asset_path;
 
 // --- 尺寸（PLAN §3） ---------------------------------------------------
 
@@ -977,10 +977,9 @@ pub(crate) struct EnvMaps {
 
 impl EnvMaps {
     fn load(images: &mut Assets<Image>) -> Self {
-        let root = format!("{}/ibl", asset_root());
         EnvMaps {
-            diffuse: load_env_cube(images, &format!("{root}/diffuse.bin"), 32),
-            specular: load_env_cube(images, &format!("{root}/specular.bin"), 64),
+            diffuse: load_env_cube(images, &asset_path("ibl/diffuse.bin"), 32),
+            specular: load_env_cube(images, &asset_path("ibl/specular.bin"), 64),
         }
     }
 }
@@ -999,14 +998,13 @@ struct TableMaps {
 
 impl TableMaps {
     fn load(images: &mut Assets<Image>) -> Self {
-        let tex_root = asset_root();
         let felt_diffuse = images.add(load_texture(
-            &format!("{tex_root}/textures/felt_diffuse.jpg"),
+            &asset_path("textures/felt_diffuse.jpg"),
             true,
             true,
         ));
         let felt_normal: Option<Handle<Image>> = Some(images.add(load_texture(
-            &format!("{tex_root}/textures/felt_normal.jpg"),
+            &asset_path("textures/felt_normal.jpg"),
             false,
             true,
         )));
@@ -1026,7 +1024,7 @@ impl TableMaps {
         // UV 走的是世界尺度（见 wood_box_mesh），木纹不会被拉长。
         let wood_name = std::env::var("MJ3D_WOOD").unwrap_or_else(|_| "wood_dark".into());
         let wood_diffuse = images.add(load_texture(
-            &format!("{tex_root}/textures/{wood_name}.jpg"),
+            &asset_path(format!("textures/{wood_name}.jpg")),
             true,
             true,
         ));

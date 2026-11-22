@@ -408,8 +408,9 @@ pub(crate) fn wood_box_mesh(size: Vec3, tile: f32, grain: GrainAxis) -> Mesh {
 
 /// 同步读一张贴图并指定采样方式。台呢要按 4×4 铺分才看得清绒布纹理，
 /// 而走 `asset_server.load` 拿到的图默认是 ClampToEdge（铺分会拉出条纹）。
-pub(crate) fn load_texture(path: &str, srgb: bool, repeat: bool) -> Image {
-    let bytes = std::fs::read(path).unwrap_or_else(|err| panic!("读不到贴图 {path}: {err}"));
+pub(crate) fn load_texture(path: &std::path::Path, srgb: bool, repeat: bool) -> Image {
+    let bytes =
+        std::fs::read(path).unwrap_or_else(|err| panic!("读不到贴图 {}: {err}", path.display()));
     let sampler = if repeat {
         ImageSampler::Descriptor(bevy::image::ImageSamplerDescriptor {
             address_mode_u: bevy::image::ImageAddressMode::Repeat,
@@ -428,17 +429,27 @@ pub(crate) fn load_texture(path: &str, srgb: bool, repeat: bool) -> Image {
         sampler,
         RenderAssetUsages::default(),
     )
-    .unwrap_or_else(|err| panic!("解码贴图 {path} 失败: {err}"))
+    .unwrap_or_else(|err| panic!("解码贴图 {} 失败: {err}", path.display()))
 }
 
 /// 从 `assets/ibl/*.bin` 装一张立方体贴图。
 ///
 /// 文件是我们自己的 `tools/gen-ibl.py` 烘的原始 RGBA8（6 面依次排列），
 /// 读进来直接当 `TextureDimension::Cube` 用，不需要 KTX2 工具链。
-pub(crate) fn load_env_cube(images: &mut Assets<Image>, path: &str, size: u32) -> Handle<Image> {
-    let bytes = std::fs::read(path).unwrap_or_else(|err| panic!("读不到 IBL 贴图 {path}: {err}"));
+pub(crate) fn load_env_cube(
+    images: &mut Assets<Image>,
+    path: &std::path::Path,
+    size: u32,
+) -> Handle<Image> {
+    let bytes = std::fs::read(path)
+        .unwrap_or_else(|err| panic!("读不到 IBL 贴图 {}: {err}", path.display()));
     let expected = (size * size * 4 * 6) as usize;
-    assert_eq!(bytes.len(), expected, "IBL 贴图尺寸对不上: {path}");
+    assert_eq!(
+        bytes.len(),
+        expected,
+        "IBL 贴图尺寸对不上: {}",
+        path.display()
+    );
 
     let mut image = Image::new(
         Extent3d {

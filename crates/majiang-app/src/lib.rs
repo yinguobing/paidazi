@@ -81,10 +81,25 @@ fn asset_root() -> String {
 
 /// 尽量给绝对路径（Bevy 拼绝对路径时是直接替换，不会再加前缀）。
 fn answer(path: std::path::PathBuf) -> String {
-    path.canonicalize()
-        .unwrap_or(path)
-        .to_string_lossy()
-        .into_owned()
+    let path = path.canonicalize().unwrap_or(path);
+    let s = path.to_string_lossy().into_owned();
+    // Windows 的 `canonicalize` 返回 `\\?\C:\...` 这种 verbatim 路径。verbatim 下 `/`
+    // 是非法字符，谁再 `format!("{}/ibl/x.bin")` 拼一下就是 os error 123 —— 0.4.0 装完
+    // 点开就崩的根因。本地盘不需要这个前缀，UNC 路径还原成正常的 `\\server\share`。
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        s
+    }
+}
+
+/// `assets/` 下的相对路径 → 真正的磁盘路径。
+///
+/// 别手写 `format!("{root}/ibl/diffuse.bin")`：分隔符交给 `Path::join`，跨平台都不会错。
+pub(crate) fn asset_path(rel: impl AsRef<std::path::Path>) -> std::path::PathBuf {
+    std::path::Path::new(&asset_root()).join(rel)
 }
 
 use bevy::{

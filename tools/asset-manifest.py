@@ -10,7 +10,10 @@
 判据（宁可多留、不可少留）：
 - 代码/工具里的字符串字面量，按 **子串包含** 匹配（`"{tex_root}/textures/felt_diffuse.jpg"`
   这种拼出来的路径，只有子串匹配才认得出来）、外加目录前缀匹配；
-- 另外硬编码一份 `ALWAYS`（动态拼出来的路径、清单文件等）。
+- 字面量里带 `{` 的（`format!("labels/{name}.png")`）：把 `{` 之前那段当**目录前缀**，
+  整个目录一起留 —— 静态分析看不到 `name` 的全集，漏一个就是一块空贴图；
+- 另外硬编码一份 `ALWAYS`（动态拼出来的路径、清单文件等）；
+- `DEV_ONLY` 里的东西（仓库留档的 SVG 原图、原字库）一律不进包，但许可证要留。
 
 输出：`assets.manifest`（每行一个相对路径），并在 stderr 打一份统计。
 """
@@ -38,6 +41,16 @@ ALWAYS = [
     "textures/table_wood.jpg",
 ]
 
+# 只有在仓库里留档意义的东西：不进包（但许可证必须随产物分发）
+DEV_ONLY = [
+    "faces/svg/",
+    "fonts/src/",
+]
+# 这些即使在 DEV_ONLY 目录下也要留
+KEEP_ALWAYS_DEV = [
+    "fonts/LICENSE-",
+]
+
 EXT = r"(?:png|jpg|jpeg|ttf|otf|ogg|wav|bin|json|rgba|ico|icns)"
 
 
@@ -47,7 +60,10 @@ def literals() -> set[str]:
     for path in sources:
         if not path.is_file():
             continue
-        for chunk in re.findall(r'"([^"\\\n]{1,120})"', path.read_text(errors="ignore")):
+        for chunk in re.findall(
+            r'"([^"\\\n]{1,120})"',
+            path.read_text(encoding="utf-8", errors="ignore"),
+        ):
             out.add(chunk)
     return out
 
@@ -56,6 +72,12 @@ def main() -> None:
     blob = literals()
     # 目录前缀：代码里出现 "faces/png/" 这种，就把该目录下所有文件都算引用
     prefixes = {b for b in blob if b.endswith("/")}
+    # `format!("labels/{name}.png")`：把 `{` 之前那段当目录前缀（`labels/`）
+    for b in blob:
+        if "{" in b:
+            head = b.split("{", 1)[0]
+            if "/" in head:
+                prefixes.add(head)
     # 子串匹配：拼出来的路径（"…/textures/xxx.jpg"、"textures/{wood_name}.jpg"）
     # 只能这么认 —— 去掉扩展名再比，`wood_dark` 这种只以"名字片段"出现的才认得出。
     # 宁可多留：漏一个素材，玩的时候就是一块粉色的空贴图。
@@ -65,6 +87,14 @@ def main() -> None:
     for p in files:
         rel = p.relative_to(ASSETS).as_posix()
         stem = p.stem  # 不带扩展名
+        dev_only = any(rel.startswith(d) for d in DEV_ONLY)
+        keep_dev = any(rel.startswith(k) for k in KEEP_ALWAYS_DEV)
+        if dev_only and not keep_dev:
+            continue
+        # 许可证与 NOTICE 必须随产物分发（OFL 要求），不看代码里有没有引用
+        if p.name.startswith("LICENSE") or p.name == "NOTICE.md":
+            keep.append(p)
+            continue
         if rel in ALWAYS or p.name in joined or stem in joined:
             keep.append(p)
             continue
@@ -73,7 +103,12 @@ def main() -> None:
     keep_set = set(keep)
     drop = [p for p in files if p not in keep_set]
     manifest = ROOT / "assets.manifest"
-    manifest.write_text("".join(f"{p.relative_to(ASSETS).as_posix()}\n" for p in keep))
+    # 显式 UTF-8 + `\n`：Windows 上默认会按 GBK 读、写出 CRLF（整份 diff 变噪声）
+    manifest.write_text(
+        "".join(f"{p.relative_to(ASSETS).as_posix()}\n" for p in keep),
+        encoding="utf-8",
+        newline="\n",
+    )
     kept_mb = sum(p.stat().st_size for p in keep) / 1e6
     drop_mb = sum(p.stat().st_size for p in drop) / 1e6
     print(

@@ -279,6 +279,15 @@ pub fn compose(table_rgba: &[u8], w: u32, h: u32, text: &SheetText, honor: &Hono
     out
 }
 
+/// 把 BGRA 摆成 RGBA（原地交换每像素的 R 和 B 通道，A 不动）。
+///
+/// Windows 的交换链是 BGRA，Bevy 把帧原样交过来；不换就整张偏蓝。
+pub fn swap_red_blue(data: &mut [u8]) {
+    for px in data.as_chunks_mut::<4>().0 {
+        px.swap(0, 2);
+    }
+}
+
 /// 称号字号：一行放得下为上限，最小保到手机上还能看清
 fn title_size(title: &str) -> f32 {
     let mut size: f32 = 150.0;
@@ -819,6 +828,13 @@ mod tests {
         assert!((bottom as i32 - 1278).abs() <= 2, "下边没贴住：{bottom}");
         let outside = img.get_pixel(1008 + 8, 1100);
         assert!(outside[0] > 200, "码面外应该还是纸：{outside:?}");
+    }
+
+    #[test]
+    fn bgra会换成rgba() {
+        let mut data = vec![0x01, 0x02, 0x03, 0xff, 0x11, 0x22, 0x33, 0xff];
+        swap_red_blue(&mut data);
+        assert_eq!(data, vec![0x03, 0x02, 0x01, 0xff, 0x33, 0x22, 0x11, 0xff]);
     }
 
     #[test]

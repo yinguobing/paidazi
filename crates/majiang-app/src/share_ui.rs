@@ -140,10 +140,31 @@ fn on_capture(
     mut poster: ResMut<Poster>,
     mut timing: ResMut<PosterTiming>,
 ) {
-    let Some(bytes) = ev.image.data.clone() else {
+    let Some(mut bytes) = ev.image.data.clone() else {
         return;
     };
     let (w, h) = (ev.image.width(), ev.image.height());
+    // Windows 的交换链是 BGRA：Bevy 把帧原样给我们，当成 RGBA 解就会整张偏蓝
+    // （用户报的"海报色调偏蓝"）。按纹理格式判断，别猜平台。
+    let format = ev.image.texture_descriptor.format;
+    let force_swap = std::env::var("MJ3D_POSTER_SWAP").is_ok_and(|v| v != "0");
+    let bgra = force_swap
+        || matches!(
+            format,
+            bevy::render::render_resource::TextureFormat::Bgra8Unorm
+                | bevy::render::render_resource::TextureFormat::Bgra8UnormSrgb
+        );
+    if bgra {
+        share::swap_red_blue(&mut bytes);
+    }
+    info!(
+        "战绩截图：{w}x{h} · {format:?} · 通道顺序 {}",
+        if bgra {
+            "BGRA→RGBA（已换）"
+        } else {
+            "RGBA"
+        }
+    );
     // 战绩行以"你"为主语：这是你的海报，不是赢家的
     let caption = match table.as_deref().and_then(|t| t.game.result.clone()) {
         Some(majiang_core::engine::RoundResult::Win(w)) if w.seat == 0 => {

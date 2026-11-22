@@ -2,6 +2,30 @@
 
 规则只有一套（忻州默认），版本号只跟"体验/牌力"的实质变化走。
 
+## 0.4.1 — 2026-11-22
+
+**Windows 专属修复**
+
+- **装完点开就闪退**（`os error 123`）：`canonicalize()` 在 Windows 上返回 `\\?\C:\...`
+  这种 verbatim 路径，再拼 `/ibl/diffuse.bin` 就非法。现在剥掉 verbatim 前缀，
+  资源路径一律走 `Path::join`（`asset_path()`），不再手写 `format!("{root}/...")`；
+- **双击先弹一个控制台窗口**：exe 被链接成 console 子系统。发布版加
+  `windows_subsystem = "windows"`（debug 版保留控制台，方便看日志）。
+
+**海报**
+
+- **色调偏蓝**：Windows 的交换链是 BGRA，截图按 RGBA 解就会整张偏蓝。现在按纹理格式
+  判断并交换 R/B 通道（`MJ3D_POSTER_SWAP=1` 可强制交换，便于排查）。
+
+**打包工具（Windows 本地打包这条路本来就是坏的）**
+
+- `tools/asset-manifest.py`：强制 UTF-8 读写、输出 `\n`；`format!("labels/{name}.png")`
+  这类动态路径按目录前缀整目录保留；`faces/svg/`、`fonts/src/` 标记为不进包；
+  许可证与 NOTICE 一律保留（OFL 要求随产物分发）。清单 459 → 462 条；
+- `tools/package-windows.ps1`：清单循环变量原来叫 `$rel`，把 dist 目录变量覆盖了
+  （zip 会写到 assets 的子目录里）；`Get-Content` 补 `-Encoding UTF8`；脚本加 BOM
+  （Windows PowerShell 5.1 按 ANSI 读会语法错）；ISCC 查找补 winget 的 per-user 路径。
+
 ## 0.4.0 — 2026-11-21
 
 **战绩海报（分享）**
