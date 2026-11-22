@@ -237,13 +237,14 @@ pub fn start_game(
         .and_then(|v| majiang_core::dice::Dice::parse(&v))
         .unwrap_or_else(|| majiang_core::dice::Dice::from_seed(seed));
     info!(
-        "骰子 {} + {} = {} 点 · 从{}家数 {} 墩开牌（切 {} 张）",
+        // 数**摞**不数张：N 点 = 从那家墙的右端数第 N 摞，从那一摞开始拿
+        "骰子 {} + {} = {} 点 · 顺时针数到{}家，破口在其墙右数第 {} 摞（切 {} 张）",
         dice.a,
         dice.b,
         dice.sum(),
         SEAT_NAMES[dice.seat(dealer)],
         dice.sum(),
-        dice.cut(dealer)
+        dice.cut()
     );
     let mut game = Game::with_dice(rules, seed, seats, dealer, Some(dice));
     // 一将从东圈开始；`MJ3D_CIRCLE=1` 可以直接从南圈开打（验收圈风刻/圈的字）

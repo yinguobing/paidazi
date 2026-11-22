@@ -372,7 +372,7 @@ impl Game {
     /// 骰子等于白掷（用户 2026-11-22："现在还是从牌墙的第一摞开始的"）。
     pub fn wall_cut(&self) -> usize {
         match self.dice {
-            Some(d) => d.cut(self.dealer),
+            Some(d) => d.cut(),
             None => 0,
         }
     }
@@ -380,7 +380,7 @@ impl Game {
     /// 带骰子的开局：洗牌之后按骰子点数把牌墙"切"到开牌位置。
     ///
     /// 忻州规矩（用户 2026-11-22 确认）：两颗骰子、每局都掷、只定开牌位置，
-    /// 摸牌永远是庄家先摸。切牌 = 把牌墙左旋 `dice.cut(dealer)` 张，
+    /// 摸牌永远是庄家先摸。切牌 = 把牌墙左旋 `dice.cut()` 张，
     /// 之后照旧从庄家起轮流摸。
     pub fn with_dice(
         rules: Rules,
@@ -393,7 +393,7 @@ impl Game {
         let mut rng = Rng::new(seed);
         shuffle(&mut wall, &mut rng);
         if let Some(d) = dice {
-            let cut = d.cut(dealer);
+            let cut = d.cut();
             wall.rotate_left(cut);
         }
 

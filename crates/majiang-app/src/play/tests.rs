@@ -475,7 +475,7 @@ fn 骰子决定破口在哪一家墙上() {
     use majiang_core::dice::Dice;
     // 座位 0 面朝 -z：自己是 +z 的近侧，右手边是 +x
     let side = |a: u8, b: u8| {
-        let cut = Dice::new(a, b).cut(0);
+        let cut = Dice::new(a, b).cut();
         let p = scene::wall_slot(0, 0, cut).expect("取不到").translation;
         // 侧边的墙沿着 z 铺开，不能只看 |z| 大不大，得比 |x| 和 |z|
         if p.z.abs() > p.x.abs() {
@@ -487,12 +487,13 @@ fn 骰子决定破口在哪一家墙上() {
         }
     };
     assert_eq!(side(4, 5), "近", "9 点 = 自手");
-    assert_eq!(side(4, 6), "右", "10 点 = 出 1（下家就在屏幕右手边）");
+    // 数人是**顺时针**的：右手边（座位 1）的下一个是屏幕左边（座位 3）
+    assert_eq!(side(4, 6), "左", "10 点 = 出 1（左手边，上家）");
     assert_eq!(side(3, 4), "对", "7 点 = 打对");
-    assert_eq!(side(1, 1), "右", "2 点也数到下家");
+    assert_eq!(side(1, 1), "左", "2 点也数到左手边那家");
 
     // 数 N 墩：9 点 = 自己那条墙从右端数第 9 墩（下限在第 9 墩的上层）
-    let cut = Dice::new(4, 5).cut(0);
+    let cut = Dice::new(4, 5).cut();
     let got = scene::wall_slot(0, 0, cut).expect("取不到").translation;
     let want = scene::wall_pose(0, 8, scene::WALL_SIDE_TILES, 1).translation;
     assert!(
@@ -505,16 +506,66 @@ fn 骰子决定破口在哪一家墙上() {
     assert!(plain.z > 0.2, "没有骰子时从自己面前起");
 }
 
+/// 骰子点数数的是**摞**（墩），不是张：N 点就从右端数第 N 摞开始拿。
+///
+/// 用户 2026-11-22："骰子数字 6，意味着从第 6 摞开始拿牌，不是第 6 张。"
+/// 这条把 2..=12 每个和值都过一遍：第一张牌必须落在"数到的那家墙的右数第 N 摞、
+/// 上层"。位置用 `wall_pose` 反查，不靠函数内部怎么算。
+#[test]
+fn 数到第几摞就从第几摞开始() {
+    use majiang_core::dice::Dice;
+    /// 世界坐标 → (哪一段, 第几摞, 上层还是下层)
+    fn locate(p: bevy::prelude::Vec3) -> (usize, usize, usize) {
+        for side in 0..4 {
+            for stack in 0..scene::WALL_SIDE_TILES / 2 {
+                for layer in 0..2 {
+                    let want =
+                        scene::wall_pose(side, stack, scene::WALL_SIDE_TILES, layer).translation;
+                    if (want - p).length() < 1e-5 {
+                        return (side, stack, layer);
+                    }
+                }
+            }
+        }
+        panic!("这个位置不在牌墙上：{p:?}");
+    }
+    // 座位 0 面朝 -z：0 = 近（自己），1 = 右手边，2 = 对面，3 = 左手边
+    for n in 2..=12u8 {
+        let a = (n - 1).min(6);
+        let dice = Dice::new(a, n - a);
+        assert_eq!(dice.sum(), n);
+        let cut = dice.cut();
+        let first = scene::wall_slot(0, 0, cut).expect("取不到").translation;
+        let (side, stack, layer) = locate(first);
+        let side_name = ["近", "右", "对", "左"][side];
+        // 数到的那一家：庄家算 1，往下家方向数
+        let seat = dice.seat(0);
+        assert_eq!(
+            side,
+            seat, // WALL_CLOCKWISE[0] = 0 → 座位号就是段号（庄家 0 时）
+            "{n} 点数到的家不对：座位 {seat}，破口落到了{side_name}侧"
+        );
+        // 从右端起数第 N 摞：17 摞 1 起算，第 N 摞 = stack 17 - N（0 起），先取上层
+        assert_eq!(
+            stack,
+            17 - n as usize,
+            "{n} 点应从右数第 {n} 摞起，实际落在第 {} 摞",
+            17 - stack
+        );
+        assert_eq!(layer, 1, "{n} 点的破口该先拿上层那张");
+    }
+}
+
 /// 发牌从破口那一墩开始，顺着牌墙一圈一张张走，不断档。
 #[test]
 fn 发牌从破口开始走一圈() {
     use majiang_core::dice::Dice;
-    let cut = Dice::new(4, 6).cut(0); // 10 点 → 右手边那家的墙
+    let cut = Dice::new(4, 6).cut(); // 10 点 → 左手边（上家）那家的墙
     let at = |i: usize| scene::wall_slot(i, 0, cut).expect("取不到").translation;
-    let want = scene::wall_pose(1, 7, scene::WALL_SIDE_TILES, 1).translation;
+    let want = scene::wall_pose(3, 7, scene::WALL_SIDE_TILES, 1).translation;
     assert!(
         (at(0) - want).length() < 1e-6,
-        "第一张不在右手那家的破口：{:?} vs {want:?}",
+        "第一张不在左手那家的破口：{:?} vs {want:?}",
         at(0)
     );
     for i in 1..scene::WALL_TOTAL {

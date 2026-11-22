@@ -33,7 +33,7 @@ fn 不同骰子开出不同的牌() {
 fn 切牌只是旋转牌墙() {
     let plain = Game::new(Rules::shanxi(), 7, seats(), 0);
     let d = Dice::new(4, 5); // 9 点 = 自手
-    let cut = d.cut(0);
+    let cut = d.cut();
     let with = Game::with_dice(Rules::shanxi(), 7, seats(), 0, Some(d));
     let want: Vec<_> = plain
         .wall
