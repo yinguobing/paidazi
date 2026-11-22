@@ -1,9 +1,10 @@
 //! 开局掷骰子（忻州规矩：两颗，定开牌位置）。
 //!
-//! 用户的要求（2026-11-22）：
+//! 用户的要求（2026-11-22，两轮）：
 //! - **不显示文字**；
-//! - 骰子落地后镜头推进，就像杠的近景那样（复用 `closeup`）；
-//! - 骰子在**牌墙立起来之后**才掷，掷完才从骰子算出的位置摸牌。
+//! - 骰子在**牌墙立起来之后**才掷，掷完才从骰子算出的位置摸牌；
+//! - **不推镜头**。第一版落地后学杠那样推近，第二天试玩就否了："推进是多余的，
+//!   点数清晰可见" —— 骰子摆在靠近玩家的这一侧，基准机位本来就看得清两颗的点数。
 //!
 //! 视觉上骰子是台面上的实物（和牌同一个渲染管线）：两颗圆角方块，
 //! 从庄家那一侧抛下、弹两下、停稳露出点数。不接真物理，用关键帧+阻尼，
@@ -19,9 +20,6 @@ const SIDE: f32 = 0.026;
 /// 一颗骰子落地后停在哪（相对桌心）
 const SPOT_A: Vec3 = Vec3::new(-0.075, 0.0, 0.075);
 const SPOT_B: Vec3 = Vec3::new(0.075, 0.0, 0.075);
-/// 骰子近景：比杠低、比杠远——骰子才 26 mm，太近就顶满画面
-pub const DICE_EYE_H: f32 = 0.30;
-pub const DICE_EYE_BACK: f32 = 0.42;
 /// 抛掷起点高度
 const TOSS_H: f32 = 0.42;
 /// 整段动画：落下 0.42s、两次弹跳 0.34s、摆正 0.26s
@@ -30,14 +28,16 @@ const BOUNCE: f32 = 0.34;
 const SETTLE: f32 = 0.26;
 /// 从开始抛到停稳
 pub const TOSS_SECS: f32 = FALL + BOUNCE + SETTLE;
-/// 发牌前要等多久。
+/// 骰子停稳后再等多久才开始发牌。
 ///
-/// 用户定的节奏（2026-11-22）：**骰子落地 → 镜头推进 → 停 1 秒 → 镜头收回 → 开始发牌**。
-/// 骰子从牌墙升完那一刻开始抛，1.02 s 完全静止（落地 0.42 + 弹跳 0.34 + 摆正 0.26）；
-/// **静止之后**镜头才推：0.20 推近、1.00 停、0.30 退回 = 1.50 s。
-/// 发牌在"墙升完 + DEAL_GAP + 本常量"之后开始，所以减去 DEAL_GAP，
-/// 让第一张牌正好在镜头退回来时出发。
-pub const DICE_WAIT: f32 = TOSS_SECS + 1.50 - crate::deal::DEAL_GAP;
+/// 骰子从牌墙升完那一刻开始抛，`TOSS_SECS` 后完全静止。原来这里还压着一段
+/// 1.50 s 的镜头推近/停留（用户 2026-11-22 上午定的），当天下午试玩就砍了：
+/// "推进是多余的"。**留 0.40 s 的静场**——骰子一停就立刻飞牌，眼睛来不及
+/// 把点数读进脑子；0.40 s 刚好是"看一眼"的时间，不到一拍的迟钝。
+pub const DICE_SETTLE_HOLD: f32 = 0.40;
+/// 发牌前要等多久（`begin_deal` 的 lead-in）。
+/// 发牌在"墙升完 + DEAL_GAP + 本常量"之后开始，所以要减掉 DEAL_GAP。
+pub const DICE_WAIT: f32 = TOSS_SECS + DICE_SETTLE_HOLD - crate::deal::DEAL_GAP;
 
 /// 骰子用的网格、材质、落地声（建一次，之后每局复用）
 #[derive(Resource)]
@@ -67,7 +67,7 @@ pub struct DiceRoll {
     pub spawned: bool,
     /// 第一次砸到桌面（响一声用）
     pub touched: bool,
-    /// **完全静止**（摆正结束）——镜头这时候才推进
+    /// 已经砸到桌面（落地声响过一次；也用来标记"只响一次"）
     pub landed: bool,
     /// 骰子落地声（`sfx/dice.ogg`，CC0）
     pub sound: Option<Handle<AudioSource>>,
@@ -303,7 +303,6 @@ pub fn toss_on_deal(
     dice_assets: Option<Res<DiceAssets>>,
     mut table: Option<ResMut<crate::play::Table>>,
     mut roll: ResMut<DiceRoll>,
-    mut close: Option<ResMut<crate::closeup::CloseUp>>,
 ) {
     let Some(dice_assets) = dice_assets else {
         return;
@@ -322,26 +321,6 @@ pub fn toss_on_deal(
     roll.touched = false;
     roll.landed = false;
     roll.sound = Some(dice_assets.sound.clone());
-    // 落地后推一下镜头（和杠的近景同一套），目标落在两颗骰子中间
-    if let Some(close) = close.as_mut() {
-        // 不在这里起镜头：先记下"看哪里"，等骰子落地（`landed`）再推
-        close.shot = Some(crate::closeup::Shot::Dice);
-        close.target = Vec3::new(0.0, TABLE_TOP_Y + SIDE * 0.5, SPOT_A.z);
-    }
-}
-
-/// 骰子落地 → 镜头推进（和杠一样：推近、停一下、退回来）
-pub fn push_in_on_landing(roll: Res<DiceRoll>, mut close: Option<ResMut<crate::closeup::CloseUp>>) {
-    if !roll.landed {
-        return;
-    }
-    let Some(close) = close.as_mut() else {
-        return;
-    };
-    if close.shot == Some(crate::closeup::Shot::Dice) && close.elapsed.is_none() {
-        close.elapsed = Some(0.0);
-        close.stage = "in";
-    }
 }
 
 /// 每帧推进骰子的抛掷动画（纯关键帧：落下 → 弹两下 → 摆正）
@@ -376,7 +355,7 @@ pub fn animate_dice(
         }
         let t2 = t - FALL;
         if t2 >= 0.0 && !roll.landed {
-            roll.landed = true; // 第一次砸到桌面：这时候推镜头、响一声
+            roll.landed = true; // 第一次砸到桌面：响一声（只响这一下）
             if let Some(sound) = roll.sound.clone() {
                 commands.spawn((AudioPlayer::new(sound), PlaybackSettings::DESPAWN));
             }
@@ -401,9 +380,5 @@ pub fn animate_dice(
         let from = Quat::from_euler(EulerRot::XYZ, t * 0.6, t * 0.4, t * 0.5);
         tf.rotation = from.slerp(die.target, eased);
         tf.translation = rest;
-        if k >= 1.0 {
-            // 完全静止了：这时候才该推镜头（用户 2026-11-22："骰子还没静止，画面就推进了"）
-            roll.landed = true;
-        }
     }
 }

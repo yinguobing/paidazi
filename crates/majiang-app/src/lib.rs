@@ -425,7 +425,6 @@ pub fn run() {
             dice_scene::load_dice_assets,
             dice_scene::toss_on_deal,
             dice_scene::animate_dice,
-            dice_scene::push_in_on_landing,
         )
             .chain()
             .run_if(is_table)
