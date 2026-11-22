@@ -598,6 +598,9 @@ pub type RoundDebris = (
     With<crate::motion::DiscardMarker>,
     With<crate::settle::SettlePlaque>,
     With<crate::chips::Chip>,
+    // 骰子：换局由 `dice_scene::toss_on_deal` 收，但"回菜单重新开一局"这条路
+    // 根本不走换局，桌面上那两颗会孤零零留在菜单里
+    With<crate::dice_scene::Die>,
 );
 
 /// 收掉一局留下的东西（实体先收集好再传进来，方便在别的系统里复用）。

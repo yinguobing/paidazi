@@ -582,6 +582,7 @@ pub fn toss_on_deal(
     dice_assets: Option<Res<DiceAssets>>,
     mut table: Option<ResMut<crate::play::Table>>,
     mut roll: ResMut<DiceRoll>,
+    old: Query<Entity, With<Die>>,
 ) {
     let Some(dice_assets) = dice_assets else {
         return;
@@ -592,6 +593,19 @@ pub fn toss_on_deal(
     let Some(dice) = table.dice_toss.take() else {
         return;
     };
+    // **上一局的骰子还摆在桌上，先收掉。**
+    //
+    // 牌是 `TileView`，每帧重建时整批 despawn；骰子不在这条链里（也不该在 ——
+    // 它们只在开局活一次），而 `teardown_entities` 的 `RoundDebris` 也不含骰子。
+    // 于是第 2 局起桌上就是"4 颗骰子叠在原来两个位置"——用户截图里那个
+    // 长着两张脸的骰子就是这个：上一局的停在原地，这一局的又抛下来落在它身上。
+    let stale: Vec<Entity> = old.iter().collect();
+    if !stale.is_empty() {
+        info!("收掉上一局留下的 {} 颗骰子", stale.len());
+    }
+    for entity in stale {
+        commands.entity(entity).despawn();
+    }
     spawn_dice(&mut commands, dice, &dice_assets);
     // 骰子在牌墙立起来之后才落下：计时从"墙升完"那一刻算 0
     roll.dice = Some(dice);
@@ -799,6 +813,60 @@ mod tests {
                 assert!(far <= FLAT, "点数伸出平面区：{far} > {FLAT}");
             }
         }
+    }
+
+    /// 换一局必须把上一局的两颗收掉，否则每局多留两颗叠在原位
+    /// （用户看到的"两个骰子叠加"就是第 2 局起的样子）。
+    ///
+    /// 这里跑的是真的 `toss_on_deal`：世界是裸的 `World`，只装它要读的东西。
+    #[test]
+    fn a_new_round_sweeps_the_old_dice() {
+        use bevy::ecs::system::RunSystemOnce;
+        use majiang_core::engine::Game;
+        use majiang_core::rules::Rules;
+
+        let mut world = World::new();
+        world.insert_resource(Assets::<Mesh>::default());
+        world.insert_resource(DiceAssets {
+            mesh: Handle::default(),
+            material: Handle::default(),
+            sound: Handle::default(),
+        });
+        world.insert_resource(DiceRoll::default());
+        // 上一局留下的两颗
+        for value in [2u8, 5] {
+            world.spawn((
+                Die {
+                    value,
+                    spot: SPOT_A,
+                    target: face_up(value),
+                    lag: 0.0,
+                },
+                Transform::default(),
+            ));
+        }
+        let mut table = crate::play::Table::new(
+            Game::new(Rules::shanxi(), 7, crate::play::seats(), 0),
+            false,
+            false,
+        );
+        table.dice_toss = Some(Dice::new(3, 6));
+        world.insert_resource(table);
+
+        world
+            .run_system_once(toss_on_deal)
+            .expect("toss_on_deal 跑不起来");
+
+        let dice: Vec<u8> = world
+            .query::<&Die>()
+            .iter(&world)
+            .map(|d| d.value)
+            .collect();
+        assert_eq!(dice.len(), 2, "桌上剩下的骰子数不对：{dice:?}");
+        assert!(
+            dice.contains(&3) && dice.contains(&6),
+            "新的两颗没生成：{dice:?}"
+        );
     }
 
     /// 摆位抖动：同一次掷骰可复现，范围有界，两颗不一样。
