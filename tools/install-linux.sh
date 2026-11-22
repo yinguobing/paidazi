@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 把包安装到 ~/.local（不需要 sudo），桌面环境就能认到图标、任务栏才对得上。
 #
-#   tools/install-linux.sh dist/majiang-3d      # 装一份
+#   tools/install-linux.sh dist/paidazi      # 装一份
 #   tools/install-linux.sh --uninstall
 #
 # 为什么需要这一步：Linux 上"任务栏里的图标"不是程序自己画的 —— 桌面环境拿窗口的
@@ -25,7 +25,7 @@ if [[ "${1:-}" == "--uninstall" ]]; then
   exit 0
 fi
 
-SRC="${1:-$ROOT/dist/majiang-3d}"
+SRC="${1:-$ROOT/dist/paidazi}"
 [[ -d "$SRC" ]] || { echo "找不到 $SRC，先跑 tools/publish.sh" >&2; exit 1; }
 
 echo "==> 拷程序到 $OPT"
@@ -44,10 +44,10 @@ done
 
 echo "==> 装桌面项"
 mkdir -p "$PREFIX/applications"
-sed "s|^Exec=.*|Exec=$OPT/majiang-app|" "$ROOT/packaging/$APP.desktop" \
+sed "s|^Exec=.*|Exec=$OPT/paidazi|" "$ROOT/packaging/$APP.desktop" \
   > "$PREFIX/applications/$APP.desktop"
 
 command -v update-desktop-database >/dev/null && update-desktop-database "$PREFIX/applications" || true
 command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -f -t "$PREFIX/icons/hicolor" >/dev/null 2>&1 || true
 
-echo "==> 完成：应用菜单里找「牌搭子」；也可以直接 $OPT/majiang-app"
+echo "==> 完成：应用菜单里找「牌搭子」；也可以直接 $OPT/paidazi"

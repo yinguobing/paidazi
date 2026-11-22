@@ -18,28 +18,28 @@ export MJ3D_FPS_CAP=60
 unset MJ3D_TRACE             # trace 会把规则名和相机参数打到屏幕上（还带"麻将"二字）
 ```
 
-直接跑 `./target/release/majiang-app`，不要 `cargo run`（每次都会检查一遍编译）。
+直接跑 `./target/release/paidazi`，不要 `cargo run`（每次都会检查一遍编译）。
 
 ## 各条命令
 
 | 镜头 | 命令 | 注意 |
 |---|---|---|
-| 01 加载 | `MJ3D_LOAD_HOLD=8 ./target/release/majiang-app` | 素材齐后**再扣 8 秒**，总长约 9 秒；取最后 4 秒 |
-| 02+03 入席发牌 | `MJ3D_MENU_CLICK=start ./target/release/majiang-app` | 一条素材出两个镜头 + 落地页 6 秒循环 |
-| 04 桌心机关 | `MJ3D_UI_DEMO=1 MJ3D_AUTOSTART=1 MJ3D_NO_DEAL=1 MJ3D_ANIM_SCALE=0.5 ./target/release/majiang-app` | `UI_DEMO` 钉出四颗按钮，机关**由按钮状态驱动**，所以四块一起翻 |
-| 05 报听 | `MJ3D_HAND=tenpai MJ3D_AUTOSTART=1 ./target/release/majiang-app` | 手牌换成"等五筒"的 13 张并标成报听；提示在**左上角** |
-| 06 杠近景 | `MJ3D_KONG_AT_START=1 MJ3D_AUTOSTART=1 MJ3D_ANIM_SCALE=0.6 ./target/release/majiang-app` | 近景在**开局的第 1 秒内**就演完（约 1 秒），先开录再启动 |
+| 01 加载 | `MJ3D_LOAD_HOLD=8 ./target/release/paidazi` | 素材齐后**再扣 8 秒**，总长约 9 秒；取最后 4 秒 |
+| 02+03 入席发牌 | `MJ3D_MENU_CLICK=start ./target/release/paidazi` | 一条素材出两个镜头 + 落地页 6 秒循环 |
+| 04 桌心机关 | `MJ3D_UI_DEMO=1 MJ3D_AUTOSTART=1 MJ3D_NO_DEAL=1 MJ3D_ANIM_SCALE=0.5 ./target/release/paidazi` | `UI_DEMO` 钉出四颗按钮，机关**由按钮状态驱动**，所以四块一起翻 |
+| 05 报听 | `MJ3D_HAND=tenpai MJ3D_AUTOSTART=1 ./target/release/paidazi` | 手牌换成"等五筒"的 13 张并标成报听；提示在**左上角** |
+| 06 杠近景 | `MJ3D_KONG_AT_START=1 MJ3D_AUTOSTART=1 MJ3D_ANIM_SCALE=0.6 ./target/release/paidazi` | 近景在**开局的第 1 秒内**就演完（约 1 秒），先开录再启动 |
 | 07 胡牌 | 见下 | 先录一局，再无限重放 |
-| 08 名牌 | `MJ3D_SHOT=/tmp/plates.png MJ3D_SHOT_FRAMES=600 MJ3D_AUTOSTART=1 ./target/release/majiang-app` | 静态图做推拉 |
+| 08 名牌 | `MJ3D_SHOT=/tmp/plates.png MJ3D_SHOT_FRAMES=600 MJ3D_AUTOSTART=1 ./target/release/paidazi` | 静态图做推拉 |
 
 **07 胡牌**（胡牌靠运气，不要赌）：
 
 ```bash
 # 存一局：自播到胡，自动落盘
-MJ3D_AUTOSTART=1 MJ3D_AUTOPLAY=1 MJ3D_RECORD=/tmp/win-01.json ./target/release/majiang-app
+MJ3D_AUTOSTART=1 MJ3D_AUTOPLAY=1 MJ3D_RECORD=/tmp/win-01.json ./target/release/paidazi
 
 # 以后每条 take 都重放这一局（实时，不能加速）
-MJ3D_REPLAY=/tmp/win-01.json MJ3D_REC=1 MJ3D_WINDOW=1920x1440 ./target/release/majiang-app
+MJ3D_REPLAY=/tmp/win-01.json MJ3D_REC=1 MJ3D_WINDOW=1920x1440 ./target/release/paidazi
 ```
 
 挑局看 `/tmp/win-01.json` 里的 `self_draw`（自摸）和副露数。

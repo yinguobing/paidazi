@@ -17,7 +17,7 @@
   #define MyAppVersion "0.0.0"
 #endif
 #ifndef MyAppDir
-  #define MyAppDir "..\..\dist\majiang-3d"
+  #define MyAppDir "..\..\dist\paidazi"
 #endif
 #ifndef MyOutDir
   #define MyOutDir "..\..\dist"
@@ -37,9 +37,9 @@ DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 OutputDir={#MyOutDir}
-OutputBaseFilename=majiang-3d-{#MyAppVersion}-win64-setup
+OutputBaseFilename=paidazi-{#MyAppVersion}-win64-setup
 SetupIconFile=..\..\assets\icons\icon.ico
-UninstallDisplayIcon={app}\majiang-app.exe
+UninstallDisplayIcon={app}\paidazi.exe
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
@@ -58,8 +58,8 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "{#MyAppDir}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 
 [Icons]
-Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\majiang-app.exe"
-Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\majiang-app.exe"; Tasks: desktopicon
+Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\paidazi.exe"
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\paidazi.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\majiang-app.exe"; Description: "{cm:LaunchProgram,{#MyAppName}}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\paidazi.exe"; Description: "{cm:LaunchProgram,{#MyAppName}}"; Flags: nowait postinstall skipifsilent

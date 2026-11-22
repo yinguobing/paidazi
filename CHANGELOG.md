@@ -2,6 +2,28 @@
 
 规则只有一套（忻州默认），版本号只跟"体验/牌力"的实质变化走。
 
+## 0.4.2 — 2026-11-22
+
+**改名，让玩家看到的名字和产品名一致**
+
+- 可执行文件 `majiang-app` → **`paidazi`**（Windows 是 `paidazi.exe`）；
+- macOS 应用包 `majiang-3d.app` → **`牌搭子.app`**（包里的可执行文件叫 `paidazi`）；
+- 安装器与压缩包统一成 `paidazi-<版本>-<平台>`，不再是 `majiang-3d-`；
+  Linux 的 `.desktop` 里本来写的就是 `Exec=paidazi`，之前和二进制名对不上，这次一并顺过来。
+
+**随包带说明书**
+
+- 每个包里都有 `先看这个.txt`（使用与授权声明：怎么装、可以/不可以做什么、素材授权）；
+- Windows 包带 `安装-Windows.png`（SmartScreen 两步怎么做），macOS 包带 `安装-Mac.png`
+  （先看「关于本机」分辨 Apple 芯片/Intel，再右键打开、隐私与安全性、`xattr` 兜底）；
+- 安装器里也会装这两个文件（安装目录里能直接找到）。
+
+**macOS 增加 Intel 包**
+
+- 之前只有 arm64。现在 `platforms=macos` 一次出 `macos-arm64` 和 `macos-x86_64`，
+  Intel 包在 arm runner 上交叉编译（`rustup target add x86_64-apple-darwin`），
+  比等退役的 Intel runner 稳。
+
 ## 0.4.1 — 2026-11-22
 
 **Windows 专属修复**

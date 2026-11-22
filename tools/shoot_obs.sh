@@ -14,7 +14,7 @@ cd "$(dirname "$0")/.."
 OUT="${SHOOT_DIR:-footage}"
 WIN="${SHOOT_WIN:-1440x1080}"
 POS="${SHOOT_POS:-0,0}"
-BIN="./target/release/majiang-app"
+BIN="./target/release/paidazi"
 REC_DIR="/data/videos/obs-recordings"
 OBS="uv run --with websockets python tools/obs_ctl.py"
 

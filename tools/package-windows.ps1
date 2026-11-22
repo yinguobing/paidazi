@@ -53,8 +53,10 @@ if (Test-Path "assets.manifest") {
     Remove-Item -Recurse -Force "$out\assets\faces\svg", "$out\assets\fonts\src" -ErrorAction SilentlyContinue
 }
 
-Copy-Item "target\dist\majiang-app.exe" "$out\"
+Copy-Item "target\dist\paidazi.exe" "$out\"
 Copy-Item "assets\NOTICE.md" "$out\NOTICE.md"
+Copy-Item "packaging\user\先看这个.txt" "$out\先看这个.txt"
+Copy-Item "packaging\user\安装-Windows.png" "$out\安装-Windows.png"
 
 Write-Host "==> 便携 zip"
 Compress-Archive -Path $out -DestinationPath "$rel\$name.zip" -Force

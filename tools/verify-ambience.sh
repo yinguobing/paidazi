@@ -9,7 +9,7 @@
 set -euo pipefail
 
 ROOT=/home/robin/developer/majiang-3d
-BIN=${BIN:-$ROOT/target/debug/majiang-app}
+BIN=${BIN:-$ROOT/target/debug/paidazi}
 OUT=${1:-/tmp/amb}
 # 发牌要演 2~3 s、环境声还要 3.2 s 淡入：等够再去录，录到的才是"空场"
 REC_SECS=${REC_SECS:-8}

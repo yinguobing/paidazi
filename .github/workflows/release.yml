@@ -39,10 +39,10 @@ jobs:
         shell: bash
         run: |
           all='[
-            {"os":"ubuntu-latest","name":"linux-x86_64","short":"linux","bin":"target/dist/majiang-app","target":""},
-            {"os":"windows-latest","name":"windows-x86_64","short":"windows","bin":"target/dist/majiang-app.exe","target":""},
-            {"os":"macos-latest","name":"macos-arm64","short":"macos","bin":"target/dist/majiang-app","target":""},
-            {"os":"macos-latest","name":"macos-x86_64","short":"macos","bin":"target/x86_64-apple-darwin/dist/majiang-app","target":"x86_64-apple-darwin"}
+            {"os":"ubuntu-latest","name":"linux-x86_64","short":"linux","bin":"target/dist/paidazi","target":""},
+            {"os":"windows-latest","name":"windows-x86_64","short":"windows","bin":"target/dist/paidazi.exe","target":""},
+            {"os":"macos-latest","name":"macos-arm64","short":"macos","bin":"target/dist/paidazi","target":""},
+            {"os":"macos-latest","name":"macos-x86_64","short":"macos","bin":"target/x86_64-apple-darwin/dist/paidazi","target":"x86_64-apple-darwin"}
           ]'
           want='${{ inputs.platforms }}'
           if [ -z "$want" ] || [ "$want" = "all" ]; then
@@ -106,27 +106,36 @@ jobs:
         if: matrix.os != 'windows-latest'
         shell: bash
         run: |
-          NAME="majiang-3d-${{ steps.ver.outputs.v }}-${{ matrix.name }}"
+          NAME="paidazi-${{ steps.ver.outputs.v }}-${{ matrix.name }}"
           OUT="dist/$NAME"
           mkdir -p "$OUT/assets"
           cp -r assets/. "$OUT/assets/"
           rm -rf "$OUT/assets/faces/svg" "$OUT/assets/fonts/src"
-          cp "${{ matrix.bin }}" "$OUT/majiang-app"
+          cp "${{ matrix.bin }}" "$OUT/paidazi"
           cp assets/NOTICE.md "$OUT/NOTICE.md"
-          chmod +x "$OUT/majiang-app"
+          # 玩家先看到的两个文件：授权声明 + 对应平台的安装说明
+          cp "packaging/user/先看这个.txt" "$OUT/先看这个.txt"
+          if [ "${{ matrix.short }}" = "macos" ]; then
+            cp "packaging/user/安装-Mac.png" "$OUT/安装-Mac.png"
+          else
+            cp "packaging/user/安装-Windows.png" "$OUT/安装-Windows.png"
+          fi
+          chmod +x "$OUT/paidazi"
           echo "NAME=$NAME" >> "$GITHUB_ENV"
 
       - name: 组装（windows）
         if: matrix.os == 'windows-latest'
         shell: pwsh
         run: |
-          $name = "majiang-3d-${{ steps.ver.outputs.v }}-${{ matrix.name }}"
+          $name = "paidazi-${{ steps.ver.outputs.v }}-${{ matrix.name }}"
           $out = "dist/$name"
           New-Item -ItemType Directory -Force -Path "$out/assets" | Out-Null
           Copy-Item -Recurse -Force assets/* "$out/assets/"
           Remove-Item -Recurse -Force "$out/assets/faces/svg", "$out/assets/fonts/src" -ErrorAction SilentlyContinue
-          Copy-Item "${{ matrix.bin }}" "$out/majiang-app.exe"
+          Copy-Item "${{ matrix.bin }}" "$out/paidazi.exe"
           Copy-Item assets/NOTICE.md "$out/NOTICE.md"
+          Copy-Item "packaging/user/先看这个.txt" "$out/先看这个.txt"
+          Copy-Item "packaging/user/安装-Windows.png" "$out/安装-Windows.png"
           "NAME=$name" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       # macOS 的图标和"双击就能开"都靠 .app 包：Dock 图标读 Contents/Resources/AppIcon.icns，
@@ -136,9 +145,9 @@ jobs:
         if: matrix.os == 'macos-latest'
         shell: bash
         run: |
-          APP="dist/$NAME/majiang-3d.app"
+          APP="dist/$NAME/牌搭子.app"
           mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-          mv "dist/$NAME/majiang-app" "$APP/Contents/MacOS/majiang-app"
+          mv "dist/$NAME/paidazi" "$APP/Contents/MacOS/paidazi"
           mv "dist/$NAME/assets" "$APP/Contents/MacOS/assets"
           cp assets/icons/icon.icns "$APP/Contents/Resources/AppIcon.icns"
           cat > "$APP/Contents/Info.plist" <<'PLIST'
@@ -148,7 +157,7 @@ jobs:
           <dict>
             <key>CFBundleName</key><string>Paidazi</string>
             <key>CFBundleDisplayName</key><string>牌搭子</string>
-            <key>CFBundleExecutable</key><string>majiang-app</string>
+            <key>CFBundleExecutable</key><string>paidazi</string>
             <key>CFBundleIconFile</key><string>AppIcon</string>
             <key>CFBundleIdentifier</key><string>cn.yinguobing.paidazi</string>
             <key>CFBundlePackageType</key><string>APPL</string>
@@ -159,7 +168,7 @@ jobs:
           PLIST
           sed -i '' "s/VER_PLACEHOLDER/${{ steps.ver.outputs.v }}/" "$APP/Contents/Info.plist"
           # 未签名：去隔离标记后才能双击（否则 Gatekeeper 会拦），解压后由用户执行
-          chmod +x "$APP/Contents/MacOS/majiang-app"
+          chmod +x "$APP/Contents/MacOS/paidazi"
 
       - name: 压缩（linux）
         if: matrix.short == 'linux'
@@ -206,7 +215,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: majiang-3d-${{ matrix.name }}
+          name: paidazi-${{ matrix.name }}
           path: |
             dist/*.tar.gz
             dist/*.zip

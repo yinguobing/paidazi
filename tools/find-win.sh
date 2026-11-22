@@ -8,7 +8,7 @@
 set -euo pipefail
 export PATH="$HOME/.cargo/bin:$PATH"
 cd "$(dirname "$0")/.."
-[[ -x ./target/release/majiang-app ]] || { echo "先 cargo build --release -p majiang-app" >&2; exit 1; }
+[[ -x ./target/release/paidazi ]] || { echo "先 cargo build --release -p majiang-app" >&2; exit 1; }
 
 N="${1:-8}"
 mkdir -p footage
@@ -18,7 +18,7 @@ for i in $(seq 1 "$N"); do
   log=$(mktemp)
   d=$(mktemp -d)
   XDG_CONFIG_HOME="$d" timeout 45 env MJ3D_SEED="$seed" MJ3D_AUTOSTART=1 MJ3D_AUTOPLAY=1 \
-    MJ3D_AI_DELAY_MS=0 MJ3D_RECORD="$out" ./target/release/majiang-app >"$log" 2>&1 || true
+    MJ3D_AI_DELAY_MS=0 MJ3D_RECORD="$out" ./target/release/paidazi >"$log" 2>&1 || true
   line=$(grep -oE "胡牌：座位 [0-9]+ (自摸|点炮)" "$log" | head -1 || true)
   melds=$(grep -oE "副露 [0-9]+" "$log" | head -1 || true)
   echo "种子 $seed：${line:-没打完}$([[ -n "$melds" ]] && echo " · $melds")"

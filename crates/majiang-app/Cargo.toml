@@ -6,6 +6,12 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+# 发出去的二进制叫 `paidazi`（产品名）。crate 名保持 majiang-app 不动——
+# 改 crate 名只是给自己添 churn，玩家只看得到可执行文件。
+[[bin]]
+name = "paidazi"
+path = "src/main.rs"
+
 [dependencies]
 majiang-core = { workspace = true }
 majiang-ai = { path = "../majiang-ai" }

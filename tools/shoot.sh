@@ -15,7 +15,7 @@ export PATH="$HOME/.cargo/bin:$PATH"
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
-BIN="./target/release/majiang-app"
+BIN="./target/release/paidazi"
 OUT="${SHOOT_DIR:-footage}"
 WIN="${SHOOT_WIN:-1440x1080}"
 POS="${SHOOT_POS:-0,0}"
