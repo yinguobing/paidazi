@@ -25,6 +25,7 @@ pub const DURATIONS: &[(&str, f32)] = &[
     ("sfx/tile_07.ogg", 0.194),
     ("sfx/tile_08.ogg", 0.194),
     ("sfx/ting.ogg", 0.45),
+    ("sfx/wall_rise.ogg", 0.85),
     ("sfx/win.ogg", 1.1),
     ("voice/dylan/hu.ogg", 0.55),
     ("voice/dylan/kong.ogg", 0.4),

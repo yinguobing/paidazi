@@ -1,3 +1,4 @@
+NOTICE.md
 faces/mr/00-Man1.png
 faces/mr/01-Man2.png
 faces/mr/02-Man3.png
@@ -167,11 +168,11 @@ labels/返回.png
 labels/退出.png
 labels/音量−.png
 labels/音量＋.png
-NOTICE.md
 sfx/ambience/insects.ogg
 sfx/ambience/leaves.ogg
 sfx/ambience/stream.ogg
 sfx/deadwall.ogg
+sfx/deadwall.wav
 sfx/dice.ogg
 sfx/draw_01.ogg
 sfx/draw_02.ogg
@@ -189,7 +190,10 @@ sfx/tile_06.ogg
 sfx/tile_07.ogg
 sfx/tile_08.ogg
 sfx/ting.ogg
+sfx/ting.wav
+sfx/wall_rise.ogg
 sfx/win.ogg
+sfx/win.wav
 textures/carpet_diffuse.jpg
 textures/felt_diffuse.jpg
 textures/felt_normal.jpg

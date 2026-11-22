@@ -30,3 +30,6 @@ pub const DEADWALL_TAKES: &[&str] = &["sfx/deadwall.ogg"];
 
 /// 骰子落地（开局掷骰子）。CC0，见 `assets/NOTICE.md`。
 pub const DICE_TAKES: &[&str] = &["sfx/dice.ogg"];
+
+/// 牌墙升起（开局/换局那一下桌面机关）。CC0，见 `assets/NOTICE.md`。
+pub const WALL_RISE_TAKES: &[&str] = &["sfx/wall_rise.ogg"];

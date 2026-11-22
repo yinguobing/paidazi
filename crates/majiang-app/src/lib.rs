@@ -214,7 +214,7 @@ pub fn run() {
     .init_resource::<settle::SettleView>()
     .init_resource::<flow::Flow>()
     .init_resource::<flow::BoardGate>()
-    .init_resource::<audio::ShuffleAt>()
+    .init_resource::<audio::RoundSoundAt>()
     .init_resource::<debug_layout::DebugLayout>()
     .init_resource::<mechanism::PlateFocus>()
     // 主菜单：加载 → 菜单 → 牌局。`Boot` 是默认，`boot_gate` 把素材等齐了才切出来
@@ -471,6 +471,16 @@ pub fn run() {
             .init_resource::<ShotState>()
             .add_systems(Update, shot_driver);
     }
+    // 牌墙升起那一声单独一组：上面那条链已经是 20 元组上限，再加一个就编译不过
+    // （Bevy 的元组只实现到 20）。排在重建之后 —— 同一帧填的绝对时刻才能同一帧用上。
+    app.add_systems(
+        Update,
+        audio::play_wall_rise
+            .after(motion::sync_scene)
+            .run_if(is_table)
+            .run_if(resource_exists::<session::Live>),
+    );
+
     // 机关相关的系统单独一组（上面那串已经快到 Bevy 的 20 元组上限了）
     app.add_systems(
         Update,

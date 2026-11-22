@@ -196,8 +196,8 @@ pub fn sync_scene(
     mut layer_now: Local<Option<bool>>,
     // 上一次重建时的修订键（见 `RebuildKey`）
     mut key_now: Local<Option<RebuildKey>>,
-    // 发牌开始时该响的洗牌声（绝对时刻由这里给，`audio` 负责排）
-    mut shuffle_at: Option<ResMut<crate::audio::ShuffleAt>>,
+    // 这一局两声响的绝对时刻（发牌的洗牌声、墙升起那一声），`audio` 负责排期
+    mut round_sound: Option<ResMut<crate::audio::RoundSoundAt>>,
     // 桌面自己的过渡时间轴（第一局/重开一将在这里起"发牌"那一段）
     mut flow: Option<ResMut<crate::flow::Flow>>,
 ) {
@@ -261,15 +261,18 @@ pub fn sync_scene(
     // 那一刻起响 —— 牌墙升起 + 停顿之后。收桌和墙升起不配洗牌声（用户 2026-11-20）。
     if deal.is_some()
         && gate.pieces
-        && let Some(at) = shuffle_at.as_mut()
+        && let Some(at) = round_sound.as_mut()
     {
         // 洗牌声要等到**真正开始发牌**那一刻：中间还夹着掷骰子（`lead_in`）。
         // 以前只算 WALL_RISE + DEAL_GAP，骰子一加进来，洗牌声就和骰子落地声撞在一起。
         let lead_in = deal.as_ref().map(|d| d.lead_in).unwrap_or(0.0);
-        at.0 = Some(
+        at.shuffle = Some(
             time.elapsed_secs()
                 + (crate::deal::WALL_RISE + crate::deal::DEAL_GAP + lead_in) * anim_scale(),
         );
+        // 牌墙升起就在**现在**：收桌演完才放行重建（`gate.rebuild`），所以这次重建
+        // 的第一帧就是墙开始往上长的那一帧。
+        at.wall_rise = Some(time.elapsed_secs());
     }
     // 第一局/重开一将：没有"收桌"那一段（`finish_round_change` 不会替我们起发牌），
     // 发牌的门禁从这一次重建起算。

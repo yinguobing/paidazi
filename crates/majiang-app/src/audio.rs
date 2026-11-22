@@ -36,6 +36,8 @@ pub enum Sfx {
     Ting,
     /// 荒庄：低沉的一下
     DeadWall,
+    /// 牌墙升起：桌面机关从台呢下面长出来
+    WallRise,
 }
 
 /// 每类音效相对于念牌音的增益。
@@ -55,6 +57,8 @@ pub fn sfx_gain(sfx: Sfx) -> f32 {
         Sfx::Win => 1.0,
         Sfx::Ting => 0.9,
         Sfx::DeadWall => 1.0,
+        // 素材已经压到 mean -26 dB（比洗牌轻一档）：这是背景机关，别抢牌声
+        Sfx::WallRise => 1.0,
     }
 }
 
@@ -91,6 +95,7 @@ pub struct SoundBank {
     win: Vec<Clip>,
     ting: Vec<Clip>,
     deadwall: Vec<Clip>,
+    wall_rise: Vec<Clip>,
 }
 
 impl SoundBank {
@@ -109,6 +114,7 @@ impl SoundBank {
             win: load(sfx_manifest::WIN_TAKES),
             ting: load(sfx_manifest::TING_TAKES),
             deadwall: load(sfx_manifest::DEADWALL_TAKES),
+            wall_rise: load(sfx_manifest::WALL_RISE_TAKES),
         }
     }
 
@@ -123,6 +129,7 @@ impl SoundBank {
             Sfx::Win => &self.win,
             Sfx::Ting => &self.ting,
             Sfx::DeadWall => &self.deadwall,
+            Sfx::WallRise => &self.wall_rise,
         }
     }
 
@@ -137,6 +144,7 @@ impl SoundBank {
             Sfx::Win,
             Sfx::Ting,
             Sfx::DeadWall,
+            Sfx::WallRise,
         ]
         .into_iter()
         .flat_map(|s| self.takes(s).iter())
@@ -713,16 +721,58 @@ pub fn play_delayed_sfx(
 /// 赋予发牌动画，并调整发牌动画时间，使之与洗牌声音长度一致。"
 /// 三段动画里只有最后一段（发牌）配洗牌声；收桌和墙升起是桌面机关，不配。
 #[derive(Resource, Default, Debug)]
-pub struct ShuffleAt(pub Option<f32>);
+pub struct RoundSoundAt {
+    /// 发牌开始那一刻的洗牌声
+    pub shuffle: Option<f32>,
+    /// 牌墙开始升起的时刻（就是重建的那一帧）
+    pub wall_rise: Option<f32>,
+}
 
-/// 洗牌声：**发牌那一段**的声音（开局、换局、再来一将都有）。
-pub fn play_shuffle(
-    mut at: ResMut<ShuffleAt>,
+/// 牌墙升起时该响的那一声。
+///
+/// 谁重建了这一局的桌面（`motion::sync_scene` 拿到 `DealPlan` 的那一帧），谁把
+/// **绝对时刻**填进来 —— 就是现在：收桌演完、墙刚开始长的那一帧。
+///
+/// 用户 2026-11-22："牌墙升起的音效得麻烦你网上找找。"（洗牌声是发牌那一段，
+/// 收桌/墙升起原来一直是静音。）
+/// 牌墙升起：桌面机关从台呢下面长出来那一下。
+pub fn play_wall_rise(
+    mut at: ResMut<RoundSoundAt>,
     bank: Option<Res<SoundBank>>,
     mix: Res<Mix>,
     mut delayed: ResMut<DelayedSfx>,
 ) {
-    let Some(start) = at.0.take() else {
+    let Some(start) = at.wall_rise.take() else {
+        return;
+    };
+    let Some(bank) = bank else {
+        return;
+    };
+    if bank.takes(Sfx::WallRise).is_empty() {
+        return;
+    }
+    delayed.due.push(DueSound {
+        at: start,
+        sfx: Some(Sfx::WallRise),
+        seat: None,
+        take: 0,
+        speed: 1.0,
+        volume: mix.sfx * sfx_gain(Sfx::WallRise),
+        voice: None,
+    });
+    if tuning().trace {
+        info!("音效 WallRise：排在牌墙升起（{start:.2}s）");
+    }
+}
+
+/// 洗牌声：**发牌那一段**的声音（开局、换局、再来一将都有）。
+pub fn play_shuffle(
+    mut at: ResMut<RoundSoundAt>,
+    bank: Option<Res<SoundBank>>,
+    mix: Res<Mix>,
+    mut delayed: ResMut<DelayedSfx>,
+) {
+    let Some(start) = at.shuffle.take() else {
         return;
     };
     let Some(bank) = bank else {
@@ -774,6 +824,22 @@ mod tests {
         assert_eq!(d.sfx, tuning().sfx_volume());
     }
 
+    /// 牌墙升起那一声：清单里得真有这个文件，而且时长和墙升起（0.85 s）对得上。
+    /// 路径写错的话运行时只是"没声音"，不会报错 —— 这条把它挡在测试里。
+    #[test]
+    fn 牌墙升起那一声有素材且长度合适() {
+        use crate::sfx_manifest::WALL_RISE_TAKES;
+        assert!(!WALL_RISE_TAKES.is_empty());
+        for f in WALL_RISE_TAKES {
+            let s =
+                crate::audio_durations::seconds(f).unwrap_or_else(|| panic!("时长表里没有 {f}"));
+            assert!(
+                (0.5..=1.5).contains(&s),
+                "{f} 时长 {s:.2}s 不合适（墙升起是 0.85s）"
+            );
+        }
+    }
+
     fn clip(seconds: f32) -> Clip {
         Clip {
             handle: Handle::default(),
@@ -791,6 +857,7 @@ mod tests {
             win: vec![clip(0.8)],
             ting: vec![clip(0.4)],
             deadwall: vec![clip(0.8)],
+            wall_rise: vec![clip(0.85)],
         }
     }
 

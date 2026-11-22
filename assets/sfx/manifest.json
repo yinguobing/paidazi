@@ -33,6 +33,9 @@
   ],
   "deadwall": [
    "sfx/deadwall.ogg"
+  ],
+  "wall_rise": [
+   "sfx/wall_rise.ogg"
   ]
  },
  "target_rms_db": {
@@ -43,7 +46,8 @@
   "shuffle": -22.0,
   "win": "synthetic",
   "ting": "synthetic",
-  "deadwall": "synthetic"
+  "deadwall": "synthetic",
+  "wall_rise": -26.0
  },
  "takes": [
   {

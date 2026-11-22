@@ -114,6 +114,10 @@
 
 - `assets/sfx/dice.ogg`：骰子落桌，来自 Freesound 的 "rolling dice 2.wav"（作者 nettimato），
   **CC0 1.0**（公共领域，无需署名）；为配合动画做了裁剪、单声道化与响度对齐。
+- `assets/sfx/wall_rise.ogg`：牌墙从台呢下面升起来那一声，来自 Freesound 的
+  "Cloth Passes.wav"（作者 Shamewap，<https://freesound.org/s/389681/>），**CC0 1.0**；
+  截了其中一段"布擦过桌面"的起伏，低通 3.5 kHz 去掉嘶声、加了 0.12 s 起音 / 0.3 s 收尾的
+  包络，单声道化并把整体响度压到 -26 dB（比洗牌轻一档，不抢牌声）。
 
 ## 环境声（ElevenLabs 音效库）
 
