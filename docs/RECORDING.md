@@ -135,6 +135,41 @@ tools/assemble-video.sh footage/
 `footage/out/subtitles.srt`，**改文字不用重剪画面**，重跑脚本就行。素材不够长
 （比如 07 只录了 10 秒）会当场警告并缩短那一段，不会闷声剪错。
 
+## 单拍一个动作（掷骰子这种）
+
+`MJ3D_PIPE` 把渲染帧直接灌给 ffmpeg（NVENC），**不落 PNG**：1440p60 实测 294 帧
+零丢帧。三秒的动作用这条最快：
+
+```bash
+# 1) 整段录下来（从进程启动开始，含加载）
+MJ3D_AUTOSTART=1 MJ3D_SEED=20261122 MJ3D_DICE=3,6 \
+  MJ3D_PIPE=/tmp/dice_raw.mp4 MJ3D_PIPE_FRAMES=300 ./target/release/paidazi
+
+# 2) 先看时间轴：每 30 帧抽一张，拼成一张总览
+ffmpeg -i /tmp/dice_raw.mp4 -vf "select='not(mod(n\,30))',scale=320:-1" -vsync 0 /tmp/f%03d.png
+
+# 3) 按看出来的窗口裁（帧号 / 60 = 秒）。骰子这一拍是 0.5s 起、3.3s 长：
+ffmpeg -ss 0.5 -t 3.3 -i /tmp/dice_raw.mp4 \
+  -vf "scale=1920:1080:flags=lanczos" -c:v libx264 -preset slow -crf 18 -pix_fmt yuv420p \
+  -r 60 footage/dice_toss_0.5.0.mp4
+
+# 4) 落地声贴回去（`assets/sfx/dice.ogg` 0.95s）：骰子第一次砸桌在 0.97s
+ffmpeg -i footage/dice_toss_0.5.0.mp4 -i assets/sfx/dice.ogg \
+  -filter_complex "[1:a]adelay=970|970,volume=0.85[a]" \
+  -map 0:v -map "[a]" -c:v copy -c:a aac -b:a 128k footage/dice_toss_out.mp4
+
+# 5) 慢放一倍（想让人看清弹跳）
+ffmpeg -i footage/dice_toss_0.5.0.mp4 -vf "setpts=2.0*PTS,fps=30" \
+  -c:v libx264 -preset slow -crf 18 footage/dice_toss_slow_0.5.0.mp4
+```
+
+窗口怎么定：**前面留 0.3–0.5 秒的静场、后面留到发牌开始**（用户 2026-11-22：
+"先后多一点也 OK，好让人类有反应"）。骰子在空中只有 1.02 秒，前后各留一点才看得懂
+"这是开局"。
+
+注意 `MJ3D_PIPE` 只出画面：声音要么像上面这样事后贴，要么用 `tools/shoot.sh` 的 parec
+同期录（见下）。
+
 ## 声音
 
 - OBS：「桌面音频」勾上；`wf-recorder` 必须自己加 `-a "$(pactl get-default-sink).monitor"`，默认不录；
