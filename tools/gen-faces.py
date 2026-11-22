@@ -263,6 +263,20 @@ def dot_centers(regions):
     return centers
 
 
+def group_rows(regions, tol: float | None = None):
+    """按 y 把元素分行（从上到下），行内按 x 从左到右。"""
+    rows: list[list[dict]] = []
+    for r in sorted(regions, key=lambda x: -x["cy"]):
+        limit = tol if tol is not None else r["h"] * 0.5
+        if rows and abs(rows[-1][0]["cy"] - r["cy"]) < limit:
+            rows[-1].append(r)
+        else:
+            rows.append([r])
+    for row in rows:
+        row.sort(key=lambda x: x["cx"])
+    return rows
+
+
 def color_of(tid: int, e, regions):
     """一张牌里，这条线该用什么颜色（三色：红 / 绿 / 墨黑）。"""
     if tid < 9:                                   # 万子：数字墨黑、萬朱红
@@ -296,10 +310,14 @@ def color_of(tid: int, e, regions):
         if n == 5:                                # 中心一条红
             mid = min(sticks, key=lambda x: (x["cx"] - CXC) ** 2 + (x["cy"] - CYC) ** 2)
             return RED if e is mid else GREEN
-        if n == 7:                                # 顶上一条红，中行中央墨黑
-            top = max(sticks, key=lambda x: x["cy"])
-            rest = [x for x in sticks if x is not top]
-            mid = min(rest, key=lambda x: abs(x["cx"] - CXC))
+        if n == 7:
+            # 顶上一条红；**第二行**中间那条墨黑（用户 2026-11-22：黑条在第二行，
+            # 不在第三行）。行按 y 分：第一行 1 条、二三行各 3 条。
+            rows = group_rows(sticks)
+            top = rows[0][0]
+            mid = None
+            if len(rows) > 1:
+                mid = min(rows[1], key=lambda x: abs(x["cx"] - CXC))
             if e is top:
                 return RED
             if e is mid:
@@ -344,9 +362,60 @@ def draw(regions, color_of_one, size, scale, oy):
     return canvas
 
 
+def bake_pin(tid: int, regions, size, scale, oy):
+    """筒子：颜色按**离哪颗点最近**逐像素分，不是按元素分。
+
+    为什么不能按元素：七筒/八筒的外圈在字体里连成了一整条轮廓（一条元素横跨整张牌），
+    按元素上色只能给它一个颜色 —— 七筒"上三绿下四红"就变成了整圈一个色
+    （用户 2026-11-22：头顶三个筒是红的，应该是绿的）。改成以点为种子做最近邻分区，
+    一条合并轮廓也能被切开上色，规则还是"行优先的那张调色板"。
+    """
+    n = tid - 9 + 1
+    lay = ink_mask(regions, size, scale, oy)
+    if n == 1:
+        # 一筒是同心圆，没有"点"可分，仍按元素上色
+        return draw(regions, lambda e: color_of(tid, e, regions), size, scale, oy)
+    import numpy as np
+    centers = dot_centers(regions)
+    colors = list(pin_palette(n))
+    if len(colors) < len(centers):
+        colors += [colors[-1]] * (len(centers) - len(colors))
+    if n == 5:
+        # 五筒 = 四筒的对角 + 中心红。**按位置给色，不能按调色板下标**：
+        # 四角 + 中心按行优先排出来是 [左上, 右上, 中心, 左下, 右下]，照着
+        # [墨, 绿, 绿, 墨] 对下标，左下会拿到墨 —— 对角就断了（2026-11-22 修）
+        colors = []
+        for cx, cy in centers:
+            if abs(cx - CXC) < 60 and abs(cy - CYC) < 60:
+                colors.append(RED)                # 中心那颗红
+            elif (cx - CXC) * (cy - CYC) < 0:
+                colors.append(INK)                # 左上-右下这条对角线（和四筒一致）
+            else:
+                colors.append(GREEN)              # 另一条对角线
+    w, h = size
+    ys, xs = np.mgrid[0:h, 0:w]
+    best = np.full((h, w), np.inf, dtype=np.float32)
+    pick = np.zeros((h, w), dtype=np.uint8)
+    for k, (cx, cy) in enumerate(centers):
+        px, py = cx * scale, (BOX[3] - cy) * scale + oy
+        d = ((xs - px) ** 2 + (ys - py) ** 2).astype(np.float32)
+        closer = d < best
+        best[closer] = d[closer]
+        pick[closer] = k
+    ink = np.asarray(lay) > 127
+    arr = np.empty((h, w, 3), dtype=np.uint8)
+    arr[...] = np.array(IVORY, dtype=np.uint8)
+    for k, color in enumerate(colors):
+        m = ink & (pick == k)
+        arr[m] = np.array(color, dtype=np.uint8)
+    return Image.fromarray(arr)
+
+
 def bake(tile, size, scale, oy):
     tid = tile["id"]
     regions = winding_regions(tile["contours"])
+    if 9 <= tid < 18:
+        return bake_pin(tid, regions, size, scale, oy)
     return draw(regions, lambda e: color_of(tid, e, regions), size, scale, oy)
 
 
