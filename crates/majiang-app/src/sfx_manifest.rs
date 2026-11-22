@@ -27,3 +27,6 @@ pub const WIN_TAKES: &[&str] = &["sfx/win.ogg"];
 pub const TING_TAKES: &[&str] = &["sfx/ting.ogg"];
 
 pub const DEADWALL_TAKES: &[&str] = &["sfx/deadwall.ogg"];
+
+/// 骰子落地（开局掷骰子）。CC0，见 `assets/NOTICE.md`。
+pub const DICE_TAKES: &[&str] = &["sfx/dice.ogg"];

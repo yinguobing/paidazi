@@ -33,6 +33,14 @@ pub const TOSS_SECS: f32 = FALL + BOUNCE + SETTLE;
 /// 发牌前要等多久：骰子停稳 + 镜头推近再退回来（镜头比骰子慢一拍，别在推镜头时发牌）
 pub const DICE_WAIT: f32 = 1.47;
 
+/// 骰子用的网格、材质、落地声（建一次，之后每局复用）
+#[derive(Resource)]
+pub struct DiceAssets {
+    mesh: Handle<Mesh>,
+    material: Handle<StandardMaterial>,
+    sound: Handle<AudioSource>,
+}
+
 #[derive(Component)]
 pub struct Die {
     /// 这颗骰子的点数
@@ -51,8 +59,10 @@ pub struct DiceRoll {
     pub dice: Option<Dice>,
     pub t: f32,
     pub spawned: bool,
-    /// 落地那一刻报一次，给 closeup 用
+    /// 落地那一刻报一次，给 closeup 和落地声用
     pub landed: bool,
+    /// 骰子落地声（`sfx/dice.ogg`，CC0）
+    pub sound: Option<Handle<AudioSource>>,
 }
 
 /// 六面点数的贴图（一张 6 格的竖条，每格一个面）
@@ -232,21 +242,32 @@ fn face_up(value: u8) -> Quat {
     }
 }
 
-pub fn spawn_dice(
-    commands: &mut Commands,
-    dice: Dice,
-    meshes: &mut Assets<Mesh>,
-    images: &mut Assets<Image>,
-    materials: &mut Assets<StandardMaterial>,
+pub fn load_dice_assets(
+    mut commands: Commands,
+    server: Res<AssetServer>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut images: ResMut<Assets<Image>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let mesh = die_mesh(meshes);
-    let tex = pip_texture(images);
-    let mat = materials.add(StandardMaterial {
+    let mesh = die_mesh(&mut meshes);
+    let tex = pip_texture(&mut images);
+    let material = materials.add(StandardMaterial {
         base_color_texture: Some(tex),
         perceptual_roughness: 0.35,
         clearcoat: 0.2,
         ..default()
     });
+    commands.insert_resource(DiceAssets {
+        mesh,
+        material,
+        sound: server.load("sfx/dice.ogg"),
+    });
+}
+
+/// 生成两颗骰子（网格/材质/声音都来自 `DiceAssets`）
+pub fn spawn_dice(commands: &mut Commands, dice: Dice, assets: &DiceAssets) {
+    let mesh = assets.mesh.clone();
+    let mat = assets.material.clone();
     for (i, value) in [dice.a, dice.b].into_iter().enumerate() {
         let spot = if i == 0 { SPOT_A } else { SPOT_B };
         commands.spawn((
@@ -271,31 +292,27 @@ pub fn spawn_dice(
 /// `begin_deal` 把骰子塞进 `Table.dice_toss`，这里负责生成实体并开始抛
 pub fn toss_on_deal(
     mut commands: Commands,
+    dice_assets: Option<Res<DiceAssets>>,
     mut table: Option<ResMut<crate::play::Table>>,
     mut roll: ResMut<DiceRoll>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut images: ResMut<Assets<Image>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
     mut close: Option<ResMut<crate::closeup::CloseUp>>,
 ) {
+    let Some(dice_assets) = dice_assets else {
+        return;
+    };
     let Some(table) = table.as_mut() else {
         return;
     };
     let Some(dice) = table.dice_toss.take() else {
         return;
     };
-    spawn_dice(
-        &mut commands,
-        dice,
-        &mut meshes,
-        &mut images,
-        &mut materials,
-    );
+    spawn_dice(&mut commands, dice, &dice_assets);
     // 骰子在牌墙立起来之后才落下：计时从"墙升完"那一刻算 0
     roll.dice = Some(dice);
     roll.t = -crate::deal::WALL_RISE;
     roll.spawned = true;
     roll.landed = false;
+    roll.sound = Some(dice_assets.sound.clone());
     // 落地后推一下镜头（和杠的近景同一套），目标落在两颗骰子中间
     if let Some(close) = close.as_mut() {
         // 不在这里起镜头：先记下"看哪里"，等骰子落地（`landed`）再推
@@ -320,6 +337,7 @@ pub fn push_in_on_landing(roll: Res<DiceRoll>, mut close: Option<ResMut<crate::c
 
 /// 每帧推进骰子的抛掷动画（纯关键帧：落下 → 弹两下 → 摆正）
 pub fn animate_dice(
+    mut commands: Commands,
     time: Res<Time>,
     mut roll: ResMut<DiceRoll>,
     mut q: Query<(&Die, &mut Transform, &mut Visibility)>,
@@ -349,7 +367,10 @@ pub fn animate_dice(
         }
         let t2 = t - FALL;
         if t2 >= 0.0 && !roll.landed {
-            roll.landed = true; // 第一次砸到桌面：这时候推镜头
+            roll.landed = true; // 第一次砸到桌面：这时候推镜头、响一声
+            if let Some(sound) = roll.sound.clone() {
+                commands.spawn((AudioPlayer::new(sound), PlaybackSettings::DESPAWN));
+            }
         }
         if t2 < BOUNCE {
             // 两次弹跳，越来越小

@@ -375,9 +375,6 @@ pub fn run() {
                 scene::camera_control,
                 // 近景：跟着 `camera_control` 之后写镜头，它写的是"基础机位"，
                 // 我们在它上面叠推入的权重
-                dice_scene::toss_on_deal,
-                dice_scene::animate_dice,
-                dice_scene::push_in_on_landing,
                 closeup::drive_closeup,
                 closeup::trigger_closeups,
                 scene::pano_control,
