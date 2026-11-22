@@ -339,6 +339,40 @@ fn 听牌_已绝张的牌不算听() {
     assert!(!is_tenpai(&h, 0, WinOpts::default(), Some(&seen)));
 }
 
+/// 手里 3 张 + 场上 1 张 = 四张全露，那门牌是**绝张**，不该还报在听牌里。
+///
+/// 踩过：`winning_tiles` 的过滤是"`seen[t] >= 4` 或 `c[t] >= 4`"两个独立判断，
+/// 相加满 4 的情况漏掉了 —— 手里 3 张 5 万、场上已经打过 1 张 5 万，
+/// 提示照样写"听五万"。`effective_tiles` 用的正是相加，两处口径不一致。
+#[test]
+fn 听牌_手里三张加上场上一张也是绝张() {
+    // 手里三张 5 万，等 5 万 / 6 万 / 9 条
+    let h = hand(&[
+        man(5),
+        man(5),
+        man(5),
+        man(4),
+        man(6),
+        pin(1),
+        pin(2),
+        pin(3),
+        sou(7),
+        sou(8),
+        sou(9),
+        sou(9),
+        sou(9),
+    ]);
+    // 场上已经有一张 5 万：四张全在明面上了
+    let seen = hand(&[man(5)]);
+    let mut waits = winning_tiles(&h, 0, WinOpts::default(), Some(&seen));
+    waits.sort();
+    assert!(
+        !waits.contains(&Tile::new(man(5))),
+        "5 万已经绝张，不该在听牌里：{waits:?}"
+    );
+    assert!(!waits.is_empty(), "还有别的等张：{waits:?}");
+}
+
 #[test]
 fn 没听牌() {
     let h = hand(&[

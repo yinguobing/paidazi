@@ -575,7 +575,7 @@ impl Game {
         if p.declared {
             return TurnOptions {
                 discard: true,
-                win: self.can_self_win(seat),
+                win: self.can_draw_win(seat),
                 forced: self.forced_discard(seat),
                 ..Default::default()
             };
@@ -586,9 +586,13 @@ impl Game {
             ..Default::default()
         };
 
-        if self.can_self_win(seat) {
-            opts.win = true;
-        } else if self.rules.must_declare_tenpai
+        // 自摸必须"摸到了"：碰完之后接着出牌（`after_pong`）手里已经是 3n+2，
+        // 牌形可能正好是成的，但那一张不是摸来的 —— 界面以前照样给一个「胡」按钮，
+        // 点下去引擎报「自摸时没有摸到的牌」（长治那种不要求报听的规矩里看得见）。
+        opts.win = self.can_draw_win(seat);
+
+        if !opts.win
+            && self.rules.must_declare_tenpai
             && !p.declared
             && p.hand_size() % 3 == 2
             && is_winning(&p.hand, p.melds.len(), self.win_opts())
@@ -605,8 +609,9 @@ impl Game {
             opts.declare_tiles = declare_tiles;
         }
 
-        // 杠（手上四张或补杠）
-        if self.rules.allow_kong {
+        // 杠（手上四张或补杠）。牌尾只剩保留区时不给：
+        // 补牌得从牌尾拿，拿完荒庄就只剩 15 张了（见 `kong_replacement`）。
+        if self.rules.allow_kong && self.drawable() > 0 {
             for (t, &n) in p.hand.iter().enumerate() {
                 if n == 4 {
                     opts.kong.push(KongOption {
@@ -625,6 +630,14 @@ impl Game {
             }
         }
         opts
+    }
+
+    /// 这一手能不能自摸：牌形成 + 规矩允许 + **确实摸到了一张**。
+    ///
+    /// 三个条件的入口只有这一处 —— `turn_options` 给界面看的是它，`act(Win)`
+    /// 校验用的也是它，两边不会各判一套。
+    pub fn can_draw_win(&self, seat: usize) -> bool {
+        self.players[seat].last_drawn.is_some() && self.can_self_win(seat)
     }
 
     /// 报听之后唯一能打的那张：刚摸到的那张。
@@ -763,6 +776,19 @@ impl Game {
                 Ok(())
             }
             Action::Win => {
+                // **裁判在这里**：能胡不能胡由引擎自己判，不看调用方是不是已经查过
+                // `turn_options`。以前这里一路走到 `win()`，于是"没报听""牌根本不成形"
+                // 的动作也会被当成胡牌收下 —— 规矩引擎当裁判这一条就整个作废了。
+                if !self.can_draw_win(seat) {
+                    let p = &self.players[seat];
+                    return Err(GameError(if p.last_drawn.is_none() {
+                        "自摸时没有摸到的牌".into()
+                    } else if self.rules.must_declare_tenpai && !p.declared {
+                        "这套规矩要先报听才能胡".into()
+                    } else {
+                        "这手牌不能自摸".into()
+                    }));
+                }
                 let tile = self.players[seat]
                     .last_drawn
                     .ok_or_else(|| GameError("自摸时没有摸到的牌".into()))?;
@@ -775,10 +801,15 @@ impl Game {
                         ..
                     })
                 );
-                self.win(seat, true, tile, None, after_kong);
+                self.win(seat, true, tile, None, after_kong, false);
                 Ok(())
             }
             Action::Kong { tile, kind } => {
+                // 牌尾只剩保留的那 16 张：杠出去也没牌可补，而且补牌会把保留区吃掉一张
+                // （荒庄要剩 16 张，见 `kong_replacement`）。干脆不认这个动作。
+                if self.drawable() == 0 {
+                    return Err(GameError("牌墙只剩保留的 16 张，不能再开杠".into()));
+                }
                 // 补杠还是暗杠，能推断就别指望调用方传对 ——
                 // 旧版客户端曾经只发 {type:'kong', tile}，于是补杠被当成暗杠，
                 // 按钮点了没反应。有这门牌的碰、手里还剩一张，那只能是补杠。
@@ -903,13 +934,14 @@ impl Game {
     }
 
     fn act_claim(&mut self, seat: usize, action: Action) -> Result<(), GameError> {
-        let (from, tile, options) = match self.pending.clone() {
+        let (from, tile, options, rob) = match self.pending.clone() {
             Some(Pending::Claim {
                 from,
                 tile,
                 options,
+                rob_kong,
                 ..
-            }) => (from, tile, options),
+            }) => (from, tile, options, rob_kong),
             _ => return Err(GameError("当前不是响应阶段".into())),
         };
 
@@ -920,7 +952,11 @@ impl Game {
                 Ok(())
             }
             Action::Win => {
-                self.win(seat, false, tile, Some(from), false);
+                // 同一个道理：响应窗口里轮不到胡的动作也不收
+                if !options.win {
+                    return Err(GameError("这手牌胡不了".into()));
+                }
+                self.win(seat, false, tile, Some(from), false, rob);
                 Ok(())
             }
             Action::Pong if options.pong => {
@@ -1087,7 +1123,10 @@ impl Game {
 
     /// 杠之后从牌尾补一张。
     fn kong_replacement(&mut self, seat: usize) {
-        if self.wall.is_empty() {
+        // 看的是 `drawable()`（扣掉牌尾保留的 16 张），不是"牌墙有没有牌"。
+        // 只判 `is_empty()` 的话，牌尾那 16 张会被杠吃掉一张 —— 荒庄时桌上只剩 15 张，
+        // 而 `docs/RULES.md` 和 `claims.rs` 都要求"无论有没有杠都留 16 张"。
+        if self.drawable() == 0 {
             self.end_draw();
             return;
         }
@@ -1112,13 +1151,24 @@ impl Game {
         tile: Tile,
         from: Option<usize>,
         after_kong: bool,
+        rob_kong: bool,
     ) {
         if !self_draw {
             self.players[seat].hand[tile.id()] += 1;
             let from_seat = from.expect("放铳必须有放铳的人");
-            let src = &mut self.players[from_seat].discards;
-            if src.last() == Some(&tile) {
-                src.pop();
+            if rob_kong {
+                // 抢杠：那张牌还在补杠那家的**手里**（杠还没生效，`finish_added_kong`
+                // 没跑）。以前这里只会去牌河 pop，抢杠时那张不在那儿 —— 扣了个寂寞：
+                // 赢家手里多一张、补杠那家手里还留着一张，一局从 136 变成 137。
+                let hand = &mut self.players[from_seat].hand;
+                if hand[tile.id()] > 0 {
+                    hand[tile.id()] -= 1;
+                }
+            } else {
+                let src = &mut self.players[from_seat].discards;
+                if src.last() == Some(&tile) {
+                    src.pop();
+                }
             }
         }
         self.phase = Phase::Ended;

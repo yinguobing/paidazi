@@ -250,6 +250,9 @@ fn 引擎会把圈记进算番() {
         g.players[0].hand = hand;
         g.players[0].hand[pin(9) as usize] += 1;
         g.players[0].last_drawn = Some(Tile::new(pin(9)));
+        // 山西规矩：不报听不能胡。这条测试以前靠的是"引擎不校验 Win"那个漏洞 ——
+        // 2026-11-23 把裁判补上以后，得老老实实先报听。
+        g.players[0].declared = true;
         g.phase = Phase::Turn;
         g.turn = 0;
         g.pending = Some(Pending::Turn {

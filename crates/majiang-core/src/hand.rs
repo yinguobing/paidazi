@@ -164,8 +164,13 @@ pub fn winning_tiles(
     let mut c = *counts;
     let mut out = Vec::new();
     for t in 0..TILE_TYPES {
+        // **"见过的" + "我手里有的" 加起来满 4 张，这门牌就是绝张。**
+        //
+        // 以前分成两个独立的 `>= 4`：`seen` 里 4 张、或者手里 4 张。
+        // 手里 3 张 + 场上一张（四张全露）这种必定漏掉 —— 听牌提示会报一张
+        // 根本不存在的牌，`is_tenpai` 跟着错。`effective_tiles` 用的正是相加。
         if let Some(seen) = seen
-            && seen[t] >= 4
+            && seen[t] + c[t] >= 4
         {
             continue;
         }
