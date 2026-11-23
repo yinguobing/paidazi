@@ -2122,6 +2122,63 @@ mod tests {
         panic!("找不到这种局面：别家摸完牌、手里能有中间那张可打");
     }
 
+    /// 报听那家**摸啥打啥**：摸到的那张本来就摆在最右端，所以它出牌就该从最右端飞 ——
+    /// 这跟"从那张牌自己那一格飞"是同一条规则，不是两套。
+    ///
+    /// 盯的是"改完以后报听那家没被带歪"：手牌锁死 + 摸到的那张在最右端时，
+    /// `discard_origin` 必须仍然给"最右端那一格"，跟旧写法一模一样。
+    #[test]
+    fn 报听那家出牌仍然从最右端飞() {
+        let seat = 1;
+        let tiles: Vec<Tile> = (0..13).map(Tile::new).collect();
+        let drawn = tiles[12]; // 摸到一张手里本来就有的（最坏的情况：同款）
+        // 上一帧的记忆：13 张锁死的手牌占 0..12 格，摸到的那张单独摆在最右端（第 13 格）
+        let mut mem = SceneMemory::default();
+        for (slot, tile) in tiles.iter().enumerate() {
+            mem.hand_pos.insert(
+                PlaceKey::Hand {
+                    seat,
+                    tile: *tile,
+                    nth: 0,
+                },
+                (Vec3::ZERO, slot),
+            );
+        }
+        mem.hand_pos.insert(
+            PlaceKey::Hand {
+                seat,
+                tile: drawn,
+                nth: 1,
+            },
+            (Vec3::ZERO, 13),
+        );
+        let (slot, count) = discard_origin(&mem, seat, drawn, 13);
+        assert_eq!(
+            (slot, count),
+            (13, 14),
+            "报听那家摸到的那张该在第 13 格、共 14 张"
+        );
+        // 跟旧写法（`打完剩几张 + 1`）落点必须完全一样
+        let now = scene::hand_pose(seat, slot, count).translation;
+        let old = scene::hand_pose(seat, 13, 14).translation;
+        assert!(
+            (now - old).length() < 1e-6,
+            "报听那家被带歪了：{now:?} vs {old:?}"
+        );
+    }
+
+    /// 摸和打是同一步做完的时候，上一帧根本没摆过那张牌（没有记录）：
+    /// 这时候退回"最右端那一格"—— 也就是旧行为，不比以前差。
+    #[test]
+    fn 没有上一帧记录时退回最右端() {
+        let mem = SceneMemory::default();
+        assert_eq!(
+            discard_origin(&mem, 1, Tile::new(3), 13),
+            (13, 14),
+            "没记录就该退回旧写法那一格"
+        );
+    }
+
     fn 找到刚摸牌的局面() -> Game {
         'search: for seed in 1..200u32 {
             for id in 0..34u8 {
