@@ -148,6 +148,9 @@ pub fn click_select(
     if table.declare_mode && !matches!(table.game.pending, Some(Pending::Turn { seat: 0, .. })) {
         table.declare_mode = false;
     }
+    if table.kong_mode && !matches!(table.game.pending, Some(Pending::Turn { seat: 0, .. })) {
+        table.kong_mode = false;
+    }
     if !mouse.just_pressed(MouseButton::Left) {
         return;
     }
@@ -174,6 +177,21 @@ pub fn click_select(
         ClickOutcome::DeclareRefused(tile) => {
             warn!("{} 打出去不听牌，报听已取消", tile.name());
             table.declare_mode = false;
+        }
+        ClickOutcome::Kong(tile) => {
+            table.kong_mode = false;
+            match player_kong(&mut table.game, tile) {
+                Ok(action) => {
+                    table.record.push(0, action);
+                    table.dirty = true;
+                    table.hover = None;
+                }
+                Err(err) => warn!("杠失败：{err}"),
+            }
+        }
+        ClickOutcome::KongRefused(tile) => {
+            warn!("{} 不能杠，选杠已取消", tile.name());
+            table.kong_mode = false;
         }
         ClickOutcome::Declare(tile) => match player_declare(&mut table.game, tile) {
             Ok(()) => {
@@ -207,6 +225,10 @@ pub enum ClickOutcome {
     Declare(Tile),
     /// 报听模式下点了不听牌的牌：取消模式，不打出
     DeclareRefused(Tile),
+    /// 选杠模式下点了某一组：杠它
+    Kong(Tile),
+    /// 选杠模式下点了杠不了的牌：取消模式，不打出
+    KongRefused(Tile),
     /// 不是你的手牌 / 不是你的回合
     Ignore,
 }
@@ -231,6 +253,14 @@ pub fn click_outcome(
     if options.forced.is_some() {
         return ClickOutcome::Ignore;
     }
+    // 选杠模式：抬手让玩家点的那一步。点中的牌在杠选项里就杠它，点别的就取消
+    // （**不打出** —— 报听模式那条"点错了不打出去"的道理一样：手滑不该丢牌）。
+    if table.kong_mode {
+        if options.kong.iter().any(|k| k.tile == tile) {
+            return ClickOutcome::Kong(tile);
+        }
+        return ClickOutcome::KongRefused(tile);
+    }
     if table.declare_mode {
         if options.declare_tiles.contains(&tile) {
             ClickOutcome::Declare(tile)
@@ -240,6 +270,24 @@ pub fn click_outcome(
     } else {
         ClickOutcome::Discard(tile)
     }
+}
+
+/// 选杠：把 `tile` 那一组杠出去（暗杠/补杠由引擎的选项决定，界面不猜）。
+pub fn player_kong(game: &mut Game, tile: Tile) -> Result<Action, String> {
+    if !matches!(game.pending, Some(Pending::Turn { seat: 0, .. })) {
+        return Err("还没轮到你".into());
+    }
+    let opt = game
+        .turn_options(0)
+        .kong
+        .into_iter()
+        .find(|k| k.tile == tile)
+        .ok_or_else(|| format!("{} 杠不了", tile.name()))?;
+    let action = Action::Kong {
+        tile: Some(opt.tile),
+        kind: Some(opt.kind),
+    };
+    game.act(0, action).map(|_| action).map_err(|e| e.0)
 }
 
 /// 报听：把 `tile` 打出去并报听。跟 `player_discard` 一样，只在引擎里检查一次。

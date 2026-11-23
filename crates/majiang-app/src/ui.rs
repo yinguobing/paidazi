@@ -190,7 +190,11 @@ pub fn buttons_for(table: &Table, gate: &crate::flow::BoardGate) -> Vec<BarButto
             if !options.kong.is_empty() {
                 out.push(BarButton {
                     action: ButtonAction::Kong,
-                    label: "杠",
+                    label: if options.kong.len() > 1 {
+                        if table.kong_mode { "取消杠" } else { "杠" }
+                    } else {
+                        "杠"
+                    },
                 });
             }
             // 出牌靠点牌（单击），不用按钮；报听要先按一下进模式，再点牌
@@ -252,20 +256,47 @@ pub fn resolve(table: &mut Table, action: ButtonAction) -> Result<(), String> {
         }
         ButtonAction::Kong => {
             let pending = table.game.pending.clone();
-            let action = match pending {
-                Some(Pending::Turn { options, .. }) => {
-                    let k = options.kong.first().ok_or("现在没有杠可打")?;
-                    Action::Kong {
-                        tile: Some(k.tile),
-                        kind: Some(k.kind),
+            let options = match pending {
+                Some(Pending::Turn { options, .. }) => options.kong,
+                // 碰/杠响应窗口里的"杠"没有歧义：就那一张
+                _ => Vec::new(),
+            };
+            match options.len() {
+                0 => {
+                    play::apply_action(
+                        table,
+                        0,
+                        Action::Kong {
+                            tile: None,
+                            kind: None,
+                        },
+                    )?;
+                }
+                1 => {
+                    let k = options[0];
+                    play::apply_action(
+                        table,
+                        0,
+                        Action::Kong {
+                            tile: Some(k.tile),
+                            kind: Some(k.kind),
+                        },
+                    )?;
+                }
+                _ => {
+                    // 两组以上能杠：**先问**。牌被抬起来（`animate_lift`），点哪张杠哪组。
+                    // 以前一律 `first()`：有暗杠就永远补不了杠，玩家还没得选。
+                    table.kong_mode = !table.kong_mode;
+                    table.declare_mode = false;
+                    if table.kong_mode {
+                        table.toast = Some(("点一张要杠的牌".into(), 2.5));
+                        info!(
+                            "选杠：点一张要杠的牌（{:?}）",
+                            table.game.turn_options(0).kong
+                        );
                     }
                 }
-                _ => Action::Kong {
-                    tile: None,
-                    kind: None,
-                },
-            };
-            play::apply_action(table, 0, action)?;
+            }
         }
         ButtonAction::Pass => {
             play::apply_action(table, 0, Action::Pass)?;

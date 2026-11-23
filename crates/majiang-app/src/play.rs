@@ -105,6 +105,11 @@ pub struct Table {
     pub hover_tile: Option<Tile>,
     /// 报听模式：先按「报听」，下一次点牌就是用这张报听，而不是直接打出
     pub declare_mode: bool,
+    /// 选杠模式：同时有两组以上能杠时，先按「杠」，再把候选的牌抬起来点。
+    ///
+    /// 以前 `resolve(Kong)` 永远取 `options.kong.first()`：手里有暗杠就永远轮不到
+    /// 补杠，两个暗杠也永远杠编号小的那个 —— 玩家没得选，还看不出杠的是哪组。
+    pub kong_mode: bool,
     /// 跨局的状态：第几局、本圈坐了几个庄位、一将打完没有、累计分
     pub series: Series,
     /// 引擎状态变了，需要重建桌上的牌
@@ -154,6 +159,7 @@ impl Table {
             record: crate::replay::Record::default(),
             hint: crate::hint::Hint::default(),
             declare_mode: false,
+            kong_mode: false,
             series: Series::default(),
             scene: next_scene_id(),
             dirty: true,
@@ -552,6 +558,7 @@ fn start_round(table: &mut Table, dealer: usize, circle: usize) {
     table.record.dice = Some(dice);
     table.game = game;
     table.declare_mode = false;
+    table.kong_mode = false;
     table.hover = None;
     table.dirty = true;
     table.result_logged = false;

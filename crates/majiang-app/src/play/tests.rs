@@ -13,7 +13,8 @@ use crate::plate::*;
 use crate::scene::{TILE_T, TILE_W, TileView};
 use majiang_ai::{Difficulty, Persona, choose_claim, choose_turn_action};
 use majiang_core::engine::TurnOptions;
-use majiang_core::engine::{Event, EventKind};
+use majiang_core::engine::{Event, EventKind, RoundResult};
+use majiang_core::meld::{Meld, MeldKind};
 use majiang_core::tile::from_counts;
 
 fn tile_at(pos: Vec3, yaw_deg: f32) -> GlobalTransform {
@@ -1382,4 +1383,121 @@ fn 转过的牌按本地坐标判() {
     // 从世界 +z 方向打，是牌的窄边（半厚 + 命中余量），稍微偏一点就落空
     let ray = Ray3d::new(Vec3::new(TILE_T / 2.0 + 0.002, 0.0, 0.1), Dir3::NEG_Z);
     assert!(ray_hits_tile(&ray, &tf).is_none());
+}
+
+/// 同时有两组能杠时，先让玩家选 —— 不许替他杠第一组。
+///
+/// 以前 `resolve(Kong)` 一律 `options.kong.first()`：手里有暗杠就永远补不了杠，
+/// 两个暗杠也永远杠编号小的那个。用户 2026-11-23 定的交互：点「杠」把候选牌抬起来，
+/// 点哪张杠哪组。
+#[test]
+fn 两组能杠时先让玩家选() {
+    let seats = seats();
+    let mut game = Game::new(Rules::shanxi(), 7, seats, 0);
+    game.start();
+    for p in &mut game.players {
+        p.hand = [0u8; 34];
+        p.melds.clear();
+        p.discards.clear();
+        p.declared = false;
+    }
+    // 座位 0：四张东（暗杠）+ 碰过的五万 + 手里一张五万（补杠）
+    game.players[0].hand[27] = 4; // 东
+    game.players[0].hand[4] = 1; // 五万
+    game.players[0].hand[0] = 1;
+    game.players[0].hand[1] = 1;
+    game.players[0].hand[2] = 1;
+    game.players[0].hand[9] = 1;
+    game.players[0].hand[10] = 1;
+    game.players[0].hand[11] = 1;
+    game.players[0].melds = vec![Meld::new(MeldKind::Pong, Tile::new(4), 1)];
+    game.phase = Phase::Turn;
+    game.pending = Some(Pending::Turn {
+        seat: 0,
+        drawn: None,
+        after_pong: false,
+        after_kong: false,
+        options: game.turn_options(0),
+    });
+    let mut t = Table::new(game, false, false);
+    let kong = t.game.turn_options(0).kong.clone();
+    assert_eq!(kong.len(), 2, "该有两组能杠：{kong:?}");
+
+    // 第一下：进选杠模式，**什么都不发生**
+    crate::ui::resolve(&mut t, crate::ui::ButtonAction::Kong).expect("进模式");
+    assert!(t.kong_mode, "该进入选杠模式");
+    assert_eq!(t.game.players[0].melds.len(), 1, "还没杠");
+    assert_eq!(t.game.players[0].hand[27], 4, "四张东还在手里");
+
+    // 选杠模式下：能杠的那张点得下去，别的牌点了只取消、不出牌
+    assert!(matches!(
+        crate::input::click_outcome(&t, Some(0), true, Tile::new(4)),
+        crate::input::ClickOutcome::Kong(x) if x.id() == 4
+    ));
+    assert!(matches!(
+        crate::input::click_outcome(&t, Some(0), true, Tile::new(0)),
+        crate::input::ClickOutcome::KongRefused(_)
+    ));
+
+    // 再点一下「杠」= 取消
+    crate::ui::resolve(&mut t, crate::ui::ButtonAction::Kong).expect("取消");
+    assert!(!t.kong_mode, "该退出选杠模式");
+
+    // 重新进模式，然后点五万那一张 → 杠的应该是**补杠**，不是东风
+    crate::ui::resolve(&mut t, crate::ui::ButtonAction::Kong).expect("进模式");
+    let action = crate::input::player_kong(&mut t.game, Tile::new(4)).expect("杠五万");
+    assert!(
+        matches!(action, majiang_core::engine::Action::Kong { tile: Some(x), .. } if x.id() == 4),
+        "杠的该是五万：{action:?}"
+    );
+    assert!(
+        t.game.players[0]
+            .melds
+            .iter()
+            .any(|m| m.tile.id() == 4 && m.kind == MeldKind::Added),
+        "五万该变成补杠：{:?}",
+        t.game.players[0].melds
+    );
+    assert_eq!(t.game.players[0].hand[27], 4, "东风四张一张没动");
+}
+
+/// 只有一组能杠时不进模式：点了就杠，别多摁一下。
+#[test]
+fn 只有一组能杠时点了就杠() {
+    let seats = seats();
+    let mut game = Game::new(Rules::shanxi(), 7, seats, 0);
+    game.start();
+    for p in &mut game.players {
+        p.hand = [0u8; 34];
+        p.melds.clear();
+        p.discards.clear();
+        p.declared = false;
+    }
+    game.players[0].hand[27] = 4; // 四张东
+    game.players[0].hand[0] = 1;
+    game.players[0].hand[1] = 1;
+    game.players[0].hand[2] = 1;
+    game.players[0].hand[9] = 1;
+    game.players[0].hand[10] = 1;
+    game.players[0].hand[11] = 1;
+    game.players[0].hand[18] = 1;
+    game.players[0].hand[19] = 1;
+    game.phase = Phase::Turn;
+    game.pending = Some(Pending::Turn {
+        seat: 0,
+        drawn: None,
+        after_pong: false,
+        after_kong: false,
+        options: game.turn_options(0),
+    });
+    let mut t = Table::new(game, false, false);
+    assert_eq!(t.game.turn_options(0).kong.len(), 1);
+    crate::ui::resolve(&mut t, crate::ui::ButtonAction::Kong).expect("直接杠");
+    assert!(!t.kong_mode, "一组就不进模式了");
+    assert_eq!(t.game.players[0].hand[27], 0, "四张东该杠掉了");
+    assert!(
+        t.game.players[0].melds.iter().any(|m| m.kind.is_kong()),
+        "该有杠：{:?}",
+        t.game.players[0].melds
+    );
 }

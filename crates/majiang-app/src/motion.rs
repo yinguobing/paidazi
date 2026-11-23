@@ -1306,15 +1306,29 @@ pub fn hover_lift(view: &TileView, in_hand: bool, hovered: bool, declare_tiles: 
 ///
 /// 只写 `Pose.lift` / `Pose.scale` —— 位置和朝向归 `animate_entry`。
 pub fn animate_lift(table: Res<Table>, time: Res<Time>, mut tiles: TileLiftQuery) {
-    let declare_tiles: Vec<Tile> = match &table.game.pending {
+    // 报听模式：抬"点了就能报听"的牌。
+    // 选杠模式：抬"能杠的那几组"—— 玩家要看见哪几张能点（以前只有一颗「杠」按钮，
+    // 永远替玩家选了第一组，他连有哪些组都不知道）。
+    let (declare_tiles, kong_tiles): (Vec<Tile>, Vec<Tile>) = match &table.game.pending {
         Some(Pending::Turn {
             seat: 0, options, ..
-        }) if table.declare_mode => options.declare_tiles.clone(),
-        _ => Vec::new(),
+        }) => {
+            if table.kong_mode {
+                (Vec::new(), options.kong.iter().map(|k| k.tile).collect())
+            } else if table.declare_mode {
+                (options.declare_tiles.clone(), Vec::new())
+            } else {
+                (Vec::new(), Vec::new())
+            }
+        }
+        _ => (Vec::new(), Vec::new()),
     };
     let dt = time.delta_secs();
     for (entity, view, mut pose, highlight, in_hand) in &mut tiles {
         let mut lift = hover_lift(view, in_hand, table.hover == Some(entity), &declare_tiles);
+        if kong_tiles.contains(&view.tile) {
+            lift = lift.max(0.006); // 跟报听候选同一个高度：抬起来就是"可以点"
+        }
         let mut scale = Vec3::ONE;
         if let Some(mut highlight) = highlight {
             // 胡的那张：抬起来、一跳一跳。抬 2 cm 是"离开牌列"的意思，
