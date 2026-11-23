@@ -3,6 +3,9 @@
 use super::*;
 use crate::menu::LampSway;
 
+/// `MJ3D_TRACE` 里"上一次打过的命中框"的指纹：页码 / 焦点 / 条数 / 首条中心。
+type LoggedKey = (u8, usize, usize, i32, i32);
+
 /// 鼠标/键盘驱动菜单：悬停、点击、上下键、回车、Esc 返回。
 ///
 /// 命中判定不用 picking 插件：拿 UI 的 `ComputedNode`（尺寸）和 `UiGlobalTransform`
@@ -31,11 +34,21 @@ pub fn menu_input(
     mut fresh: ResMut<crate::session::FreshGame>,
     mut lamp: ResMut<LampSway>,
     mut last_focus: Local<(u8, usize)>,
+    mut last_logged: Local<Option<LoggedKey>>,
 ) {
     // 桌上有局吗（内存里的，或磁盘上上次的存档）—— Esc 在首页要不要回牌局看它
     let has_session = session.is_some() || saved.0.is_some();
 
     // ---- 当前页的条目，按节点在屏幕上的位置从上到下排 ----
+    //
+    // 换算用**窗口自己的比例**（物理 → 逻辑），**不是** `ComputedNode::inverse_scale_factor`：
+    // 后者还除了一遍 `UiScale`（界面按窗口宽度等比缩放，见 `display::sync_ui_scale`），
+    // 用它算出来的矩形会整体缩到 1/1.5 处 —— 全屏时鼠标停在菜单左边的空白
+    // 却能点中「退出」（用户 2026-11-23 报的）。
+    let window_scale = windows
+        .single()
+        .map(|w| 1.0 / w.scale_factor())
+        .unwrap_or(1.0);
     let mut rows: Vec<(f32, f32, Entity, MenuAct, Vec2, Vec2)> = Vec::new();
     for (entity, node, tf, item, vis, ui) in &items {
         // 隐藏的条目（没有遗留局时的"新开一局"）用 `Display::None` 藏，不是 `Visibility`。
@@ -50,12 +63,30 @@ pub fn menu_input(
         {
             continue;
         }
-        let scale = node.inverse_scale_factor;
-        let center = tf.translation * scale;
-        let size = node.size() * scale;
+        let center = tf.translation * window_scale;
+        let size = node.size() * window_scale;
         rows.push((center.y, center.x, entity, item.act, center, size));
     }
     rows.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+
+    // 命中框打到日志里（`MJ3D_TRACE`）：这类"鼠标和菜单对不上"的毛病，
+    // 光看截图分不清是画错了还是算错了 —— 有这几个数就能跟像素位置直接对。
+    let key = (
+        nav.page,
+        nav.focus,
+        rows.len(),
+        rows.first().map(|r| r.4.x as i32).unwrap_or(0),
+        rows.first().map(|r| r.4.y as i32).unwrap_or(0),
+    );
+    if crate::tuning::tuning().trace && last_logged.as_ref() != Some(&key) {
+        *last_logged = Some(key);
+        for (_, _, _, act, center, size) in &rows {
+            info!(
+                "菜单命中框 {act:?}：中心 ({:.0}, {:.0}) 大小 {:.0}×{:.0}",
+                center.x, center.y, size.x, size.y
+            );
+        }
+    }
 
     // ---- 鼠标 ----
     let mut clicked: Option<MenuAct> = None;

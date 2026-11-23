@@ -6,6 +6,7 @@
 
 use bevy::prelude::*;
 use bevy::text::FontSize;
+use bevy::ui::UiScale;
 use bevy::window::PrimaryWindow;
 
 use majiang_core::engine::{Action, Pending, Phase};
@@ -768,6 +769,9 @@ pub fn update_bar_layout(
     windows: Query<&Window, With<PrimaryWindow>>,
     // 默认构建里**没有**这条 2D 按钮栏（动作用桌上的 3D 筹码，见 `chips.rs`）
     bars: Query<Entity, With<BarRoot>>,
+    // 界面按窗口宽度等比缩放（`display::sync_ui_scale`）：节点是 px 画的，
+    // 实际尺寸要乘这个比例，命中矩形才跟画出来的对得上
+    ui_scale: Res<UiScale>,
     table: Res<Table>,
     gate: Res<crate::flow::BoardGate>,
     mut layout: ResMut<BarLayout>,
@@ -787,8 +791,9 @@ pub fn update_bar_layout(
     };
     let buttons = buttons_for(&table, &gate);
     let n = buttons.len();
-    let total: f32 =
-        buttons.iter().map(|b| b.size().0).sum::<f32>() + (n as f32 - 1.0).max(0.0) * BUTTON_GAP;
+    let s = ui_scale.0;
+    let total: f32 = buttons.iter().map(|b| b.size().0 * s).sum::<f32>()
+        + (n as f32 - 1.0).max(0.0) * BUTTON_GAP * s;
     let left = window.width() / 2.0 - total / 2.0;
     let bottom = window.height() * BUTTON_BOTTOM_PERCENT / 100.0;
     // 按钮底边对齐（主操作高一档，往上长），点击矩形跟着各自的尺寸走
@@ -798,12 +803,13 @@ pub fn update_bar_layout(
     let mut x = left;
     for button in buttons.iter() {
         let (w, h) = button.size();
+        let (w, h) = (w * s, h * s);
         let top = base - h;
         layout.rects.push((
             button.action,
             Rect::from_corners(Vec2::new(x, top), Vec2::new(x + w, top + h)),
         ));
-        x += w + BUTTON_GAP;
+        x += w + BUTTON_GAP * s;
     }
 }
 
