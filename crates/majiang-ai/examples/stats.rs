@@ -33,6 +33,13 @@ fn main() {
         .unwrap_or_else(|| "koudian".to_string());
     let rules = majiang_core::rules::Rules::preset(&rule_key)
         .unwrap_or_else(|| panic!("不认识的规矩 {rule_key}"));
+    // 第四个别参数可以改缺门：`stats 200 x koudian hard`
+    let rules = match std::env::args().nth(4).as_deref() {
+        Some("hard") => rules.with_quemen(majiang_core::rules::Quemen::Hard),
+        Some("bonus") => rules.with_quemen(majiang_core::rules::Quemen::Bonus),
+        Some("off") | None => rules,
+        Some(other) => panic!("缺门只认 off/hard/bonus，不是 {other}"),
+    };
 
     let seats = || {
         ["A", "B", "C", "D"]

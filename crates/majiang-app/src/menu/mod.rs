@@ -132,6 +132,8 @@ pub enum MenuAct {
     HintCycle,
     /// 电脑难度（兔子 / 狐狸 / 鹰，循环）
     DifficultyCycle,
+    /// 缺门这一项（不挑门 / 必须缺一门 / 缺门加分，循环）
+    QuemenCycle,
     /// 显示模式（窗口 / 全屏，切换）
     DisplayCycle,
     ResetAll,
@@ -515,6 +517,8 @@ pub fn setting_value(act: MenuAct, settings: &MenuSettings, rule: usize) -> Stri
         // （不给设置文件时，桌面上的确会提示"在等哪几张"）。以前菜单按 Off 显示，
         // 玩家会以为提示是关的 —— 用户 2026-11-21 就说过"听牌提示我好像从没见过"。
         MenuAct::HintCycle => hint_name(settings.inner.hint.unwrap_or_default()).to_string(),
+        // 缺门：扣点子默认"不挑门"（用户 2026-11-23 跟家里确认），这里能改
+        MenuAct::QuemenCycle => quemen_name(settings.quemen()).to_string(),
         // 难度这一行：**动物图标 + 一句行为**（用户 2026-11-23："兔子图标 守株待兔"）。
         // 图标由 `sync_difficulty_icon` 换，文字在这里出 —— 两者读同一个
         // `settings.difficulty()`，不会各说各的。
@@ -560,6 +564,7 @@ pub fn is_adjustable(act: MenuAct) -> bool {
             | MenuAct::HintCycle
             | MenuAct::FpsCycle
             | MenuAct::DifficultyCycle
+            | MenuAct::QuemenCycle
             | MenuAct::DisplayCycle
     )
 }
@@ -612,6 +617,7 @@ pub fn adjust(act: MenuAct, dir: i8, settings: &mut MenuSettings, choice: &mut M
         }),
         MenuAct::Pace(_) => settings.bump_pace(dir),
         MenuAct::HintCycle => settings.cycle_hint_dir(dir),
+        MenuAct::QuemenCycle => settings.cycle_quemen(dir),
         MenuAct::DifficultyCycle => settings.cycle_difficulty(dir),
         MenuAct::FpsCycle => settings.cycle_fps(dir),
         MenuAct::DisplayCycle => settings.cycle_display(),
@@ -643,6 +649,7 @@ pub fn page_items(page: u8) -> Vec<(&'static str, MenuAct)> {
             ("环境声", MenuAct::Volume(3)),
             ("出牌速度", MenuAct::Pace(0)),
             ("电脑难度", MenuAct::DifficultyCycle),
+            ("缺门", MenuAct::QuemenCycle),
             ("听牌提示", MenuAct::HintCycle),
             ("帧率上限", MenuAct::FpsCycle),
             ("显示模式", MenuAct::DisplayCycle),
@@ -790,6 +797,7 @@ pub fn apply(
         | MenuAct::HintCycle
         | MenuAct::FpsCycle
         | MenuAct::DifficultyCycle
+        | MenuAct::QuemenCycle
         | MenuAct::DisplayCycle => adjust(act, 1, settings, choice),
         MenuAct::ResetAll => settings.reset(),
     }
@@ -853,6 +861,28 @@ impl MenuSettings {
         self.note = format!("提示 {}", hint_name(next));
         self.saved();
     }
+    /// 当前缺门档：设置文件里的优先，没设过回落到 `MJ3D_QUEMEN`，再没有就是预设自己的
+    /// （扣点子 = 不挑门）。
+    pub fn quemen(&self) -> majiang_core::rules::Quemen {
+        self.inner.quemen.unwrap_or_else(|| {
+            crate::tuning::tuning()
+                .quemen
+                .unwrap_or(majiang_core::rules::Quemen::Off)
+        })
+    }
+
+    /// 缺门循环：不挑门 → 必须缺一门 → 缺门加分。
+    fn cycle_quemen(&mut self, dir: i8) {
+        use majiang_core::rules::Quemen;
+        let order = [Quemen::Off, Quemen::Hard, Quemen::Bonus];
+        let now = self.quemen();
+        let at = order.iter().position(|q| *q == now).unwrap_or(0) as i8;
+        let next = order[(at + dir.signum()).rem_euclid(order.len() as i8) as usize];
+        self.inner.quemen = Some(next);
+        self.note = format!("缺门 {}", quemen_name(next));
+        self.saved();
+    }
+
     /// 当前难度：设置文件里的优先，没设过才回落到 `MJ3D_DIFFICULTY` / 默认（狐狸）。
     pub fn difficulty(&self) -> majiang_ai::Difficulty {
         self.inner
@@ -947,8 +977,18 @@ pub fn setting_explain(act: MenuAct) -> &'static str {
         MenuAct::DifficultyCycle => "←→ 换一档：越往右越会算、越会防守",
         MenuAct::FpsCycle => "封住帧率降温；120 更顺滑，也更费电",
         MenuAct::DisplayCycle => "全屏铺满整屏；F11 或 Alt+Enter 随时切",
+        MenuAct::QuemenCycle => "三门里只用两门：不挑门 / 必须缺 / 缺门加分。下一局生效",
         MenuAct::ResetAll => "把上面这些恢复成出厂值",
         _ => "↑↓ 选择 · ←→ 调值 · Enter 确认 · Esc 返回",
+    }
+}
+
+/// 缺门三档的名字（读数、页脚、提示共用）。
+fn quemen_name(q: majiang_core::rules::Quemen) -> &'static str {
+    match q {
+        majiang_core::rules::Quemen::Off => "不挑门",
+        majiang_core::rules::Quemen::Hard => "必须缺",
+        majiang_core::rules::Quemen::Bonus => "缺门加分",
     }
 }
 
@@ -1005,6 +1045,38 @@ mod tests {
                 "{key} 不是合法的预设键"
             );
         }
+    }
+
+    /// 设置页的「缺门」那一行：三档循环、读数对得上、存盘能读懂。
+    #[test]
+    fn 缺门那一行() {
+        use majiang_core::rules::Quemen;
+        let mut settings = MenuSettings::default();
+        let mut choice = MenuChoice::default();
+        assert_eq!(quemen_name(settings.quemen()), "不挑门", "默认不挑门");
+        assert_eq!(setting_value(MenuAct::QuemenCycle, &settings, 0), "不挑门");
+        adjust(MenuAct::QuemenCycle, 1, &mut settings, &mut choice);
+        assert_eq!(settings.quemen(), Quemen::Hard);
+        assert_eq!(setting_value(MenuAct::QuemenCycle, &settings, 0), "必须缺");
+        adjust(MenuAct::QuemenCycle, 1, &mut settings, &mut choice);
+        assert_eq!(settings.quemen(), Quemen::Bonus);
+        assert_eq!(
+            setting_value(MenuAct::QuemenCycle, &settings, 0),
+            "缺门加分"
+        );
+        adjust(MenuAct::QuemenCycle, 1, &mut settings, &mut choice);
+        assert_eq!(settings.quemen(), Quemen::Off, "转一圈回到不挑门");
+        // 回车走的是 `apply` → `adjust(act, 1, ..)`，跟 ←→ 同一条路（见 `apply` 的循环项分支）
+        // 这一行有页脚说明，且能被 ←/→ 调
+        assert!(is_adjustable(MenuAct::QuemenCycle));
+        assert!(setting_explain(MenuAct::QuemenCycle).contains("缺门"));
+        assert!(setting_fraction(MenuAct::QuemenCycle, &settings).is_none());
+        // 设置页里有这一行
+        assert!(
+            page_items(1)
+                .iter()
+                .any(|(label, act)| *label == "缺门" && *act == MenuAct::QuemenCycle)
+        );
     }
 
     #[test]

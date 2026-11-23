@@ -74,7 +74,8 @@ fn rules_from(key: &str) -> Rules {
     };
     // 缺门：用户 2026-11-23 说"先做不限、留个设置入口"。
     // 入口就在这儿 —— 环境变量 `MJ3D_QUEMEN=hard|bonus|off` 或设置文件 `quemen=...`。
-    let want = tuning().quemen.or_else(|| crate::settings::load().quemen);
+    // 设置的优先于环境变量（跟难度、音量那几项一个口径）
+    let want = crate::settings::load().quemen.or(tuning().quemen);
     match want {
         Some(q) => rules.with_quemen(q),
         None => rules,
@@ -251,8 +252,13 @@ pub fn start_game(
     // 启动把这些"会让手感和平时不一样"的开关打出来 —— 排查"怎么这么慢"时第一眼看这里
     let t = tuning();
     info!(
-        "生效设置：规则 {} · 动画倍率 {}× · 帧率上限 {} · 摸牌停顿 {:.0}ms · AI 基准 {:.0}ms",
+        "生效设置：规则 {} · 缺门 {} · 动画倍率 {}× · 帧率上限 {} · 摸牌停顿 {:.0}ms · AI 基准 {:.0}ms",
         t.rule,
+        match rules.quemen {
+            majiang_core::rules::Quemen::Off => "不挑门",
+            majiang_core::rules::Quemen::Hard => "必须缺一门",
+            majiang_core::rules::Quemen::Bonus => "缺门加分",
+        },
         t.anim_scale,
         if t.fps_cap == 0 {
             "不限".to_string()
@@ -544,7 +550,9 @@ pub fn new_match(table: &mut Table) {
 /// 造一局新牌并开始发牌。庄家/圈由调用方决定（换局、重开一将都走这里）。
 fn start_round(table: &mut Table, dealer: usize, circle: usize) {
     let seats = seats();
-    let rules = table.game.rules.clone();
+    // **每局重读一次规矩**：设置页里改的"缺门"这类东西，下一局就该生效
+    // （以前是克隆上一局的，改完要新开一局才认）。
+    let rules = rules_from(table.rule_key);
     let seed = shuffle_seed(table.series.round_no);
     info!(
         "{} · 庄家 {} · 洗牌种子 {seed}（MJ3D_SEED 可复现）",
