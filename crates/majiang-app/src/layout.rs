@@ -525,12 +525,18 @@ fn layout_hands(
         let mut seat_out: Vec<Seated> = Vec::with_capacity(count);
         // 同种牌里的第几张：同一个牌面可能有好几张，得逐个认
         let mut nth: HashMap<Tile, u8> = HashMap::new();
+        // 每种牌面最后一张的下标：同款牌分不清谁是谁时，只让最后那张当"刚摸的"
+        let mut last_of_kind: HashMap<Tile, usize> = HashMap::new();
+        for (i, tile) in tiles.iter().enumerate() {
+            last_of_kind.insert(*tile, i);
+        }
         for (i, tile) in tiles.into_iter().enumerate() {
             let n = nth.entry(tile).or_insert(0);
+            let this_nth = *n;
             let key = PlaceKey::Hand {
                 seat,
                 tile,
-                nth: *n,
+                nth: this_nth,
             };
             *n += 1;
 
@@ -617,8 +623,11 @@ fn layout_hands(
                 drawn.is_some() && i + 1 == count
             } else {
                 // 没被单独拎出来（别家没报听、按序归位）：只能按牌面认。
-                // 开局那 14 张都是发出来的（`separate` 为假），不是"摸了一张"
-                separate && Some(tile) == drawn_here
+                // 开局那 14 张都是发出来的（`separate` 为假），不是"摸了一张"。
+                //
+                // **同款牌只认最后一张**：手里有两张 1 万时按牌面认会把两张都当成
+                // "刚摸的"，两张一起从墙上飞过来（跟玩家那边同一个毛病，2026-11-23 修）。
+                separate && Some(tile) == drawn_here && last_of_kind.get(&tile) == Some(&i)
             };
             let deal_step = deal_queue[seat]
                 .get_mut(&tile.id())
@@ -635,10 +644,9 @@ fn layout_hands(
             // 那条"还在飞"的记录 —— 它只属于最右边那一张。
             let can_resume = drawn.is_none() || i + 1 == count;
             let resume_at = if can_resume {
-                mem.flying
-                    .iter()
-                    .enumerate()
-                    .position(|(k, f)| f.seat == seat && f.tile == tile && !consumed.contains(&k))
+                mem.flying.iter().enumerate().position(|(k, f)| {
+                    f.seat == seat && f.tile == tile && f.nth == this_nth && !consumed.contains(&k)
+                })
             } else {
                 None
             };
@@ -676,6 +684,7 @@ fn layout_hands(
                     mem.flying.push(FlyingIn {
                         seat,
                         tile,
+                        nth: this_nth,
                         launch: cfg.now + delay,
                         dur,
                         src,
@@ -782,6 +791,12 @@ fn layout_hands(
 struct FlyingIn {
     seat: usize,
     tile: Tile,
+    /// 同一种牌里的第几张（跟 `PlaceKey::Hand` 同一个编号）。
+    ///
+    /// **少了它就分不出两张同款牌**：玩家手里一张 1 万、又摸到一张 1 万，
+    /// 把摸到的那张打出去以后，留下的那张会拿"按牌面认"的规则认领这条记录，
+    /// 于是从牌墙那一格重新飞一遍 —— 看着就是"原地打滚"（用户 2026-11-23 报的）。
+    nth: u8,
     /// **起飞时刻**（绝对秒，`Cfg::now` 的钟）。
     ///
     /// 记绝对时刻而不是记"延迟多少秒"：入场延迟里包含"等念牌音念完"，
@@ -1834,6 +1849,134 @@ mod tests {
             }
         }
         panic!("找不到这种局面：轮到玩家摸完牌");
+    }
+
+    /// 玩家手里本来就有一张 1 万，又摸进来一张同样的 —— 找出这种局面。
+    ///
+    /// 用户 2026-11-23 报的毛病就出在这儿：**把摸到的那张打出去以后，
+    /// 手里留下的那张会原地打滚一下**（它认领了"刚摸到的那张还在飞"的记录，
+    /// 于是从牌墙那一格重新飞了一遍）。同款牌分不出谁是谁，只能靠 `nth` 认。
+    fn 摸到同款牌的局面() -> (Game, Tile) {
+        'search: for seed in 1..400u32 {
+            let mut game = Game::new(Rules::shanxi(), seed, crate::play::seats(), 0);
+            game.start();
+            for _ in 0..8 {
+                while matches!(game.pending, Some(Pending::Claim { .. })) {
+                    let Some(seat) = game.pending.as_ref().map(|p| p.acting_seat()) else {
+                        continue 'search;
+                    };
+                    if game.act(seat, Action::Pass).is_err() {
+                        continue 'search;
+                    }
+                }
+                let Some(Pending::Turn { seat, drawn, .. }) = game.pending.clone() else {
+                    continue 'search;
+                };
+                // 开局那 14 张不是"摸"的（日志还是空的），那种局面验不到这条
+                if seat == 0
+                    && !game.log.is_empty()
+                    && let Some(drawn) = drawn
+                {
+                    let count = from_counts(&game.players[0].hand)
+                        .iter()
+                        .filter(|t| **t == drawn)
+                        .count();
+                    if count >= 2 {
+                        return (game, drawn);
+                    }
+                }
+                let tile = drawn.or_else(|| from_counts(&game.players[seat].hand).first().copied());
+                let Some(tile) = tile else { continue 'search };
+                if game.act(seat, Action::discard(tile)).is_err() {
+                    continue 'search;
+                }
+            }
+        }
+        panic!("找不到这种局面：摸到一张手里已有的牌");
+    }
+
+    /// 打掉摸到的那张同款牌以后，**留下的那张不许再飞一次**（原地打滚）。
+    #[test]
+    fn 打掉摸到的同款牌_留下的那张不重新飞() {
+        let (mut game, drawn) = 摸到同款牌的局面();
+        let mut mem = SceneMemory::default();
+        // 第一帧：刚摸到 → 最后一张演"从牌墙飞过来"，并记一条还在飞的记录
+        let _ = layout(&game, 0, 1, None, &mut mem, Cfg::default());
+        assert!(!mem.flying.is_empty(), "刚摸到的那张应该有一条在飞记录");
+        assert!(
+            game.act(0, Action::discard(drawn)).is_ok(),
+            "打掉摸到的那张"
+        );
+        let ps = layout(&game, 0, 1, None, &mut mem, Cfg::default());
+        let left = ps
+            .iter()
+            .find(|p| matches!(p.key, PlaceKey::Hand { seat: 0, tile, .. } if tile == drawn))
+            .expect("手里还留着一张同款");
+        let flies: Vec<&Anim> = left
+            .anims
+            .iter()
+            .filter(|a| matches!(a, Anim::Fly { .. } | Anim::Rise { .. }))
+            .collect();
+        assert!(flies.is_empty(), "留下的同款牌不该再飞一次：{flies:?}");
+    }
+
+    /// 别家摸到同款牌、再把摸到的那张打掉：留下的那张同样不许重新飞。
+    ///
+    /// 别家那手没法按"最后一格"认出摸到的是哪张（引擎里手牌只是计数），
+    /// 只能按牌面认 —— 所以**认的时候必须挑同款里最后一张**，飞的那张和
+    /// `flying` 记录里那条才指同一个身份；否则打掉以后留下的那张会对上记录，
+    /// 又从牌墙飞一遍（跟玩家那手是同一个毛病）。
+    #[test]
+    fn 别家打掉摸到的同款牌_留下的那张不重新飞() {
+        'search: for seed in 1..400u32 {
+            let mut game = Game::new(Rules::shanxi(), seed, crate::play::seats(), 0);
+            game.start();
+            for _ in 0..10 {
+                while matches!(game.pending, Some(Pending::Claim { .. })) {
+                    let Some(seat) = game.pending.as_ref().map(|p| p.acting_seat()) else {
+                        continue 'search;
+                    };
+                    if game.act(seat, Action::Pass).is_err() {
+                        continue 'search;
+                    }
+                }
+                let Some(Pending::Turn { seat, drawn, .. }) = game.pending.clone() else {
+                    continue 'search;
+                };
+                let Some(drawn) = drawn else { continue 'search };
+                // 只管普通别家（自己那手、报听那家各有各的摆法）
+                let plain = seat != 0 && !game.players[seat].declared && !game.log.is_empty();
+                let dup = from_counts(&game.players[seat].hand)
+                    .iter()
+                    .filter(|t| **t == drawn)
+                    .count()
+                    >= 2;
+                if plain && dup {
+                    let mut mem = SceneMemory::default();
+                    let _ = layout(&game, 0, 1, None, &mut mem, Cfg::default());
+                    assert!(!mem.flying.is_empty(), "别家刚摸到的那张应该有在飞记录");
+                    assert!(game.act(seat, Action::discard(drawn)).is_ok());
+                    let ps = layout(&game, 0, 1, None, &mut mem, Cfg::default());
+                    let left = ps
+                        .iter()
+                        .find(|p| {
+                            matches!(p.key, PlaceKey::Hand { seat: s, tile, .. } if s == seat && tile == drawn)
+                        })
+                        .expect("手里还留着一张同款");
+                    let flies: Vec<&Anim> = left
+                        .anims
+                        .iter()
+                        .filter(|a| matches!(a, Anim::Fly { .. } | Anim::Rise { .. }))
+                        .collect();
+                    assert!(flies.is_empty(), "留下的同款牌不该再飞一次：{flies:?}");
+                    return;
+                }
+                if game.act(seat, Action::discard(drawn)).is_err() {
+                    continue 'search;
+                }
+            }
+        }
+        panic!("找不到这种局面：别家摸到手里已有的牌");
     }
 
     fn 找到刚摸牌的局面() -> Game {
