@@ -25,6 +25,7 @@ use bevy::audio::{AudioSink, PlaybackSettings, Volume};
 use bevy::prelude::*;
 
 use majiang_core::engine::{Action, Event, EventKind, Pending};
+use majiang_core::tile::Tile;
 use majiang_talk::beat::{Beat, BeatKind};
 use majiang_talk::persona::Persona;
 use majiang_talk::prompt::{Facts, SeatFact};
@@ -78,12 +79,15 @@ impl TalkBank {
         (done, self.takes.len())
     }
 
-    /// 挑一条：同一个人、同一类节拍，按序号轮换（同一句不会连着出现）。
-    fn pick(&self, seat: usize, kind: BeatKind, seq: u32) -> Option<&Banked> {
+    /// 挑一条：同一个人、同一类声音，按序号轮换（同一句不会连着出现）。
+    ///
+    /// `key` 是节拍键（`pong`/`zimo`…）**或者**出牌短评的三类时机
+    /// （`danger`/`safe`/`late`）—— 短评不是节拍，但住在同一张清单里。
+    fn pick(&self, seat: usize, key: &str, seq: u32) -> Option<&Banked> {
         let pool: Vec<&Banked> = self
             .takes
             .iter()
-            .filter(|t| t.seat == seat && t.kind == kind.key())
+            .filter(|t| t.seat == seat && t.kind == key)
             .collect();
         if pool.is_empty() {
             return None;
@@ -95,6 +99,8 @@ impl TalkBank {
 /// 正在播的那一句。
 struct Playing {
     entity: Entity,
+    /// 谁在说话（说话的人不摸牌，见 `seat_left`）
+    seat: usize,
     /// 到点就掐（3 秒硬上限）
     until: f64,
     prio: u8,
@@ -137,6 +143,12 @@ pub struct Speech {
     log: bool,
     /// 这一局的荒庄已经说过了吗（`End` 事件只会来一次，这里防重）
     deadwall_seen: bool,
+    /// 攒着"等这句牌名念完就说"的预录声音（出牌短评）。预录零延迟，不走 worker。
+    instant: Vec<(usize, &'static str, f64)>,
+    /// 短评节流：上一句的时刻、这一局说了几句、上一句之后又打了几手
+    remark_at: f64,
+    remarks: u32,
+    discards_since_remark: u32,
 }
 
 impl Speech {
@@ -159,6 +171,18 @@ impl Speech {
             }),
             _ => None,
         };
+        info!(
+            "牌搭子：{} · 密度 {} · {}",
+            mode.name(),
+            density.name(),
+            if worker.is_some() {
+                "联网（LLM 写词 + TTS 念）"
+            } else if mode == Mode::Live {
+                "没有 key，退回预录"
+            } else {
+                "预录台词"
+            }
+        );
         Speech {
             mode,
             density,
@@ -175,6 +199,10 @@ impl Speech {
             log_cursor: 0,
             log: crate::tuning::env_string("MJ3D_TALK_LOG") == "1",
             deadwall_seen: false,
+            instant: Vec::new(),
+            remark_at: 0.0,
+            remarks: 0,
+            discards_since_remark: 0,
         }
     }
 
@@ -194,6 +222,30 @@ impl Speech {
 
     pub fn worker(&self) -> Option<&Talk> {
         self.worker.as_ref()
+    }
+
+    /// 这个座位还有多少秒没说完（0 = 没在说）。
+    ///
+    /// **说话的人不摸牌**：真人一边说话一边出牌会显得手忙脚乱，
+    /// 而且刚说完"这张我要了"就把牌打出去，台词就白说了。
+    /// 所以 `driver` 把这段剩余时间加到这个座位下一手的思考时间里。
+    /// 它跟"等网络"不是一回事 —— 话已经在播了，等的是一个已经发生的事。
+    /// 现在有声音在说话吗：还要几秒说完（0 = 没人说话）。
+    ///
+    /// `driver` 用它决定"要不要等一句"：别人在说话时最多让 1.2 秒，
+    /// 自己在说话时等自己全部说完。
+    pub fn busy_left(&self, now: f64) -> f64 {
+        match &self.playing {
+            Some(p) => (p.until - now).max(0.0),
+            None => 0.0,
+        }
+    }
+
+    pub fn seat_left(&self, seat: usize, now: f64) -> f64 {
+        match &self.playing {
+            Some(p) if p.seat == seat => (p.until - now).max(0.0),
+            _ => 0.0,
+        }
     }
 
     /// 密度、音量这些改完要生效（设置页里调的那一行）。
@@ -281,11 +333,15 @@ pub fn predict(
 }
 
 /// 事件落地：把对应的预告标成"真的发生了"，顺手补上荒庄这种没有动作的节拍。
-pub fn confirm(speech: &mut Speech, table: &Table, now: f64) {
+pub fn confirm(speech: &mut Speech, table: &Table, now: f64, voice_left: f64) {
     let log = &table.game.log;
     if log.len() < speech.log_cursor {
         speech.log_cursor = 0;
         speech.deadwall_seen = false;
+        speech.instant.clear();
+        speech.remark_at = 0.0;
+        speech.remarks = 0;
+        speech.discards_since_remark = 0;
     }
     if log.len() <= speech.log_cursor {
         return;
@@ -321,6 +377,28 @@ pub fn confirm(speech: &mut Speech, table: &Table, now: f64) {
             continue;
         }
         let Some(seat) = ev.seat else { continue };
+        // 出牌：数一手，看看值不值得说一句（预录，等这句牌名念完就开口）
+        if ev.kind == EventKind::Discard {
+            speech.discards_since_remark += 1;
+            if seat != 0
+                && let Some(key) = remark_for(table, ev.tile)
+            {
+                if speech.remark_allowed(now) {
+                    if speech.log {
+                        info!("短评触发：{key}（seat={seat}）");
+                    }
+                    speech.instant.push((seat, key, now + voice_left + 0.10));
+                } else if speech.log {
+                    info!(
+                        "短评压着（{key}）：已说 {}/{}，间隔 {:.1}s，隔 {} 手",
+                        speech.remarks,
+                        speech.remark_budget(),
+                        now - speech.remark_at,
+                        speech.discards_since_remark
+                    );
+                }
+            }
+        }
         if let Some(kind) = kind_of_event(ev)
             && let Some(f) = speech
                 .fired
@@ -335,6 +413,56 @@ pub fn confirm(speech: &mut Speech, table: &Table, now: f64) {
         }
     }
     speech.log_cursor = log.len();
+}
+
+/// 出牌短评的节流：**这是"牌桌安静时突然来一句"，不是每张牌都点评**。
+///
+/// 一局 50 多手出牌，如果每手都说一句，桌子就成播客了；一句不说又回到
+/// "冷冰冰的念牌"。密度档给的是"一局最多几句"，另外还有两道闸：
+/// 间隔 ≥4.5 秒、两句话之间至少隔 3 手。
+const REMARK_GAP: f64 = 4.5;
+const REMARK_DISCARDS: u32 = 3;
+
+impl Speech {
+    fn remark_budget(&self) -> u32 {
+        match self.density {
+            Density::Low => 2,
+            Density::Mid => 4,
+            Density::High => 8,
+        }
+    }
+
+    fn remark_allowed(&self, now: f64) -> bool {
+        self.mode != Mode::Off
+            && self.remarks < self.remark_budget()
+            && (self.remark_at <= 0.0 || now - self.remark_at >= REMARK_GAP)
+            && self.discards_since_remark >= REMARK_DISCARDS
+    }
+}
+
+/// 这一手出牌值不值得说一句。`None` = 不说。
+///
+/// 三类时机，都能从桌面上算出来（不需要 LLM，所以零延迟）：
+///
+/// 1. `late`：牌墙只剩十来张 —— 桌上最紧张的时候
+/// 2. `danger`：打了个中张（四五六）又没人打过 —— 生张，敢打是有戏的
+/// 3. `safe`：有人报听了，这手打的是字牌或幺九 —— 明显在缩
+fn remark_for(table: &Table, tile: Option<Tile>) -> Option<&'static str> {
+    let tile = tile?;
+    let wall = table.game.drawable();
+    if wall <= 12 {
+        return Some("late");
+    }
+    let seen = table.game.seen_by()[tile.id()] > 0;
+    let declared = table.game.players.iter().any(|p| p.declared);
+    let rank = tile.rank();
+    if declared && (tile.is_honor() || rank == 1 || rank == 9) {
+        return Some("safe");
+    }
+    if (4..=6).contains(&rank) && !seen {
+        return Some("danger");
+    }
+    None
 }
 
 /// 荒庄让谁开口：优先没胡但报了听的人（"都听了还荒"最有戏），否则庄家。
@@ -466,6 +594,7 @@ pub fn tick(
     table: Res<Table>,
     bank: Option<Res<TalkBank>>,
     mix: Res<Mix>,
+    clock: Res<crate::audio::AudioClock>,
     mut speech: ResMut<Speech>,
     mut sources: ResMut<Assets<AudioSource>>,
     mut ambience: Option<ResMut<crate::ambience::Ambience>>,
@@ -481,11 +610,22 @@ pub fn tick(
         speech.last_at = 0.0;
         speech.log_cursor = 0;
         speech.deadwall_seen = false;
+        speech.instant.clear();
+        speech.remark_at = 0.0;
+        speech.remarks = 0;
+        speech.discards_since_remark = 0;
         if let Some(w) = &speech.worker {
             w.bump();
         }
     }
-    confirm(&mut speech, &table, now);
+    if speech.log && table.game.log.len() != speech.log_cursor {
+        info!(
+            "看到 {} 条新事件（游标 {}）",
+            table.game.log.len() - speech.log_cursor,
+            speech.log_cursor
+        );
+    }
+    confirm(&mut speech, &table, now, clock.remaining(now as f32) as f64);
 
     // 1) 联网那一层回来的
     let mut late: Vec<u32> = Vec::new();
@@ -535,6 +675,7 @@ pub fn tick(
             handle,
             speed,
             mix.talk,
+            ready.beat.seat,
             ready.beat.kind.priority(),
             now,
             Some(secs),
@@ -561,7 +702,7 @@ pub fn tick(
         }
         for i in use_template.into_iter().rev() {
             let f = speech.fired.remove(i);
-            let Some(line) = bank.pick(f.beat.seat, f.beat.kind, speech.seq) else {
+            let Some(line) = bank.pick(f.beat.seat, f.beat.kind.key(), speech.seq) else {
                 continue;
             };
             speech.seq = speech.seq.wrapping_add(1);
@@ -580,6 +721,7 @@ pub fn tick(
                 line.handle.clone(),
                 speed,
                 mix.talk,
+                f.beat.seat,
                 f.beat.kind.priority(),
                 now,
                 Some(line.seconds / speed),
@@ -588,7 +730,43 @@ pub fn tick(
         }
     }
 
-    // 3) 3 秒天花板：到点就掐（宁可断，也不能压着下一手）
+    // 3) 出牌短评：预录，零延迟，等那句牌名念完就开口
+    if let Some(bank) = bank.as_ref() {
+        let due: Vec<(usize, &'static str)> = {
+            let (now_due, later): (Vec<_>, Vec<_>) = std::mem::take(&mut speech.instant)
+                .into_iter()
+                .partition(|(_, _, at)| *at <= now);
+            speech.instant = later;
+            now_due.into_iter().map(|(s, k, _)| (s, k)).collect()
+        };
+        for (seat, key) in due {
+            let Some(line) = bank.pick(seat, key, speech.seq) else {
+                continue;
+            };
+            speech.seq = speech.seq.wrapping_add(1);
+            speech.remark_at = now;
+            speech.remarks += 1;
+            speech.discards_since_remark = 0;
+            let speed = Persona::of(seat).map(|p| p.speed).unwrap_or(1.0);
+            if speech.log {
+                info!("说话（短评）：{key}（{:.2}s）", line.seconds / speed);
+            }
+            play(
+                &mut commands,
+                &mut speech,
+                &mut ambience,
+                line.handle.clone(),
+                speed,
+                mix.talk,
+                seat,
+                4,
+                now,
+                Some(line.seconds / speed),
+            );
+        }
+    }
+
+    // 4) 3 秒天花板：到点就掐（宁可断，也不能压着下一手）
     if let Some(p) = &speech.playing
         && now >= p.until
     {
@@ -609,6 +787,7 @@ fn play(
     speed: f32,
     // 音量：`Mix.talk`（跟牌声/念牌/环境声并列，只有一个源）
     volume: f32,
+    seat: usize,
     prio: u8,
     now: f64,
     seconds: Option<f32>,
@@ -633,6 +812,7 @@ fn play(
         .id();
     speech.playing = Some(Playing {
         entity,
+        seat,
         until: now + secs.min(majiang_talk::MAX_SECONDS) as f64,
         prio,
     });
@@ -744,6 +924,57 @@ mod tests {
             ),
             Some(BeatKind::Declare)
         );
+    }
+
+    /// 三类出牌时机各自认得出来 —— **这是"什么时候该说话"的核心判断**。
+    ///
+    /// 短评走预录池（零延迟），所以能不能参与打拍子，全看这里挑得准不准。
+    #[test]
+    fn 出牌短评的三类时机() {
+        // 牌墙见底 → late
+        let mut t = table();
+        t.game.wall = t.game.wall.iter().copied().take(10).collect();
+        assert_eq!(remark_for(&t, Some(Tile::new(3))), Some("late"));
+
+        // 满墙、没人报听、打中张生张 → danger
+        let t = table();
+        assert_eq!(remark_for(&t, Some(Tile::new(3))), Some("danger")); // 四万
+
+        // 这张牌河里已经有两张 → 不算生张，也就不说了
+        let mut seen = table();
+        seen.game.players[2].discards.push(Tile::new(3));
+        assert_eq!(remark_for(&seen, Some(Tile::new(3))), None);
+
+        // 有人报听、打的是字牌 → safe（在缩）
+        let mut t = table();
+        t.game.players[1].declared = true;
+        assert_eq!(remark_for(&t, Some(Tile::new(27))), Some("safe")); // 东风
+
+        // 没人报听、打的是字牌 → 不值得说
+        let t = table();
+        assert_eq!(remark_for(&t, Some(Tile::new(27))), None);
+
+        // 边张（一/九）也不算中张
+        let t = table();
+        assert_eq!(remark_for(&t, Some(Tile::new(0))), None);
+    }
+
+    /// 短评不能变成播客：一局有上限，两句话之间要隔几手。
+    #[test]
+    fn 短评有节流() {
+        let mut s = pitched(Mode::Templates);
+        s.density = Density::Low;
+        assert!(!s.remark_allowed(100.0), "开局还没打几手就说话？");
+        s.discards_since_remark = REMARK_DISCARDS;
+        assert!(s.remark_allowed(100.0));
+        // 刚说完：要等够间隔
+        s.remark_at = 99.0;
+        s.remarks = 1;
+        assert!(!s.remark_allowed(100.0));
+        assert!(s.remark_allowed(99.0 + REMARK_GAP));
+        // 一局的上限（少 = 2 句）
+        s.remarks = s.remark_budget();
+        assert!(!s.remark_allowed(200.0));
     }
 
     /// 三个角色都有预录；座位 0（玩家）没有 —— 玩家想说话，按住 V 自己说。

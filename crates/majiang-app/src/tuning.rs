@@ -437,9 +437,17 @@ impl Tuning {
         self.draw_pause_base() * self.anim_scale
     }
 
-    /// AI 的出牌基准思考时长（秒）。默认 1.0；验收脚本拉到 0 = 瞬发。
+    /// AI 的出牌基准思考时长（毫秒）。默认 1000；验收脚本拉到 0 = 瞬发。
+    ///
+    /// 菜单里那一行的读数和 `[` `]` 的起点都用这个函数 —— 以前菜单写死 700、
+    /// 牌局用的是 1000，于是"出牌速度"那一行默认显示「中」，实际是「慢」。
+    pub fn ai_delay_ms(&self) -> f32 {
+        self.ai_delay_ms.unwrap_or(1000.0)
+    }
+
+    /// AI 的出牌基准思考时长（秒）。
     pub fn ai_delay_secs(&self) -> f32 {
-        self.ai_delay_ms.unwrap_or(1000.0) / 1000.0
+        self.ai_delay_ms() / 1000.0
     }
 
     /// 手牌滑动时长（秒，已乘动画倍率）。

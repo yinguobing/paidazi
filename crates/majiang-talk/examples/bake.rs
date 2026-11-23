@@ -34,7 +34,13 @@ fn main() {
     let mut secs = 0.0f32;
     for p in SEATS {
         for (kind_key, lines) in p.lines {
-            let kind = BeatKind::from_key(kind_key).expect("台词表里的键得是节拍键");
+            // 键不一定是节拍：出牌短评（danger/safe/late）也在这张表里，
+            // 所以这里不再要求 `BeatKind::from_key` 认得出来（以前会直接 panic）
+            assert!(
+                BeatKind::from_key(kind_key).is_some()
+                    || matches!(*kind_key, "danger" | "safe" | "late"),
+                "台词表里出现了没人认识的键：{kind_key}"
+            );
             for (i, line) in lines.iter().enumerate() {
                 let pcm = match http.tts(line, p.voice) {
                     Ok(p) => p,
@@ -43,19 +49,12 @@ fn main() {
                         continue;
                     }
                 };
-                let file = out.join(format!("{}-{}-{}.wav", p.seat, kind.key(), i));
+                let file = out.join(format!("{}-{}-{}.wav", p.seat, kind_key, i));
                 std::fs::write(&file, wav(&pcm.bytes, pcm.rate)).expect("写不了文件");
                 let s = pcm.seconds();
                 secs += s;
                 total += 1;
-                println!(
-                    "{} {} {} {:.2}s {}",
-                    p.seat,
-                    kind.key(),
-                    i,
-                    s / p.speed,
-                    line
-                );
+                println!("{} {} {} {:.2}s {}", p.seat, kind_key, i, s / p.speed, line);
                 assert!(
                     s / p.speed <= 3.0,
                     "这条念完超过 3 秒，字数上限没守住：{line}"

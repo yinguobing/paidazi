@@ -7,7 +7,7 @@ use majiang_core::engine::{Game, Pending, Phase};
 use majiang_core::hand::evaluate_discard;
 use majiang_core::tile::Tile;
 
-use crate::audio::{AUDIO_TAIL, AudioClock, Mix};
+use crate::audio::{AudioClock, Mix};
 use crate::deal;
 use crate::layout;
 use crate::motion::anim_scale;
@@ -263,20 +263,40 @@ pub fn ai_driver(
             Pending::Claim { .. } => choose_claim(&table.game, seat, persona),
         };
         let kind = pacing::classify(&action, &pending);
-        // 摸牌那一手要等牌先落到手上再开始"想"，不然会出现"牌还在半空就打出"
+        // 摸牌那一手要等牌先落到手上，不然会出现"牌还在半空就打出"
         let wait_draw = if layout::just_drew(&table.game) {
             tuning().draw_pause()
         } else {
             0.0
         };
-        let mut secs =
-            pacing::delay(table.ai_base_ms / 1000.0, kind, seat, table.pace_seq) + wait_draw;
-        // 声音还没落定就别动手：念牌念 0.5 s，手快也不能 0.2 s 就出牌
+        // **声音就是拍子。**
         //
-        // `MJ3D_FAST` 下**不等声音**：调试时每一手都要等一句"七万"念完，
-        // 一局下来几十秒全耗在这上面 —— 用户报的"得等牌报完数"就是这个。
-        if !tuning().fast {
-            secs = secs.max(clock.remaining(time.elapsed_secs()) + AUDIO_TAIL);
+        // 一手什么时候动，不看秒表，看桌上有没有人在说话：
+        // 1. 上一句（牌名或台词）放完，再喘一口气（`pacing::BREATH`）
+        // 2. 正在说话的是**自己**：等自己说完（谁也不能一边说话一边摸牌）
+        // 3. 正在说话的是**别人**：让一句，最多 1.2 秒（听着，不抢话）
+        // 4. 少数手会真的停一下想想（`pacing::hesitation`，报听/杠更常停）
+        //
+        // `MJ3D_FAST` / `MJ3D_AI_DELAY_MS=0` 下这一整套都关掉：验收要的是瞬发。
+        let now = time.elapsed_secs();
+        let base = table.ai_base_ms / 1000.0;
+        let mut secs = 0.0;
+        if !tuning().fast && base > 0.0 {
+            secs = clock.remaining(now) + pacing::BREATH;
+            if let Some(speech) = speech.as_deref() {
+                let own = speech.seat_left(seat, now as f64);
+                let busy = speech.busy_left(now as f64);
+                if busy > 0.0 {
+                    // 自己在说自己就等完；别人说着，最多让 1.2 秒
+                    let wait = if own > 0.0 {
+                        own.min(3.0)
+                    } else {
+                        busy.min(1.2)
+                    };
+                    secs = secs.max(wait as f32 + pacing::BREATH);
+                }
+            }
+            secs += pacing::hesitation(base, kind, seat, table.pace_seq);
         }
         if wait_draw > 0.0 && !tuning().fast {
             // 摸牌那一手：牌从墙上飞过来要一会儿，别在它还没落定时就打出去
@@ -287,7 +307,7 @@ pub fn ai_driver(
             // - 飞行时长看距离，最远那张 `FLY_MAX`。
             // 以前写成 `draw_pause + FLY`，两个都偏小，实测能差出 0.23 s。
             let fly = deal::FLY_MAX * anim_scale();
-            let wait = crate::audio::draw_wait(&clock, time.elapsed_secs()) * anim_scale();
+            let wait = crate::audio::draw_wait(&clock, now) * anim_scale();
             secs = secs.max(wait + fly + 0.05);
         }
         table.pace_seq = table.pace_seq.wrapping_add(1);
@@ -309,6 +329,23 @@ pub fn ai_driver(
             );
         }
         return;
+    }
+
+    // **声音还没落定，这一手就不动。**
+    //
+    // 这是"语音时长决定出牌节奏"真正生效的地方：决策时看一次不够 ——
+    // 一句话可能在决策之后才开始说（短评是在上一手出牌之后补的）。
+    // 所以落子前再看一次：有人在说话，计时器先停，说完再走。
+    //
+    // 停的是"已经开始播的声音"，不是网络（网络那一段由 `talk::tick` 负责丢弃）。
+    // `MJ3D_FAST` / 验收脚本下不等。
+    if !tuning().fast
+        && let Some(speech) = speech.as_deref()
+    {
+        let busy = speech.busy_left(time.elapsed_secs() as f64);
+        if busy > 0.0 {
+            return;
+        }
     }
 
     // 用夹过的 delta 推进：切出去再切回来、或者某一帧卡了半秒，

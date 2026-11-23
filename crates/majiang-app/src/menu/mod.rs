@@ -523,7 +523,13 @@ pub fn setting_value(act: MenuAct, settings: &MenuSettings, rule: usize) -> Stri
         // 工程单位换成玩家语言，毫秒留在括号里
         MenuAct::Pace(_) => {
             // 只给"快/中/慢"：毫秒是工程单位，玩家看不出 700 和 850 的区别
-            pace_name(settings.inner.ai_delay_ms.unwrap_or(700.0)).to_string()
+            pace_name(
+                settings
+                    .inner
+                    .ai_delay_ms
+                    .unwrap_or_else(|| crate::tuning::tuning().ai_delay_ms()),
+            )
+            .to_string()
         }
         // 默认值必须跟**实际行为**一致：`hint.rs` 里 `Hint::default()` 是 Tenpai
         // （不给设置文件时，桌面上的确会提示"在等哪几张"）。以前菜单按 Off 显示，
@@ -574,7 +580,13 @@ pub fn setting_fraction(act: MenuAct, settings: &MenuSettings) -> Option<f32> {
                 .unwrap_or_else(|| crate::tuning::tuning().talk_volume())
                 / 1.5,
         ),
-        MenuAct::Pace(_) => Some(settings.inner.ai_delay_ms.unwrap_or(700.0) / 3000.0),
+        MenuAct::Pace(_) => Some(
+            settings
+                .inner
+                .ai_delay_ms
+                .unwrap_or_else(|| crate::tuning::tuning().ai_delay_ms())
+                / 3000.0,
+        ),
         _ => None,
     }
 }
@@ -886,7 +898,10 @@ impl MenuSettings {
         self.saved();
     }
     fn bump_pace(&mut self, dir: i8) {
-        let now = self.inner.ai_delay_ms.unwrap_or(700.0);
+        let now = self
+            .inner
+            .ai_delay_ms
+            .unwrap_or_else(|| crate::tuning::tuning().ai_delay_ms());
         let want = (now + 150.0 * dir.signum() as f32).clamp(0.0, 3000.0);
         self.inner.ai_delay_ms = Some(want);
         self.note = format!("出牌速度 {}", pace_name(want));

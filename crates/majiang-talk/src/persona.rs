@@ -73,6 +73,10 @@ pub const SEATS: [Persona; 3] = [
             ("win", &["谢谢啊", "等的就是你"]),
             ("lose", &["这牌不该打", "你手气好"]),
             ("deadwall", &["荒了，重来", "白折腾一圈"]),
+            // 出牌短评：池子里的，零延迟，所以它能参与打拍子（见 `docs/TALK.md` §16）
+            ("danger", &["生张也敢打", "这牌你也敢打", "中张先躲着"]),
+            ("safe", &["打安全牌了", "缩了吧", "怕了就直说"]),
+            ("late", &["牌墙见底了", "快荒了啊"]),
         ],
     },
     Persona {
@@ -92,6 +96,9 @@ pub const SEATS: [Persona; 3] = [
             ("win", &["不好意思哦", "谢谢啦"]),
             ("lose", &["算错了", "差一点"]),
             ("deadwall", &["都别胡了呀", "白忙一场"]),
+            ("danger", &["这张不保险我", "生张我不敢打", "先打张安全的"]),
+            ("safe", &["打张安全的", "我不冒险", "稳妥一点"]),
+            ("late", &["快到荒庄了", "别胡了呀"]),
         ],
     },
     Persona {
@@ -111,6 +118,9 @@ pub const SEATS: [Persona; 3] = [
             ("win", &["胡", "承让"]),
             ("lose", &["嗯", "输了"]),
             ("deadwall", &["荒了", "再来"]),
+            ("danger", &["生张", "胆子不小", "留着不放"]),
+            ("safe", &["嗯，安全牌", "稳"]),
+            ("late", &["快荒了", "看牌墙"]),
         ],
     },
 ];
@@ -152,6 +162,29 @@ mod tests {
         assert_eq!(laochen.chars(BeatKind::WinSelf), 9, "慢 10% 就少说两个字");
         // 3 秒 / 0.27 秒每字 ≈ 11 字：这个上限不能随手调大
         assert!(laopo.chars(BeatKind::WinSelf) <= 11);
+    }
+
+    /// 出牌短评的三类时机（生张/安全牌/牌墙见底）也要有词，而且念得完。
+    #[test]
+    fn 出牌短评三类时机都有词() {
+        for p in SEATS {
+            for key in ["danger", "safe", "late"] {
+                let lines = p
+                    .lines
+                    .iter()
+                    .find(|(k, _)| *k == key)
+                    .map(|(_, l)| *l)
+                    .unwrap_or(&[]);
+                assert!(!lines.is_empty(), "{} 缺 {key}", p.name);
+                for line in lines {
+                    assert!(
+                        line.chars().count() <= 8,
+                        "{}「{line}」超过 8 字（3 秒）",
+                        p.name
+                    );
+                }
+            }
+        }
     }
 
     /// 每类节拍都得有预录台词，而且必须念得完（不能烘出一条超 3 秒的）。
