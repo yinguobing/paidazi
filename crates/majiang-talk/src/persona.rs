@@ -1,0 +1,191 @@
+//! 三个人怎么说话：音色、语速、角色卡、预录台词。
+//!
+//! 音色只有两个（`tide` 男 / `stella` 女），三个角色分不过来 ——
+//! 第三把嗓子靠**语速**造：老陈 0.9 倍（又慢又沉，正好是"五十二岁的语文老师"）。
+//! JS 版当年用 ffmpeg 做"变调不变速"，Rust 版不引 ffmpeg：
+//! `PlaybackSettings::with_speed` 同时降调降速，代价只是时长多 11%。
+//!
+//! 语速顺带决定字数上限：3 秒 ≈ 11 个字（实测 0.27 秒/字），
+//! 0.9 倍速的人 3 秒只能说 9 个字。所以 [`Persona::chars`] 要乘语速。
+
+use crate::BeatKind;
+
+/// 一个角色的全部"嘴上"参数。
+#[derive(Clone, Copy, Debug)]
+pub struct Persona {
+    pub seat: usize,
+    pub name: &'static str,
+    /// DeepSeek TTS 的 voice_id：`tide`（男）/ `stella`（女）
+    pub voice: &'static str,
+    /// 播放语速。1.0 是原声，0.9 = 降调 + 放慢。
+    pub speed: f32,
+    /// 角色卡（拼进提示词）
+    pub prompt: &'static str,
+    /// 预录台词：每类节拍至少两句，烘成音频随包发（没 key / 没网时用）
+    pub lines: &'static [(&'static str, &'static [&'static str])],
+}
+
+impl Persona {
+    /// 这一类节拍，这句最多几个字。
+    ///
+    /// 局中（碰/杠/报听）8 字、局末（胡/荒庄）11 字 —— 都是量出来的：
+    /// 两手之间只有 0.5~1.3 秒，局末有 2~4 秒结算停顿。
+    /// 再乘语速（老陈慢，就得少说两个字）。
+    pub fn chars(&self, kind: BeatKind) -> usize {
+        let base = if kind.late() { 11.0 } else { 8.0 };
+        ((base * self.speed).floor() as usize).max(1)
+    }
+
+    /// 这个节拍的预录台词（烘音频和兜底都用它）。
+    pub fn lines_for(&self, kind: BeatKind) -> &'static [&'static str] {
+        self.lines
+            .iter()
+            .find(|(k, _)| *k == kind.key())
+            .map(|(_, lines)| *lines)
+            .unwrap_or(&[])
+    }
+
+    /// 某个座位的人（0 是玩家自己，不说话 —— 玩家要说说他的，见 ASR）。
+    pub fn of(seat: usize) -> Option<Persona> {
+        SEATS.iter().copied().find(|p| p.seat == seat)
+    }
+}
+
+/// 三个 AI 玩家的角色卡。顺序跟 `play::SEAT_NAMES` 一致（1 老炮、2 苏苏、3 老陈）。
+///
+/// 卡里只写"怎么说话"和"跟谁什么关系"，**不写牌力**：牌力在 `majiang-ai` 里，
+/// 说话的模型不该反过来影响决策 —— 它连规则都不完全懂，凭什么出牌。
+pub const SEATS: [Persona; 3] = [
+    Persona {
+        seat: 1,
+        name: "老炮",
+        voice: "tide",
+        speed: 1.0,
+        prompt: "你叫老炮，四十五岁，太原人，开出租的，打了二十多年麻将。
+说话冲，爱损人，赢了显摆，输了甩锅给手气，但不算真恶意。
+你总想教苏苏打牌，每次都把她惹毛。你有点怕老陈 —— 他一句话顶你十句。
+桌上：苏苏是老陈的侄女，老陈是你二十年的邻居。",
+        lines: &[
+            ("pong", &["这张我要了", "拿来吧你", "等的就是这个"]),
+            ("kong", &["接着杠", "杠上开花", "就等这一下"]),
+            ("declare", &["听了啊", "都小心点", "来了来了"]),
+            ("zimo", &["自摸，给钱吧", "说了跑不掉"]),
+            ("win", &["谢谢啊", "等的就是你"]),
+            ("lose", &["这牌不该打", "你手气好"]),
+            ("deadwall", &["荒了，重来", "白折腾一圈"]),
+        ],
+    },
+    Persona {
+        seat: 2,
+        name: "苏苏",
+        voice: "stella",
+        speed: 1.0,
+        prompt: "你叫苏苏，二十八岁，会计，朋友拉来凑桌的。
+你算得比谁都清，但嘴上一直谦让，把人惹毛了还一脸无辜。
+别人夸你手气好你就说是运气，其实每张牌都算过。
+老炮老想教你打牌，你烦他。老陈是你姑父，你俩一起来的。",
+        lines: &[
+            ("pong", &["不好意思我要了", "正好缺这个"]),
+            ("kong", &["哎呀又杠了", "不客气哦"]),
+            ("declare", &["我听了哦", "差点没听上"]),
+            ("zimo", &["哎呀自摸", "运气好运气好"]),
+            ("win", &["不好意思哦", "谢谢啦"]),
+            ("lose", &["算错了", "差一点"]),
+            ("deadwall", &["都别胡了呀", "白忙一场"]),
+        ],
+    },
+    Persona {
+        seat: 3,
+        name: "老陈",
+        voice: "tide",
+        // 第三把嗓子：同一个人声，慢 10%，听着就老十岁
+        speed: 0.9,
+        prompt: "你叫老陈，五十二岁，退休的语文老师，话极少。
+你打牌只看结果，不带情绪。别人吵你也不接话，偶尔一句能把全场噎住。
+你和老炮是老邻居，知道他在吹，但懒得拆穿。苏苏是你侄女，你带她来的。",
+        lines: &[
+            ("pong", &["要", "正好"]),
+            ("kong", &["嗯，杠", "杠一个"]),
+            ("declare", &["听了", "嗯"]),
+            ("zimo", &["自摸", "和了"]),
+            ("win", &["胡", "承让"]),
+            ("lose", &["嗯", "输了"]),
+            ("deadwall", &["荒了", "再来"]),
+        ],
+    },
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 音色只有两把，第三把靠语速 —— 这条测试守着"三个人不是同一个声音"。
+    #[test]
+    fn 三个人三种嗓子() {
+        let laopo = Persona::of(1).unwrap();
+        let susu = Persona::of(2).unwrap();
+        let laochen = Persona::of(3).unwrap();
+        assert_eq!(laopo.voice, "tide");
+        assert_eq!(susu.voice, "stella");
+        assert_eq!(laochen.voice, "tide");
+        assert!(
+            (laochen.speed - laopo.speed).abs() > 0.05,
+            "老陈必须跟老炮不一样，否则两个男声没法分"
+        );
+        assert!((susu.speed - 1.0).abs() < 1e-6);
+    }
+
+    /// 玩家自己（座位 0）不替他说 —— 他想说什么由他自己按 V 说（ASR）。
+    #[test]
+    fn 你不说话() {
+        assert!(Persona::of(0).is_none());
+        assert!(Persona::of(4).is_none());
+    }
+
+    /// 字数上限得跟语速对上：0.9 倍速的人，3 秒只说得完 9 个字。
+    #[test]
+    fn 语速决定字数上限() {
+        let laopo = Persona::of(1).unwrap();
+        let laochen = Persona::of(3).unwrap();
+        assert_eq!(laopo.chars(BeatKind::Pong), 8, "局中 8 字");
+        assert_eq!(laopo.chars(BeatKind::WinSelf), 11, "局末 11 字（≈3 秒）");
+        assert_eq!(laochen.chars(BeatKind::WinSelf), 9, "慢 10% 就少说两个字");
+        // 3 秒 / 0.27 秒每字 ≈ 11 字：这个上限不能随手调大
+        assert!(laopo.chars(BeatKind::WinSelf) <= 11);
+    }
+
+    /// 每类节拍都得有预录台词，而且必须念得完（不能烘出一条超 3 秒的）。
+    #[test]
+    fn 每类节拍都有预录台词且念得完() {
+        for p in SEATS {
+            for kind in [
+                BeatKind::Pong,
+                BeatKind::Kong,
+                BeatKind::Declare,
+                BeatKind::WinSelf,
+                BeatKind::WinDeal,
+                BeatKind::DealIn,
+                BeatKind::DeadWall,
+            ] {
+                let lines = p.lines_for(kind);
+                assert!(
+                    lines.len() >= 2,
+                    "{} 的 {} 只有 {} 句预录",
+                    p.name,
+                    kind.key(),
+                    lines.len()
+                );
+                for line in lines {
+                    let n = line.chars().count();
+                    assert!(
+                        n <= p.chars(kind),
+                        "{}「{line}」{n} 字，超过 {} 的 {} 字上限（会念不完 3 秒）",
+                        p.name,
+                        kind.key(),
+                        p.chars(kind)
+                    );
+                }
+            }
+        }
+    }
+}

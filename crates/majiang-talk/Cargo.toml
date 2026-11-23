@@ -1,0 +1,16 @@
+[package]
+name = "majiang-talk"
+description = "牌搭子的嘴：把牌局事件变成一句人话，再念出来。不依赖 Bevy。"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+majiang-core = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+# 只要一个 HTTP 客户端。**不引 tokio / reqwest**：两个阻塞线程够了，
+# async 运行时会让"谁在等"变模糊，也平白多编二十几个 crate。
+# 默认特性走 rustls（不是 OpenSSL），Windows/macOS 打包不用额外库。
+ureq = { version = "2.12", default-features = false, features = ["tls"] }

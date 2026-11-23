@@ -206,6 +206,9 @@ pub fn ai_driver(
     // `MJ3D_DIFFICULTY` / 默认的狐狸。以前这里写死 `Difficulty::Fox`，
     // 于是 AI 只有一档可玩。
     prefs: Res<Prefs>,
+    // 牌搭子：决定完就把这句话发出去（提前 0.3~0.9 秒，见 `talk::predict`）。
+    // `Option` 是因为有些测试只装 `Table`，不装说话的整套东西。
+    mut speech: Option<ResMut<crate::talk::Speech>>,
     mut auto_wait: Local<f32>,
 ) {
     // `MJ3D_AUTOPLAY` 自播：一局打完停 2.5 秒就开下一局。
@@ -293,6 +296,18 @@ pub fn ai_driver(
         }
         table.pace_action = Some(action);
         table.ai_timer = Timer::from_seconds(secs, TimerMode::Once);
+        // **提前开口**：动作还没落地，但话已经可以开始写了。
+        // 端到端实测 2.0~2.6 秒，这 0.3~0.9 秒的提前量是白捡的。
+        if let Some(speech) = speech.as_deref_mut() {
+            crate::talk::predict(
+                speech,
+                &table,
+                seat,
+                table.pace_action.as_ref().expect("刚放进去"),
+                secs,
+                time.elapsed_secs() as f64,
+            );
+        }
         return;
     }
 

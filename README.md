@@ -30,7 +30,7 @@
 
 ```bash
 cargo run --release -p majiang-app             # 正常玩（debug 构建 CPU 高、帧率低）
-# 游戏里：Esc 暂停 · [ ] AI 快慢 · - = 音量（Shift 调念牌音）· H 听牌提示 · F11 全屏 · F2 存牌谱
+# 游戏里：Esc 暂停 · [ ] AI 快慢 · - = 音量（Shift 调念牌音）· H 听牌提示 · T 牌搭子闭嘴 · F11 全屏 · F2 存牌谱
 MJ3D_SCENE=faces cargo run -p majiang-app      # 34 张牌面验收墙
 MJ3D_SHOT=/tmp/x.png cargo run -p majiang-app  # 渲染 600 帧后截屏退出（验收用）
 MJ3D_PITCH=18 MJ3D_FPS=1 cargo run -p majiang-app   # 抬头看三家 + 每秒打帧率
@@ -78,6 +78,11 @@ cargo run -p majiang-ai --example stats -- 400 # 四 AI 自播 400 局的牌力�
 | 开关 | 默认 | 作用 |
 |---|---|---|
 | `MJ3D_RULE` | `koudian` | 规矩预设：`koudian`（**默认：扣点子（忻州）**，点数制）/ `shanxi`（番制忻州）/ `taiyuan` / `yuci` / `changzhi` |
+| `MJ3D_TALK` | `templates` | 牌搭子说话：`off` 关 / `templates` 只用随包预录台词 / `llm` 联网（LLM 写词 + TTS 念）。设置文件里也能写 `talk=` |
+| `MJ3D_TALK_DENSITY` | `low` | 说话密度：`low` 3 句/局 · `mid` 8 句 · `high` 16 句（间隔 15/6/3 秒） |
+| `MJ3D_TALK_VOL` | 0.9 | 牌搭子那一路的音量（跟牌声/念牌分开） |
+| `MJ3D_TALK_LOG` | 关 | `1` = 每个节拍打一行：预告、说了什么、落地后几秒就绪、从哪一层来 |
+| `DEEPSEEK_API_KEY` | — | 联网说话要这把 key（也可以放 `~/.config/majiang-3d/deepseek.key`）。**不写进 `settings.conf`** |
 | `MJ3D_QUEMEN` | 预设自己的 | 缺门这一项：`off`（不挑门，扣点子默认）/ `hard`（必须缺一门）/ `bonus`（缺门加分）。设置文件里也能写 `quemen=` |
 | `MJ3D_SEED` | 时间 | 固定洗牌种子（启动日志会打印） |
 | `MJ3D_DEALER` | 0 | 第一局庄家 |

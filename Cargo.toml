@@ -4,16 +4,18 @@ members = [
     "crates/majiang-core",
     "crates/majiang-ai",
     "crates/majiang-app",
+    "crates/majiang-talk",
 ]
 
 [workspace.package]
-version = "0.6.2"
+version = "0.7.0"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT"
 
 [workspace.dependencies]
 majiang-core = { path = "crates/majiang-core" }
+majiang-talk = { path = "crates/majiang-talk" }
 
 # complex_script_segmentation → bevy_text → parley/complex-scripts：
 # 不开这个特性，中文换行时 ICU4X 找不到 CJ 分词模型，每次排版都往 stderr 打一条
@@ -69,6 +71,9 @@ bevy = { version = "0.20", default-features = false, features = [
     # 音频与图片格式
     "bevy_audio",
     "vorbis",
+    # TTS 回来的是裸 PCM，播放前拼 44 字节 WAV 头（`majiang-talk` 的 `cache::wav`）。
+    # 不开这个特性，`bevy_audio` 根本不注册 `AudioSource` 的解码器 —— 一播就 panic。
+    "wav",
     "png",
     "jpeg",
 ] }

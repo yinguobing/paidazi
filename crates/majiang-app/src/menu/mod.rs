@@ -134,6 +134,10 @@ pub enum MenuAct {
     DifficultyCycle,
     /// 缺门这一项（不挑门 / 必须缺一门 / 缺门加分，循环）
     QuemenCycle,
+    /// 牌搭子说话（关 / 预录 / 联网，循环）
+    TalkCycle,
+    /// 说话密度（少 / 中 / 多，循环）
+    TalkDensityCycle,
     /// 显示模式（窗口 / 全屏，切换）
     DisplayCycle,
     ResetAll,
@@ -380,12 +384,20 @@ pub fn setup_assets(mut commands: Commands, server: Res<AssetServer>) {
     if let Some(rule) = tuning().menu_rule {
         choice.rule = rule.min(RULES.len() - 1);
     }
-    if let Some(page) = tuning().menu_page {
-        choice.page = page.min(1);
-    }
     commands.insert_resource(choice);
     commands.init_resource::<MenuTune>();
     commands.init_resource::<MenuNav>();
+    // `MJ3D_MENU_PAGE=1`：直接停在设置页（截图验收用）。
+    //
+    // 以前这条只写进 `choice.page`，而**没有任何人读 `choice.page`** ——
+    // 环境变量看着生效、截图里永远是首页（2026-11-23 接说话时才发现）。
+    // 真值在 `MenuNav.page`，这里直接落进去。
+    if let Some(page) = tuning().menu_page {
+        commands.insert_resource(crate::menu::MenuNav {
+            page: page.min(5),
+            ..Default::default()
+        });
+    }
     commands.init_resource::<MenuLeave>();
     commands.init_resource::<MenuEnter>();
     commands.init_resource::<crate::session::CameFromPlay>();
@@ -519,6 +531,15 @@ pub fn setting_value(act: MenuAct, settings: &MenuSettings, rule: usize) -> Stri
         MenuAct::HintCycle => hint_name(settings.inner.hint.unwrap_or_default()).to_string(),
         // 缺门：扣点子默认"不挑门"（用户 2026-11-23 跟家里确认），这里能改
         MenuAct::QuemenCycle => quemen_name(settings.quemen()).to_string(),
+        // 牌搭子：默认「预录」（有声音、不联网、不花钱），联网要自己开
+        MenuAct::TalkCycle => talk_name(settings.talk()).to_string(),
+        MenuAct::TalkDensityCycle => settings.talk_density().name().to_string(),
+        MenuAct::Volume(4) => pct(Some(
+            settings
+                .inner
+                .talk_volume
+                .unwrap_or_else(|| crate::tuning::tuning().talk_volume()),
+        )),
         // 难度这一行：**动物图标 + 一句行为**（用户 2026-11-23："兔子图标 守株待兔"）。
         // 图标由 `sync_difficulty_icon` 换，文字在这里出 —— 两者读同一个
         // `settings.difficulty()`，不会各说各的。
@@ -546,6 +567,13 @@ pub fn setting_fraction(act: MenuAct, settings: &MenuSettings) -> Option<f32> {
                 .unwrap_or_else(|| crate::tuning::tuning().ambience_volume())
                 / 1.5,
         ),
+        MenuAct::Volume(4) => Some(
+            settings
+                .inner
+                .talk_volume
+                .unwrap_or_else(|| crate::tuning::tuning().talk_volume())
+                / 1.5,
+        ),
         MenuAct::Pace(_) => Some(settings.inner.ai_delay_ms.unwrap_or(700.0) / 3000.0),
         _ => None,
     }
@@ -565,6 +593,8 @@ pub fn is_adjustable(act: MenuAct) -> bool {
             | MenuAct::FpsCycle
             | MenuAct::DifficultyCycle
             | MenuAct::QuemenCycle
+            | MenuAct::TalkCycle
+            | MenuAct::TalkDensityCycle
             | MenuAct::DisplayCycle
     )
 }
@@ -613,11 +643,14 @@ pub fn adjust(act: MenuAct, dir: i8, settings: &mut MenuSettings, choice: &mut M
         MenuAct::Volume(k) => settings.bump_volume(match k {
             1 => dir,
             2 => 2 * dir,
+            4 => 4 * dir,
             _ => 3 * dir,
         }),
         MenuAct::Pace(_) => settings.bump_pace(dir),
         MenuAct::HintCycle => settings.cycle_hint_dir(dir),
         MenuAct::QuemenCycle => settings.cycle_quemen(dir),
+        MenuAct::TalkCycle => settings.cycle_talk(dir),
+        MenuAct::TalkDensityCycle => settings.cycle_talk_density(dir),
         MenuAct::DifficultyCycle => settings.cycle_difficulty(dir),
         MenuAct::FpsCycle => settings.cycle_fps(dir),
         MenuAct::DisplayCycle => settings.cycle_display(),
@@ -647,9 +680,12 @@ pub fn page_items(page: u8) -> Vec<(&'static str, MenuAct)> {
             ("音效", MenuAct::Volume(1)),
             ("玩家人声", MenuAct::Volume(2)),
             ("环境声", MenuAct::Volume(3)),
+            ("搭子音量", MenuAct::Volume(4)),
             ("出牌速度", MenuAct::Pace(0)),
             ("电脑难度", MenuAct::DifficultyCycle),
             ("缺门", MenuAct::QuemenCycle),
+            ("牌搭子说话", MenuAct::TalkCycle),
+            ("说话密度", MenuAct::TalkDensityCycle),
             ("听牌提示", MenuAct::HintCycle),
             ("帧率上限", MenuAct::FpsCycle),
             ("显示模式", MenuAct::DisplayCycle),
@@ -798,6 +834,8 @@ pub fn apply(
         | MenuAct::FpsCycle
         | MenuAct::DifficultyCycle
         | MenuAct::QuemenCycle
+        | MenuAct::TalkCycle
+        | MenuAct::TalkDensityCycle
         | MenuAct::DisplayCycle => adjust(act, 1, settings, choice),
         MenuAct::ResetAll => settings.reset(),
     }
@@ -818,10 +856,14 @@ impl MenuSettings {
     }
     fn bump_volume(&mut self, which: i8) {
         // 环境声的"默认"不是 100%（`MJ3D_AMB_VOL` 没设时是 62%），所以它的起点
-        // 要按默认值算，否则第一次按 → 会从 100% 跳下来
+        // 要按默认值算，否则第一次按 → 会从 100% 跳下来。牌搭子同理（默认 90%）。
         let now = match which.abs() {
             1 => self.inner.sfx_volume.unwrap_or(1.0),
             2 => self.inner.voice_volume.unwrap_or(1.0),
+            4 => self
+                .inner
+                .talk_volume
+                .unwrap_or_else(|| crate::tuning::tuning().talk_volume()),
             _ => self
                 .inner
                 .ambience_volume
@@ -831,11 +873,13 @@ impl MenuSettings {
         let name = match which.abs() {
             1 => "音效",
             2 => "玩家人声",
+            4 => "搭子音量",
             _ => "环境声",
         };
         match which.abs() {
             1 => self.inner.sfx_volume = Some(want),
             2 => self.inner.voice_volume = Some(want),
+            4 => self.inner.talk_volume = Some(want),
             _ => self.inner.ambience_volume = Some(want),
         }
         self.note = format!("{name} {:.0}%", want * 100.0);
@@ -880,6 +924,51 @@ impl MenuSettings {
         let next = order[(at + dir.signum()).rem_euclid(order.len() as i8) as usize];
         self.inner.quemen = Some(next);
         self.note = format!("缺门 {}", quemen_name(next));
+        self.saved();
+    }
+
+    /// 牌搭子说话当前档：设置文件优先，其次 `MJ3D_TALK`，再不行「预录」。
+    pub fn talk(&self) -> majiang_talk::Mode {
+        self.inner
+            .talk
+            .or_else(|| majiang_talk::Mode::parse(&crate::tuning::env_string("MJ3D_TALK")))
+            .unwrap_or(majiang_talk::Mode::Templates)
+    }
+
+    /// 说话密度当前档。
+    pub fn talk_density(&self) -> majiang_talk::Density {
+        self.inner
+            .talk_density
+            .or_else(|| {
+                majiang_talk::Density::parse(&crate::tuning::env_string("MJ3D_TALK_DENSITY"))
+            })
+            .unwrap_or_default()
+    }
+
+    /// 说话档循环：关 → 预录 → 联网。
+    ///
+    /// 没 key 的时候「联网」也让人选 —— 只是进去没声音，页脚会说明去哪儿放 key。
+    /// 拦着不给选的话，玩家会以为这游戏就这两个档。
+    fn cycle_talk(&mut self, dir: i8) {
+        use majiang_talk::Mode;
+        let order = [Mode::Off, Mode::Templates, Mode::Live];
+        let now = self.talk();
+        let at = order.iter().position(|m| *m == now).unwrap_or(1) as i8;
+        let next = order[(at + dir.signum()).rem_euclid(order.len() as i8) as usize];
+        self.inner.talk = Some(next);
+        self.note = format!("牌搭子 {}", next.name());
+        self.saved();
+    }
+
+    /// 说话密度循环：少 → 中 → 多。
+    fn cycle_talk_density(&mut self, dir: i8) {
+        use majiang_talk::Density;
+        let order = [Density::Low, Density::Mid, Density::High];
+        let now = self.talk_density();
+        let at = order.iter().position(|d| *d == now).unwrap_or(0) as i8;
+        let next = order[(at + dir.signum()).rem_euclid(order.len() as i8) as usize];
+        self.inner.talk_density = Some(next);
+        self.note = format!("说话密度 {}", next.name());
         self.saved();
     }
 
@@ -978,6 +1067,11 @@ pub fn setting_explain(act: MenuAct) -> &'static str {
         MenuAct::FpsCycle => "封住帧率降温；120 更顺滑，也更费电",
         MenuAct::DisplayCycle => "全屏铺满整屏；F11 或 Alt+Enter 随时切",
         MenuAct::QuemenCycle => "三门里只用两门：不挑门 / 必须缺 / 缺门加分。下一局生效",
+        MenuAct::TalkCycle => {
+            "关 / 预录 / 联网。说话不耽误牌局，最多三秒；联网要把 key 放在 ~/.config/majiang-3d/deepseek.key"
+        }
+        MenuAct::TalkDensityCycle => "少 = 一局三句，中 = 八句，多 = 十六句",
+        MenuAct::Volume(4) => "牌搭子说话那一路，跟牌声、念牌分开调",
         MenuAct::ResetAll => "把上面这些恢复成出厂值",
         _ => "↑↓ 选择 · ←→ 调值 · Enter 确认 · Esc 返回",
     }
@@ -989,6 +1083,15 @@ fn quemen_name(q: majiang_core::rules::Quemen) -> &'static str {
         majiang_core::rules::Quemen::Off => "不挑门",
         majiang_core::rules::Quemen::Hard => "必须缺",
         majiang_core::rules::Quemen::Bonus => "缺门加分",
+    }
+}
+
+/// 说话三档的名字（读数、页脚、提示共用）。
+fn talk_name(m: majiang_talk::Mode) -> &'static str {
+    match m {
+        majiang_talk::Mode::Off => "关",
+        majiang_talk::Mode::Templates => "预录",
+        majiang_talk::Mode::Live => "联网",
     }
 }
 
@@ -1033,6 +1136,55 @@ pub fn open_in_browser(url: &str) -> std::io::Result<std::process::Child> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 牌搭子那三行：档位能循环、密度能循环、音量单独一路。
+    #[test]
+    fn 牌搭子那一行() {
+        use majiang_talk::{Density, Mode};
+        let mut settings = MenuSettings::default();
+        let mut choice = MenuChoice::default();
+        // 默认「预录」：有声音、不联网、不花钱
+        assert_eq!(settings.talk(), Mode::Templates);
+        assert_eq!(setting_value(MenuAct::TalkCycle, &settings, 0), "预录");
+        adjust(MenuAct::TalkCycle, 1, &mut settings, &mut choice);
+        assert_eq!(settings.talk(), Mode::Live);
+        assert_eq!(setting_value(MenuAct::TalkCycle, &settings, 0), "联网");
+        adjust(MenuAct::TalkCycle, 1, &mut settings, &mut choice);
+        assert_eq!(settings.talk(), Mode::Off);
+        assert_eq!(setting_value(MenuAct::TalkCycle, &settings, 0), "关");
+        adjust(MenuAct::TalkCycle, 1, &mut settings, &mut choice);
+        assert_eq!(settings.talk(), Mode::Templates, "转一圈回到预录");
+
+        assert_eq!(settings.talk_density(), Density::Low, "默认少");
+        adjust(MenuAct::TalkDensityCycle, 1, &mut settings, &mut choice);
+        assert_eq!(settings.talk_density(), Density::Mid);
+        adjust(MenuAct::TalkDensityCycle, 1, &mut settings, &mut choice);
+        assert_eq!(settings.talk_density(), Density::High);
+        adjust(MenuAct::TalkDensityCycle, 1, &mut settings, &mut choice);
+        assert_eq!(settings.talk_density(), Density::Low);
+
+        // 音量：独立一路，默认 90%
+        assert_eq!(
+            setting_value(MenuAct::Volume(4), &settings, 0),
+            "90%",
+            "搭子音量默认不是 100%"
+        );
+        adjust(MenuAct::Volume(4), 1, &mut settings, &mut choice);
+        assert!((settings.inner.talk_volume.unwrap() - 0.95).abs() < 1e-6);
+        // 不许顺手改到别的音量
+        assert_eq!(settings.inner.sfx_volume, None);
+        assert_eq!(settings.inner.ambience_volume, None);
+
+        assert!(is_adjustable(MenuAct::TalkCycle));
+        assert!(is_adjustable(MenuAct::TalkDensityCycle));
+        assert!(setting_explain(MenuAct::TalkCycle).contains("deepseek.key"));
+        for label in ["牌搭子说话", "说话密度", "搭子音量"] {
+            assert!(
+                page_items(1).iter().any(|(l, _)| *l == label),
+                "设置页少了「{label}」"
+            );
+        }
+    }
 
     #[test]
     fn 五套规矩都有键和字() {

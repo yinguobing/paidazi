@@ -1,0 +1,884 @@
+//! 牌搭子说话：把引擎事件变成一句话，念出来。
+//!
+//! 这个模块只做"接线"：节拍怎么挑、话怎么写、声音怎么念，都在 `majiang-talk`
+//! 那个 crate 里（它不依赖 Bevy，能不起窗口就跑测试）。这里负责三件事：
+//!
+//! 1. **不等**。主线程每帧只 `try_recv` 一次；网络和合成在两个后台线程里。
+//!    解说的音频**不进 `AudioClock`** —— 那是"下一家什么时候能动手"的唯一依据，
+//!    进去就是三秒一等，正好违反用户的要求（有测试守着，见 `牌局不等解说`）。
+//! 2. **让路**。念牌音是玩法（"八万"听不清就没法打），解说只是气氛：
+//!    解说说话时念牌音压到 45%，念牌音开口时解说压到 35%。
+//! 3. **会说也会闭嘴**。三档密度（少/中/多）、一句 3 秒天花板、过期就不说、
+//!    `T` 键一键闭嘴。
+//!
+//! 三条兜底层，从便宜到贵：
+//!
+//! | 层 | 什么时候 | 要网络吗 |
+//! |---|---|---|
+//! | 预录 | 设置成「预录」，或者联网那层超时/失败 | 不要 |
+//! | 联网 | 设置成「联网」，有 key | 要 |
+//! | 不说 | 关掉、密度用完、过期、都没配 | — |
+
+use std::collections::VecDeque;
+
+use bevy::audio::{AudioSink, PlaybackSettings, Volume};
+use bevy::prelude::*;
+
+use majiang_core::engine::{Action, Event, EventKind, Pending};
+use majiang_talk::beat::{Beat, BeatKind};
+use majiang_talk::persona::Persona;
+use majiang_talk::prompt::{Facts, SeatFact};
+use majiang_talk::worker::{Job, Talk};
+use majiang_talk::{Density, Mode, STALE_SECONDS};
+
+use crate::audio::{Mix, VoiceLine};
+use crate::play::{SEAT_NAMES, Table};
+use crate::settings::Settings;
+use crate::talk_manifest::TAKES;
+
+/// 预录台词的音频库（跟 `VoiceBank` 一样，开局前就加载好）。
+#[derive(Resource, Clone)]
+pub struct TalkBank {
+    takes: Vec<Banked>,
+}
+
+#[derive(Clone)]
+struct Banked {
+    seat: usize,
+    kind: &'static str,
+    handle: Handle<AudioSource>,
+    seconds: f32,
+}
+
+impl TalkBank {
+    pub fn load(server: &AssetServer) -> Self {
+        TalkBank {
+            takes: TAKES
+                .iter()
+                .map(|t| Banked {
+                    seat: t.seat,
+                    kind: t.kind,
+                    handle: server.load(t.file),
+                    seconds: t.seconds,
+                })
+                .collect(),
+        }
+    }
+
+    pub fn handles(&self) -> Vec<&Handle<AudioSource>> {
+        self.takes.iter().map(|t| &t.handle).collect()
+    }
+
+    pub fn progress(&self, server: &AssetServer) -> (usize, usize) {
+        let done = self
+            .takes
+            .iter()
+            .filter(|t| server.is_loaded_with_dependencies(&t.handle))
+            .count();
+        (done, self.takes.len())
+    }
+
+    /// 挑一条：同一个人、同一类节拍，按序号轮换（同一句不会连着出现）。
+    fn pick(&self, seat: usize, kind: BeatKind, seq: u32) -> Option<&Banked> {
+        let pool: Vec<&Banked> = self
+            .takes
+            .iter()
+            .filter(|t| t.seat == seat && t.kind == kind.key())
+            .collect();
+        if pool.is_empty() {
+            return None;
+        }
+        Some(pool[(seq as usize) % pool.len()])
+    }
+}
+
+/// 正在播的那一句。
+struct Playing {
+    entity: Entity,
+    /// 到点就掐（3 秒硬上限）
+    until: f64,
+    prio: u8,
+}
+
+/// 已经发出去、还在路上的一句（等它回来，或者等它超时换预录）。
+struct Fired {
+    beat: Beat,
+    /// 事件真的发生了吗（AI 的动作有可能被引擎拒绝，那就不能说）
+    confirmed: bool,
+    /// 事件**落地**的时刻（不是预告的时刻）。
+    ///
+    /// 过期判定和"等太久了换预录"都要从这里算：预告比落地早 0.3~1.2 秒，
+    /// 拿预告时刻去算的话，实际只给了网络 1.8~2.7 秒，超时率凭空高一截。
+    event_at: f64,
+}
+
+/// 说话的整套状态。装进世界的是 `session::install_game`（三条来路共用）。
+#[derive(Resource)]
+pub struct Speech {
+    pub mode: Mode,
+    pub density: Density,
+    pub volume: f32,
+    /// 联网那一层；`None` = 没 key / 关掉了
+    worker: Option<Talk>,
+    /// 最近说过的（防复读，也写进提示词）
+    recent: VecDeque<String>,
+    /// 上一次开口的时刻、这一局说了几句（密度闸门）
+    last_at: f64,
+    said: u32,
+    next_id: u32,
+    fired: Vec<Fired>,
+    /// 已经播过的节拍号：迟到的音频直接丢
+    played: Vec<u32>,
+    playing: Option<Playing>,
+    /// 场景代次：换了局就清台（`Table::scene`）
+    scene: u32,
+    seq: u32,
+    log_cursor: usize,
+    /// `MJ3D_TALK_LOG=1`：每个节拍打一行（验收用）
+    log: bool,
+    /// 这一局的荒庄已经说过了吗（`End` 事件只会来一次，这里防重）
+    deadwall_seen: bool,
+}
+
+impl Speech {
+    pub fn new(prefs: &Settings) -> Self {
+        let mode = prefs
+            .talk
+            .or_else(|| Mode::parse(&crate::tuning::env_string("MJ3D_TALK")))
+            .unwrap_or(Mode::Templates);
+        let density = prefs
+            .talk_density
+            .or_else(|| Density::parse(&crate::tuning::env_string("MJ3D_TALK_DENSITY")))
+            .unwrap_or_default();
+        let volume = prefs
+            .talk_volume
+            .unwrap_or_else(|| crate::tuning::tuning().talk_volume());
+        if mode == Mode::Live && key().is_none() {
+            warn!("牌搭子：选了「联网」但没有 API Key，会退回预录台词");
+        }
+        let worker = match mode {
+            Mode::Live => key().map(|key| {
+                let transport = std::sync::Arc::new(majiang_talk::Http::new(key));
+                Talk::spawn(transport, majiang_talk::cache::Cache::new(cache_dir()))
+            }),
+            _ => None,
+        };
+        Speech {
+            mode,
+            density,
+            volume,
+            worker,
+            recent: VecDeque::new(),
+            last_at: 0.0,
+            said: 0,
+            next_id: 1,
+            fired: Vec::new(),
+            played: Vec::new(),
+            playing: None,
+            scene: 0,
+            seq: 0,
+            log_cursor: 0,
+            log: crate::tuning::env_string("MJ3D_TALK_LOG") == "1",
+            deadwall_seen: false,
+        }
+    }
+
+    /// 这一手现在允许说话吗（间隔 + 每局上限）。
+    fn allowed(&self, at: f64) -> bool {
+        if self.mode == Mode::Off {
+            return false;
+        }
+        let (gap, budget) = self.density.budget();
+        self.said < budget && (self.last_at <= 0.0 || at - self.last_at >= gap as f64)
+    }
+
+    fn burn(&mut self, at: f64) {
+        self.said += 1;
+        self.last_at = at;
+    }
+
+    pub fn worker(&self) -> Option<&Talk> {
+        self.worker.as_ref()
+    }
+
+    /// 密度、音量这些改完要生效（设置页里调的那一行）。
+    pub fn apply(&mut self, prefs: &Settings) {
+        if let Some(m) = prefs.talk {
+            self.mode = m;
+        }
+        if let Some(d) = prefs.talk_density {
+            self.density = d;
+        }
+        if let Some(v) = prefs.talk_volume {
+            self.volume = v.clamp(0.0, 1.5);
+        }
+    }
+}
+
+/// `T`：一键闭嘴 / 开口（本局有效，不进存档）。
+///
+/// 为什么要热键：一家人打牌，谁也不想为了关一句唠叨去翻设置页。
+pub fn toggle_mute(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut speech: ResMut<Speech>,
+    mut table: ResMut<Table>,
+) {
+    if !keys.just_pressed(KeyCode::KeyT) {
+        return;
+    }
+    speech.mode = if speech.mode == Mode::Off {
+        // 回到"有话可说"的那一档：有 key 就联网，没有就预录
+        if speech.worker.is_some() {
+            Mode::Live
+        } else {
+            Mode::Templates
+        }
+    } else {
+        Mode::Off
+    };
+    let msg = format!("牌搭子：{}", speech.mode.name());
+    info!("{msg}");
+    table.toast = Some((msg, 1.6));
+}
+
+// --- 采集 -------------------------------------------------------------
+
+/// AI 决定要出什么牌的那一刻就先把话发出去（**提前 0.3~0.9 秒**）。
+///
+/// 不这么做的话，端到端 2.0~2.6 秒全落在"事件之后"，一句"这张我要了"会晚到
+/// 下一手都快开始了。提前量是白送的：`pacing` 早就把这个动作要等多久算出来了，
+/// 牌还没动，但话已经可以开始写。
+pub fn predict(
+    speech: &mut Speech,
+    table: &Table,
+    seat: usize,
+    action: &Action,
+    delay: f32,
+    now: f64,
+) {
+    let Some(persona) = Persona::of(seat) else {
+        return;
+    };
+    let Some(kind) = kind_of(action, table) else {
+        return;
+    };
+    let at = now + delay as f64;
+    if !speech.allowed(at) {
+        return;
+    }
+    // 动作落地那一刻它才"真的发生"：先把 id 占上，事件来了再确认
+    let mut b = Beat::new(kind, seat, at, persona.chars(kind));
+    fill_tile(&mut b, table, seat, action);
+    b.id = speech.next_id;
+    speech.next_id += 1;
+    speech.burn(at);
+    if speech.log {
+        info!("节拍 {:?} seat={} 预告（{:.2}s 后落地）", kind, seat, delay);
+    }
+    match speech.mode {
+        // 预录：等事件真的落地再说（现在是"预告"，说了就是抢跑）
+        Mode::Templates | Mode::Off => {
+            speech.fired.push(Fired {
+                beat: b,
+                confirmed: false,
+                event_at: at,
+            });
+        }
+        Mode::Live => say_live(speech, table, persona, b, at),
+    }
+}
+
+/// 事件落地：把对应的预告标成"真的发生了"，顺手补上荒庄这种没有动作的节拍。
+pub fn confirm(speech: &mut Speech, table: &Table, now: f64) {
+    let log = &table.game.log;
+    if log.len() < speech.log_cursor {
+        speech.log_cursor = 0;
+        speech.deadwall_seen = false;
+    }
+    if log.len() <= speech.log_cursor {
+        return;
+    }
+    for ev in &log[speech.log_cursor..] {
+        // 荒庄那一条**没有座位**（`End` 事件），所以这一段必须放在 `seat` 判空之前 ——
+        // 以前放在后面，荒庄永远说不了（实测 2026-11-23：第一局荒庄，一句都没有）。
+        if ev.kind == EventKind::End && ev.reason == Some("荒庄") && !speech.deadwall_seen {
+            speech.deadwall_seen = true;
+            let speaker = deadwall_speaker(table);
+            if let Some(persona) = Persona::of(speaker) {
+                let mut b = Beat::new(
+                    BeatKind::DeadWall,
+                    speaker,
+                    now,
+                    persona.chars(BeatKind::DeadWall),
+                );
+                b.id = speech.next_id;
+                speech.next_id += 1;
+                if speech.allowed(now) {
+                    speech.burn(now);
+                    match speech.mode {
+                        Mode::Live => say_live(speech, table, persona, b, now),
+                        Mode::Templates => speech.fired.push(Fired {
+                            beat: b,
+                            confirmed: true,
+                            event_at: now,
+                        }),
+                        Mode::Off => {}
+                    }
+                }
+            }
+            continue;
+        }
+        let Some(seat) = ev.seat else { continue };
+        if let Some(kind) = kind_of_event(ev)
+            && let Some(f) = speech
+                .fired
+                .iter_mut()
+                .rev()
+                .find(|f| !f.confirmed && f.beat.seat == seat && f.beat.kind == kind)
+        {
+            f.confirmed = true;
+            // 真实落地时刻以这一刻为准（预告只是估计）
+            f.beat.at = now;
+            f.event_at = now;
+        }
+    }
+    speech.log_cursor = log.len();
+}
+
+/// 荒庄让谁开口：优先没胡但报了听的人（"都听了还荒"最有戏），否则庄家。
+fn deadwall_speaker(table: &Table) -> usize {
+    let declared = (1..4).find(|s| table.game.players[*s].declared);
+    declared.unwrap_or(table.game.dealer)
+}
+
+/// 动作属于哪类节拍。**胡牌要分自摸和点炮** —— 引擎给的事件是两种
+/// （`self_draw` 决定），预告这边得跟它对上，否则"落地确认"永远匹配不到，
+/// 胡牌那句就永远不播（实测：自摸那一局被当成"动作没落地"丢掉了）。
+fn kind_of(action: &Action, table: &Table) -> Option<BeatKind> {
+    match action {
+        Action::Pong => Some(BeatKind::Pong),
+        Action::Kong { .. } => Some(BeatKind::Kong),
+        Action::Win => Some(match &table.game.pending {
+            Some(Pending::Claim { .. }) => BeatKind::WinDeal,
+            _ => BeatKind::WinSelf,
+        }),
+        Action::Discard { declare: true, .. } => Some(BeatKind::Declare),
+        _ => None,
+    }
+}
+
+fn kind_of_event(ev: &Event) -> Option<BeatKind> {
+    match ev.kind {
+        EventKind::Pong => Some(BeatKind::Pong),
+        EventKind::Kong => Some(BeatKind::Kong),
+        EventKind::Declare => Some(BeatKind::Declare),
+        EventKind::Win if ev.self_draw => Some(BeatKind::WinSelf),
+        EventKind::Win => Some(BeatKind::WinDeal),
+        _ => None,
+    }
+}
+
+/// 补上牌（提示词里要写"六筒"，模型不许自己编）。
+fn fill_tile(b: &mut Beat, table: &Table, seat: usize, action: &Action) {
+    let game = &table.game;
+    match action {
+        Action::Pong | Action::Kong { .. } => {
+            // 响应别人打出的牌：那张牌在引擎里；自己摸的杠用 `after_kong` 那条
+            b.tile = game.pending.as_ref().and_then(|p| match p {
+                Pending::Claim { tile, from, .. } => {
+                    b.target = Some(*from);
+                    Some(*tile)
+                }
+                Pending::Turn { drawn, .. } => *drawn,
+            });
+        }
+        Action::Discard { tile, .. } => b.tile = Some(*tile),
+        Action::Win => {
+            b.tile = game.pending.as_ref().and_then(|p| match p {
+                Pending::Claim { tile, from, .. } => {
+                    b.target = Some(*from);
+                    Some(*tile)
+                }
+                Pending::Turn { drawn, .. } => *drawn,
+            });
+        }
+        _ => {}
+    }
+    let _ = seat;
+}
+
+/// 拼好这一句的上下文（只放桌面上看得见的东西，见 `majiang_talk::prompt`）。
+fn facts(table: &Table) -> Facts {
+    let (_, total) = crate::play::scores(table);
+    let circle = ["东圈", "南圈", "西圈", "北圈"][table.game.circle.min(3)];
+    Facts {
+        round: table.series.round_no + 1,
+        circle,
+        dealer: table.game.dealer,
+        wall: table.game.drawable(),
+        seats: std::array::from_fn(|i| SeatFact {
+            name: match SEAT_NAMES.get(i) {
+                Some(n) => n,
+                None => "那家",
+            },
+            declared: table.game.players[i].declared,
+            melds: table.game.players[i].melds.len(),
+            score: total[i],
+        }),
+    }
+}
+
+fn say_live(speech: &mut Speech, table: &Table, persona: Persona, beat: Beat, at: f64) {
+    let Some(worker) = &speech.worker else {
+        // 说好要联网但线程没起来：退回预录，不静音
+        speech.fired.push(Fired {
+            beat,
+            confirmed: false,
+            event_at: at,
+        });
+        return;
+    };
+    let job = Job {
+        beat: beat.clone(),
+        persona,
+        facts: facts(table),
+        recent: speech.recent.iter().cloned().collect(),
+        // 报听这一手是"我刚报了" —— 桌上还没人标志为报听，但这一句当然能提"听"
+        declared_any: beat.kind == BeatKind::Declare
+            || table.game.players.iter().any(|p| p.declared),
+        epoch: 0,
+    };
+    if !worker.say(job) {
+        warn!("说话的线程已经没了，改用预录");
+        speech.fired.push(Fired {
+            beat,
+            confirmed: false,
+            event_at: at,
+        });
+        return;
+    }
+    speech.fired.push(Fired {
+        beat,
+        confirmed: false,
+        event_at: at,
+    });
+}
+
+// --- 播放 -------------------------------------------------------------
+
+/// 每帧：收回来的音频 → 播；到点的预录 → 播；3 秒到点 → 掐。
+#[allow(clippy::too_many_arguments)]
+pub fn tick(
+    mut commands: Commands,
+    time: Res<Time>,
+    table: Res<Table>,
+    bank: Option<Res<TalkBank>>,
+    mut speech: ResMut<Speech>,
+    mut sources: ResMut<Assets<AudioSource>>,
+    mut ambience: Option<ResMut<crate::ambience::Ambience>>,
+) {
+    let now = time.elapsed_secs() as f64;
+    // 换局清台：上一局的话不许漏到新局
+    if table.scene != speech.scene {
+        speech.scene = table.scene;
+        speech.fired.clear();
+        speech.played.clear();
+        speech.playing = None;
+        speech.said = 0;
+        speech.last_at = 0.0;
+        speech.log_cursor = 0;
+        speech.deadwall_seen = false;
+        if let Some(w) = &speech.worker {
+            w.bump();
+        }
+    }
+    confirm(&mut speech, &table, now);
+
+    // 1) 联网那一层回来的
+    let mut late: Vec<u32> = Vec::new();
+    while let Some(ready) = speech.worker.as_ref().and_then(|w| w.poll()) {
+        let id = ready.beat.id;
+        late.push(id);
+        if speech.played.contains(&id) {
+            continue; // 已经用预录顶上了，这条迟到的不重复说
+        }
+        let Some(fired) = speech.fired.iter().find(|f| f.beat.id == id) else {
+            continue;
+        };
+        let (confirmed, event_at) = (fired.confirmed, fired.event_at);
+        if !confirmed {
+            if speech.log {
+                info!("节拍 {id} 的动作没落地（被引擎拒了？），这句不说");
+            }
+            continue;
+        }
+        if now - event_at > STALE_SECONDS as f64 {
+            if speech.log {
+                info!("节拍 {id} 的音频迟到 {:.2}s，过期不说", now - event_at);
+            }
+            continue;
+        }
+        speech.fired.retain(|f| f.beat.id != id);
+        speech.recent.push_back(ready.text.clone());
+        while speech.recent.len() > 3 {
+            speech.recent.pop_front();
+        }
+        if speech.log {
+            info!(
+                "说了（{}）：{}（落地后 {:.2}s 就绪）",
+                ready.source.name(),
+                ready.text,
+                now - event_at
+            );
+        }
+        let pcm = majiang_talk::net::to_wav(&ready.pcm);
+        let handle = sources.add(AudioSource { bytes: pcm.into() });
+        let speed = Persona::of(ready.beat.seat).map(|p| p.speed).unwrap_or(1.0);
+        let secs = ready.seconds() / speed.max(0.1);
+        play(
+            &mut commands,
+            &mut speech,
+            &mut ambience,
+            handle,
+            speed,
+            ready.beat.kind.priority(),
+            now,
+            Some(secs),
+        );
+        speech.played.push(id);
+    }
+
+    // 2) 预录：等太久了就用它顶上（联网那条路 1.8 秒还没消息，八成是卡了）
+    if let Some(bank) = bank.as_ref() {
+        let mut use_template: Vec<usize> = Vec::new();
+        for (i, f) in speech.fired.iter().enumerate() {
+            if !f.confirmed {
+                continue;
+            }
+            let wait = now - f.event_at;
+            let due = match speech.mode {
+                Mode::Templates => 0.0,
+                Mode::Live => 1.8,
+                Mode::Off => continue,
+            };
+            if wait >= due {
+                use_template.push(i);
+            }
+        }
+        for i in use_template.into_iter().rev() {
+            let f = speech.fired.remove(i);
+            let Some(line) = bank.pick(f.beat.seat, f.beat.kind, speech.seq) else {
+                continue;
+            };
+            speech.seq = speech.seq.wrapping_add(1);
+            let speed = Persona::of(f.beat.seat).map(|p| p.speed).unwrap_or(1.0);
+            if speech.log {
+                info!(
+                    "说了（预录）：{}（{:.2}s）",
+                    line.kind,
+                    line.seconds / speed
+                );
+            }
+            play(
+                &mut commands,
+                &mut speech,
+                &mut ambience,
+                line.handle.clone(),
+                speed,
+                f.beat.kind.priority(),
+                now,
+                Some(line.seconds / speed),
+            );
+            speech.played.push(f.beat.id);
+        }
+    }
+
+    // 3) 3 秒天花板：到点就掐（宁可断，也不能压着下一手）
+    if let Some(p) = &speech.playing
+        && now >= p.until
+    {
+        kill(&mut commands, p.entity);
+        speech.playing = None;
+    }
+    let keep = speech.next_id.saturating_sub(8);
+    speech.played.retain(|id| *id >= keep);
+    let _ = late;
+}
+
+#[allow(clippy::too_many_arguments)]
+fn play(
+    commands: &mut Commands,
+    speech: &mut Speech,
+    ambience: &mut Option<ResMut<crate::ambience::Ambience>>,
+    handle: Handle<AudioSource>,
+    speed: f32,
+    prio: u8,
+    now: f64,
+    seconds: Option<f32>,
+) {
+    // 正在说的时候来了更高优先级的：旧的让位（120 ms 淡出做不到就用直接掐）
+    if let Some(p) = &speech.playing {
+        if prio <= p.prio {
+            return; // 同级或更低：这次不说
+        }
+        kill(commands, p.entity);
+        speech.playing = None;
+    }
+    let secs = seconds.unwrap_or(2.0);
+    let entity = commands
+        .spawn((
+            AudioPlayer::new(handle),
+            PlaybackSettings::DESPAWN
+                .with_volume(Volume::Linear(speech.volume))
+                .with_speed(speed),
+            TalkVoice,
+        ))
+        .id();
+    speech.playing = Some(Playing {
+        entity,
+        until: now + secs.min(majiang_talk::MAX_SECONDS) as f64,
+        prio,
+    });
+    // 环境声让路（跟念牌音同一套接口）
+    if let Some(amb) = ambience.as_deref_mut() {
+        amb.note_voice((now as f32) + secs.min(3.0));
+    }
+}
+
+/// 收掉一句声音，**允许它已经不在了**。
+///
+/// `PlaybackSettings::DESPAWN` 会在播完时把实体收走，我们手里的 `Entity` 就成了悬空引用；
+/// 之后再 `despawn` 会报 "Entity despawned"，而且实体号会被回收复用 —— 一不小心
+/// 就把别人的实体删了（实测 2026-11-23：掐掉上一句时撞的就是这个）。
+fn kill(commands: &mut Commands, entity: Entity) {
+    if let Ok(mut cmd) = commands.get_entity(entity) {
+        cmd.despawn();
+    }
+}
+
+/// 正在播的一句。到点由 [`tick`] 掐掉。
+#[derive(Component)]
+pub struct TalkVoice;
+
+/// 解说说话的时候，念牌音让一让（45%）。反过来念牌音开口时，解说不用管 ——
+/// 它是刚起的话，让一半就够了，掐了反而像卡带。
+pub fn duck(
+    time: Res<Time>,
+    speech: Res<Speech>,
+    mix: Res<Mix>,
+    mut lines: Query<&mut AudioSink, With<VoiceLine>>,
+) {
+    let now = time.elapsed_secs() as f64;
+    let busy = speech.playing.as_ref().is_some_and(|p| now < p.until);
+    let target = if busy { 0.45 } else { 1.0 };
+    for mut sink in &mut lines {
+        let want = Volume::Linear(mix.voice * target);
+        if (sink.volume().to_linear() - want.to_linear()).abs() > 0.01 {
+            sink.set_volume(want);
+        }
+    }
+}
+
+/// 设置文件里改了三行，重开一局不需要重启就能生效。
+pub fn sync_settings(
+    prefs: Res<crate::driver::Prefs>,
+    mut speech: ResMut<Speech>,
+    mut last: Local<Settings>,
+) {
+    if prefs.0 == *last {
+        return;
+    }
+    *last = prefs.0;
+    speech.apply(&prefs.0);
+}
+
+/// API key：`DEEPSEEK_API_KEY` 优先，其次 `~/.config/majiang-3d/deepseek.key`。
+///
+/// 不写进 `settings.conf`：那个文件是明文的、还会被"恢复默认设置"重写。
+pub fn key() -> Option<String> {
+    if let Ok(k) = std::env::var("DEEPSEEK_API_KEY") {
+        let k = k.trim().to_string();
+        if !k.is_empty() {
+            return Some(k);
+        }
+    }
+    let path = crate::settings::path()?.parent()?.join("deepseek.key");
+    let raw = std::fs::read_to_string(path).ok()?;
+    let k = raw.trim().to_string();
+    (!k.is_empty()).then_some(k)
+}
+
+fn cache_dir() -> Option<std::path::PathBuf> {
+    crate::paths::data().map(|d| d.join("talk"))
+}
+
+/// 有 key 吗（设置页那行「联网」要用它决定能不能选）。
+pub fn has_key() -> bool {
+    key().is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use majiang_talk::persona::SEATS;
+
+    /// 没有动作的节拍（荒庄）不能让"动作落地"给出错误答案。
+    #[test]
+    fn 出牌不算节拍() {
+        let t = table();
+        assert_eq!(kind_of(&Action::Pass, &t), None);
+        assert_eq!(
+            kind_of(
+                &Action::Discard {
+                    tile: majiang_core::tile::Tile::new(0),
+                    declare: false
+                },
+                &t
+            ),
+            None
+        );
+        assert_eq!(
+            kind_of(
+                &Action::Discard {
+                    tile: majiang_core::tile::Tile::new(0),
+                    declare: true
+                },
+                &t
+            ),
+            Some(BeatKind::Declare)
+        );
+    }
+
+    /// 三个角色都有预录；座位 0（玩家）没有 —— 玩家想说话，按住 V 自己说。
+    #[test]
+    fn 预录覆盖三个角色() {
+        for kind in [
+            BeatKind::Pong,
+            BeatKind::Kong,
+            BeatKind::Declare,
+            BeatKind::WinSelf,
+            BeatKind::WinDeal,
+            BeatKind::DeadWall,
+        ] {
+            for seat in 1..=3 {
+                let n = TAKES
+                    .iter()
+                    .filter(|t| t.seat == seat && t.kind == kind.key())
+                    .count();
+                assert!(n >= 2, "座位 {seat} 的 {} 只有 {n} 条预录", kind.key());
+            }
+        }
+        for p in SEATS {
+            assert!(Persona::of(p.seat).is_some());
+        }
+    }
+
+    fn table() -> Table {
+        use majiang_core::engine::{Game, SeatSpec};
+        use majiang_core::rules::Rules;
+        let seats: Vec<SeatSpec> = ["你", "老炮", "苏苏", "老陈"]
+            .iter()
+            .map(|n| SeatSpec::new(*n))
+            .collect();
+        let mut game = Game::new(Rules::koudian(), 7, seats, 0);
+        game.start();
+        Table::new(game, false, false)
+    }
+
+    fn bank() -> TalkBank {
+        TalkBank {
+            takes: vec![
+                Banked {
+                    seat: 1,
+                    kind: "pong",
+                    handle: Handle::default(),
+                    seconds: 1.4,
+                },
+                Banked {
+                    seat: 1,
+                    kind: "pong",
+                    handle: Handle::default(),
+                    seconds: 1.3,
+                },
+            ],
+        }
+    }
+
+    fn pitched(mode: Mode) -> Speech {
+        let mut s = Speech::new(&Settings::default());
+        s.mode = mode;
+        s
+    }
+
+    /// **这条是整件事的底线**：解说说话不许拖慢牌局。
+    ///
+    /// `AudioClock.until` 是"下一家什么时候能动手"的唯一依据（`driver` 和
+    /// `audio::draw_wait` 都读它）。解说一旦往里加时间，牌局就会一等三秒 ——
+    /// 正好违反用户的要求。这条测试把它焊死：播完一句之后时钟还是 0。
+    #[test]
+    fn 牌局不等解说() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        let table = table();
+        // 先把"这一局"对上：真机上 `install_game` 装 Speech 时 scene 还是 0，
+        // 第一帧 `tick` 会清台（那时 fired 是空的，无害）。测试里得手工对齐，
+        // 否则刚造的预告会被当成"上一局的"清掉。
+        let mut speech = pitched(Mode::Templates);
+        speech.scene = table.scene;
+        predict(&mut speech, &table, 1, &Action::Pong, 0.0, 0.0);
+        speech.fired.iter_mut().for_each(|f| f.confirmed = true);
+
+        let mut world = World::new();
+        world.insert_resource(Time::<()>::default());
+        world.insert_resource(table);
+        world.insert_resource(bank());
+        world.insert_resource(speech);
+        world.insert_resource(Mix::default());
+        world.insert_resource(Assets::<AudioSource>::default());
+        world.insert_resource(crate::audio::AudioClock::default());
+
+        world.run_system_once(tick).unwrap();
+
+        let clock = world.resource::<crate::audio::AudioClock>();
+        assert_eq!(clock.until, 0.0, "解说的声音不许进音频时钟");
+        // 而且真的开口了（否则上面那条断言是空过的）
+        let voices = world.query::<&TalkVoice>().iter(&world).count();
+        assert_eq!(voices, 1, "该有一句在说");
+    }
+
+    /// 动作被引擎拒了（没落地）就不许说 —— 不能对着没发生的事点评。
+    #[test]
+    fn 动作没落地就不说() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        let mut world = World::new();
+        world.insert_resource(Time::<()>::default());
+        world.insert_resource(table());
+        world.insert_resource(bank());
+        world.insert_resource(pitched(Mode::Templates));
+        world.insert_resource(Mix::default());
+        world.insert_resource(Assets::<AudioSource>::default());
+        world.insert_resource(crate::audio::AudioClock::default());
+        {
+            let mut speech = world.resource_mut::<Speech>();
+            let t = table();
+            predict(&mut speech, &t, 1, &Action::Pong, 0.0, 1.0);
+        }
+        world.run_system_once(tick).unwrap();
+        assert_eq!(
+            world.query::<&TalkVoice>().iter(&world).count(),
+            0,
+            "预告还没落地，不该开口"
+        );
+    }
+
+    /// 密度档位：少/中/多 的间隔必须真的不一样（不然设置页那行是假的）。
+    #[test]
+    fn 三档密度不一样() {
+        let gaps: Vec<f32> = [Density::Low, Density::Mid, Density::High]
+            .iter()
+            .map(|d| d.budget().0)
+            .collect();
+        assert!(gaps[0] > gaps[1] && gaps[1] > gaps[2], "{gaps:?}");
+    }
+}

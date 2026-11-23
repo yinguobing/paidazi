@@ -107,6 +107,10 @@ pub fn install_game(
     commands.init_resource::<crate::audio::DelayedSfx>();
     commands.init_resource::<crate::audio::AudioClock>();
     commands.insert_resource(crate::driver::SettingsFile(crate::settings::path()));
+    // 牌搭子：说话的整套状态 + 预录台词库。放进这份清单的理由跟音量一样 ——
+    // 三条来路都得有，漏一条就是"从存档继续之后没人说话了"。
+    commands.insert_resource(boot.talk());
+    commands.insert_resource(crate::talk::Speech::new(&prefs));
     // 声音那几样：以前只在 `start_game` 里挂，从存档继续那条路漏了（一进牌局就 panic）
     commands.insert_resource(boot.sounds());
     commands.insert_resource(crate::ambience::Ambience::load(server));

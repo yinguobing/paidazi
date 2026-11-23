@@ -262,6 +262,14 @@ impl VoiceBank {
     }
 }
 
+/// 念牌音的实体标记。
+///
+/// 牌搭子（`talk::duck`）说话时要把念牌音压到 45%：念牌音是玩法
+/// （"八万"听不清没法打），但也不能让它跟人声打架。没有这个标记，
+/// 那句查询就只能靠"所有 AudioSink"——会把牌声也一起压了。
+#[derive(Component)]
+pub struct VoiceLine;
+
 /// 一个事件该念哪句。抽成纯函数，好在测试里把每种情形走一遍。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VoiceClip {
@@ -297,6 +305,9 @@ pub struct Mix {
     /// 环境声（虫鸣/风叶/溪流三层共用一个总音量）。默认 0.62 是量出来的：
     /// 三层叠加 -31.6 LUFS，比念牌音低 11 dB（见 `ambience.rs` 与 `docs/PLAN.md` §28）。
     pub ambience: f32,
+    /// 牌搭子说话那一路。独立一格：它是"桌外的人在说话"，
+    /// 玩家可能想让它比牌声小一点（默认 0.9）。
+    pub talk: f32,
 }
 
 impl Default for Mix {
@@ -305,6 +316,7 @@ impl Default for Mix {
             sfx: tuning().sfx_volume(),
             voice: tuning().voice_volume(),
             ambience: tuning().ambience_volume(),
+            talk: tuning().talk_volume(),
         }
     }
 }
@@ -325,6 +337,9 @@ impl Mix {
         }
         if let Some(v) = prefs.ambience_volume {
             mix.ambience = v.clamp(0.0, 1.5);
+        }
+        if let Some(v) = prefs.talk_volume {
+            mix.talk = v.clamp(0.0, 1.5);
         }
         mix
     }
@@ -509,6 +524,7 @@ pub fn play_event_sounds(
                 commands.spawn((
                     AudioPlayer::new(clip.handle.clone()),
                     PlaybackSettings::DESPAWN.with_volume(bevy::audio::Volume::Linear(mix.voice)),
+                    VoiceLine,
                 ));
             }
         }
@@ -689,6 +705,7 @@ pub fn play_delayed_sfx(
             commands.spawn((
                 AudioPlayer::new(handle),
                 PlaybackSettings::DESPAWN.with_volume(bevy::audio::Volume::Linear(mix.voice)),
+                VoiceLine,
             ));
         }
         if let Some(sfx) = d.sfx {

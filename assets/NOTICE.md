@@ -80,6 +80,16 @@
 已经转成单声道 OGG（q4），四套音色一共约 1.3 MB。Rust 版给四个座位各配一套音色，
 念牌音量压到 0.55 当背景 —— 跟 JS 版一致。
 
+## 牌搭子的台词（AI 生成，本项目自有）
+
+`assets/talk/` 下 45 条预录台词（三个角色 × 碰/杠/报听/自摸/胡/点炮/荒庄），
+由 **DeepSeek TTS**（`/v1/tools/tts`，音色 `tide` / `stella`）生成，
+生成脚本是 `tools/bake-talk.sh` + `crates/majiang-talk/examples/bake.rs`。
+
+台词文本在 `crates/majiang-talk/src/persona.rs` 的 `SEATS[*].lines` 里（本项目自有），
+联网时同一个角色用同一个音色再说新的话 —— 所以离线跟在线听起来是一个人。
+老陈的 0.9 倍语速是播放时压的，素材本身是原速。
+
 ## 音效（记录在案，CC0）
 
 牌本身的声音（落桌、摸牌、碰、杠、洗牌）来自实录，全部 Freesound **CC0**

@@ -1,0 +1,143 @@
+//! 牌搭子的嘴：节拍 → 一句话 → 一段声音。
+//!
+//! 这个 crate 只回答三件事：
+//!
+//! 1. **什么时候该说**（[`beat`]：碰/杠/报听/胡/点炮/荒庄，出牌永远不说）
+//! 2. **说什么**（[`persona`] 的角色卡 + [`prompt`] 拼出来的提示词）
+//! 3. **怎么念**（[`net`] 调 DeepSeek 的 chat / tts，[`cache`] 落盘，[`worker`] 两个线程）
+//!
+//! 有一条纪律贯穿全部：**台词是气氛，不是玩法**。所以任何一步失败都可以直接放弃，
+//! 任何一句话都可以晚到、截断、丢掉 —— 牌局不该知道这里出了事。
+//!
+//! 不依赖 Bevy：这一整块能用 `cargo test -p majiang-talk` 在无窗口环境里跑完，
+//! `[`net::Fake`]` 让"网络超时""审核拒绝""返回一坨废话"都能在测试里演出来。
+
+pub mod beat;
+pub mod cache;
+pub mod net;
+pub mod persona;
+pub mod prompt;
+pub mod sanitize;
+pub mod worker;
+
+pub use beat::{Beat, BeatKind};
+pub use net::{Error, Http, Transport};
+pub use persona::Persona;
+pub use prompt::{Facts, Messages, SeatFact};
+pub use worker::{Ready, Source, Talk, TalkStats};
+
+/// 一句话的硬上限（秒）。用户定的：每次最多说 3 秒。
+///
+/// 实测念白 ≈0.27 秒/字，所以 3 秒 ≈ 11 个字 —— 字数上限和这条是一回事，
+/// 见 [`persona::Persona::chars`]。
+pub const MAX_SECONDS: f32 = 3.0;
+
+/// 迟到多久就不说了（秒，从**事件发生**算起）。
+///
+/// 实测端到端（LLM 0.8~1.2 s + TTS 1.1~1.9 s）是 2.0~2.6 s，所以红线定 3.0 s：
+/// 再晚就说明网络出了事，说出来的也是上一巡的话。
+pub const STALE_SECONDS: f32 = 3.0;
+
+/// 同一桌最短间隔（秒）：三档密度。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Density {
+    /// 少：一局 3 句，间隔 15 秒
+    #[default]
+    Low,
+    /// 中：一局 8 句，间隔 6 秒
+    Mid,
+    /// 多：一局 16 句，间隔 3 秒
+    High,
+}
+
+impl Density {
+    /// (最短间隔秒数, 每局上限)
+    pub fn budget(self) -> (f32, u32) {
+        match self {
+            Density::Low => (15.0, 3),
+            Density::Mid => (6.0, 8),
+            Density::High => (3.0, 16),
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Density::Low => "少",
+            Density::Mid => "中",
+            Density::High => "多",
+        }
+    }
+
+    /// 循环切换（设置页 ←→ 用）。
+    pub fn next(self) -> Self {
+        match self {
+            Density::Low => Density::Mid,
+            Density::Mid => Density::High,
+            Density::High => Density::Low,
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "low" => Some(Density::Low),
+            "mid" => Some(Density::Mid),
+            "high" => Some(Density::High),
+            _ => None,
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Density::Low => "low",
+            Density::Mid => "mid",
+            Density::High => "high",
+        }
+    }
+}
+
+/// 说话这一层怎么工作。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Mode {
+    /// 关：一句都不说
+    Off,
+    /// 只放随包的预录台词（不需要 key、不联网）
+    #[default]
+    Templates,
+    /// 联网：LLM 写词 + TTS 念；失败退回预录
+    Live,
+}
+
+impl Mode {
+    pub fn name(self) -> &'static str {
+        match self {
+            Mode::Off => "关",
+            Mode::Templates => "预录",
+            Mode::Live => "联网",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Mode::Off => Mode::Templates,
+            Mode::Templates => Mode::Live,
+            Mode::Live => Mode::Off,
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "off" => Some(Mode::Off),
+            "templates" | "bake" => Some(Mode::Templates),
+            "llm" | "live" | "on" => Some(Mode::Live),
+            _ => None,
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Mode::Off => "off",
+            Mode::Templates => "templates",
+            Mode::Live => "llm",
+        }
+    }
+}

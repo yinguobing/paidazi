@@ -29,6 +29,12 @@ pub struct Settings {
     pub window_pos: Option<(i32, i32)>,
     /// 全屏与否。`None` = 没切过，看 `MJ3D_FULLSCREEN`（录屏用）。
     pub fullscreen: Option<bool>,
+    /// 牌搭子说话（`off` / `templates` / `llm`）。`None` = 看 `MJ3D_TALK`，再不行「预录」。
+    pub talk: Option<majiang_talk::Mode>,
+    /// 说话密度（少 / 中 / 多）。
+    pub talk_density: Option<majiang_talk::Density>,
+    /// 牌搭子的音量（0..1.5）。
+    pub talk_volume: Option<f32>,
     /// 缺门这一项（`off` / `hard` / `bonus`）。`None` = 用预设自己的。
     ///
     /// 扣点子（忻州）默认不限；这里是给"别家亲戚那套必须缺一门"留的入口，
@@ -61,6 +67,9 @@ impl Settings {
                 "window_pos" => s.window_pos = Self::pair(value),
                 "fullscreen" => s.fullscreen = Self::flag(value),
                 "quemen" => s.quemen = crate::tuning::parse_quemen(value),
+                "talk" => s.talk = majiang_talk::Mode::parse(value),
+                "talk_density" => s.talk_density = majiang_talk::Density::parse(value),
+                "talk_volume" => s.talk_volume = Self::number(value).filter(|v| *v >= 0.0),
                 _ => {}
             }
         }
@@ -124,6 +133,15 @@ impl Settings {
         }
         if let Some((x, y)) = self.window_pos {
             out.push_str(&format!("window_pos={x},{y}\n"));
+        }
+        if let Some(t) = self.talk {
+            out.push_str(&format!("talk={}\n", t.key()));
+        }
+        if let Some(d) = self.talk_density {
+            out.push_str(&format!("talk_density={}\n", d.key()));
+        }
+        if let Some(v) = self.talk_volume {
+            out.push_str(&format!("talk_volume={v:.2}\n"));
         }
         if let Some(q) = self.quemen {
             let name = match q {
@@ -198,9 +216,31 @@ mod tests {
             window_pos: Some((120, 60)),
             fullscreen: Some(true),
             quemen: Some(majiang_core::rules::Quemen::Off),
+            talk: Some(majiang_talk::Mode::Live),
+            talk_density: Some(majiang_talk::Density::Mid),
+            talk_volume: Some(0.75),
         };
         assert_eq!(Settings::parse(&s.to_text()), s);
         assert!(!Settings::default().to_text().contains("ai_delay"));
+    }
+
+    /// 牌搭子那三行：档位、密度、音量。存不下的话"关掉之后重启又说话了"。
+    #[test]
+    fn 牌搭子设置存得下读得回() {
+        let text = "talk=llm\ntalk_density=high\ntalk_volume=0.65\n";
+        let s = Settings::parse(text);
+        assert_eq!(s.talk, Some(majiang_talk::Mode::Live));
+        assert_eq!(s.talk_density, Some(majiang_talk::Density::High));
+        assert_eq!(s.talk_volume, Some(0.65));
+        let back = Settings::parse(&s.to_text());
+        assert_eq!(back.talk, s.talk);
+        assert_eq!(back.talk_density, s.talk_density);
+        assert_eq!(back.talk_volume, s.talk_volume);
+        // 写坏了当作没写：不许让游戏起不来
+        let bad = Settings::parse("talk=随便\ntalk_density=nan\ntalk_volume=-1\n");
+        assert_eq!(bad.talk, None);
+        assert_eq!(bad.talk_density, None);
+        assert_eq!(bad.talk_volume, None);
     }
 
     /// 难度要能存能读：设置页里左右键切完，下次启动还是那一档。

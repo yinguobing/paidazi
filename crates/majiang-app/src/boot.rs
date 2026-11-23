@@ -72,6 +72,8 @@ pub struct BootAssets {
     sounds: SoundBank,
     /// 念牌音（`MJ3D_NO_VOICE` 时没有）
     voice: Option<VoiceBank>,
+    /// 牌搭子的预录台词（45 条，`assets/talk/`）
+    talk: crate::talk::TalkBank,
     /// 主菜单那间屋子用的贴图（壁画/木纹/纸/暗角）。
     ///
     /// 为什么放进"开局前要等"的清单：这些贴图是 `menu::enter` 里 `server.load` 的，
@@ -112,6 +114,12 @@ impl BootAssets {
     pub fn voice(&self) -> Option<VoiceBank> {
         self.voice.clone()
     }
+
+    /// 牌搭子的预录台词。**不跟着 `MJ3D_FAST` 关**：它是说话的全部兜底，
+    /// 关掉的话"预录"这一档就成了哑巴。
+    pub fn talk(&self) -> crate::talk::TalkBank {
+        self.talk.clone()
+    }
 }
 
 impl BootAssets {
@@ -133,6 +141,7 @@ impl BootAssets {
             } else {
                 Some(VoiceBank::load(server))
             },
+            talk: crate::talk::TalkBank::load(server),
             menu_textures: MENU_TEXTURES
                 .iter()
                 .map(|p| server.load((*p).to_string()))
@@ -173,6 +182,9 @@ impl BootAssets {
             done += d;
             total += t;
         }
+        let (d, t) = self.talk.progress(server);
+        done += d;
+        total += t;
         total += self.menu_textures.len();
         done += self
             .menu_textures

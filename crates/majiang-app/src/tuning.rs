@@ -211,6 +211,8 @@ pub struct Tuning {
     pub sfx_vol: Option<f32>,
     /// 环境声总音量
     pub amb_vol: Option<f32>,
+    /// 牌搭子（说话那一路）的音量，`MJ3D_TALK_VOL`
+    pub talk_vol: Option<f32>,
     /// 加载界面多停几秒（截加载界面用）
     pub load_hold: f32,
     /// `MJ3D_LOAD_STILL=1`：加载牌不翻滚，停在正面（对比法线/刻痕的验收用）
@@ -282,6 +284,7 @@ impl Default for Tuning {
             voice_vol: None,
             sfx_vol: None,
             amb_vol: None,
+            talk_vol: None,
             load_hold: 0.0,
             load_still: false,
             ai_delay_ms: None,
@@ -400,6 +403,7 @@ impl Tuning {
             voice_vol: num("MJ3D_VOICE_VOL").filter(|v| *v >= 0.0),
             sfx_vol: num("MJ3D_SFX_VOL").filter(|v| *v >= 0.0),
             amb_vol: num("MJ3D_AMB_VOL").filter(|v| *v >= 0.0),
+            talk_vol: num("MJ3D_TALK_VOL").filter(|v| *v >= 0.0),
             load_hold: num("MJ3D_LOAD_HOLD").unwrap_or(0.0),
             load_still: std::env::var("MJ3D_LOAD_STILL").is_ok_and(|v| v != "0"),
             ai_delay_ms: num("MJ3D_AI_DELAY_MS"),
@@ -460,6 +464,20 @@ impl Tuning {
     pub fn ambience_volume(&self) -> f32 {
         self.amb_vol.unwrap_or(0.62)
     }
+
+    /// 牌搭子说话的音量。默认 0.9：它是"桌外的人在说话"，
+    /// 不该跟念牌音一样贴脸 —— 实测 TTS 出场电平比念牌素材高 2 dB 左右。
+    pub fn talk_volume(&self) -> f32 {
+        self.talk_vol.unwrap_or(0.9)
+    }
+}
+
+/// 读一个环境变量（去空白）。牌搭子那几个开关用它 ——
+/// 读一次就够，但散在各处手写 `std::env::var` 会把"空字符串算不算给"搞乱。
+pub fn env_string(key: &str) -> String {
+    std::env::var(key)
+        .map(|v| v.trim().to_string())
+        .unwrap_or_default()
 }
 
 /// 缺门的三种取值：`off`（不限）/ `hard`（必须缺一门）/ `bonus`（缺门加分）。

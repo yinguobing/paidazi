@@ -49,6 +49,8 @@ pub mod sfx_manifest;
 pub mod share;
 pub mod share_ui;
 pub mod sideboard;
+pub mod talk;
+pub mod talk_manifest;
 pub mod tile_mesh;
 pub mod timeline;
 pub mod tuning;
@@ -485,6 +487,24 @@ pub fn run() {
             .init_resource::<ShotState>()
             .add_systems(Update, shot_driver);
     }
+    // 牌搭子说话：采集（事件里确认）、播放、让路、热键、设置生效。
+    // **单独一组**：上面那条链已经是 20 元组上限了。
+    //
+    // 顺序有讲究：`tick` 要排在 `audio::play_event_sounds` 之后 ——
+    // 它要看到这一帧刚响起来的念牌音，才能决定让不让路（`duck` 下一帧也补）。
+    app.add_systems(
+        Update,
+        (
+            talk::tick,
+            talk::duck,
+            talk::toggle_mute,
+            talk::sync_settings,
+        )
+            .after(audio::play_event_sounds)
+            .run_if(is_table)
+            .run_if(resource_exists::<session::Live>),
+    );
+
     // 牌墙升起那一声单独一组：上面那条链已经是 20 元组上限，再加一个就编译不过
     // （Bevy 的元组只实现到 20）。排在重建之后 —— 同一帧填的绝对时刻才能同一帧用上。
     app.add_systems(
