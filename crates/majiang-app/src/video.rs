@@ -42,6 +42,10 @@ pub struct FramePipe {
     closed: bool,
     /// 因为队列满被丢掉的帧（录制跟不上渲染）
     dropped: u64,
+    /// 参数自相矛盾（`FRAMES <= SKIP`）：一帧都不会写，直接收尾退出
+    broken: bool,
+    /// ffmpeg 挂了（写线程置位，主线程据此不再傻等）
+    failed: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl FramePipe {
@@ -55,8 +59,19 @@ impl FramePipe {
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(6);
+        // `MJ3D_PIPE_FRAMES` 比 `MJ3D_PIPE_SKIP` 还小：要的帧全在"丢掉的头部"里，
+        // `push` 每一帧都在 `id < skip` 处早退，`next_write` 永远不前进 ——
+        // 进程挂在那儿，外面等视频的脚本也跟着挂。这种参数直接当失败处理。
+        let broken = limit > 0 && limit <= skip;
+        if broken {
+            bevy::log::error!(
+                "录制参数矛盾：MJ3D_PIPE_FRAMES={limit} ≤ MJ3D_PIPE_SKIP={skip}，一帧都不会写（不会有文件）"
+            );
+        }
         Some(FramePipe {
             out,
+            broken,
+            failed: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             tx: None,
             writer: None,
             limit,
@@ -67,7 +82,7 @@ impl FramePipe {
             next_write: skip,
             buffered: BTreeMap::new(),
             wrote: 0,
-            closed: false,
+            closed: broken,
             dropped: 0,
         })
     }
@@ -122,17 +137,39 @@ impl FramePipe {
         let mut stdin = child.stdin.take().expect("ffmpeg stdin");
         // 有界队列：渲染线程只 try_send，满了就这一帧不要（宁可丢帧也不卡画面）
         let (tx, rx): (SyncSender<Vec<u8>>, Receiver<Vec<u8>>) = sync_channel(16);
+        let failed = self.failed.clone();
         let writer = std::thread::spawn(move || {
             let mut wrote = 0u64;
+            let mut pipe_broke = false;
             while let Ok(frame) = rx.recv() {
                 if stdin.write_all(&frame).is_err() {
+                    pipe_broke = true;
                     break;
                 }
                 wrote += 1;
             }
             drop(stdin); // EOF → ffmpeg 收尾
-            let _ = child.wait();
-            bevy::log::info!("录制管道：写线程收工，共 {wrote} 帧");
+            // **退出码不能丢**：ffmpeg 起来就死（没有 nvenc、参数写错、路径不可写）
+            // 的时候，以前这里什么都不看，脚本拿到的是一句"录制完成"和一个 0 字节文件。
+            match child.wait() {
+                Ok(status) if status.success() => {
+                    bevy::log::info!("录制管道：写线程收工，共 {wrote} 帧");
+                }
+                Ok(status) => {
+                    failed.store(true, std::sync::atomic::Ordering::Relaxed);
+                    bevy::log::error!(
+                        "录制管道：ffmpeg 退出码 {status}（只写了 {wrote} 帧，视频不完整）"
+                    );
+                }
+                Err(err) => {
+                    failed.store(true, std::sync::atomic::Ordering::Relaxed);
+                    bevy::log::error!("录制管道：等不到 ffmpeg 退出（{err}）");
+                }
+            }
+            if pipe_broke {
+                failed.store(true, std::sync::atomic::Ordering::Relaxed);
+                bevy::log::error!("录制管道：写 ffmpeg 的 stdin 断了（只写了 {wrote} 帧）");
+            }
         });
         self.tx = Some(tx);
         self.writer = Some(writer);
@@ -141,6 +178,13 @@ impl FramePipe {
 
     /// 收到一帧：按编号排队，凑齐连续的才写出去（读回是异步的，可能乱序）。
     fn push(&mut self, id: u64, w: u32, h: u32, data: Vec<u8>) {
+        if self.failed() {
+            // ffmpeg 已经死了：收尾（报错 + 让进程退出），别再往队列里塞
+            if !self.closed {
+                self.finish();
+            }
+            return;
+        }
         if id < self.skip {
             return; // 开头的黑帧不要
         }
@@ -170,6 +214,11 @@ impl FramePipe {
         }
     }
 
+    /// ffmpeg 已经挂了？（写线程置的位）
+    fn failed(&self) -> bool {
+        self.failed.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     /// 收工：关掉 stdin，ffmpeg 会自己收尾写 moov。
     fn finish(&mut self) {
         if self.tx.is_none() {
@@ -179,10 +228,19 @@ impl FramePipe {
         if let Some(writer) = self.writer.take() {
             let _ = writer.join();
         }
-        info!(
-            "录制管道：发出 {} 帧，丢弃 {} 帧（队列满）",
-            self.wrote, self.dropped
-        );
+        if self.failed() {
+            bevy::log::error!(
+                "录制管道：ffmpeg 中途失败，{} 没有写完成（发出 {} 帧、丢弃 {} 帧）",
+                self.out,
+                self.wrote,
+                self.dropped
+            );
+        } else {
+            info!(
+                "录制管道：发出 {} 帧，丢弃 {} 帧（队列满）→ {}",
+                self.wrote, self.dropped, self.out
+            );
+        }
         self.closed = true;
     }
 }
@@ -193,7 +251,15 @@ pub fn exit_when_done(pipe: Option<Res<FramePipe>>, mut exit: MessageWriter<AppE
     if let Some(pipe) = pipe
         && pipe.closed
     {
-        exit.write(AppExit::Success);
+        // 录制失败就用**非 0 退出码**退：`tools/shoot.sh` 这类脚本靠它判断
+        // "这一条到底录成了没有"。以前一律 Success，ffmpeg 起来就死也照样报成功，
+        // 拿到的是 0 字节文件。
+        if pipe.broken || pipe.failed() {
+            bevy::log::error!("录制失败：{} 不可用，退出码 1", pipe.out);
+            exit.write(AppExit::error());
+        } else {
+            exit.write(AppExit::Success);
+        }
     }
 }
 

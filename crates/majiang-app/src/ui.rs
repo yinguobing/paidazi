@@ -792,8 +792,12 @@ fn hint_suffix(table: &Table, level: crate::hint::Hint) -> Option<String> {
     // 报听了、手牌已经锁成 13 张：**不管轮不轮到我**都在等牌 —— 这才是玩家
     // 最需要提示的那一段（以前只在"出牌那一瞬"给，等于看不见）
     let me = &table.game.players[0];
-    let total: u8 = me.hand.iter().sum();
-    if me.declared && total == 13 {
+    let total: usize = me.hand.iter().map(|&c| c as usize).sum();
+    // 报听之后手牌锁死，张数按副露算：没副露 13、碰一次 10、两次 7、三次 4。
+    // 以前写死 13 —— 先碰再报听的人（10 张）在别人回合**永远看不到提示**，
+    // 而那正是玩家最需要它的时段。
+    let locked = 3 * (4usize.saturating_sub(me.melds.len())) + 1;
+    if me.declared && total == locked {
         let waits = crate::hint::waits_of(&table.game, 0);
         if !waits.is_empty() {
             return Some(format!("等 {}", crate::hint::describe(&waits)));
@@ -910,6 +914,36 @@ mod tests {
         assert!(line.contains("五筒"), "要写清在等哪张：{line}");
         // 关掉提示就什么都不给
         assert!(hint_suffix(&t, Hint::Off).is_none());
+    }
+
+    /// 报听 + 有副露：手牌只有 10 张，也得在别人回合给提示。
+    ///
+    /// 踩过：`hint_suffix` 的判据写死成"13 张"，先碰再报听的人永远看不到提示。
+    #[test]
+    fn 报听且有副露时一直有提示() {
+        use crate::hint::Hint;
+        let mut t = table();
+        // 碰了一组（副露 1 组），手里 10 张：条子 123 456 789 + 单吊 5 筒
+        t.game.players[0].melds = vec![majiang_core::meld::Meld::new(
+            majiang_core::meld::MeldKind::Pong,
+            Tile::new(0),
+            1,
+        )];
+        // 10 张 = 3 组 + 单吊一张（副露 1 组）
+        let mut hand = [0u8; 34];
+        hand[18..27].fill(1);
+        hand[13] = 1; // 单吊五筒
+        t.game.players[0].hand = hand;
+        t.game.players[0].declared = true;
+        t.game.pending = Some(Pending::Turn {
+            seat: 1,
+            drawn: Some(Tile::new(0)),
+            after_pong: false,
+            after_kong: false,
+            options: t.game.turn_options(1),
+        });
+        let line = hint_suffix(&t, Hint::Tenpai).expect("有副露的报听也得提示");
+        assert!(line.contains("等"), "要说清在等什么：{line}");
     }
 
     /// 报听之后：状态栏要报出"在等哪几张、还剩几张"。

@@ -329,3 +329,81 @@ fn 牌尾只剩保留区时不能开杠() {
     );
     assert_eq!(g.wall_remain(), reserve, "不能被杠吃掉一张保留的张");
 }
+
+// --- 榆次硬缺门：报听只报真能胡的听 ---------------------------------------
+
+/// 牌形上听、但按硬缺门永远胡不了的听，**不该出现在报听选项里**。
+///
+/// 踩过：`declare_candidates` 只看牌形（`winning_tiles`），硬缺门不在牌形里。
+/// 榆次自播 200 局有 421 次报听，其中 194 次的等张 `can_win_on` 全是 false ——
+/// 报完手牌锁死，摸到什么都不能胡，这一局直接废掉。
+///
+/// 引擎的**合法性**判据（`declare_candidates`）没动：老牌谱里的报听还得能重放
+/// （corpus #3 第 36 手就是这种）。改的是 `turn_options` 给界面和 AI 看的那份。
+#[test]
+fn 硬缺门下不报死听() {
+    let mut g = blank_game(Rules::yuci(), 11);
+    // 三门数牌都在（万 3 张、筒 9 张、条 2 张）：硬缺门一条都不满足
+    // 14 张：34m + 2233444 56p + 77s + 一张 9 万（打掉它就"牌形上听"）
+    g.players[0].hand = counts(&[
+        man(3),
+        man(4),
+        man(9),
+        pin(2),
+        pin(2),
+        pin(3),
+        pin(3),
+        pin(4),
+        pin(4),
+        pin(4),
+        pin(5),
+        pin(6),
+        sou(7),
+        sou(7),
+    ]);
+    g.players[0].last_drawn = Some(Tile::new(man(9)));
+    g.phase = Phase::Turn;
+    g.pending = Some(Pending::Turn {
+        seat: 0,
+        drawn: Some(Tile::new(man(9))),
+        after_pong: false,
+        after_kong: false,
+        options: g.turn_options(0),
+    });
+
+    // 牌形上：打掉 9 万就听二万/五万（`winning_tiles` 认）
+    assert!(
+        !g.declare_candidates(0).is_empty(),
+        "牌形上是有听的（老引擎就是照这个报的）"
+    );
+    // 但那些听全都胡不了：给玩家看的列表必须是空的
+    let opts = g.turn_options(0);
+    assert!(
+        opts.declare_tiles.is_empty(),
+        "三门数牌都在，报听等于自杀，不该给这个选项：{:?}",
+        opts.declare_tiles
+    );
+    // 真能胡的牌还在的时候，照旧给
+    g.players[0].hand = counts(&[
+        man(1),
+        man(2),
+        man(3),
+        man(4),
+        man(5),
+        man(6),
+        man(7),
+        man(8),
+        man(9),
+        pin(1),
+        pin(2),
+        pin(3),
+        pin(9),
+        pin(9),
+    ]);
+    // 全筒全万已经缺条一门：硬缺门满足
+    let opts = g.turn_options(0);
+    assert!(
+        !opts.declare_tiles.is_empty() || opts.win || opts.win_undeclared,
+        "缺门满足时该给报听/胡：{opts:?}"
+    );
+}

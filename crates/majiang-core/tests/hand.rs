@@ -6,7 +6,7 @@ use majiang_core::hand::{
     Wait, WinOpts, analyze_wait, can_win_seven_pairs, can_win_standard, can_win_thirteen_orphans,
     evaluate_discard, is_tenpai, is_winning, shanten, shanten_standard, winning_tiles,
 };
-use majiang_core::tile::{Counts, Tile, full_wall, to_counts};
+use majiang_core::tile::{Counts, TILE_TYPES, Tile, counts_to_string, full_wall, to_counts};
 
 // --- 辅助：用短码写字牌 ------------------------------------------------
 const fn man(n: u8) -> u8 {
@@ -371,6 +371,137 @@ fn 听牌_手里三张加上场上一张也是绝张() {
         "5 万已经绝张，不该在听牌里：{waits:?}"
     );
     assert!(!waits.is_empty(), "还有别的等张：{waits:?}");
+}
+
+/// 嵌张搭子（1 和 3 等 2）必须算搭子。
+///
+/// 踩过：`shanten_standard` 的 DFS 注释写着"两面/嵌张搭子"，代码却只处理
+/// `c[i]`+`c[i+1]`。`123m456m789m55p 1s3s` 明明已经是听牌（等 2s），
+/// 被算成 1 向听 —— AI 每手牌都拿这个数做决策。
+#[test]
+fn 向听_嵌张也是搭子() {
+    let h = hand(&[
+        man(1),
+        man(2),
+        man(3),
+        man(4),
+        man(5),
+        man(6),
+        man(7),
+        man(8),
+        man(9),
+        pin(5),
+        pin(5),
+        sou(1),
+        sou(3),
+    ]);
+    assert_eq!(
+        winning_tiles(&h, 0, WinOpts::default(), None),
+        vec![Tile::new(sou(2))],
+        "等的就是 2 条"
+    );
+    assert_eq!(
+        shanten_standard(&h, 0),
+        0,
+        "已经是听牌，不是 1 向听（旧引擎缺嵌张搭子）"
+    );
+}
+
+/// 向听与"听没听"必须自洽。
+///
+/// 这条不依赖旧引擎的数据（那份 fixture 的向听有系统性偏差，已经放宽成
+/// "不比它差"）：`shanten == 0` 当且仅当有等张、当且仅当 `is_tenpai`。
+/// 纯随机的 13 张几乎永远不是听牌，所以样本一半是"赢牌抽掉一张"（必然听牌），
+/// 一半是乱凑的 13 张（基本都不听）—— 两个方向都要验。
+#[test]
+fn 向听和听牌自洽() {
+    let mut seed: u64 = 0x5EED_1234;
+    let mut next = move || {
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (seed >> 33) as u32
+    };
+    let check = |h: &Counts| {
+        let sh = shanten_standard(h, 0);
+        let waits = winning_tiles(h, 0, WinOpts::default(), None);
+        assert!((-1..=8).contains(&sh), "向听越界：{sh}");
+        assert_eq!(
+            sh == 0,
+            !waits.is_empty(),
+            "向听 {sh} 和等张 {waits:?} 不一致：{}",
+            counts_to_string(h)
+        );
+        assert_eq!(
+            sh == 0,
+            is_tenpai(h, 0, WinOpts::default(), None),
+            "向听 {sh} 和 is_tenpai 不一致：{}",
+            counts_to_string(h)
+        );
+        sh == 0
+    };
+
+    // ① 造一手能胡的 14 张（4 组 + 一对），抽掉一张 —— 必然听牌
+    let mut tenpai_seen = 0;
+    for _ in 0..300 {
+        let mut c = [0u8; TILE_TYPES];
+        let mut ok = true;
+        for _ in 0..4 {
+            if next() % 2 == 0 {
+                let t = (next() % 34) as usize;
+                if c[t] + 3 > 4 {
+                    ok = false;
+                    break;
+                }
+                c[t] += 3;
+            } else {
+                let base = (next() % 3) as usize * 9 + (next() % 7) as usize;
+                if (0..3).any(|k| c[base + k] + 1 > 4) {
+                    ok = false;
+                    break;
+                }
+                for k in 0..3 {
+                    c[base + k] += 1;
+                }
+            }
+        }
+        if !ok {
+            continue;
+        }
+        let p = (next() % 34) as usize;
+        if c[p] + 2 > 4 {
+            continue;
+        }
+        c[p] += 2;
+        let mut tiles: Vec<u8> = Vec::new();
+        for (t, &n) in c.iter().enumerate() {
+            for _ in 0..n {
+                tiles.push(t as u8);
+            }
+        }
+        assert_eq!(tiles.len(), 14);
+        let drop = (next() as usize) % tiles.len();
+        tiles.remove(drop);
+        let h = to_counts(&tiles.into_iter().map(Tile::new).collect::<Vec<_>>());
+        if check(&h) {
+            tenpai_seen += 1;
+        }
+    }
+    assert!(
+        tenpai_seen > 250,
+        "赢牌抽一张必然听牌，只算出 {tenpai_seen} 手"
+    );
+
+    // ② 乱凑的 13 张：基本都不听，验的是另一边
+    for _ in 0..300 {
+        let mut pool: Vec<u8> = (0..34u8).flat_map(|t| [t; 4]).collect();
+        for i in (1..pool.len()).rev() {
+            let j = (next() as usize) % (i + 1);
+            pool.swap(i, j);
+        }
+        let h = to_counts(&pool[..13].iter().map(|&t| Tile::new(t)).collect::<Vec<_>>());
+        check(&h);
+    }
 }
 
 #[test]

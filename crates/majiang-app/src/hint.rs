@@ -45,11 +45,31 @@ pub fn waits_after(game: &Game, seat: usize, discard: Tile) -> Vec<(Tile, usize)
     let mut hand = p.hand;
     hand[discard.id()] -= 1;
     let seen = game.seen_by();
-    winning_tiles(&hand, p.melds.len(), game.win_opts(), Some(&seen))
+    waits(game, seat, &hand)
         .into_iter()
         .map(|t| {
             let gone = seen[t.id()] as usize + p.hand[t.id()] as usize;
             (t, 4usize.saturating_sub(gone))
+        })
+        .collect()
+}
+
+/// 这手 3n+1 的牌在等什么 —— **只算按规矩真能胡的**。
+///
+/// `winning_tiles` 只看牌形，硬缺门（榆次）这种规矩不在牌形里：三门数牌都在
+/// 也能报出一堆"等张"，可 `can_win_on` 对它们一律 false。以前提示就照着这个列表念，
+/// 玩家看到"听二万、五万（余 8 张）"，报完听却永远胡不了。
+fn waits(game: &Game, seat: usize, hand13: &majiang_core::tile::Counts) -> Vec<Tile> {
+    let p = &game.players[seat];
+    let seen = game.seen_by();
+    let mut c = *hand13;
+    winning_tiles(hand13, p.melds.len(), game.win_opts(), Some(&seen))
+        .into_iter()
+        .filter(|t| {
+            c[t.id()] += 1;
+            let ok = game.satisfies_win_rules(seat, &c);
+            c[t.id()] -= 1;
+            ok
         })
         .collect()
 }
@@ -63,7 +83,7 @@ pub fn waits_after(game: &Game, seat: usize, discard: Tile) -> Vec<(Tile, usize)
 pub fn waits_of(game: &Game, seat: usize) -> Vec<(Tile, usize)> {
     let p = &game.players[seat];
     let seen = game.seen_by();
-    winning_tiles(&p.hand, p.melds.len(), game.win_opts(), Some(&seen))
+    waits(game, seat, &p.hand)
         .into_iter()
         .map(|t| {
             let gone = seen[t.id()] as usize + p.hand[t.id()] as usize;

@@ -279,7 +279,19 @@ fn dfs_shanten(
         c[i] += 1;
         c[i + 1] += 1;
     }
-    // 5. 丢掉这一张（孤张）
+    // 5. 嵌张搭子（1 和 3，等 2）。
+    //
+    // 这条以前**根本没有**：注释写着"两面/嵌张搭子"，代码只处理 `c[i]`+`c[i+1]`。
+    // 于是 `123m456m789m55p 1s3s` 这种明显已经是听牌的牌被算成 1 向听 ——
+    // AI 每手牌都拿这个数做决策，听牌提示也跟着错。
+    if i < HONOR_BASE && i % 9 <= 6 && c[i + 2] > 0 {
+        c[i] -= 1;
+        c[i + 2] -= 1;
+        dfs_shanten(c, i, melds, partials + 1, has_pair, meld_count, best);
+        c[i] += 1;
+        c[i + 2] += 1;
+    }
+    // 6. 丢掉这一张（孤张）
     c[i] -= 1;
     dfs_shanten(c, i, melds, partials, has_pair, meld_count, best);
     c[i] += 1;
@@ -475,6 +487,11 @@ pub fn analyze_wait(
     }
     let suit_base = (w / 9) * 9;
 
+    // 一个等张可能有**好几种拆法**（`123345m` 胡三万：既是 12 等 3 的边张，
+    // 也是 45 等 3 的两面）。边张/嵌张这两番只在该张**非这么拆不可**时才算 ——
+    // 以前这里是"先匹配到哪个就返回哪个"，同样的牌按顺子扫描顺序变来变去。
+    // 用户 2026-11-23 拍板按国标：有歧义就算两面，不吃边/嵌张的番。
+    let mut best: Option<Wait> = None;
     for start in w.saturating_sub(2)..=w {
         // 顺子不能跨花色：7m 8m 9p 不是什么面子
         if start < suit_base || start + 2 > suit_base + 8 {
@@ -492,16 +509,20 @@ pub fn analyze_wait(
         }
 
         if w == start + 1 {
-            return Some(Wait::Closed); // 嵌在中间
+            best = Some(Wait::Closed); // 嵌在中间
+            continue;
         }
         if start == suit_base && w == suit_base + 2 {
-            return Some(Wait::Edge); // 12 等 3
+            best = Some(Wait::Edge); // 12 等 3
+            continue;
         }
         if start == suit_base + 6 && w == suit_base + 6 {
-            return Some(Wait::Edge); // 89 等 7
+            best = Some(Wait::Edge); // 89 等 7
+            continue;
         }
-        // 否则是两面，不算番
+        // 两面：有这一种拆法就够了，边张/嵌张的番不能算
+        return None;
     }
 
-    None
+    best
 }

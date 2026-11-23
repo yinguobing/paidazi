@@ -602,8 +602,8 @@ impl Game {
             opts.win_undeclared = true;
         }
 
-        // 报听：选一张打出去之后听牌
-        let declare_tiles = self.declare_candidates(seat);
+        // 报听：选一张打出去之后听牌（只给**真能胡**的听，见 `live_declare_candidates`）
+        let declare_tiles = self.live_declare_candidates(seat);
         if !declare_tiles.is_empty() {
             opts.declare = true;
             opts.declare_tiles = declare_tiles;
@@ -684,6 +684,44 @@ impl Game {
             c[t] += 1;
         }
         out
+    }
+
+    /// 报听时**该给玩家看**的那几张：牌形上听、而且按规矩真能胡。
+    ///
+    /// `declare_candidates` 只看牌形。硬缺门（榆次）这种规矩不在牌形里，
+    /// 于是会冒出一条"牌形上听、实际永远胡不了"的听 —— AI 照着报，手牌当场锁死，
+    /// 摸到什么都不能胡（200 局里 421 次报听，194 次是这种死手）。
+    ///
+    /// 这里不直接改 `declare_candidates`：它是 `Game::declare` 的**合法性**判据，
+    /// 改了连旧牌谱里的报听都重放不出来（corpus #3 第 36 手就是这种）。
+    /// 违规的报听留给引擎照收（老档能重放），但界面和 AI 只提供真能胡的。
+    pub fn live_declare_candidates(&self, seat: usize) -> Vec<Tile> {
+        let c = self.players[seat].hand;
+        self.declare_candidates(seat)
+            .into_iter()
+            .filter(|tile| {
+                let mut rest = c;
+                rest[tile.id()] -= 1;
+                self.has_live_wait(seat, &rest, self.players[seat].melds.len())
+            })
+            .collect()
+    }
+
+    /// 这手 3n+1 的牌里，有没有**按规矩真能胡**的等张。
+    ///
+    /// 牌形成立还不够：缺门硬条件（榆次）要拿"手牌 + 那张"再算一遍
+    /// （`satisfies_win_rules` 看的是整手牌用了哪几门数牌）。
+    fn has_live_wait(&self, seat: usize, hand13: &Counts, meld_count: usize) -> bool {
+        let mut c = *hand13;
+        for tile in winning_tiles(hand13, meld_count, self.win_opts(), None) {
+            c[tile.id()] += 1;
+            let ok = self.satisfies_win_rules(seat, &c);
+            c[tile.id()] -= 1;
+            if ok {
+                return true;
+            }
+        }
+        false
     }
 
     /// 是否满足胡牌的全部条件（含缺门硬条件）。

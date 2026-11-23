@@ -1,7 +1,7 @@
 //! 算番。从引擎里拆出来，因为这里是全项目最容易改动的部分 ——
 //! 各地番值不一样，改这里不用碰状态机。
 
-use crate::hand::analyze_wait;
+use crate::hand::{analyze_wait, can_win_standard};
 use crate::meld::{Meld, MeldKind};
 use crate::rules::{Quemen, Rules};
 use crate::tile::{Counts, Tile};
@@ -36,20 +36,25 @@ pub struct ScoreResult {
     pub fan: Vec<Fan>,
 }
 
-/// 手牌 + 副露合并成 34 长度计数，用来查一条龙这种跨副露的番种。
-fn combined_counts(counts: &Counts, melds: &[Meld]) -> Counts {
-    let mut c = *counts;
-    for m in melds {
-        c[m.tile.id()] += m.kind.visible_tiles();
-    }
-    c
-}
-
-/// 同花色 123456789 齐了就是一条龙（青龙）。
+/// 同花色 **123 + 456 + 789 三副顺子真的凑得出来**才算一条龙（青龙）。
+///
+/// 以前只查"1–9 每张至少有一张"，于是 `111m 234m 567m 789m 99p` 也算青龙 ——
+/// 那 9 张里的 1 全在 111 那块刻子里，根本拆不出 123。用户 2026-11-23 定的口径
+/// 就是国标这条：**要能拆出这三副顺子**，光"每张都有"不算。
+///
+/// 副露只有碰/杠（这套规矩没有吃），所以这三副顺子只能全部在暗牌里 ——
+/// 把 123/456/789 从暗牌里扣掉，剩下的还得是个成型的牌形（`can_win_standard`）。
 pub fn has_qinglong(counts: &Counts, melds: &[Meld]) -> bool {
-    let c = combined_counts(counts, melds);
     for base in [0, 9, 18] {
-        if (0..9).all(|i| c[base + i] >= 1) {
+        if !(0..9).all(|i| counts[base + i] >= 1) {
+            continue;
+        }
+        let mut rest = *counts;
+        for i in 0..9 {
+            rest[base + i] -= 1;
+        }
+        // 扣掉三副顺子以后剩下 3(n−3)+2 张，外面已经有三组牌了
+        if can_win_standard(&rest, melds.len() + 3) {
             return true;
         }
     }
