@@ -33,6 +33,15 @@
   听牌提示同样过滤（以前会念"听二万、五万（余 8 张）"，那两张一张都胡不了）。
 - 引擎的**合法性**判据没动：老牌谱里的报听还得重放（corpus #3 第 36 手就是这种）。
 
+**仓库改名（`majiang-3d` → `paidazi`）**
+
+- GitHub 上的仓库名改成 `paidazi`，跟可执行文件名、安装包名、产品名对齐。
+  旧地址 `github.com/yinguobing/majiang-3d` 会自动跳到新地址（GitHub 的重定向），
+  已有的 clone 不用动 —— 只是 `git pull` 会提示地址变了。
+- **用户数据目录没动**：中途存档、设置、牌谱还在 `~/.config/majiang-3d`、
+  `~/.local/share/majiang-3d`（Windows 上是 `%APPDATA%\majiang-3d`）。
+  改了等于把老玩家的存档当垃圾扔了，`paths` 里的测试 `目录名没变` 就是守这个的。
+
 **改（多组能杠时自己选哪一组）**
 
 - 以前「杠」永远执行 `options.kong.first()`：手里有暗杠就**永远补不了杠**，

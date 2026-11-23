@@ -91,7 +91,7 @@ DESKTOP
 {
   echo "Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/"
   echo "Upstream-Name: paidazi"
-  echo "Source: https://github.com/yinguobing/majiang-3d"
+  echo "Source: https://github.com/yinguobing/paidazi"
   echo
   echo "Files: *"
   echo "Copyright: 2026 尹国冰"

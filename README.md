@@ -45,8 +45,8 @@ MJ3D_AMB_VOL=0.4 cargo run -p majiang-app                       # 环境声（�
 MJ3D_LOAD_HOLD=4 MJ3D_SHOT=/tmp/x.png cargo run -p majiang-app  # 把加载界面按在屏幕上截图
 MJ3D_KONG_AT_START=1 cargo run -p majiang-app    # 开局先暗杠一次（验收杠后补张/墙尾）
 MJ3D_SLIDE_MS=400 cargo run -p majiang-app       # 手牌让位/重排滑动时长（默认 260 ms）
-cargo test --workspace                         # 全部 181 个测试
-tools/package-linux.sh                          # release 打包到 dist/majiang-3d（自带截屏自检）
+cargo test --workspace                         # 全部 380 个测试
+tools/package-linux.sh                          # release 打包到 dist/paidazi 与 dist/releases/（自带截屏自检）
 cargo run -p majiang-ai --example stats -- 400 # 四 AI 自播 400 局的牌力体检
 ```
 
