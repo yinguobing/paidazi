@@ -742,3 +742,50 @@ pub fn sync_version(
         }
     }
 }
+
+/// 「电脑难度」那一行的图标：跟着当前难度换，只有这一行显示。
+///
+/// 单独一个系统、不并进 `sync_menu`：那个系统的参数已经快到 Bevy 的 16 个上限了。
+pub fn sync_difficulty_icon(
+    assets: Option<Res<MenuAssets>>,
+    settings: Res<MenuSettings>,
+    nav: Res<MenuNav>,
+    mut icons: Query<(&MenuRowIcon, &mut ImageNode, &mut Node)>,
+) {
+    let Some(assets) = assets else {
+        return;
+    };
+    // 这一行在第 1 页的哪一条：按条目表查，别写死下标（上面加一行就错位）
+    let Some(row) = page_items(1)
+        .iter()
+        .position(|(_, act)| *act == MenuAct::DifficultyCycle)
+    else {
+        return;
+    };
+    let d = settings.difficulty();
+    let at = majiang_ai::Difficulty::ALL
+        .iter()
+        .position(|x| *x == d)
+        .unwrap_or(1);
+    for (icon, mut image, mut node) in &mut icons {
+        if icon.page != 1 || icon.row as usize != row {
+            if node.display != Display::None {
+                node.display = Display::None;
+            }
+            continue;
+        }
+        if node.display != Display::Flex {
+            node.display = Display::Flex;
+        }
+        image.image = assets.difficulty[at].clone();
+        // 没聚焦时压暗一档（跟右栏读数的 DIM 一个道理：这一行没被选中）
+        let tint = if nav.focus == row {
+            Color::WHITE
+        } else {
+            Color::srgb(0.62, 0.60, 0.57)
+        };
+        if image.color != tint {
+            image.color = tint;
+        }
+    }
+}

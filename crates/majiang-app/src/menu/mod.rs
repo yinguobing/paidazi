@@ -35,7 +35,10 @@ pub use lamp::{
     fade_menu_overlay, fade_menu_post, sway_lamp,
 };
 pub use room::{enter, exit};
-pub use ui::{fade_menu_deco, menu_input, sync_menu, sync_sideboard, sync_version, tune_keys};
+pub use ui::{
+    fade_menu_deco, menu_input, sync_difficulty_icon, sync_menu, sync_sideboard, sync_version,
+    tune_keys,
+};
 
 use crate::tuning::tuning;
 
@@ -175,6 +178,13 @@ pub enum RowPart {
     Value,
 }
 
+/// 设置页某一行的**图标**（目前只有「电脑难度」用：三档只给图标，不写名字）。
+#[derive(Component, Clone, Copy, Debug)]
+pub struct MenuRowIcon {
+    pub page: u8,
+    pub row: u8,
+}
+
 /// 刻度条的底槽（只有滑块行才有）
 #[derive(Component, Clone, Copy, Debug)]
 pub struct MenuTrack {
@@ -284,6 +294,8 @@ impl MenuChoice {
 #[derive(Resource)]
 pub struct MenuAssets {
     font: Handle<Font>,
+    /// 难度三档的图标（设置页那一行只放图标，不写动物名）
+    pub difficulty: [Handle<Image>; 3],
 }
 
 /// 主菜单这一屏**可现场手调**的参数（用户 2026-11-20：「开放参数，我来手动调」）。
@@ -354,6 +366,8 @@ pub fn setup_assets(mut commands: Commands, server: Res<AssetServer>) {
     commands.insert_resource(MenuAssets {
         // 朱雀仿宋（OFL 1.1，版权 JadeFoci）：只给主菜单这一层文字用
         font: server.load("fonts/ZhuqueFangsong-Regular.ttf"),
+        // 难度图标：兔子 / 狐狸 / 鹰（顺序就是 `Difficulty::ALL`）
+        difficulty: majiang_ai::Difficulty::ALL.map(|d| server.load(d.icon())),
     });
     let mut choice = MenuChoice::default();
     if let Some(rule) = tuning().menu_rule {
@@ -487,10 +501,9 @@ pub fn setting_value(act: MenuAct, settings: &MenuSettings, rule: usize) -> Stri
         // （不给设置文件时，桌面上的确会提示"在等哪几张"）。以前菜单按 Off 显示，
         // 玩家会以为提示是关的 —— 用户 2026-11-21 就说过"听牌提示我好像从没见过"。
         MenuAct::HintCycle => hint_name(settings.inner.hint.unwrap_or_default()).to_string(),
-        // 右栏只放两三个字：这一栏宽度是按"120%"/"中"这类读数定的，
-        // 「狐狸 · 谨慎多疑」会折成三行、压到下一行上去（截图里实测过）。
-        // 那句行为写在下面的说明行里（见 `setting_explain`）。
-        MenuAct::DifficultyCycle => settings.difficulty().label().to_string(),
+        // 难度这一行**只放图标**（用户 2026-11-23："难度不再需要动物名字"），
+        // 右栏文字留空；行为那句在下面的说明行里（见 `setting_explain`）。
+        MenuAct::DifficultyCycle => String::new(),
         MenuAct::FpsCycle => fps_name(settings.inner.fps_cap.unwrap_or_else(default_fps)),
         _ => {
             let _ = rule;
@@ -883,7 +896,7 @@ pub fn setting_explain(act: MenuAct) -> &'static str {
         // 用用户 2026-11-23 定的口径（不重复动物名，写它怎么打）。
         // 分隔符用 `·`：全角竖线「｜」不在字体子集里（它被记进 `LOG_ONLY` 了），
         // 照抄会画成空格 —— 截图里量出来的。
-        MenuAct::DifficultyCycle => "守株待兔 · 谨慎多疑 · 高瞻远瞩 —— ←→ 换一档",
+        MenuAct::DifficultyCycle => "守株待兔 · 谨慎多疑 · 眼观六路 —— ←→ 换一档",
         MenuAct::FpsCycle => "封住帧率降温；120 更顺滑，也更费电",
         MenuAct::ResetAll => "把上面这些恢复成出厂值",
         _ => "↑↓ 选择 · ←→ 调值 · Enter 确认 · Esc 返回",
@@ -1125,9 +1138,21 @@ mod tests {
         assert_eq!(s.difficulty(), Difficulty::Eagle);
         // 读数：「狐狸 · 谨慎多疑」——名字加一句行为，玩家才知道这一档在干嘛
         s.inner.difficulty = Some(Difficulty::Fox);
-        // 右栏只放名字（"狐狸 · 谨慎多疑"会折三行压到下一行，实测过）；
-        // 行为那句在说明行里
-        assert_eq!(setting_value(MenuAct::DifficultyCycle, &s, 0), "狐狸");
-        assert!(setting_explain(MenuAct::DifficultyCycle).contains("谨慎多疑"));
+        // 难度这一行**只放图标**（用户 2026-11-23："难度不再需要动物名字"）：
+        // 右栏文字留空，行为那句在页面底部的说明行里
+        assert_eq!(setting_value(MenuAct::DifficultyCycle, &s, 0), "");
+        let explain = setting_explain(MenuAct::DifficultyCycle);
+        assert!(explain.contains("守株待兔"), "{explain}");
+        assert!(explain.contains("谨慎多疑"), "{explain}");
+        assert!(explain.contains("眼观六路"), "{explain}");
+        // 三个图标各自有文件（界面里那行直接 load 它们）
+        for d in Difficulty::ALL {
+            assert!(
+                d.icon().ends_with(".png"),
+                "{} 的图标路径不对：{}",
+                d.label(),
+                d.icon()
+            );
+        }
     }
 }

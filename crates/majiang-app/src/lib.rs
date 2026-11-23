@@ -270,6 +270,8 @@ pub fn run() {
             menu::fade_menu_post,
             menu::sync_version,
             menu::sync_menu,
+            // 难度那一行的图标：单独一个系统（`sync_menu` 的参数快到 16 个上限了）
+            menu::sync_difficulty_icon,
             // 装饰线跟着文字淡。**必须排在 sync_menu 之后**：它读 `nav.fade`，
             // 早一帧就会比文字慢一拍（用户 2026-11-22 报的"细线消失得更慢"）
             menu::fade_menu_deco,

@@ -760,6 +760,21 @@ fn spawn_text(
                                     BackgroundColor(BRASS.with_alpha(0.55)),
                                 ));
                             });
+                            // 行内图标：只有「电脑难度」那一行显示（`Display` 由
+                            // `sync_difficulty_icon` 按当前难度切），别的行一直藏着。
+                            // 三档**只给图标**（用户 2026-11-23："难度不再需要动物名字"），
+                            // 行为那句写在页面底部的说明行里。
+                            row.spawn((
+                                MenuRowIcon { page, row: idx },
+                                ImageNode::new(assets.difficulty[1].clone()),
+                                Node {
+                                    width: px(26),
+                                    height: px(26),
+                                    margin: UiRect::left(px(6)),
+                                    display: Display::None,
+                                    ..default()
+                                },
+                            ));
                             row.spawn((
                                 MenuRowPart {
                                     page,
@@ -767,7 +782,7 @@ fn spawn_text(
                                     kind: RowPart::Value,
                                 },
                                 Text::new(""),
-                                small,
+                                small.clone(),
                                 TextColor(DIM),
                                 TextLayout::new(Justify::Left, LineBreak::WordBoundary),
                                 Node {

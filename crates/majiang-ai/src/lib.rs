@@ -131,7 +131,7 @@ impl Difficulty {
         match self {
             Difficulty::Rabbit => "守株待兔",
             Difficulty::Fox => "谨慎多疑",
-            Difficulty::Eagle => "高瞻远瞩",
+            Difficulty::Eagle => "眼观六路",
         }
     }
 
