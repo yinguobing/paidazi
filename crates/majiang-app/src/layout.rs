@@ -1002,24 +1002,61 @@ const ARC_SAMPLES: usize = 256;
 /// 所以直线一定穿墙。以前是"抬高 5 cm + 竖直落下"硬翻过去：牌在半空悬着，
 /// 看着像飘；现在高度随进度走抛物线，落地那一下正好是竖直速度最大的地方。
 ///
-/// AI 家的起点是**真实的牌**：手牌行里第 `tiles_left` 格（也就是刚摸进来那张）。
+/// 起点是**打出去的那张牌自己的位置**：打手里哪一张，就从哪一格出手
+/// （`slot` / `count` 是它**打出去之前**在手牌行里的格子号和那一手的张数）。
+///
+/// 以前一律从"手牌行最右端再往右一格"起飞 —— 那是**刚摸进来那张**的位置。
+/// AI 打的是摸来的那张时看着没问题，打手里别的牌时牌就从最右边凭空冒出来
+/// （用户 2026-11-23 报的："牌是从最右侧固定位置飞出，而不是它的真实位置"）。
+///
 /// 人类玩家自己的手牌在独立图层里（正交相机 + layer 1），世界坐标里没有实体，
 /// 只能用桌子右下方顶替（`scene::human_discard_origin`）。
-fn discard_entry(seat: usize, tiles_left: usize, hand_layer: bool, target: Vec3) -> Anim {
+fn discard_entry(seat: usize, slot: usize, count: usize, hand_layer: bool, target: Vec3) -> Anim {
     let (from, from_rot) = if seat == 0 && hand_layer {
         (
             Transform::from_translation(scene::human_discard_origin()),
             None,
         )
     } else {
-        // 打完以后手里还剩 `tiles_left` 张：出发点是"再往右一格"那一张
-        let hand = scene::hand_pose(seat, tiles_left, tiles_left + 1);
+        let hand = scene::hand_pose(seat, slot, count);
         (hand, Some(hand.rotation))
     };
     Anim::DiscardEntry {
         from,
         from_rot,
         arc: discard_arc(from.translation, target),
+    }
+}
+
+/// 刚打出去的那张牌，**打出去之前**摆在哪一格：`(格子号, 那一手的张数)`。
+///
+/// 张数不能拿"打完之后剩几张 + 1"糊弄：碰杠之后行会重排，两个数会错开一格。
+/// 上一帧那家的手牌格子号就在 `mem.hand_pos` 里（0..count），取最大 + 1 就是当时的张数。
+/// 没记到（刚开这一局、或者这张是刚摸进来还没摆过）就退回最右端那一格 ——
+/// 那是摸牌的位置，也是以前的行为。
+fn discard_origin(mem: &SceneMemory, seat: usize, tile: Tile, fallback: usize) -> (usize, usize) {
+    let slots: Vec<(Tile, usize)> = mem
+        .hand_pos
+        .iter()
+        .filter_map(|(k, (_, slot))| match k {
+            PlaceKey::Hand { seat: s, tile, .. } if *s == seat => Some((*tile, *slot)),
+            _ => None,
+        })
+        .collect();
+    if slots.is_empty() {
+        return (fallback, fallback + 1);
+    }
+    let count = slots.iter().map(|(_, slot)| *slot).max().unwrap_or(0) + 1;
+    // 同款有好几张：挑最靠右的那张（"刚摸的排在后面"这条排序规则）
+    let slot = slots
+        .iter()
+        .filter(|(t, _)| *t == tile)
+        .map(|(_, slot)| *slot)
+        .max();
+    match slot {
+        Some(slot) => (slot, count),
+        // 上一帧手里没有这张（刚摸进来）：就是摸牌那一格
+        None => (count.saturating_sub(1), count),
     }
 }
 
@@ -1213,12 +1250,13 @@ fn layout_discards(
                             resumed: false,
                         });
                     }
-                    // 正常出牌：从自己手牌右侧飞进弃牌区，抛物线越过牌墙。
+                    // 正常出牌：从**那一张自己的格子**飞进弃牌区，抛物线越过牌墙。
                     None => {
-                        let (left, _) = hand_slot(seat);
+                        let (slot, count) = discard_origin(mem, seat, *tile, hand_slot(seat).0);
                         placement.anims.push(discard_entry(
                             seat,
-                            left,
+                            slot,
+                            count,
                             cfg.hand_layer,
                             pose.translation,
                         ));
@@ -1979,6 +2017,111 @@ mod tests {
         panic!("找不到这种局面：别家摸到手里已有的牌");
     }
 
+    /// 别家出牌：起点必须是**打出去的那张牌自己那一格**，不是手牌行最右端。
+    ///
+    /// 用户 2026-11-23 的观察："AI 出牌，牌是从最右侧固定位置飞出，而不是它的真实位置"。
+    /// 以前 `discard_entry` 的起点写死成"打完剩几张 + 1"那一格 —— 那是刚摸进来那张的
+    /// 位置；AI 打手里别的牌时，牌就从最右边凭空冒出来。
+    #[test]
+    fn 别家出牌从自己那一格飞出去() {
+        'search: for seed in 1..400u32 {
+            let mut game = Game::new(Rules::shanxi(), seed, crate::play::seats(), 0);
+            game.start();
+            for _ in 0..10 {
+                while matches!(game.pending, Some(Pending::Claim { .. })) {
+                    let Some(seat) = game.pending.as_ref().map(|p| p.acting_seat()) else {
+                        continue 'search;
+                    };
+                    if game.act(seat, Action::Pass).is_err() {
+                        continue 'search;
+                    }
+                }
+                let Some(Pending::Turn {
+                    seat,
+                    drawn: Some(drawn),
+                    ..
+                }) = game.pending.clone()
+                else {
+                    continue 'search;
+                };
+                let plain = seat != 0 && !game.players[seat].declared && !game.log.is_empty();
+                if plain {
+                    // 故意打**手里中间那张**：它不在最右端，旧写法一定露馅
+                    let hand = from_counts(&game.players[seat].hand);
+                    let Some(&pick) = hand.get(hand.len() / 2) else {
+                        continue 'search;
+                    };
+                    let mut mem = SceneMemory::default();
+                    let _ = layout(&game, 0, 1, None, &mut mem, Cfg::default());
+                    let (slot_before, count_before) = {
+                        let slots: Vec<(Tile, usize)> = mem
+                            .hand_pos
+                            .iter()
+                            .filter_map(|(k, (_, slot))| match k {
+                                PlaceKey::Hand { seat: s, tile, .. } if *s == seat => {
+                                    Some((*tile, *slot))
+                                }
+                                _ => None,
+                            })
+                            .collect();
+                        let count = slots.iter().map(|(_, s)| *s).max().unwrap_or(0) + 1;
+                        let slot = slots
+                            .iter()
+                            .filter(|(t, _)| *t == pick)
+                            .map(|(_, s)| *s)
+                            .max()
+                            .unwrap_or(0);
+                        (slot, count)
+                    };
+                    if slot_before + 1 >= count_before {
+                        // 挑中的正好在最右端：这个局面验不出问题，换一局
+                        if game.act(seat, Action::discard(drawn)).is_err() {
+                            continue 'search;
+                        }
+                        continue;
+                    }
+                    assert!(
+                        game.act(seat, Action::discard(pick)).is_ok(),
+                        "打掉中间那张"
+                    );
+                    let ps = layout(&game, 0, 1, None, &mut mem, Cfg::default());
+                    let from = ps.iter().find_map(|p| match p.key {
+                        PlaceKey::Discard { seat: s, .. } if s == seat => {
+                            p.anims.iter().find_map(|a| match a {
+                                Anim::DiscardEntry { from, .. } => Some(*from),
+                                _ => None,
+                            })
+                        }
+                        _ => None,
+                    });
+                    let Some(from) = from else {
+                        continue 'search;
+                    };
+                    let want = scene::hand_pose(seat, slot_before, count_before).translation;
+                    let right_end =
+                        scene::hand_pose(seat, count_before - 1, count_before).translation;
+                    assert!(
+                        (from.translation - want).length() < 1e-3,
+                        "出手位置 ({:.3}, {:.3}) 应该是那一格 ({:.3}, {:.3})",
+                        from.translation.x,
+                        from.translation.z,
+                        want.x,
+                        want.z
+                    );
+                    assert!(
+                        (from.translation - right_end).length() > 0.02,
+                        "起点不该是最右端那一格（旧写法）"
+                    );
+                    return;
+                }
+                if game.act(seat, Action::discard(drawn)).is_err() {
+                    continue 'search;
+                }
+            }
+        }
+        panic!("找不到这种局面：别家摸完牌、手里能有中间那张可打");
+    }
+
     fn 找到刚摸牌的局面() -> Game {
         'search: for seed in 1..200u32 {
             for id in 0..34u8 {
@@ -2277,15 +2420,18 @@ mod tests {
     /// "起点就是在玩家手牌右侧的……前点和落点中间隔了牌墙，轨迹是抛物线才对"）。
     #[test]
     fn 弃牌从手牌右侧抛物线越过牌墙() {
-        for seat in 0..4 {
-            for index in [0usize, 5, 17] {
+        // 起点跟着**打出去那张牌自己的格子**走（不再固定在最右端），
+        // 所以每一格都要验一遍拱高够不够：手里的牌从哪儿都有
+        for (slot, index) in [(0usize, 0usize), (0, 17), (7, 5), (13, 0), (13, 17)] {
+            for seat in 0..4 {
                 for hand_layer in [true, false] {
                     // `hand_layer` 只影响玩家自己那一家
                     if !hand_layer && seat != 0 {
                         continue;
                     }
                     let to = scene::discard_pose(seat, index, index + 1).translation;
-                    let (from, from_rot, arc) = match discard_entry(seat, 13, hand_layer, to) {
+                    let (from, from_rot, arc) = match discard_entry(seat, slot, 14, hand_layer, to)
+                    {
                         Anim::DiscardEntry {
                             from,
                             from_rot,
@@ -2332,26 +2478,28 @@ mod tests {
                     }
                     // 4) 拱高别太夸张（超过 25 cm 就是"把牌扔上天"）
                     assert!(arc > 0.02 && arc < 0.25, "座位{seat}：拱高 {arc:.3} 不合理");
-                    // 5) 起点在**手牌右侧**（人类玩家是桌子右下方）
+                    // 5) 起点在**手牌那一行上**；摸牌那一格（最右）才在右手最外
                     if from_rot.is_none() {
                         assert_eq!(seat, 0, "只有玩家自己那家没有世界坐标里的手牌");
                     } else {
                         let local = scene::seat_facing(seat).inverse()
                             * Vec3::new(from.translation.x, 0.0, from.translation.z);
-                        let right = (scene::seat_facing(seat) * Vec3::X).dot(Vec3::new(
-                            from.translation.x,
-                            0.0,
-                            from.translation.z,
-                        ));
-                        assert!(
-                            right > 0.1,
-                            "座位{seat}：起点该在手牌右侧（右手方向 {right:.3}）"
-                        );
                         assert!(
                             local.z > 0.38,
-                            "座位{seat}：起点该在手牌那一行上（径向 {:.3}）",
+                            "座位{seat}(slot={slot})：起点该在手牌那一行上（径向 {:.3}）",
                             local.z
                         );
+                        if slot == 13 {
+                            let right = (scene::seat_facing(seat) * Vec3::X).dot(Vec3::new(
+                                from.translation.x,
+                                0.0,
+                                from.translation.z,
+                            ));
+                            assert!(
+                                right > 0.1,
+                                "座位{seat}：摸牌那一格该在手牌右侧（右手方向 {right:.3}）"
+                            );
+                        }
                     }
                 }
             }
