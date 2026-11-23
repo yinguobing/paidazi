@@ -495,6 +495,7 @@ pub fn run() {
     app.add_systems(
         Update,
         (
+            audio::sync_mix,
             talk::tick,
             talk::duck,
             talk::toggle_mute,

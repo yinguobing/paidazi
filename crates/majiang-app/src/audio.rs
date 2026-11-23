@@ -270,6 +270,23 @@ impl VoiceBank {
 #[derive(Component)]
 pub struct VoiceLine;
 
+/// 设置里改了音量 → 混音跟着变。
+///
+/// 以前只有"新开一局"会重算 `Mix`：菜单里把牌声调到 30%，回到牌局还是 100%，
+/// 得重开一局才生效（用户 2026-11-23 加「搭子音量」时才发现）。这条盯着
+/// `Prefs` 变没变，变了就重算 —— 顺带把牌声/人声/环境声都修好了。
+pub fn sync_mix(
+    prefs: Res<crate::driver::Prefs>,
+    mut mix: ResMut<Mix>,
+    mut last: Local<Option<crate::settings::Settings>>,
+) {
+    if *last == Some(prefs.0) {
+        return;
+    }
+    *last = Some(prefs.0);
+    *mix = Mix::from_prefs(&prefs.0);
+}
+
 /// 一个事件该念哪句。抽成纯函数，好在测试里把每种情形走一遍。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VoiceClip {

@@ -231,6 +231,12 @@ pub fn enter_play(
         // 1）继续：旧局还在（可能是启动时预载的），什么都不用建（镜头由 `enter_play_camera` 摆）
         EnterAction::ResumeInMemory => {
             fresh.0 = false;
+            // **从菜单回到这局**：把菜单里改过的设置接上。
+            //
+            // 以前这条路直接 return —— 菜单里调完音量、难度、牌搭子，回到牌局一点变化都没有，
+            // 得"新开一局"才生效（`Prefs` 是装局时快照的）。`sync_mix` / `sync_settings`
+            // 盯着 `Prefs` 变没变，所以这里换一份就够。
+            commands.insert_resource(crate::driver::Prefs(crate::settings::load()));
             if ui.is_empty()
                 && let Some(boot) = boot.as_deref()
             {
