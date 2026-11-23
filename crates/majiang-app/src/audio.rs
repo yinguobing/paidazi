@@ -839,6 +839,31 @@ mod tests {
     use majiang_core::rules::Rules;
     use majiang_core::tile::Tile;
 
+    /// 设置里的音量变了才重算混音；**没变的时候别覆盖游戏里手调的值**。
+    ///
+    /// 后半句是重点：`-` `=` 那套键直接改 `Mix`（不进设置文件），
+    /// 如果这条系统每帧都 `Mix::from_prefs`，玩家一调音量就被抹回去。
+    #[test]
+    fn 设置变了才重算混音() {
+        use crate::settings::Settings;
+        let mut app = App::new();
+        app.insert_resource(crate::driver::Prefs(Settings::default()));
+        app.insert_resource(Mix::default());
+        app.add_systems(Update, sync_mix);
+        app.update();
+        // 手调（等于按了 `-` 键），设置没变 → 不许覆盖
+        app.world_mut().resource_mut::<Mix>().sfx = 0.2;
+        app.update();
+        assert!((app.world().resource::<Mix>().sfx - 0.2).abs() < 1e-6);
+        // 设置变了 → 重算
+        app.insert_resource(crate::driver::Prefs(Settings {
+            sfx_volume: Some(0.3),
+            ..Default::default()
+        }));
+        app.update();
+        assert!((app.world().resource::<Mix>().sfx - 0.3).abs() < 1e-6);
+    }
+
     /// 设置文件里的音量要真的算进混音（曾经只有"新开一局"那条路算，继续/重放不算）
     #[test]
     fn 混音跟着设置走() {
