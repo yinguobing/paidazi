@@ -276,10 +276,13 @@ pub struct MenuChoice {
     pub page: u8,
 }
 
-/// 四套规矩：`(引擎里的键, 菜单上的字)`
-/// 引擎里的四套预设。**这一版菜单只提供第一套**（忻州），其余留作以后开放选择用。
-pub const RULES: [(&str, &str); 4] = [
-    ("shanxi", "忻州"),
+/// 几套规矩：`(引擎里的键, 菜单上的字)`
+///
+/// **第一套就是本作默认**：家里那套叫**扣点子**（忻州），按胡的那张牌的点数算钱。
+/// 后面几套是番制的地方打法，菜单这一版不提供选择，留作以后开放。
+pub const RULES: [(&str, &str); 5] = [
+    ("koudian", "扣点子"),
+    ("shanxi", "忻州（番制）"),
     ("taiyuan", "太原"),
     ("yuci", "榆次"),
     ("changzhi", "长治"),
@@ -432,7 +435,7 @@ pub fn item_label(act: MenuAct, settings: &MenuSettings, rule: usize) -> String 
 /// 是**忻州市区**的打法，山西内部差得远（太原立四、榆次、长治推倒胡各是一套）；
 /// 而忻州自己下面各县（原平、定襄、五台、河曲……）细节也不一样。所以不写"山西"、
 /// 也不硬说"忻州麻将"就是唯一打法，而是"忻州（本作默认）"+ 一句限定，既清楚又不骗人。
-pub fn rule_page_lines() -> [String; 4] {
+pub fn rule_page_lines() -> [String; 5] {
     use majiang_core::rules::{Quemen, Rules};
     let r = Rules::preset(RULES[0].0).unwrap_or_else(Rules::shanxi);
     [
@@ -460,6 +463,15 @@ pub fn rule_page_lines() -> [String; 4] {
             "十三幺可胡".to_string()
         } else {
             "没有特殊花样".to_string()
+        },
+        // 算分：两套模型差得很远，得单独说一行
+        if r.scoring == majiang_core::rules::Scoring::Points {
+            format!(
+                "点数：点炮满 {} 点 · 自摸翻倍 · 一包三",
+                r.points.min_deal_in
+            )
+        } else {
+            "按番算：底分 + 番种，自摸翻倍".to_string()
         },
     ]
 }
@@ -655,6 +667,7 @@ pub fn page_items(page: u8) -> Vec<(&'static str, MenuAct)> {
             ("听牌", MenuAct::Noop),
             ("缺门", MenuAct::Noop),
             ("花样", MenuAct::Noop),
+            ("算分", MenuAct::Noop),
             ("返回", MenuAct::Back),
         ],
         // 三级：作者（名字 / 主页 / 微信二维码）
@@ -982,8 +995,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn 四套规矩都有键和字() {
-        assert_eq!(RULES.len(), 4);
+    fn 五套规矩都有键和字() {
+        assert_eq!(RULES.len(), 5);
+        assert_eq!(RULES[0].0, "koudian", "第一套是本作默认（家里那套）");
         for (key, name) in RULES {
             assert!(!key.is_empty() && !name.is_empty());
             assert!(
@@ -997,7 +1011,7 @@ mod tests {
     fn 默认选第一套() {
         let c = MenuChoice::default();
         assert_eq!(c.rule, 0);
-        assert_eq!(c.rule_key(), "shanxi");
+        assert_eq!(c.rule_key(), "koudian");
         assert_eq!(c.page, 0);
     }
 
@@ -1029,8 +1043,22 @@ mod tests {
             "要写清楚怎么胡：{lines:?}"
         );
         assert!(
-            lines.iter().any(|l| l.contains("缺")),
+            lines
+                .iter()
+                .any(|l| l.contains("缺") || l.contains("不挑门")),
             "要写清楚缺门：{lines:?}"
+        );
+        // 扣点子（默认）必须把"点炮满 6 点、自摸翻倍"写出来 —— 这是它最大的特点
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("点炮满") && l.contains("自摸")),
+            "要点明点数门槛和自摸翻倍：{lines:?}"
+        );
+        // 也不许写"番"冒充点数
+        assert!(
+            lines.iter().all(|l| !l.contains("按番算")),
+            "默认这套不是算番：{lines:?}"
         );
         // 素材页：每条都要带授权/来源
         let credits = credits_page_lines();

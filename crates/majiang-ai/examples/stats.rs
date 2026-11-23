@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use majiang_ai::{Difficulty, Persona, choose_claim, choose_turn_action};
 use majiang_core::engine::{EventKind, Game, Pending, RoundResult, SeatSpec};
 use majiang_core::hand::shanten;
-use majiang_core::rules::{Rules, is_quemen};
+use majiang_core::rules::is_quemen;
 use majiang_core::tile::Counts;
 
 /// 16 张：庄 14 张起手 + 之后摸 15 张，等于"牌局过了一轮半"。
@@ -26,6 +26,13 @@ fn main() {
         .and_then(|s| s.parse().ok())
         .unwrap_or(400);
     let rotation = std::env::args().nth(2).as_deref() == Some("rotation");
+    // 第三个别参数可以指定规矩：`stats 400 rotation koudian`。
+    // 默认跟游戏一致（扣点子）；要跟旧数字对照就传 `shanxi`。
+    let rule_key = std::env::args()
+        .nth(3)
+        .unwrap_or_else(|| "koudian".to_string());
+    let rules = majiang_core::rules::Rules::preset(&rule_key)
+        .unwrap_or_else(|| panic!("不认识的规矩 {rule_key}"));
 
     let seats = || {
         ["A", "B", "C", "D"]
@@ -59,7 +66,7 @@ fn main() {
 
     for seed in 1..=n as u64 {
         let mixed = ((seed.wrapping_mul(2_654_435_761)) & 0xffff_ffff) as u32;
-        let mut g = Game::new(Rules::shanxi(), mixed, seats(), 0);
+        let mut g = Game::new(rules.clone(), mixed, seats(), 0);
         g.start();
         events += g.log.len();
 

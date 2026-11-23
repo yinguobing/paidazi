@@ -58,6 +58,11 @@ pub struct Tuning {
     pub rule: String,
     /// 圈风刻的番值（本机规矩；0 = 关，跟旧 JS 引擎一致）
     pub circle_wind: i32,
+    /// `MJ3D_QUEMEN=off|hard|bonus`：缺门这一项。默认 `None` = 用预设自己的。
+    ///
+    /// 用户 2026-11-23 定的口径是忻州**不限缺门**（扣点子），但这里留个入口：
+    /// 哪家亲戚说"我们这儿必须缺一门"，改这一个值就行。
+    pub quemen: Option<majiang_core::rules::Quemen>,
     /// 固定洗牌种子；`None` = 按时间随机
     pub seed: Option<u32>,
     /// 第一局的庄家
@@ -223,8 +228,9 @@ impl Default for Tuning {
     /// 跟"环境变量全没设"时完全一致。
     fn default() -> Self {
         Tuning {
-            rule: "shanxi".to_string(),
+            rule: "koudian".to_string(),
             circle_wind: 2,
+            quemen: None,
             seed: None,
             dealer: 0,
             circle: 0,
@@ -294,8 +300,11 @@ impl Tuning {
                 .and_then(|v| v.trim().parse::<f32>().ok())
         };
         let mut t = Tuning {
-            rule: std::env::var("MJ3D_RULE").unwrap_or_else(|_| "shanxi".into()),
+            rule: std::env::var("MJ3D_RULE").unwrap_or_else(|_| "koudian".into()),
             circle_wind: num("MJ3D_CIRCLE_WIND").map(|v| v as i32).unwrap_or(2),
+            quemen: std::env::var("MJ3D_QUEMEN")
+                .ok()
+                .and_then(|v| parse_quemen(&v)),
             seed: std::env::var("MJ3D_SEED")
                 .ok()
                 .and_then(|v| v.trim().parse::<u32>().ok()),
@@ -453,6 +462,17 @@ impl Tuning {
     }
 }
 
+/// 缺门的三种取值：`off`（不限）/ `hard`（必须缺一门）/ `bonus`（缺门加分）。
+pub fn parse_quemen(raw: &str) -> Option<majiang_core::rules::Quemen> {
+    use majiang_core::rules::Quemen;
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "off" | "0" | "none" | "no" => Some(Quemen::Off),
+        "hard" | "must" | "1" => Some(Quemen::Hard),
+        "bonus" | "yes" => Some(Quemen::Bonus),
+        _ => None,
+    }
+}
+
 /// 全局那一份。第一次用到时从环境变量读，之后只读。
 pub fn tuning() -> &'static Tuning {
     static TUNING: OnceLock<Tuning> = OnceLock::new();
@@ -463,12 +483,13 @@ pub fn tuning() -> &'static Tuning {
 mod tests {
     use super::*;
 
-    /// 默认值就是"不设任何环境变量"：这桌开圈风（本机规矩）、山西规则。
+    /// 默认值就是"不设任何环境变量"：家里那套扣点子。
     #[test]
     fn 默认值就是这桌的玩法() {
         let d = Tuning::default();
-        assert_eq!(d.rule, "shanxi");
-        assert_eq!(d.circle_wind, 2, "这桌玩圈风刻，2 分");
+        assert_eq!(d.rule, "koudian", "默认是家里那套扣点子");
+        // 番制那几套才用圈风刻；扣点子是点数制，圈风刻不进分
+        assert_eq!(d.circle_wind, 2);
         assert!(!d.no_face && !d.autoplay && !d.no_deal);
         assert_eq!(d.anim_scale, 1.0);
         assert_eq!(d.ai_delay_secs(), 1.0);

@@ -58,6 +58,49 @@ pub struct HouseRules {
     pub circle_wind: i32,
 }
 
+/// 胡牌怎么算分。
+///
+/// - `Fan`：旧引擎那套（底分 + 番种累加，自摸翻倍）。太原/榆次/长治和以前的"忻州"都用它。
+/// - `Points`：**扣点子**（忻州家里那套）：按胡的那张牌的点数算钱，自摸翻倍，
+///   龙胡另加分；点炮还有点数的**门槛**（不足 6 点不能胡）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Scoring {
+    #[default]
+    Fan,
+    Points,
+}
+
+/// 点数制的参数。扣点子各家细节不同，全部走配置，不写死在算分里。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PointRules {
+    /// 点炮至少要几点才能胡（0 = 不限）。忻州：6。
+    pub min_deal_in: i32,
+    /// 自摸倍数：点数 × 这个数，再拿去跟门槛比。忻州：2（所以自摸 3 点就能胡）。
+    pub self_draw_mult: i32,
+    /// 龙胡（七对 / 一条龙 / 清一色）各加几分，在门槛**之后**加到得分里。忻州：10。
+    pub dragon_bonus: i32,
+    /// 一包三：没报听的人点出 ≥`min_deal_in` 的炮被胡，点炮者赔三家。
+    pub bao_three: bool,
+    /// 暗杠补张正好自摸（"暗杠暗抠"）再翻一倍。
+    pub an_gang_double: bool,
+    /// 每开一个杠，牌尾多留一垛（2 张）—— "一杠留七垛、两杠留八垛"。
+    pub reserve_per_kong: u8,
+}
+
+impl Default for PointRules {
+    fn default() -> Self {
+        PointRules {
+            min_deal_in: 6,
+            self_draw_mult: 2,
+            dragon_bonus: 10,
+            bao_three: true,
+            an_gang_double: true,
+            // 默认"不管几个杠都不多留"（番制几套的规矩，用户 2026-11-18 定的）
+            reserve_per_kong: 0,
+        }
+    }
+}
+
 /// 一套规则。字段名沿用旧引擎的 camelCase 转 snake_case，含义不变。
 #[derive(Clone, Debug, PartialEq)]
 pub struct Rules {
@@ -88,6 +131,12 @@ pub struct Rules {
     pub fan: FanValues,
     /// 本机规矩（旧引擎没有的那些），预设里一律关着
     pub house: HouseRules,
+    /// 算分模型：番（旧）还是点数（扣点子）
+    pub scoring: Scoring,
+    /// 点数制的参数（`scoring == Fan` 时不用）
+    pub points: PointRules,
+    /// 报听之后还能不能开杠。扣点子：能（不能碰、不能换牌，但可以杠）。
+    pub declared_can_kong: bool,
 }
 
 impl Rules {
@@ -112,6 +161,57 @@ impl Rules {
             thinking: false,
             fan: FanValues::default(),
             house: HouseRules::default(),
+            scoring: Scoring::Fan,
+            points: PointRules::default(),
+            declared_can_kong: false,
+        }
+    }
+
+    /// **扣点子（忻州）** —— 家里那套，现在也是本作默认。
+    ///
+    /// 跟"山西（番制）"那套的差别就四条：
+    ///
+    /// 1. **按点数算钱**，不算番：胡的那张牌是几就是几点（六筒 6 点），
+    ///    东南西北中发白一律 10 点；自摸点数**翻倍**（所以自摸 3 点就能胡）。
+    /// 2. **点炮有门槛**：别人打出的牌不到 6 点不能胡（自摸翻倍后够 6 也算）。
+    /// 3. **一包三**：没报听的人点出 6 点以上的牌被胡，赔三家。
+    /// 4. **报听之后还能杠**（不能碰、不能换牌），杠越多牌尾留得越多：
+    ///    荒庄按"剩 6 垛"算，每开一个杠多留一垛。
+    ///
+    /// 缺门：忻州家里**不限**（乱胡，三门加字随便混）。这条用户说"先做不限、
+    /// 留个设置入口"，所以走 `quemen: Off`，真要改成硬条件只动这一个字段。
+    pub fn koudian() -> Self {
+        Rules {
+            name: "扣点子（忻州）",
+            deck: 136,
+            allow_chow: false,
+            allow_pong: true,
+            allow_kong: true,
+            must_declare_tenpai: true,
+            quemen: Quemen::Off,
+            seven_pairs: true,
+            thirteen_orphans: false,
+            hidden_hand_only: false,
+            win_ends_round: true,
+            kong_back_draw: true,
+            // 荒庄：牌墙剩 6 垛（12 张），每开一个杠多留一垛
+            reserve_dun: 6,
+            deal_count: 13,
+            locked_tiles: 0,
+            thinking: false,
+            // 点数制不用番值；本机规矩（圈风刻）在扣点子里也没有
+            fan: FanValues::default(),
+            house: HouseRules { circle_wind: 0 },
+            scoring: Scoring::Points,
+            points: PointRules {
+                min_deal_in: 6,
+                self_draw_mult: 2,
+                dragon_bonus: 10,
+                bao_three: true,
+                an_gang_double: true,
+                reserve_per_kong: 1,
+            },
+            declared_can_kong: true,
         }
     }
 
@@ -161,9 +261,18 @@ impl Rules {
         self
     }
 
+    /// 改缺门这一项（`MJ3D_QUEMEN` / 设置文件 `quemen=` 用）。
+    ///
+    /// 用户 2026-11-23 说忻州家里**不限缺门**，但留一个入口给以后改成硬条件。
+    pub fn with_quemen(mut self, quemen: Quemen) -> Self {
+        self.quemen = quemen;
+        self
+    }
+
     /// 按 corpus 里的 `rule` 字段取预设。
     pub fn preset(key: &str) -> Option<Rules> {
         match key {
+            "koudian" => Some(Rules::koudian()),
             "shanxi" => Some(Rules::shanxi()),
             "taiyuan" => Some(Rules::taiyuan()),
             "yuci" => Some(Rules::yuci()),
@@ -182,6 +291,14 @@ impl Rules {
 /// 补掉的就补掉了，牌墙剩 16 张时该荒庄就荒庄。
 pub fn reserve_tiles(rules: &Rules) -> usize {
     rules.reserve_dun as usize * 2
+}
+
+/// 实际要留几张（含"每开一个杠多留一垛"）。
+///
+/// 扣点子（忻州）按"一杠留七垛、两杠留八垛"走，所以它在 `points.reserve_per_kong`
+/// 里配了 1；其余几套保持"不管几个杠都只留 16 张"（用户 2026-11-18 定的）。
+pub fn reserve_tiles_with_kongs(rules: &Rules, kongs: usize) -> usize {
+    (rules.reserve_dun as usize + rules.points.reserve_per_kong as usize * kongs) * 2
 }
 
 /// 手牌（含副露）实际用了哪几门数牌，返回位掩码（bit0=万 bit1=筒 bit2=条）。

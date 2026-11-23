@@ -50,6 +50,7 @@ fn shuffle_seed(round_no: u32) -> u32 {
 /// 直接存 `Rules { name }` 那个显示名（"山西麻将"）是不行的 —— preset 不认。
 pub fn rule_key_of(key: &str) -> &'static str {
     match key {
+        "koudian" => "koudian",
         "taiyuan" => "taiyuan",
         "yuci" => "yuci",
         "changzhi" => "changzhi",
@@ -64,7 +65,20 @@ fn rules_from(key: &str) -> Rules {
     });
     // 圈风刻是本机规矩，不在 JS 预设里（`fan` 只放旧引擎有的那些番值）。
     // 这桌玩圈风：`MJ3D_CIRCLE_WIND=0` 可以关掉对照，别的数字就是改番值。
-    rules.with_circle_wind(tuning().circle_wind)
+    //
+    // **扣点子是点数制，没有圈风刻这一项**（按点数算钱，不数番），所以不套。
+    let rules = if rules.scoring == majiang_core::rules::Scoring::Fan {
+        rules.with_circle_wind(tuning().circle_wind)
+    } else {
+        rules
+    };
+    // 缺门：用户 2026-11-23 说"先做不限、留个设置入口"。
+    // 入口就在这儿 —— 环境变量 `MJ3D_QUEMEN=hard|bonus|off` 或设置文件 `quemen=...`。
+    let want = tuning().quemen.or_else(|| crate::settings::load().quemen);
+    match want {
+        Some(q) => rules.with_quemen(q),
+        None => rules,
+    }
 }
 
 /// AI 想多久（秒），来自 `Tuning`。

@@ -178,7 +178,7 @@ pub fn total_text(v: i32) -> String {
 }
 
 /// 番名 → 贴图。词汇表是死的那批（跟 `tools/gen-settle-labels.py` 的 `FANS` 一一对应）。
-pub const FANS: [&str; 13] = [
+pub const FANS: [&str; 17] = [
     "胡牌",
     "缺门",
     "暗杠",
@@ -192,6 +192,11 @@ pub const FANS: [&str; 13] = [
     "杠上开花",
     "放铳",
     "自摸",
+    // 扣点子那套的三个龙胡 + 暗杠暗抠（番制不会用到，但词汇表是一份，一起烘）
+    "七对",
+    "一条龙",
+    "清一色",
+    "暗杠暗抠",
 ];
 
 #[derive(Resource)]
@@ -931,6 +936,7 @@ mod tests {
                 after_kong: false,
                 base: 3,
                 fan: names,
+                bao_three: false,
             },
         ));
         match settle_plaques(&t) {

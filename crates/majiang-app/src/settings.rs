@@ -29,6 +29,11 @@ pub struct Settings {
     pub window_pos: Option<(i32, i32)>,
     /// 全屏与否。`None` = 没切过，看 `MJ3D_FULLSCREEN`（录屏用）。
     pub fullscreen: Option<bool>,
+    /// 缺门这一项（`off` / `hard` / `bonus`）。`None` = 用预设自己的。
+    ///
+    /// 扣点子（忻州）默认不限；这里是给"别家亲戚那套必须缺一门"留的入口，
+    /// 以后要在设置页开一行直接读这个字段。
+    pub quemen: Option<majiang_core::rules::Quemen>,
 }
 
 impl Settings {
@@ -55,6 +60,7 @@ impl Settings {
                 "window" => s.window = Self::pair(value),
                 "window_pos" => s.window_pos = Self::pair(value),
                 "fullscreen" => s.fullscreen = Self::flag(value),
+                "quemen" => s.quemen = crate::tuning::parse_quemen(value),
                 _ => {}
             }
         }
@@ -118,6 +124,14 @@ impl Settings {
         }
         if let Some((x, y)) = self.window_pos {
             out.push_str(&format!("window_pos={x},{y}\n"));
+        }
+        if let Some(q) = self.quemen {
+            let name = match q {
+                majiang_core::rules::Quemen::Off => "off",
+                majiang_core::rules::Quemen::Hard => "hard",
+                majiang_core::rules::Quemen::Bonus => "bonus",
+            };
+            out.push_str(&format!("quemen={name}\n"));
         }
         if let Some(full) = self.fullscreen {
             out.push_str(&format!("fullscreen={}\n", if full { "on" } else { "off" }));
@@ -183,6 +197,7 @@ mod tests {
             window: Some((2560, 1440)),
             window_pos: Some((120, 60)),
             fullscreen: Some(true),
+            quemen: Some(majiang_core::rules::Quemen::Off),
         };
         assert_eq!(Settings::parse(&s.to_text()), s);
         assert!(!Settings::default().to_text().contains("ai_delay"));
@@ -248,6 +263,20 @@ mod tests {
         );
         assert_eq!(Settings::parse("fullscreen=on").fullscreen, Some(true));
         assert_eq!(Settings::parse("fullscreen=0").fullscreen, Some(false));
+    }
+
+    /// 缺门这一项：设置文件里能读懂（用户 2026-11-23 说"先做不限、留设置入口"）。
+    #[test]
+    fn 缺门入口() {
+        use majiang_core::rules::Quemen;
+        let s = Settings {
+            quemen: Some(Quemen::Hard),
+            ..Default::default()
+        };
+        assert_eq!(Settings::parse(&s.to_text()).quemen, Some(Quemen::Hard));
+        assert_eq!(Settings::parse("quemen=off").quemen, Some(Quemen::Off));
+        assert_eq!(Settings::parse("quemen=bonus").quemen, Some(Quemen::Bonus));
+        assert_eq!(Settings::parse("quemen=也许").quemen, None);
     }
 
     #[test]

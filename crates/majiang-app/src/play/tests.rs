@@ -408,6 +408,7 @@ fn win_by(seat: usize) -> Option<RoundResult> {
         after_kong: false,
         base: 4,
         fan: Vec::new(),
+        bao_three: false,
     }))
 }
 

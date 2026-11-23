@@ -34,7 +34,7 @@ cargo run --release -p majiang-app             # 正常玩（debug 构建 CPU �
 MJ3D_SCENE=faces cargo run -p majiang-app      # 34 张牌面验收墙
 MJ3D_SHOT=/tmp/x.png cargo run -p majiang-app  # 渲染 600 帧后截屏退出（验收用）
 MJ3D_PITCH=18 MJ3D_FPS=1 cargo run -p majiang-app   # 抬头看三家 + 每秒打帧率
-MJ3D_RULE=yuci cargo run -p majiang-app                # 换规则：shanxi / taiyuan / yuci / changzhi
+MJ3D_RULE=shanxi cargo run -p majiang-app              # 换规矩：koudian（默认·扣点子）/ shanxi / taiyuan / yuci / changzhi
 MJ3D_SEED=42 cargo run -p majiang-app           # 固定洗牌种子（默认按时间随机，启动时会打印种子）
 MJ3D_NO_DEAL=1 cargo run -p majiang-app         # 跳过发牌动画，开局立刻能打
 MJ3D_DEALER=2 cargo run -p majiang-app          # 第一局的庄家换人（验收"牌墙从庄家那段开牌"）
@@ -77,7 +77,8 @@ cargo run -p majiang-ai --example stats -- 400 # 四 AI 自播 400 局的牌力�
 
 | 开关 | 默认 | 作用 |
 |---|---|---|
-| `MJ3D_RULE` | `shanxi` | 规则预设：shanxi / taiyuan / yuci / changzhi |
+| `MJ3D_RULE` | `koudian` | 规矩预设：`koudian`（**默认：扣点子（忻州）**，点数制）/ `shanxi`（番制忻州）/ `taiyuan` / `yuci` / `changzhi` |
+| `MJ3D_QUEMEN` | 预设自己的 | 缺门这一项：`off`（不挑门，扣点子默认）/ `hard`（必须缺一门）/ `bonus`（缺门加分）。设置文件里也能写 `quemen=` |
 | `MJ3D_SEED` | 时间 | 固定洗牌种子（启动日志会打印） |
 | `MJ3D_DEALER` | 0 | 第一局庄家 |
 | `MJ3D_CIRCLE` | 0 | 从哪一圈开打（0 东 / 1 南 / 2 西 / 3 北） |

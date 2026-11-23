@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 use crate::hand::{WinOpts, is_winning, winning_tiles};
 use crate::meld::{Meld, MeldKind};
 use crate::rng::{Rng, shuffle};
-use crate::rules::{Quemen, Rules, is_quemen, reserve_tiles};
+use crate::rules::{Quemen, Rules, is_quemen};
 use crate::score::{Fan, score_win};
 use crate::tile::{Counts, TILE_TYPES, Tile, from_counts, full_wall, total};
 
@@ -296,8 +296,11 @@ pub struct WinResult {
     pub hand: Vec<Tile>,
     pub melds: Vec<Meld>,
     pub after_kong: bool,
+    /// 底分（番制是底分 + 番；扣点子是"点数 + 龙胡加分"，自摸已经翻过倍）
     pub base: i32,
     pub fan: Vec<Fan>,
+    /// 一包三：点炮那家没报听、打出的又是够门槛的牌，赔三家（扣点子的规矩）
+    pub bao_three: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -453,8 +456,9 @@ impl Game {
             .sum()
     }
 
+    /// 牌尾保留几张不许摸。扣点子按"一杠留七垛、两杠留八垛"多留，其余几套固定。
     pub fn reserve(&self) -> usize {
-        reserve_tiles(&self.rules)
+        crate::rules::reserve_tiles_with_kongs(&self.rules, self.kong_count_total())
     }
 
     pub fn wall_remain(&self) -> usize {
@@ -464,6 +468,26 @@ impl Game {
     /// 摸牌区还能摸几张（扣除牌尾保留）。
     pub fn drawable(&self) -> usize {
         self.wall.len().saturating_sub(self.reserve())
+    }
+
+    /// 这张牌按这套规矩**够不够胡的点数门槛**。
+    ///
+    /// 扣点子：点炮要 ≥6 点；自摸点数翻倍再比（所以自摸 3 点够、2 点不够）。
+    /// 番制几套没有门槛，一律放行。
+    pub fn points_ok(&self, tile: Tile, self_draw: bool) -> bool {
+        if self.rules.scoring != crate::rules::Scoring::Points {
+            return true;
+        }
+        let min = self.rules.points.min_deal_in;
+        if min <= 0 {
+            return true;
+        }
+        let got = if self_draw {
+            tile.points() * self.rules.points.self_draw_mult
+        } else {
+            tile.points()
+        };
+        got >= min
     }
 
     pub fn win_opts(&self) -> WinOpts {
@@ -573,12 +597,18 @@ impl Game {
         // 报听的人：手牌已经锁死，能做的只有"打刚摸的这张"和"自摸"。
         // 报听之后不能碰、不能杠、不能再报 —— UI 和 AI 都靠这个 `forced` 少猜一层。
         if p.declared {
-            return TurnOptions {
+            let mut opts = TurnOptions {
                 discard: true,
                 win: self.can_draw_win(seat),
                 forced: self.forced_discard(seat),
                 ..Default::default()
             };
+            // 扣点子：报听之后不能碰、不能换牌，**但可以杠**（不能影响胡牌）。
+            // 另外几套（立四/榆次/长治）报听就锁死，什么都不给。
+            if self.rules.declared_can_kong && self.rules.allow_kong && self.drawable() > 0 {
+                opts.kong = self.kong_options(seat);
+            }
+            return opts;
         }
 
         let mut opts = TurnOptions {
@@ -612,24 +642,32 @@ impl Game {
         // 杠（手上四张或补杠）。牌尾只剩保留区时不给：
         // 补牌得从牌尾拿，拿完荒庄就只剩 15 张了（见 `kong_replacement`）。
         if self.rules.allow_kong && self.drawable() > 0 {
-            for (t, &n) in p.hand.iter().enumerate() {
-                if n == 4 {
-                    opts.kong.push(KongOption {
-                        tile: Tile::new(t as u8),
-                        kind: KongKind::Concealed,
-                    });
-                }
-            }
-            for m in &p.melds {
-                if m.kind == MeldKind::Pong && p.hand[m.tile.id()] >= 1 {
-                    opts.kong.push(KongOption {
-                        tile: m.tile,
-                        kind: KongKind::Added,
-                    });
-                }
-            }
+            opts.kong = self.kong_options(seat);
         }
         opts
+    }
+
+    /// 这一家现在能开哪些杠（暗杠 / 补杠）。报听之后也只给这些，不给碰。
+    fn kong_options(&self, seat: usize) -> Vec<KongOption> {
+        let p = &self.players[seat];
+        let mut out = Vec::new();
+        for (t, &n) in p.hand.iter().enumerate() {
+            if n == 4 {
+                out.push(KongOption {
+                    tile: Tile::new(t as u8),
+                    kind: KongKind::Concealed,
+                });
+            }
+        }
+        for m in &p.melds {
+            if m.kind == MeldKind::Pong && p.hand[m.tile.id()] >= 1 {
+                out.push(KongOption {
+                    tile: m.tile,
+                    kind: KongKind::Added,
+                });
+            }
+        }
+        out
     }
 
     /// 这一手能不能自摸：牌形成 + 规矩允许 + **确实摸到了一张**。
@@ -711,9 +749,14 @@ impl Game {
     ///
     /// 牌形成立还不够：缺门硬条件（榆次）要拿"手牌 + 那张"再算一遍
     /// （`satisfies_win_rules` 看的是整手牌用了哪几门数牌）。
-    fn has_live_wait(&self, seat: usize, hand13: &Counts, meld_count: usize) -> bool {
+    pub fn has_live_wait(&self, seat: usize, hand13: &Counts, meld_count: usize) -> bool {
         let mut c = *hand13;
         for tile in winning_tiles(hand13, meld_count, self.win_opts(), None) {
+            // 只有 1、2 点的等张在这套规矩里等于"听死"：点炮不够 6 点，
+            // 自摸翻倍也不够 2×2=4 —— 这种等张不算活着（不能靠它报听）
+            if !self.points_ok(tile, true) && !self.points_ok(tile, false) {
+                continue;
+            }
             c[tile.id()] += 1;
             let ok = self.satisfies_win_rules(seat, &c);
             c[tile.id()] -= 1;
@@ -741,6 +784,12 @@ impl Game {
         if !is_winning(&p.hand, p.melds.len(), self.win_opts()) {
             return false;
         }
+        // 点数门槛（扣点子）：自摸 1、2 点不够 —— 门槛算的是**胡的那张牌**
+        if let Some(tile) = p.last_drawn
+            && !self.points_ok(tile, true)
+        {
+            return false;
+        }
         self.satisfies_win_rules(seat, &p.hand)
     }
 
@@ -751,6 +800,11 @@ impl Game {
             return false;
         }
         if p.hand[tile.id()] >= 4 {
+            return false;
+        }
+
+        // 点数门槛（扣点子）：别人打的牌不到 6 点不能胡
+        if !self.points_ok(tile, false) {
             return false;
         }
 
@@ -1226,6 +1280,14 @@ impl Game {
             after_kong,
             &self.rules,
         );
+        // 一包三：没报听的人点出够门槛的炮，被报听的人胡了 —— 他一个人赔三家。
+        // 已报听的人点炮不包（各付各的）。番制几套没有这条。
+        let bao_three = !self_draw
+            && self.rules.scoring == crate::rules::Scoring::Points
+            && self.rules.points.bao_three
+            && self.rules.points.min_deal_in > 0
+            && tile.points() >= self.rules.points.min_deal_in
+            && from.is_some_and(|f| !self.players[f].declared);
         let result = WinResult {
             seat,
             self_draw,
@@ -1236,6 +1298,7 @@ impl Game {
             after_kong,
             base: detail.base,
             fan: detail.fan,
+            bao_three,
         };
         let mut ev = Event::new(EventKind::Win).at(seat).with_tile(tile);
         ev.self_draw = self_draw;
@@ -1261,6 +1324,7 @@ impl Game {
         };
         let (seat, base, self_draw, from) =
             (result.seat, result.base, result.self_draw, result.from);
+        let bao = result.bao_three;
 
         if self_draw {
             // 自摸：三家各付一份
@@ -1272,9 +1336,19 @@ impl Game {
                 self.players[seat].score += base;
             }
         } else if let Some(from) = from {
-            // 点炮或抢杠：放铳的那家一个人付
-            self.players[from].score -= base;
-            self.players[seat].score += base;
+            if bao {
+                // 一包三：点炮那家既付赢家、也付另外两家
+                self.players[from].score -= base * 3;
+                for (i, p) in self.players.iter_mut().enumerate() {
+                    if i != from {
+                        p.score += base;
+                    }
+                }
+            } else {
+                // 点炮或抢杠：放铳的那家一个人付
+                self.players[from].score -= base;
+                self.players[seat].score += base;
+            }
         }
     }
 

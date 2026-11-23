@@ -109,6 +109,16 @@ impl Tile {
         self.is_honor() || self.is_terminal()
     }
 
+    /// 这张牌的**点数** —— 扣点子按这个算钱：数牌按牌面（六筒 = 6 点），
+    /// 风牌字牌一律 10 点（东南西北中发白）。
+    pub const fn points(self) -> i32 {
+        if self.is_honor() {
+            10
+        } else {
+            self.rank() as i32
+        }
+    }
+
     /// 牌的完整中文名，例如 "五万"。
     pub fn name(self) -> &'static str {
         NAMES[self.id()]
