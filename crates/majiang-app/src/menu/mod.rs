@@ -132,6 +132,8 @@ pub enum MenuAct {
     HintCycle,
     /// 电脑难度（兔子 / 狐狸 / 鹰，循环）
     DifficultyCycle,
+    /// 显示模式（窗口 / 全屏，切换）
+    DisplayCycle,
     ResetAll,
 }
 
@@ -506,6 +508,8 @@ pub fn setting_value(act: MenuAct, settings: &MenuSettings, rule: usize) -> Stri
         // `settings.difficulty()`，不会各说各的。
         MenuAct::DifficultyCycle => settings.difficulty().idiom().to_string(),
         MenuAct::FpsCycle => fps_name(settings.inner.fps_cap.unwrap_or_else(default_fps)),
+        // 窗口/全屏的真值在 `display` 里（F11 也能改它，菜单只是个入口）
+        MenuAct::DisplayCycle => crate::display::label().to_string(),
         _ => {
             let _ = rule;
             String::new()
@@ -529,6 +533,23 @@ pub fn setting_fraction(act: MenuAct, settings: &MenuSettings) -> Option<f32> {
         MenuAct::Pace(_) => Some(settings.inner.ai_delay_ms.unwrap_or(700.0) / 3000.0),
         _ => None,
     }
+}
+
+/// 这一行能不能用 **←/→** 调。
+///
+/// 判据就一句话：`adjust` 认的动作都算。以前这里写的是"有刻度的行 + 听牌提示"，
+/// 于是「电脑难度」「帧率上限」两行 ←→ **按了没反应**（回车才行），
+/// 而难度行的页脚还写着"←→ 换一档" —— 说明书和现实对不上（2026-11-23 修）。
+pub fn is_adjustable(act: MenuAct) -> bool {
+    matches!(
+        act,
+        MenuAct::Volume(_)
+            | MenuAct::Pace(_)
+            | MenuAct::HintCycle
+            | MenuAct::FpsCycle
+            | MenuAct::DifficultyCycle
+            | MenuAct::DisplayCycle
+    )
 }
 
 /// 规矩的一句话说明：**从预设里读出来**，不手写 —— 否则改了规则就会跟菜单对不上。
@@ -581,6 +602,7 @@ pub fn adjust(act: MenuAct, dir: i8, settings: &mut MenuSettings, choice: &mut M
         MenuAct::HintCycle => settings.cycle_hint_dir(dir),
         MenuAct::DifficultyCycle => settings.cycle_difficulty(dir),
         MenuAct::FpsCycle => settings.cycle_fps(dir),
+        MenuAct::DisplayCycle => settings.cycle_display(),
         _ => {
             let _ = choice;
         }
@@ -611,6 +633,7 @@ pub fn page_items(page: u8) -> Vec<(&'static str, MenuAct)> {
             ("电脑难度", MenuAct::DifficultyCycle),
             ("听牌提示", MenuAct::HintCycle),
             ("帧率上限", MenuAct::FpsCycle),
+            ("显示模式", MenuAct::DisplayCycle),
             ("恢复默认设置", MenuAct::ResetAll),
             ("返回", MenuAct::Back),
         ],
@@ -753,7 +776,8 @@ pub fn apply(
         | MenuAct::Pace(_)
         | MenuAct::HintCycle
         | MenuAct::FpsCycle
-        | MenuAct::DifficultyCycle => adjust(act, 1, settings, choice),
+        | MenuAct::DifficultyCycle
+        | MenuAct::DisplayCycle => adjust(act, 1, settings, choice),
         MenuAct::ResetAll => settings.reset(),
     }
     nav.hovered = None;
@@ -837,6 +861,15 @@ impl MenuSettings {
         self.saved();
     }
 
+    /// 窗口 ⇄ 全屏。真正的切换由 `display::apply_display` 落到窗口上，
+    /// 这里只翻开关、记读数、写盘。
+    fn cycle_display(&mut self) {
+        let want = crate::display::toggle_fullscreen();
+        self.inner.fullscreen = Some(want);
+        self.note = format!("显示 {}", crate::display::label());
+        self.saved();
+    }
+
     /// 帧率上限循环：60 → 120 → 不限制。笔记本封在 60 能明显降温。
     fn cycle_fps(&mut self, dir: i8) {
         const STEPS: [f32; 3] = [60.0, 120.0, 0.0];
@@ -853,6 +886,9 @@ impl MenuSettings {
 
     fn reset(&mut self) {
         self.inner = crate::settings::Settings::default();
+        // 显示模式也要收回去：不然"恢复默认"以后窗口还是全屏，
+        // 而设置文件里已经没这条了（下次启动就变窗口，看着像设置没生效）
+        crate::display::set_fullscreen(crate::tuning::tuning().fullscreen);
         self.note = "已恢复默认设置".to_string();
         self.saved();
     }
@@ -897,6 +933,7 @@ pub fn setting_explain(act: MenuAct) -> &'static str {
         // 用用户 2026-11-23 定的口径（不重复动物名，写它怎么打）。
         MenuAct::DifficultyCycle => "←→ 换一档：越往右越会算、越会防守",
         MenuAct::FpsCycle => "封住帧率降温；120 更顺滑，也更费电",
+        MenuAct::DisplayCycle => "全屏铺满整屏；F11 或 Alt+Enter 随时切",
         MenuAct::ResetAll => "把上面这些恢复成出厂值",
         _ => "↑↓ 选择 · ←→ 调值 · Enter 确认 · Esc 返回",
     }

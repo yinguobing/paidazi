@@ -153,6 +153,11 @@ pub struct Tuning {
     /// `MJ3D_WINDOW=1920x1440`：窗口尺寸。录制要固定比例时用它，
     /// 免得每条 take 手动拖窗口、比例还不一样（4:3 适合裁竖屏）。
     pub window: (u32, u32),
+    /// 尺寸是不是**环境变量显式给的**。
+    ///
+    /// 玩家自己拖出来的尺寸记在设置文件里（见 `display`）；录屏脚本钉死的尺寸
+    /// 不该写回那个文件，所以这里要分得清"环境变量给了"和"这就是默认值"。
+    pub window_given: bool,
     /// `MJ3D_WINDOW_POS=0,0`：窗口位置（逻辑像素）。录屏时把窗口钉在左上角，
     /// `wf-recorder -g` 的抓取区域才是固定的。
     pub window_pos: Option<(i32, i32)>,
@@ -250,6 +255,7 @@ impl Default for Tuning {
             fps_cap: 60,
             ui_demo: false,
             window: (1920, 1080),
+            window_given: false,
             window_pos: None,
             fullscreen: false,
             hand_tenpai: false,
@@ -358,6 +364,8 @@ impl Tuning {
                     Some((w.trim().parse().ok()?, h.trim().parse().ok()?))
                 })
                 .unwrap_or((1920, 1080)),
+            // 写死 1920×1080 是"没给"；给了才记成显式（见 `display::begin`）
+            window_given: std::env::var("MJ3D_WINDOW").is_ok(),
             window_pos: std::env::var("MJ3D_WINDOW_POS").ok().and_then(|v| {
                 let (x, y) = v.trim().split_once(',')?;
                 Some((x.trim().parse().ok()?, y.trim().parse().ok()?))

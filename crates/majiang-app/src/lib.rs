@@ -22,6 +22,7 @@ pub mod deal;
 pub mod debug_layout;
 pub mod devhooks;
 pub mod dice_scene;
+pub mod display;
 pub mod driver;
 pub mod face_offsets;
 pub mod flow;
@@ -121,6 +122,8 @@ pub fn run() {
             "这是 debug 构建（CPU 偏高、帧率偏低）。正常玩用：cargo run --release -p majiang-app"
         );
     }
+    // 窗口多大、要不要全屏：**在建窗口之前**定下来（`WindowPlugin` 那一段要用）
+    let start = display::begin();
     let mut app = App::new();
     app.add_plugins(
         DefaultPlugins
@@ -164,31 +167,25 @@ pub fn run() {
                     name: Some("paidazi".into()),
                     // `MJ3D_WINDOW=1920x1440` 可以固定成 4:3：竖屏片要裁得下牌桌，
                     // 16:9 裁成 9:16 只剩中间一条
-                    // 全屏时**不要**再给分辨率：两者同时设，winit 会按分辨率开一个"窗口化
-                    // 的全屏"（我们实测就是 1920x1440 贴在 4K 屏中间，画面里还带着桌面）
-                    resolution: if tuning::tuning().fullscreen {
-                        bevy::window::WindowResolution::default()
-                    } else {
-                        let (w, h) = tuning::tuning().window;
-                        (w, h).into()
-                    },
+                    //
+                    // **尺寸和位置都不在这儿给**：Bevy 建窗口时把分辨率当**逻辑**像素
+                    // 交给 winit，而那一刻窗口的比例还是 1.0 —— 存下来的物理尺寸会被
+                    // 放大一倍多，合成器只好按工作区裁（详见 `display::fit_first`）。
+                    // 第一帧再摆（那时比例是真值），之前窗口藏着不露面。
+                    resolution: bevy::window::WindowResolution::default(),
                     // 录屏：整屏采集时全屏能盖住桌面，画面干净且是原生分辨率
-                    mode: if tuning::tuning().fullscreen {
+                    mode: if display::fullscreen() {
                         bevy::window::WindowMode::BorderlessFullscreen(
                             bevy::window::MonitorSelection::Primary,
                         )
                     } else {
                         bevy::window::WindowMode::Windowed
                     },
-                    // 录屏时把窗口钉在固定位置，抓取区域才稳定
-                    position: match tuning::tuning().window_pos {
-                        Some((x, y)) => {
-                            bevy::window::WindowPosition::At(bevy::math::IVec2::new(x, y))
-                        }
-                        None => bevy::window::WindowPosition::Centered(
-                            bevy::window::MonitorSelection::Primary,
-                        ),
-                    },
+                    // 位置也等第一帧：建窗口时 winit 还不认识屏幕，
+                    // `Centered(Primary)` 会打一句 "Couldn't get monitor selected"
+                    position: bevy::window::WindowPosition::Automatic,
+                    // 尺寸要等第一帧才算得出来（要窗口比例），算完再露面
+                    visible: false,
                     ..default()
                 }),
                 ..default()
@@ -217,6 +214,21 @@ pub fn run() {
     .init_resource::<audio::RoundSoundAt>()
     .init_resource::<debug_layout::DebugLayout>()
     .init_resource::<mechanism::PlateFocus>()
+    // 窗口尺寸/全屏：`start` 是建窗口时算出来的那一份（`display::begin`）
+    .insert_resource(start)
+    .insert_resource(display::Restore::from(start))
+    .add_systems(
+        Update,
+        (
+            display::key_toggle,
+            display::fit_first,
+            display::apply_display,
+            display::reapply_windowed,
+            display::remember_window,
+            display::sync_ui_scale,
+        )
+            .chain(),
+    )
     // 主菜单：加载 → 菜单 → 牌局。`Boot` 是默认，`boot_gate` 把素材等齐了才切出来
     .init_state::<AppState>()
     .add_systems(

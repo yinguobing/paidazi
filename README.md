@@ -30,7 +30,7 @@
 
 ```bash
 cargo run --release -p majiang-app             # 正常玩（debug 构建 CPU 高、帧率低）
-# 游戏里：Esc 暂停 · [ ] AI 快慢 · - = 音量（Shift 调念牌音）· H 听牌提示 · F2 存牌谱
+# 游戏里：Esc 暂停 · [ ] AI 快慢 · - = 音量（Shift 调念牌音）· H 听牌提示 · F11 全屏 · F2 存牌谱
 MJ3D_SCENE=faces cargo run -p majiang-app      # 34 张牌面验收墙
 MJ3D_SHOT=/tmp/x.png cargo run -p majiang-app  # 渲染 600 帧后截屏退出（验收用）
 MJ3D_PITCH=18 MJ3D_FPS=1 cargo run -p majiang-app   # 抬头看三家 + 每秒打帧率
@@ -150,6 +150,9 @@ cargo run -p majiang-ai --example stats -- 400 # 四 AI 自播 400 局的牌力�
 | `MJ3D_LOAD_HOLD` | 0 | 加载界面多停几秒（截加载界面） |
 | `MJ3D_ASSETS` | 自动 | 素材根目录（release 版默认找可执行文件旁边的 `assets/`） |
 | `MJ3D_SHOT` / `MJ3D_SHOT_FRAMES` | — | 截图路径 / 第几帧截 |
+| `MJ3D_WINDOW` | 按屏幕算 | `1920x1440` 这种钉死窗口尺寸（**物理像素**）。录屏要固定比例时用它；不写就按屏幕算一份 **4:3**，之后记住玩家拖过的大小 |
+| `MJ3D_WINDOW_POS` | — | 窗口位置（物理像素，`0,0` 这种）。录屏时钉在固定位置，抓取区域才稳定 |
+| `MJ3D_FULLSCREEN` | 关 | 启动就无边框全屏（录屏用）。游戏里 `F11` / `Alt+Enter` 随便切，选择存进 `settings.conf` |
 
 **启动期一次性读取的视觉参数**（读一次就定死，留在 `scene.rs`，不参与运行时逻辑）：
 `MJ3D_SCENE`（table/faces/shadow）、`MJ3D_PITCH`、`MJ3D_CAM_HEIGHT`、`MJ3D_CAM_BACK`、

@@ -284,6 +284,8 @@ fn key_of(name: &str) -> Option<KeyCode> {
         "right" => KeyCode::ArrowRight,
         "enter" => KeyCode::Enter,
         "esc" => KeyCode::Escape,
+        // 全屏切换：验收脚本要能在没人碰键盘时按下它
+        "f11" => KeyCode::F11,
         // 布局调试用（`MJ3D_LAYOUT_DEBUG=1`）：切目标、归零
         "switch" => KeyCode::BracketRight,
         "reset" => KeyCode::Digit0,

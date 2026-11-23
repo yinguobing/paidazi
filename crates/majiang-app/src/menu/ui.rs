@@ -118,7 +118,7 @@ pub fn menu_input(
         let right = keys.just_pressed(KeyCode::ArrowRight);
         if (left || right) && clicked.is_none() {
             let act = rows[nav.focus.min(n - 1)].3;
-            if setting_fraction(act, &settings).is_some() || act == MenuAct::HintCycle {
+            if crate::menu::is_adjustable(act) {
                 adjust(act, if right { 1 } else { -1 }, &mut settings, &mut choice);
                 nav.hovered = None;
             }

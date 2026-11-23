@@ -23,6 +23,12 @@ pub struct Settings {
     pub fps_cap: Option<f32>,
     /// 电脑难度（兔子 / 狐狸 / 鹰）。`None` = 没调过，用 `MJ3D_DIFFICULTY` 或默认（狐狸）。
     pub difficulty: Option<majiang_ai::Difficulty>,
+    /// 上次窗口模式下的尺寸（物理像素）。`None` = 第一次打开，按屏幕算。
+    pub window: Option<(u32, u32)>,
+    /// 上次窗口位置（物理像素）。`None` = 居中。
+    pub window_pos: Option<(i32, i32)>,
+    /// 全屏与否。`None` = 没切过，看 `MJ3D_FULLSCREEN`（录屏用）。
+    pub fullscreen: Option<bool>,
 }
 
 impl Settings {
@@ -46,6 +52,9 @@ impl Settings {
                 "hint" => s.hint = Some(crate::hint::Hint::parse(Some(value))),
                 "fps_cap" => s.fps_cap = Self::number(value),
                 "difficulty" => s.difficulty = majiang_ai::Difficulty::from_key(value),
+                "window" => s.window = Self::pair(value),
+                "window_pos" => s.window_pos = Self::pair(value),
+                "fullscreen" => s.fullscreen = Self::flag(value),
                 _ => {}
             }
         }
@@ -60,6 +69,27 @@ impl Settings {
     /// 模块开头的承诺是"手改坏了不该让游戏起不来"，NaN 是反例。
     fn number(value: &str) -> Option<f32> {
         value.parse::<f32>().ok().filter(|v| v.is_finite())
+    }
+
+    /// `2560x1440` 这种两元组。写坏了当没写。
+    fn pair<T>(value: &str) -> Option<(T, T)>
+    where
+        T: std::str::FromStr,
+    {
+        let (a, b) = value
+            .trim()
+            .split_once(['x', 'X', '*', ','])
+            .map(|(a, b)| (a.trim(), b.trim()))?;
+        Some((a.parse().ok()?, b.parse().ok()?))
+    }
+
+    /// `on` / `off`（也认 `1` / `0` / `true` / `false`）。
+    fn flag(value: &str) -> Option<bool> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "on" | "1" | "true" | "yes" => Some(true),
+            "off" | "0" | "false" | "no" => Some(false),
+            _ => None,
+        }
     }
 
     /// 写成文本。只写非空项。
@@ -82,6 +112,15 @@ impl Settings {
         }
         if let Some(d) = self.difficulty {
             out.push_str(&format!("difficulty={}\n", d.key()));
+        }
+        if let Some((w, h)) = self.window {
+            out.push_str(&format!("window={w}x{h}\n"));
+        }
+        if let Some((x, y)) = self.window_pos {
+            out.push_str(&format!("window_pos={x},{y}\n"));
+        }
+        if let Some(full) = self.fullscreen {
+            out.push_str(&format!("fullscreen={}\n", if full { "on" } else { "off" }));
         }
         if let Some(hint) = self.hint {
             let name = match hint {
@@ -141,6 +180,9 @@ mod tests {
             hint: Some(crate::hint::Hint::Full),
             fps_cap: Some(120.0),
             difficulty: Some(majiang_ai::Difficulty::Eagle),
+            window: Some((2560, 1440)),
+            window_pos: Some((120, 60)),
+            fullscreen: Some(true),
         };
         assert_eq!(Settings::parse(&s.to_text()), s);
         assert!(!Settings::default().to_text().contains("ai_delay"));
@@ -179,6 +221,33 @@ mod tests {
         let f = Settings::parse("fps_cap=0\n");
         assert_eq!(f.fps_cap, Some(0.0));
         assert_eq!(Settings::parse(&f.to_text()), f);
+    }
+
+    /// 窗口尺寸/位置/全屏：拖过窗口、切过全屏就得记住（下次原样回来）。
+    #[test]
+    fn 窗口和显示模式存得下读得回() {
+        let s = Settings {
+            window: Some((1632, 918)),
+            window_pos: Some((-20, 40)),
+            fullscreen: Some(false),
+            ..Default::default()
+        };
+        let back = Settings::parse(&s.to_text());
+        assert_eq!(back.window, Some((1632, 918)));
+        assert_eq!(back.window_pos, Some((-20, 40)));
+        assert_eq!(back.fullscreen, Some(false), "off 不能被当成「没设过」");
+        // 手写坏了当没设（回落到按屏幕算 / 居中）
+        let junk = Settings::parse("window=大x小\nwindow_pos=1\nfullscreen=也许\n");
+        assert_eq!(junk.window, None);
+        assert_eq!(junk.window_pos, None);
+        assert_eq!(junk.fullscreen, None);
+        // 两种写法都认：玩家照着文件手改时不会踩坑
+        assert_eq!(
+            Settings::parse("window=1280X720\nwindow_pos=0,0").window,
+            Some((1280, 720))
+        );
+        assert_eq!(Settings::parse("fullscreen=on").fullscreen, Some(true));
+        assert_eq!(Settings::parse("fullscreen=0").fullscreen, Some(false));
     }
 
     #[test]
