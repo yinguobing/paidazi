@@ -50,6 +50,24 @@ EXTRA = set(
     "筒索萬万条饼"
 )
 
+def common_chinese() -> set[str]:
+    """常用汉字：GB2312 一级字库（3755 字）。
+
+    为什么需要：牌搭子会说话之后，界面上出现的是**模型写的和玩家说的** ——
+    那些字不可能出现在源码字面量里。只裁"用到的字"的话，第一句话就是豆腐块。
+    一级字库覆盖日常口语的 99% 以上，代价是每款字体多 1~2 MB。
+    """
+    out: set[str] = set()
+    for hi in range(0xB0, 0xD8):        # 一级汉字：B0A1–D7F9
+        for lo in range(0xA1, 0xFF):
+            try:
+                ch = bytes([hi, lo]).decode("gb2312")
+            except UnicodeDecodeError:
+                continue
+            out.add(ch)
+    return out
+
+
 # 只出现在**日志**里、不上面儿的字符：日志走终端，不需要字体里有。
 # 出现在这里的每个字都意味着"界面里绝不可以用它"（字体里没有，会画成豆腐块）。
 # ✅❌ 只出现在 `lib.rs` 的注释表格和 `check.sh` 的终端输出里 —— 不上界面。
@@ -57,7 +75,7 @@ LOG_ONLY = {"｜", "✅", "❌"}
 
 
 def used_chars() -> set[str]:
-    chars = set(EXTRA)
+    chars = set(EXTRA) | common_chinese()
     pattern = re.compile(r'"(?:[^"\\]|\\.)*"')
     for path in (ROOT / "crates").rglob("*.rs"):
         text = path.read_text(encoding="utf-8", errors="ignore")

@@ -84,6 +84,29 @@ fn clamp(text: &str, max: usize) -> String {
         .to_string()
 }
 
+/// 这句话有没有在说别人的听口。
+///
+/// 光看"听"字不够：模型会说"他在等三六万"。所以再认一次"等 + 花色" ——
+/// 等后面 4 个字里出现万/筒/条，就算泄露（"等一下"不会误伤）。
+fn leaks_wait(text: &str) -> bool {
+    if text.contains('听') || text.contains("放铳") || text.contains("等张") {
+        return true;
+    }
+    let chars: Vec<char> = text.chars().collect();
+    for (i, c) in chars.iter().enumerate() {
+        if *c != '等' {
+            continue;
+        }
+        if chars[i + 1..(i + 5).min(chars.len())]
+            .iter()
+            .any(|n| "万筒条饼萬索".contains(*n))
+        {
+            return true;
+        }
+    }
+    false
+}
+
 /// 该不该拦。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reject {
@@ -150,6 +173,38 @@ pub fn check(
     }
     if out.chars().count() > max {
         return Err(Reject::TooLong);
+    }
+    Ok(out)
+}
+
+/// 接话的收口：比节拍那套**松一格**。
+///
+/// 玩家可能自己点名了牌（"六筒你碰不碰"），所以这里不再查"编牌名"；
+/// 但字数、脏话、听口泄露照样拦 —— 对话不该把牌桌的底牌抖出来。
+pub fn check_reply(raw: &str, max: usize, declared_any: bool) -> Result<String, Reject> {
+    let Some(text) = extract(raw) else {
+        return Err(Reject::Silent);
+    };
+    let text = tidy(&text);
+    if text.is_empty() {
+        return Err(Reject::Silent);
+    }
+    if text
+        .chars()
+        .all(|c| !c.is_alphanumeric() && c != '，' && c != '！' && c != '？')
+    {
+        return Err(Reject::Empty);
+    }
+    const TOXIC: [&str; 6] = ["妈", "操", "滚", "傻", "蠢", "贱"];
+    if TOXIC.iter().any(|w| text.contains(w)) {
+        return Err(Reject::Toxic);
+    }
+    if !declared_any && leaks_wait(&text) {
+        return Err(Reject::LeakWait);
+    }
+    let out = clamp(&text, max);
+    if out.is_empty() {
+        return Err(Reject::Empty);
     }
     Ok(out)
 }
@@ -239,6 +294,27 @@ mod tests {
             check(r#"{"say":"你他妈会不会打"}"#, 8, &pong(), false),
             Err(Reject::Toxic)
         );
+    }
+
+    /// 接话：可以提玩家说过的牌名，但字数、脏话、听口照样管。
+    #[test]
+    fn 接话能提牌名但照样管着() {
+        assert_eq!(
+            check_reply(r#"{"say":"六筒我碰了"}"#, 10, false).unwrap(),
+            "六筒我碰了"
+        );
+        assert_eq!(
+            check_reply(r#"{"say":"他在等三六万"}"#, 10, false),
+            Err(Reject::LeakWait)
+        );
+        assert_eq!(
+            check_reply(r#"{"say":"少他妈废话"}"#, 10, false),
+            Err(Reject::Toxic)
+        );
+        // 字数还是要卡
+        let long = r#"{"say":"你这牌打得也太没谱了我跟你说"}"#;
+        assert!(check_reply(long, 10, false).unwrap().chars().count() <= 10);
+        assert_eq!(check_reply(r#"{"say":""}"#, 10, false), Err(Reject::Silent));
     }
 
     /// 一句"嗯。"也要能说 —— 老陈就靠这个。

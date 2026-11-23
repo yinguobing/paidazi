@@ -293,6 +293,8 @@ fn key_of(name: &str) -> Option<KeyCode> {
         "e" => KeyCode::KeyE,
         "r" => KeyCode::KeyR,
         "t" => KeyCode::KeyT,
+        // 按住说话（验收"录音→ASR"这条链时替玩家按键）
+        "v" => KeyCode::KeyV,
         _ => return None,
     })
 }

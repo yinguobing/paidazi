@@ -56,6 +56,7 @@ pub mod timeline;
 pub mod tuning;
 pub mod ui;
 pub mod video;
+pub mod voice_in;
 
 /// 资源目录。开发时指向仓库里的 `assets/`，打包后留给 M8 处理。
 /// 素材目录：返回**绝对路径**，省得 Bevy 自己拿 `CARGO_MANIFEST_DIR` 去猜。
@@ -500,6 +501,9 @@ pub fn run() {
             talk::duck,
             talk::toggle_mute,
             talk::sync_settings,
+            talk::push_to_talk,
+            talk::poll_heard,
+            talk::scripted_say,
         )
             .after(audio::play_event_sounds)
             .run_if(is_table)

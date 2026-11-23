@@ -25,9 +25,19 @@ use crate::persona::Persona;
 use crate::prompt::{self, Facts};
 use crate::{MAX_SECONDS, sanitize};
 
+/// 这一句是"牌桌上的事"还是"回玩家的话"。
+#[derive(Clone, Debug)]
+pub enum Kind {
+    /// 节拍（碰/杠/胡/荒庄…）
+    Beat,
+    /// 接话：玩家说了 `heard`，这个座位回一句
+    Reply { heard: String },
+}
+
 /// 一次"要说的话"。
 #[derive(Clone, Debug)]
 pub struct Job {
+    pub kind: Kind,
     pub beat: Beat,
     pub persona: Persona,
     pub facts: Facts,
@@ -116,6 +126,10 @@ pub struct Talk {
     /// `mpsc::Receiver` 不是 `Sync`，而 Bevy 的资源必须 `Send + Sync`。
     /// 这里加一把锁不是为了并发 —— 只有一个读者（主线程），只是满足类型要求。
     rx: std::sync::Mutex<Receiver<Ready>>,
+    /// "听成了什么" 单独一条通道：它比音频先回来（ASR 不合成）
+    heard_rx: std::sync::Mutex<Receiver<String>>,
+    heard_tx: Sender<String>,
+    transport: Arc<dyn Transport>,
     epoch: Arc<AtomicU32>,
     stats: Arc<TalkStats>,
 }
@@ -126,6 +140,7 @@ impl Talk {
         let (job_tx, job_rx) = std::sync::mpsc::channel::<Job>();
         let (text_tx, text_rx) = std::sync::mpsc::channel::<(Job, String, std::time::Instant)>();
         let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Ready>();
+        let (heard_tx, heard_rx) = std::sync::mpsc::channel::<String>();
         let epoch = Arc::new(AtomicU32::new(0));
         let stats = Arc::new(TalkStats::default());
 
@@ -142,15 +157,30 @@ impl Talk {
                             continue;
                         }
                         let started = std::time::Instant::now();
-                        let msgs = prompt::build(&job.persona, &job.beat, &job.facts, &job.recent);
+                        let msgs = match &job.kind {
+                            Kind::Beat => {
+                                prompt::build(&job.persona, &job.beat, &job.facts, &job.recent)
+                            }
+                            Kind::Reply { heard } => {
+                                prompt::build_reply(&job.persona, heard, &job.facts, &job.recent)
+                            }
+                        };
                         match transport.chat(&msgs) {
                             Ok(raw) => {
-                                match sanitize::check(
-                                    &raw,
-                                    job.beat.chars,
-                                    &job.beat,
-                                    job.declared_any,
-                                ) {
+                                let checked = match &job.kind {
+                                    Kind::Beat => sanitize::check(
+                                        &raw,
+                                        job.beat.chars,
+                                        &job.beat,
+                                        job.declared_any,
+                                    ),
+                                    Kind::Reply { .. } => sanitize::check_reply(
+                                        &raw,
+                                        job.beat.chars,
+                                        job.declared_any,
+                                    ),
+                                };
+                                match checked {
                                     Ok(text) => {
                                         TalkStats::inc(&stats.written);
                                         if text_send(&text_tx, job, text, started).is_err() {
@@ -237,6 +267,9 @@ impl Talk {
         Talk {
             tx: Some(job_tx),
             rx: std::sync::Mutex::new(ready_rx),
+            heard_rx: std::sync::Mutex::new(heard_rx),
+            heard_tx,
+            transport,
             epoch,
             stats,
         }
@@ -264,6 +297,29 @@ impl Talk {
 
     pub fn stats(&self) -> &TalkStats {
         &self.stats
+    }
+
+    /// 把一段 WAV 丢给 ASR（开一个小线程，主线程不等）。
+    ///
+    /// 为什么不在 worker 线程里排队：ASR 是"玩家刚说完"这一件事，
+    /// 排队等于让玩家等前面的台词写完。
+    pub fn listen(&self, wav: Vec<u8>) -> bool {
+        let transport = self.transport.clone();
+        let sender = self.heard_tx.clone();
+        std::thread::Builder::new()
+            .name("talk-asr".into())
+            .spawn(move || match transport.asr(&wav) {
+                Ok(text) => {
+                    let _ = sender.send(text);
+                }
+                Err(err) => eprintln!("[talk] 没听清：{err}"),
+            })
+            .is_ok()
+    }
+
+    /// 听成了什么（主线程每帧问一次）。
+    pub fn poll_heard(&self) -> Option<String> {
+        self.heard_rx.lock().ok()?.try_recv().ok()
     }
 }
 
@@ -336,6 +392,7 @@ mod tests {
         beat.tile = Some(Tile::new(14));
         beat.chars = 8;
         Job {
+            kind: Kind::Beat,
             beat,
             persona: p,
             facts: facts(),
@@ -412,6 +469,48 @@ mod tests {
         assert_eq!(second.source, Source::Cache);
         assert_eq!(fake.tts_calls.load(Ordering::SeqCst), 1, "TTS 只该被调一次");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 玩家说一句 → ASR 听成文字 → 这个座位接一句。
+    ///
+    /// 整条链都在后台：主线程只会依次拿到"听到了什么"和"音频"。
+    #[test]
+    fn 玩家说话_ai_接一句() {
+        let fake = Arc::new(
+            Fake::new(
+                vec![Ok(r#"{"say":"我偏要碰"}"#.to_string())],
+                vec![Ok(Pcm {
+                    bytes: vec![0u8; 48_000],
+                    rate: 24_000,
+                })],
+            )
+            .with_asr("老炮你别碰"),
+        );
+        let talk = Talk::spawn(fake, Cache::new(None));
+        assert!(talk.listen(vec![0u8; 3200]));
+
+        // 先听到文字
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        let heard = loop {
+            if let Some(t) = talk.poll_heard() {
+                break t;
+            }
+            assert!(std::time::Instant::now() < deadline, "ASR 没回");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert_eq!(heard, "老炮你别碰");
+
+        // 再用这句话组一个"接话"任务
+        let mut j = job(2);
+        j.kind = Kind::Reply {
+            heard: heard.clone(),
+        };
+        j.beat.kind = BeatKind::Reply;
+        j.beat.chars = 11;
+        assert!(talk.say(j));
+        let ready = wait(&talk, Duration::from_secs(2)).expect("该接一句");
+        assert_eq!(ready.text, "我偏要碰");
+        assert!((ready.seconds() - 1.0).abs() < 1e-3);
     }
 
     /// 收口拦下来的句子不会送到 TTS（省一次钱，也省 1.5 秒）。

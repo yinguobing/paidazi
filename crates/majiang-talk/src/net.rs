@@ -68,6 +68,8 @@ pub trait Transport: Send + Sync + 'static {
     fn chat(&self, messages: &Messages) -> Result<String, Error>;
     /// 念一句话（返回裸 PCM）。
     fn tts(&self, text: &str, voice: &str) -> Result<Pcm, Error>;
+    /// 把一段 WAV 听成文字（玩家按住 `V` 说的那句）。
+    fn asr(&self, wav: &[u8]) -> Result<String, Error>;
 }
 
 // --- 生产实现 ---------------------------------------------------------
@@ -156,6 +158,57 @@ impl Transport for Http {
             .ok_or_else(|| Error::Bad("回复里没有 content".to_string()))
     }
 
+    fn asr(&self, wav: &[u8]) -> Result<String, Error> {
+        // **multipart 得自己拼**：ureq 没有表单封装，而 ASR 是文件上传。
+        // 边界串固定即可（一次请求一个 body，不会撞）。
+        const BOUNDARY: &str = "----paidazi7x9f2c";
+        let mut body: Vec<u8> = Vec::with_capacity(wav.len() + 256);
+        body.extend_from_slice(format!("--{BOUNDARY}\r\n").as_bytes());
+        body.extend_from_slice(
+            b"Content-Disposition: form-data; name=\"file\"; filename=\"speech.wav\"\r\n",
+        );
+        body.extend_from_slice(b"Content-Type: audio/wav\r\n\r\n");
+        body.extend_from_slice(wav);
+        body.extend_from_slice(format!("\r\n--{BOUNDARY}--\r\n").as_bytes());
+
+        let url = format!("{}/v1/tools/asr", self.base);
+        let res = self
+            .agent
+            .post(&url)
+            .set("Authorization", &format!("Bearer {}", self.key))
+            .set(
+                "Content-Type",
+                &format!("multipart/form-data; boundary={BOUNDARY}"),
+            )
+            .send_bytes(&body);
+        let raw = match res {
+            Ok(r) => {
+                let mut out = Vec::new();
+                use std::io::Read;
+                r.into_reader()
+                    .read_to_end(&mut out)
+                    .map_err(|e| Error::Network(e.to_string()))?;
+                out
+            }
+            Err(ureq::Error::Status(code, r)) => {
+                return Err(Error::Status(code, r.into_string().unwrap_or_default()));
+            }
+            Err(ureq::Error::Transport(t)) => return Err(Error::Network(t.to_string())),
+        };
+        let v: serde_json::Value =
+            serde_json::from_slice(&raw).map_err(|e| Error::Bad(e.to_string()))?;
+        let text = v
+            .get("text")
+            .and_then(|t| t.as_str())
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        if text.is_empty() {
+            return Err(Error::Bad("没听清".to_string()));
+        }
+        Ok(text)
+    }
+
     fn tts(&self, text: &str, voice: &str) -> Result<Pcm, Error> {
         let body = serde_json::json!({
             "text": text,
@@ -183,6 +236,7 @@ impl Transport for Http {
 pub struct Fake {
     chats: std::sync::Mutex<Vec<Result<String, Error>>>,
     ttss: std::sync::Mutex<Vec<Result<Pcm, Error>>>,
+    asrs: std::sync::Mutex<Vec<Result<String, Error>>>,
     /// 每次调用先睡一会儿：测试"请求还在路上就被作废"时要用。
     delay: std::sync::Mutex<Duration>,
     pub chat_calls: std::sync::atomic::AtomicUsize,
@@ -200,10 +254,17 @@ impl Fake {
         Fake {
             chats: std::sync::Mutex::new(chats),
             ttss: std::sync::Mutex::new(ttss),
+            asrs: std::sync::Mutex::new(vec![]),
             delay: std::sync::Mutex::new(Duration::ZERO),
             chat_calls: Default::default(),
             tts_calls: Default::default(),
         }
+    }
+
+    /// 给这个假后端配一段"听到的话"。
+    pub fn with_asr(self, text: &str) -> Self {
+        *self.asrs.lock().unwrap() = vec![Ok(text.to_string())];
+        self
     }
 
     /// 让每次调用都先睡一会儿（模拟真实网络）。
@@ -243,6 +304,15 @@ impl Transport for Fake {
         }
         let i = n.min(q.len() - 1);
         q.remove(i)
+    }
+
+    fn asr(&self, _wav: &[u8]) -> Result<String, Error> {
+        self.nap();
+        let mut q = self.asrs.lock().unwrap();
+        if q.is_empty() {
+            return Err(Error::Network("没配 ASR 脚本".to_string()));
+        }
+        q.remove(0)
     }
 
     fn tts(&self, _text: &str, _voice: &str) -> Result<Pcm, Error> {

@@ -224,6 +224,37 @@ impl Speech {
         self.worker.as_ref()
     }
 
+    /// 玩家说了句话：挑一家接。
+    pub fn heard(&mut self, heard: String, table: &Table, now: f64) {
+        let Some(worker) = &self.worker else {
+            return;
+        };
+        let seat = reply_seat(table);
+        let Some(persona) = Persona::of(seat) else {
+            return;
+        };
+        let mut beat = Beat::new(BeatKind::Reply, seat, now, persona.chars(BeatKind::Reply));
+        beat.id = self.next_id;
+        self.next_id += 1;
+        let job = Job {
+            kind: majiang_talk::worker::Kind::Reply { heard },
+            beat: beat.clone(),
+            persona,
+            facts: facts(table),
+            recent: self.recent.iter().cloned().collect(),
+            declared_any: table.game.players.iter().any(|p| p.declared),
+            epoch: 0,
+        };
+        if worker.say(job) {
+            // 接话没有引擎事件可"落地确认"，直接算确认过
+            self.fired.push(Fired {
+                beat,
+                confirmed: true,
+                event_at: now,
+            });
+        }
+    }
+
     /// 这个座位还有多少秒没说完（0 = 没在说）。
     ///
     /// **说话的人不摸牌**：真人一边说话一边出牌会显得手忙脚乱，
@@ -465,6 +496,22 @@ fn remark_for(table: &Table, tile: Option<Tile>) -> Option<&'static str> {
     None
 }
 
+/// 谁来回你这句话：**正在想牌的那家**（用户 2026-11-23 选的）。
+///
+/// 这是 JS 版的老规矩（`pickReplySeat`）：他正在想牌，被你打断，顺口回一句最自然。
+/// 没人在想牌（比如刚结算）就挑报听的那家，再不行老炮。
+pub fn reply_seat(table: &Table) -> usize {
+    if let Some(p) = &table.game.pending {
+        let s = p.acting_seat();
+        if s != 0 {
+            return s;
+        }
+    }
+    (1..4)
+        .find(|s| table.game.players[*s].declared)
+        .unwrap_or(1)
+}
+
 /// 荒庄让谁开口：优先没胡但报了听的人（"都听了还荒"最有戏），否则庄家。
 fn deadwall_speaker(table: &Table) -> usize {
     let declared = (1..4).find(|s| table.game.players[*s].declared);
@@ -559,6 +606,7 @@ fn say_live(speech: &mut Speech, table: &Table, persona: Persona, beat: Beat, at
         return;
     };
     let job = Job {
+        kind: majiang_talk::worker::Kind::Beat,
         beat: beat.clone(),
         persona,
         facts: facts(table),
@@ -591,7 +639,7 @@ fn say_live(speech: &mut Speech, table: &Table, persona: Persona, beat: Beat, at
 pub fn tick(
     mut commands: Commands,
     time: Res<Time>,
-    table: Res<Table>,
+    mut table: ResMut<Table>,
     bank: Option<Res<TalkBank>>,
     mix: Res<Mix>,
     clock: Res<crate::audio::AudioClock>,
@@ -664,6 +712,10 @@ pub fn tick(
                 now - event_at
             );
         }
+        if ready.beat.kind == BeatKind::Reply {
+            let name = SEAT_NAMES.get(ready.beat.seat).copied().unwrap_or("他");
+            table.toast = Some((format!("{name}：{}", ready.text), 2.6));
+        }
         let pcm = majiang_talk::net::to_wav(&ready.pcm);
         let handle = sources.add(AudioSource { bytes: pcm.into() });
         let speed = Persona::of(ready.beat.seat).map(|p| p.speed).unwrap_or(1.0);
@@ -693,6 +745,9 @@ pub fn tick(
             let wait = now - f.event_at;
             let due = match speech.mode {
                 Mode::Templates => 0.0,
+                // 接话可以等久一点（3.2 秒）：它是玩家主动开口换来的，
+                // 等成"嗯"比等不到更糟。节拍类还按 1.8 秒 —— 牌桌不等人。
+                Mode::Live if f.beat.kind == BeatKind::Reply => 3.2,
                 Mode::Live => 1.8,
                 Mode::Off => continue,
             };
@@ -856,6 +911,87 @@ pub fn duck(
     }
 }
 
+/// 按住 `V` 说话，松手听成文字。
+///
+/// 只在按住期间录音（隐私），松手立刻交给后台 ASR —— 主线程不等。
+pub fn push_to_talk(
+    keys: Res<ButtonInput<KeyCode>>,
+    rec: Option<Res<crate::voice_in::Recorder>>,
+    speech: ResMut<Speech>,
+    mut table: ResMut<Table>,
+) {
+    if speech.mode == Mode::Off {
+        return;
+    }
+    let Some(rec) = rec else { return };
+    let key = KeyCode::KeyV;
+    if keys.just_pressed(key) {
+        if !rec.ready {
+            table.toast = Some(("没有麦克风，按 V 说不了话".into(), 2.0));
+            return;
+        }
+        rec.start();
+        table.toast = Some(("听着…".into(), 30.0));
+    }
+    if keys.just_released(key) {
+        match rec.stop() {
+            Some(wav) => {
+                if let Some(worker) = speech.worker() {
+                    worker.listen(wav);
+                    table.toast = Some(("听着…".into(), 2.0));
+                } else {
+                    table.toast = Some(("选了「预录」，听不了你说话".into(), 2.0));
+                }
+            }
+            None => table.toast = Some(("太短了，再说一次".into(), 1.5)),
+        }
+    }
+}
+
+/// 识别结果回来了：先把"听到了什么"亮出来（识别错了才看得出来），再让 AI 接。
+pub fn poll_heard(mut speech: ResMut<Speech>, mut table: ResMut<Table>, time: Res<Time>) {
+    let Some(text) = speech.worker().and_then(|w| w.poll_heard()) else {
+        return;
+    };
+    info!("听到：{text}");
+    table.toast = Some((format!("你说：{text}"), 2.4));
+    speech.heard(text, &table, time.elapsed_secs() as f64);
+}
+
+/// 验收钩子：没有麦克风也要能验这条链。
+///
+/// - `MJ3D_SAY=老炮你别碰`：直接当"你说的话"灌进去（跳过录音和 ASR）
+/// - `MJ3D_ASR_FILE=/tmp/x.wav`：走真的 ASR（验上传格式和识别）
+pub fn scripted_say(
+    mut done: Local<bool>,
+    time: Res<Time>,
+    mut speech: ResMut<Speech>,
+    mut table: ResMut<Table>,
+) {
+    if *done || time.elapsed_secs() < 3.0 {
+        return;
+    }
+    if let Ok(text) = std::env::var("MJ3D_SAY") {
+        if !text.trim().is_empty() {
+            *done = true;
+            info!("注入玩家发言：{text}");
+            table.toast = Some((format!("你说：{text}"), 2.4));
+            speech.heard(text.trim().to_string(), &table, time.elapsed_secs() as f64);
+        }
+    } else if let Ok(path) = std::env::var("MJ3D_ASR_FILE") {
+        *done = true;
+        match std::fs::read(&path) {
+            Ok(wav) => {
+                info!("用文件验 ASR：{path}（{} 字节）", wav.len());
+                if let Some(worker) = speech.worker() {
+                    worker.listen(wav);
+                }
+            }
+            Err(err) => warn!("读不了 {path}：{err}"),
+        }
+    }
+}
+
 /// 设置文件里改了三行，重开一局不需要重启就能生效。
 pub fn sync_settings(
     prefs: Res<crate::driver::Prefs>,
@@ -924,6 +1060,28 @@ mod tests {
             ),
             Some(BeatKind::Declare)
         );
+    }
+
+    /// 谁来接你的话：正在想牌的那家；没人在想牌就挑报听的那家。
+    #[test]
+    fn 接话的人先挑正在想牌的() {
+        let mut t = table();
+        // 开局庄家（座位 0 = 你）在等出牌 —— 没 AI 在想牌，退到"报听的那家"
+        t.game.players[2].declared = true;
+        assert_eq!(reply_seat(&t), 2);
+        // 去掉报听：兜底老炮
+        t.game.players[2].declared = false;
+        assert_eq!(reply_seat(&t), 1);
+        // 轮到 AI 在想牌 → 就是他
+        let mut t = table();
+        t.game.pending = Some(majiang_core::engine::Pending::Turn {
+            seat: 3,
+            drawn: Some(Tile::new(0)),
+            after_pong: false,
+            after_kong: false,
+            options: Default::default(),
+        });
+        assert_eq!(reply_seat(&t), 3);
     }
 
     /// 三类出牌时机各自认得出来 —— **这是"什么时候该说话"的核心判断**。

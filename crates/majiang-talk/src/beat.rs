@@ -31,6 +31,8 @@ pub enum BeatKind {
     DealIn,
     /// 荒庄
     DeadWall,
+    /// **接话**：玩家说了句话，这个座位回一句（不来自引擎事件）
+    Reply,
 }
 
 impl BeatKind {
@@ -44,6 +46,7 @@ impl BeatKind {
             BeatKind::WinDeal => "win",
             BeatKind::DealIn => "lose",
             BeatKind::DeadWall => "deadwall",
+            BeatKind::Reply => "reply",
         }
     }
 
@@ -57,6 +60,7 @@ impl BeatKind {
             BeatKind::WinDeal,
             BeatKind::DealIn,
             BeatKind::DeadWall,
+            BeatKind::Reply,
         ]
         .into_iter()
         .find(|k| k.key() == key)
@@ -66,7 +70,7 @@ impl BeatKind {
     pub fn late(self) -> bool {
         matches!(
             self,
-            BeatKind::WinSelf | BeatKind::WinDeal | BeatKind::DeadWall
+            BeatKind::WinSelf | BeatKind::WinDeal | BeatKind::DeadWall | BeatKind::Reply
         )
     }
 
@@ -76,6 +80,8 @@ impl BeatKind {
     /// 但在胡牌那句已经说了"谢谢"之后，再说一句就成二人转了。
     pub fn priority(self) -> u8 {
         match self {
+            // 玩家开口了，AI 先回话：它比任何牌桌事件都优先
+            BeatKind::Reply => 10,
             BeatKind::WinSelf => 9,
             BeatKind::WinDeal => 9,
             BeatKind::DeadWall => 8,

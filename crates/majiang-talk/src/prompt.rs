@@ -67,6 +67,7 @@ fn action_rule(kind: BeatKind) -> &'static str {
         BeatKind::WinDeal => "你胡了别人打出的牌，可以刺一下放铳的那家。",
         BeatKind::DealIn => "你打的那张牌被人胡了，你输了这一局，可以懊恼，也可以嘴硬。",
         BeatKind::DeadWall => "牌墙摸完了，谁都没胡，这一局荒庄。",
+        BeatKind::Reply => "玩家刚跟你说话，你要接一句。",
     }
 }
 
@@ -105,6 +106,7 @@ fn happened(p: &Persona, b: &Beat, f: &Facts) -> String {
         BeatKind::WinDeal => format!("{} 胡了 {} 打的 {}", p.name, who(b.target), tile),
         BeatKind::DealIn => format!("{} 打的 {} 被 {} 胡了", p.name, tile, who(b.target)),
         BeatKind::DeadWall => "牌墙摸完，荒庄".to_string(),
+        BeatKind::Reply => "玩家跟你说了句话".to_string(),
     }
 }
 
@@ -144,6 +146,52 @@ impl Facts {
             _ => "四家一样".to_string(),
         }
     }
+}
+
+/// 拼"接话"的提示词：玩家说了 `heard`，这个座位要回一句。
+///
+/// 跟节拍那套的区别只有一处：**它回的是"人话"**，所以多给一条
+/// "先回应他说的事，再顺手说牌"；牌局事实还是只给看得见的（同一份 `Facts`）。
+pub fn build_reply(p: &Persona, heard: &str, f: &Facts, recent: &[String]) -> Messages {
+    let max = p.chars(BeatKind::Reply);
+    let system = format!(
+        "{persona}\n{RULES}\n\n玩家刚跟你说了句话，你要接一句。规则：\n\
+         1. 只说一句，不超过 {max} 个字。中文口语，不加引号、括号、表情、换行。\n\
+         2. 先回应他说的事——他骂你你就回嘴，他问你就答，他开玩笑你就接。\n\
+         3. 不要念牌名，不要猜别人的手牌；没人在【桌上】标了报听之前，不许提\"听\"\"等张\"\"点炮\"。\n\
+         4. 不许重复【最近说过】。\n\
+         5. 用 JSON 输出：{{\"say\": \"...\"}}；不想理他就输出 {{\"say\": \"\"}}。",
+        persona = p.prompt,
+        max = max,
+        RULES = RULES,
+    );
+    let recent_line = if recent.is_empty() {
+        "（还没有）".to_string()
+    } else {
+        recent
+            .iter()
+            .map(|s| format!("「{s}」"))
+            .collect::<Vec<_>>()
+            .join("")
+    };
+    let user = format!(
+        "【这一局】第 {} 局 · {} · 庄家 {} · 牌墙剩 {} 张\n\
+         【桌上】{}\n\
+         【分差】{}\n\
+         【玩家刚才说】{}\n\
+         【最近说过】{}\n\
+         【你】{}",
+        f.round,
+        f.circle,
+        f.seats.get(f.dealer).map(|s| s.name).unwrap_or("?"),
+        f.wall,
+        f.table_line(),
+        f.gap_line(),
+        heard,
+        recent_line,
+        p.name,
+    );
+    Messages { system, user }
 }
 
 /// 拼提示词。`recent` 是最近说过的两三句（防复读）。

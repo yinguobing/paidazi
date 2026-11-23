@@ -16,6 +16,8 @@ path = "src/main.rs"
 majiang-core = { workspace = true }
 majiang-ai = { path = "../majiang-ai" }
 majiang-talk = { workspace = true }
+# 录音（按住 V 说话）。版本跟 rodio 带的那份一致，不新增依赖树
+cpal = "0.17"
 bevy = { workspace = true }
 # 窗口图标：Bevy 0.20 的 `Window` 没有 icon 字段，得自己去 winit 的窗口上设。
 # 版本跟 bevy_winit 依赖的一致（Cargo 会合并成同一份）。
