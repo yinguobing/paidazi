@@ -117,7 +117,6 @@ struct Fired {
 pub struct Speech {
     pub mode: Mode,
     pub density: Density,
-    pub volume: f32,
     /// 联网那一层；`None` = 没 key / 关掉了
     worker: Option<Talk>,
     /// 最近说过的（防复读，也写进提示词）
@@ -150,9 +149,6 @@ impl Speech {
             .talk_density
             .or_else(|| Density::parse(&crate::tuning::env_string("MJ3D_TALK_DENSITY")))
             .unwrap_or_default();
-        let volume = prefs
-            .talk_volume
-            .unwrap_or_else(|| crate::tuning::tuning().talk_volume());
         if mode == Mode::Live && key().is_none() {
             warn!("牌搭子：选了「联网」但没有 API Key，会退回预录台词");
         }
@@ -166,7 +162,6 @@ impl Speech {
         Speech {
             mode,
             density,
-            volume,
             worker,
             recent: VecDeque::new(),
             last_at: 0.0,
@@ -208,9 +203,6 @@ impl Speech {
         }
         if let Some(d) = prefs.talk_density {
             self.density = d;
-        }
-        if let Some(v) = prefs.talk_volume {
-            self.volume = v.clamp(0.0, 1.5);
         }
     }
 }
@@ -473,6 +465,7 @@ pub fn tick(
     time: Res<Time>,
     table: Res<Table>,
     bank: Option<Res<TalkBank>>,
+    mix: Res<Mix>,
     mut speech: ResMut<Speech>,
     mut sources: ResMut<Assets<AudioSource>>,
     mut ambience: Option<ResMut<crate::ambience::Ambience>>,
@@ -541,6 +534,7 @@ pub fn tick(
             &mut ambience,
             handle,
             speed,
+            mix.talk,
             ready.beat.kind.priority(),
             now,
             Some(secs),
@@ -585,6 +579,7 @@ pub fn tick(
                 &mut ambience,
                 line.handle.clone(),
                 speed,
+                mix.talk,
                 f.beat.kind.priority(),
                 now,
                 Some(line.seconds / speed),
@@ -612,6 +607,8 @@ fn play(
     ambience: &mut Option<ResMut<crate::ambience::Ambience>>,
     handle: Handle<AudioSource>,
     speed: f32,
+    // 音量：`Mix.talk`（跟牌声/念牌/环境声并列，只有一个源）
+    volume: f32,
     prio: u8,
     now: f64,
     seconds: Option<f32>,
@@ -629,7 +626,7 @@ fn play(
         .spawn((
             AudioPlayer::new(handle),
             PlaybackSettings::DESPAWN
-                .with_volume(Volume::Linear(speech.volume))
+                .with_volume(Volume::Linear(volume))
                 .with_speed(speed),
             TalkVoice,
         ))
