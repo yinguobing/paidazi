@@ -399,7 +399,7 @@ mod tests {
             let seat = pending.acting_seat();
             let action = match pending {
                 Pending::Turn { .. } => {
-                    choose_turn_action(&game, seat, Persona::Laochen, Difficulty::Normal)
+                    choose_turn_action(&game, seat, Persona::Laochen, Difficulty::Fox)
                 }
                 Pending::Claim { .. } => choose_claim(&game, seat, Persona::Laochen),
             };

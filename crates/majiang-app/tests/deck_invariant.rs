@@ -55,7 +55,7 @@ fn 整副牌守恒_每种不超过四张() {
             let seat = pending.acting_seat();
             let persona = Persona::for_seat(seat);
             let action = match pending {
-                Pending::Turn { .. } => choose_turn_action(&g, seat, persona, Difficulty::Normal),
+                Pending::Turn { .. } => choose_turn_action(&g, seat, persona, Difficulty::Fox),
                 Pending::Claim { .. } => choose_claim(&g, seat, persona),
             };
             g.act(seat, action)

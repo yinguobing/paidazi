@@ -127,6 +127,8 @@ pub enum MenuAct {
     Volume(i8),
     Pace(i8),
     HintCycle,
+    /// 电脑难度（兔子 / 狐狸 / 鹰，循环）
+    DifficultyCycle,
     ResetAll,
 }
 
@@ -450,7 +452,7 @@ pub fn rule_page_lines() -> [String; 4] {
 ///
 /// 详细到 URL、具体文件、处理步骤的版本在 `assets/NOTICE.md`；这一页只写玩家/同行
 /// 需要知道的那一层：谁的东西、什么授权。
-pub fn credits_page_lines() -> [String; 6] {
+pub fn credits_page_lines() -> [String; 7] {
     [
         "牌面 一点麻雀字体（M+ 字型授权）".to_string(),
         "壁画 永乐宫《朝元图》（公有领域）".to_string(),
@@ -458,6 +460,8 @@ pub fn credits_page_lines() -> [String; 6] {
         "牌声 Freesound 录音（CC0）".to_string(),
         "念牌 Qwen3-TTS 生成".to_string(),
         "环境声 ElevenLabs 音效库（免版税）".to_string(),
+        // 难度图标：game-icons.net 的 CC BY 3.0 —— 署名就是它要的那一笔
+        "难度图标 game-icons.net（CC BY 3.0）".to_string(),
     ]
 }
 
@@ -483,6 +487,10 @@ pub fn setting_value(act: MenuAct, settings: &MenuSettings, rule: usize) -> Stri
         // （不给设置文件时，桌面上的确会提示"在等哪几张"）。以前菜单按 Off 显示，
         // 玩家会以为提示是关的 —— 用户 2026-11-21 就说过"听牌提示我好像从没见过"。
         MenuAct::HintCycle => hint_name(settings.inner.hint.unwrap_or_default()).to_string(),
+        // 右栏只放两三个字：这一栏宽度是按"120%"/"中"这类读数定的，
+        // 「狐狸 · 谨慎多疑」会折成三行、压到下一行上去（截图里实测过）。
+        // 那句行为写在下面的说明行里（见 `setting_explain`）。
+        MenuAct::DifficultyCycle => settings.difficulty().label().to_string(),
         MenuAct::FpsCycle => fps_name(settings.inner.fps_cap.unwrap_or_else(default_fps)),
         _ => {
             let _ = rule;
@@ -557,6 +565,7 @@ pub fn adjust(act: MenuAct, dir: i8, settings: &mut MenuSettings, choice: &mut M
         }),
         MenuAct::Pace(_) => settings.bump_pace(dir),
         MenuAct::HintCycle => settings.cycle_hint_dir(dir),
+        MenuAct::DifficultyCycle => settings.cycle_difficulty(dir),
         MenuAct::FpsCycle => settings.cycle_fps(dir),
         _ => {
             let _ = choice;
@@ -585,6 +594,7 @@ pub fn page_items(page: u8) -> Vec<(&'static str, MenuAct)> {
             ("玩家人声", MenuAct::Volume(2)),
             ("环境声", MenuAct::Volume(3)),
             ("出牌速度", MenuAct::Pace(0)),
+            ("电脑难度", MenuAct::DifficultyCycle),
             ("听牌提示", MenuAct::HintCycle),
             ("帧率上限", MenuAct::FpsCycle),
             ("恢复默认设置", MenuAct::ResetAll),
@@ -624,6 +634,7 @@ pub fn page_items(page: u8) -> Vec<(&'static str, MenuAct)> {
             ("牌声", MenuAct::Noop),
             ("念牌", MenuAct::Noop),
             ("环境声", MenuAct::Noop),
+            ("图标", MenuAct::Noop),
             ("返回", MenuAct::Back),
         ],
     }
@@ -723,9 +734,12 @@ pub fn apply(
             nav.focus = focus;
         }
         MenuAct::Noop => {}
-        MenuAct::Volume(_) | MenuAct::Pace(_) | MenuAct::HintCycle | MenuAct::FpsCycle => {
-            adjust(act, 1, settings, choice)
-        }
+        // 设置页的滑块/循环项：回车 = 往右调一格（帧率、听牌提示、难度都走这里）
+        MenuAct::Volume(_)
+        | MenuAct::Pace(_)
+        | MenuAct::HintCycle
+        | MenuAct::FpsCycle
+        | MenuAct::DifficultyCycle => adjust(act, 1, settings, choice),
         MenuAct::ResetAll => settings.reset(),
     }
     nav.hovered = None;
@@ -788,6 +802,27 @@ impl MenuSettings {
         self.note = format!("提示 {}", hint_name(next));
         self.saved();
     }
+    /// 当前难度：设置文件里的优先，没设过才回落到 `MJ3D_DIFFICULTY` / 默认（狐狸）。
+    pub fn difficulty(&self) -> majiang_ai::Difficulty {
+        self.inner
+            .difficulty
+            .unwrap_or_else(|| crate::tuning::tuning().difficulty)
+    }
+
+    /// 难度循环：兔子 → 狐狸 → 鹰。
+    fn cycle_difficulty(&mut self, dir: i8) {
+        let now = self.difficulty();
+        let at = majiang_ai::Difficulty::ALL
+            .iter()
+            .position(|d| *d == now)
+            .unwrap_or(1) as i8;
+        let next = majiang_ai::Difficulty::ALL
+            [(at + dir.signum()).rem_euclid(majiang_ai::Difficulty::ALL.len() as i8) as usize];
+        self.inner.difficulty = Some(next);
+        self.note = format!("难度 {} · {}", next.label(), next.idiom());
+        self.saved();
+    }
+
     /// 帧率上限循环：60 → 120 → 不限制。笔记本封在 60 能明显降温。
     fn cycle_fps(&mut self, dir: i8) {
         const STEPS: [f32; 3] = [60.0, 120.0, 0.0];
@@ -844,6 +879,11 @@ pub fn setting_explain(act: MenuAct) -> &'static str {
         MenuAct::Volume(3) => "屋外的虫鸣与风，垫在最底层",
         MenuAct::Pace(_) => "电脑想多久再出牌；快 = 不磨蹭，慢 = 像人在想",
         MenuAct::HintCycle => "报听之后在等哪张牌；默认关，开了才看得见",
+        // 三档的"行为特征"一次说全：这一行是整页宽，放得下。
+        // 用用户 2026-11-23 定的口径（不重复动物名，写它怎么打）。
+        // 分隔符用 `·`：全角竖线「｜」不在字体子集里（它被记进 `LOG_ONLY` 了），
+        // 照抄会画成空格 —— 截图里量出来的。
+        MenuAct::DifficultyCycle => "守株待兔 · 谨慎多疑 · 高瞻远瞩 —— ←→ 换一档",
         MenuAct::FpsCycle => "封住帧率降温；120 更顺滑，也更费电",
         MenuAct::ResetAll => "把上面这些恢复成出厂值",
         _ => "↑↓ 选择 · ←→ 调值 · Enter 确认 · Esc 返回",
@@ -1056,5 +1096,38 @@ mod tests {
         // 读数：0 要写成「不限制」，别写成 0
         assert_eq!(super::fps_name(0.0), "不限制");
         assert_eq!(super::fps_name(120.0), "120");
+    }
+
+    /// 难度循环：兔子 → 狐狸 → 鹰 → 兔子，左右都能绕。
+    #[test]
+    fn 难度能循环() {
+        use majiang_ai::Difficulty;
+        let mut s = MenuSettings::default();
+        let mut c = MenuChoice::default();
+        s.inner.difficulty = Some(Difficulty::Rabbit);
+        let mut seen = vec![s.difficulty()];
+        for _ in 0..3 {
+            adjust(MenuAct::DifficultyCycle, 1, &mut s, &mut c);
+            seen.push(s.difficulty());
+        }
+        assert_eq!(
+            seen,
+            vec![
+                Difficulty::Rabbit,
+                Difficulty::Fox,
+                Difficulty::Eagle,
+                Difficulty::Rabbit
+            ],
+            "往右一档一档走，绕过一圈回兔子"
+        );
+        // 往左回到鹰
+        adjust(MenuAct::DifficultyCycle, -1, &mut s, &mut c);
+        assert_eq!(s.difficulty(), Difficulty::Eagle);
+        // 读数：「狐狸 · 谨慎多疑」——名字加一句行为，玩家才知道这一档在干嘛
+        s.inner.difficulty = Some(Difficulty::Fox);
+        // 右栏只放名字（"狐狸 · 谨慎多疑"会折三行压到下一行，实测过）；
+        // 行为那句在说明行里
+        assert_eq!(setting_value(MenuAct::DifficultyCycle, &s, 0), "狐狸");
+        assert!(setting_explain(MenuAct::DifficultyCycle).contains("谨慎多疑"));
     }
 }

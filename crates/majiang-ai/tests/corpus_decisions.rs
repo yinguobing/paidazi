@@ -86,7 +86,7 @@ fn ai_在_corpus_的每一步都与基线一致() {
             let persona = Persona::for_seat(seat);
             let mine = match g.pending.clone().expect("有 pending") {
                 Pending::Turn { .. } => {
-                    choose_turn_action_with(&g, seat, persona, Difficulty::Normal, policy)
+                    choose_turn_action_with(&g, seat, persona, Difficulty::Fox, policy)
                 }
                 Pending::Claim { .. } => choose_claim(&g, seat, persona),
             };

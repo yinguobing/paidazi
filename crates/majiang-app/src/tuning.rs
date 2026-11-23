@@ -72,6 +72,8 @@ pub struct Tuning {
     pub fast: bool,
     /// `MJ3D_PEEK=1`：开局就停在顶视（等价于一直按住 Shift，验收截图用）
     pub peek: bool,
+    /// `MJ3D_DIFFICULTY=rabbit|fox|eagle`：电脑难度（设置文件里没存过的默认值）。
+    pub difficulty: majiang_ai::Difficulty,
     /// `MJ3D_AUTOSTART=1`：跳过主菜单直接开局（`MJ3D_FAST` 也隐含这一条）。
     ///
     /// 验收脚本要的是牌局本身：`MJ3D_SHOT_END` / 自播 / 牌谱重放都得有牌局。
@@ -225,6 +227,7 @@ impl Default for Tuning {
             draw_demo: false,
             peek: false,
             peek_at: None,
+            difficulty: majiang_ai::Difficulty::Fox,
             autostart: false,
             menu_page: None,
             menu_rule: None,
@@ -306,6 +309,10 @@ impl Tuning {
                 .unwrap_or(0),
             draw_demo: flag("MJ3D_DRAW_DEMO"),
             peek: flag("MJ3D_PEEK"),
+            difficulty: std::env::var("MJ3D_DIFFICULTY")
+                .ok()
+                .and_then(|v| majiang_ai::Difficulty::from_key(&v))
+                .unwrap_or(majiang_ai::Difficulty::Fox),
             autostart: flag("MJ3D_AUTOSTART"),
             menu_page: num("MJ3D_MENU_PAGE").map(|v| v as u8),
             menu_rule: std::env::var("MJ3D_MENU_RULE")

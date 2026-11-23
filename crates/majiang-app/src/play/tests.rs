@@ -880,9 +880,7 @@ fn 玩家路径能打完一整局() {
         } else {
             let persona = Persona::for_seat(seat);
             let action = match &pending {
-                Pending::Turn { .. } => {
-                    choose_turn_action(&game, seat, persona, Difficulty::Normal)
-                }
+                Pending::Turn { .. } => choose_turn_action(&game, seat, persona, Difficulty::Fox),
                 Pending::Claim { .. } => choose_claim(&game, seat, persona),
             };
             game.act(seat, action).unwrap();
@@ -1107,6 +1105,7 @@ fn 玩家想很久不会吃掉ai的思考时间() {
     world.insert_resource(crate::flow::BoardGate::open());
     world.insert_resource(Time::<()>::default());
     world.insert_resource(AudioClock::default());
+    world.insert_resource(Prefs::default());
     world.insert_resource(table);
 
     // 玩家盯着手牌想了 30 秒，每 50 ms 跑一帧
@@ -1163,6 +1162,7 @@ fn 掉帧不会吃掉ai的思考时间() {
     world.insert_resource(crate::flow::BoardGate::open());
     world.insert_resource(Time::<()>::default());
     world.insert_resource(AudioClock::default());
+    world.insert_resource(Prefs::default());
     world.insert_resource(table);
 
     // 玩家出牌，AI 进入"想"的阶段
@@ -1203,6 +1203,7 @@ fn 等声音念完才动手() {
     let mut clock = AudioClock::default();
     clock.add(0.0, 0.5); // 有人正在念牌，念到 0.5 s
     world.insert_resource(clock);
+    world.insert_resource(Prefs::default());
 
     {
         let mut t = world.resource_mut::<Table>();

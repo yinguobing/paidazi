@@ -84,22 +84,87 @@ impl Persona {
 /// * `Easy`   —— 只看向听数，同向听数的牌靠危险度挑。这就是修复有效牌
 ///   之前的真实行为，实测摸 16 张只有 27% 成牌，陪玩够用。
 /// * `Normal` —— 向听 + 有效牌 + 危险度。实测成牌率 45%，会认真做牌。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Difficulty {
-    Easy,
-    Normal,
+    /// 兔子：无害。不看有效张、不弃和、把危险度打个对折（会打危险牌），
+    /// 报听门槛也高（宁可继续改牌型）。给新手一个可以骗的对手。
+    Rabbit,
+    /// 狐狸：狡猾。向听 + 有效张 + 危险度 + 该弃和时弃和 —— 一直以来的默认档。
+    #[default]
+    Fox,
+    /// 鹰：看得远。同一套评估，但更在意安全牌（危险度加权 ×1.4）、
+    /// 报听更果断（门槛 0），防守更早。
+    Eagle,
 }
 
 impl Difficulty {
+    /// 全三档，从易到难 —— 设置里的左右键就按这个顺序循环。
+    pub const ALL: [Difficulty; 3] = [Difficulty::Rabbit, Difficulty::Fox, Difficulty::Eagle];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Difficulty::Rabbit => "兔子",
+            Difficulty::Fox => "狐狸",
+            Difficulty::Eagle => "鹰",
+        }
+    }
+
+    /// 设置文件 / 环境变量里的名字（`MJ3D_DIFFICULTY=rabbit`）
+    pub fn key(self) -> &'static str {
+        match self {
+            Difficulty::Rabbit => "rabbit",
+            Difficulty::Fox => "fox",
+            Difficulty::Eagle => "eagle",
+        }
+    }
+
+    pub fn from_key(text: &str) -> Option<Self> {
+        let text = text.trim();
+        Self::ALL.into_iter().find(|d| d.key() == text)
+    }
+
+    /// 一句话说清它是怎么打牌的（设置页那一行的说明用）。
+    ///
+    /// 用户 2026-11-23 定的口径：不用动物名重复一遍，写**行为**——
+    /// 「兔子 · 守株待兔」「狐狸 · 谨慎多疑」「鹰 · 高瞻远瞩」。
+    pub fn idiom(self) -> &'static str {
+        match self {
+            Difficulty::Rabbit => "守株待兔",
+            Difficulty::Fox => "谨慎多疑",
+            Difficulty::Eagle => "高瞻远瞩",
+        }
+    }
+
+    /// 设置里那一排的小图标（跟文字一起给出，别只放图标 —— 三个动物很容易被
+    /// 当成"桌上的三个人"，而桌上那三位是老炮/老陈/苏苏）。
+    pub fn icon(self) -> &'static str {
+        match self {
+            Difficulty::Rabbit => "textures/difficulty/rabbit.png",
+            Difficulty::Fox => "textures/difficulty/fox.png",
+            Difficulty::Eagle => "textures/difficulty/eagle.png",
+        }
+    }
+
+    /// 看不看有效张（顺带决定**允不允许弃和**）
     pub fn use_ukeire(self) -> bool {
-        matches!(self, Difficulty::Normal)
+        !matches!(self, Difficulty::Rabbit)
     }
 
     /// 报听的门槛：报听之后手牌锁死，有效张为 0 还不如继续改牌型。
     pub fn declare_min(self) -> i32 {
         match self {
-            Difficulty::Easy => 3,
-            Difficulty::Normal => 1,
+            Difficulty::Rabbit => 3,
+            Difficulty::Fox => 1,
+            Difficulty::Eagle => 0,
+        }
+    }
+
+    /// 危险度的加权：兔子不在乎（会喂牌），鹰比狐狸更怕放铳。
+    pub fn risk_scale(self) -> f64 {
+        match self {
+            Difficulty::Rabbit => 0.5,
+            Difficulty::Fox => 1.0,
+            Difficulty::Eagle => 1.4,
         }
     }
 }
@@ -386,7 +451,7 @@ fn choose_discard(
 
         // 向听数是硬门槛（上面已筛过），同向听时比有效牌，再扣危险度
         let score = pers.efficiency * full.ukeire as f64 * 0.35 + qb * 10.0
-            - pers.risk_weight * danger * 12.0;
+            - pers.risk_weight * difficulty.risk_scale() * danger * 12.0;
 
         if best.as_ref().is_none_or(|b| score > b.score) {
             best = Some(Choice {
@@ -409,9 +474,15 @@ fn choose_discard(
     // 三个旋钮：威胁够高、自己够远、手上那张"效率选择"够危险，才值得弃和。
     // 全部量过（800 局一轮）：门槛放开（只看 threat>=1）时荒庄率从 8% 涨到 15% ——
     // 人人弃和，牌墙摸完都没人胡，比放铳更糟。
+    // 鹰在"威胁还没到满"的时候就开始收手：它的弃和门槛比狐狸低一档，
+    // 也就是早一步不冲。兔子根本不弃和（`use_ukeire` 是 false）。
+    let fold_threat = match difficulty {
+        Difficulty::Eagle => FOLD_THREAT * 0.8,
+        _ => FOLD_THREAT,
+    };
     if difficulty.use_ukeire()
-        && pers.risk_weight >= FOLD_PERSONA_MIN_RISK
-        && danger_table.threat_total() >= FOLD_THREAT
+        && pers.risk_weight * difficulty.risk_scale() >= FOLD_PERSONA_MIN_RISK
+        && danger_table.threat_total() >= fold_threat
         && min_shanten >= 1
         && best.as_ref().is_some_and(|b| b.danger >= FOLD_TRIGGER)
     {
@@ -829,14 +900,14 @@ mod tests {
     fn 换掉对手暗牌不改变决策() {
         let g = game();
         assert!(matches!(g.pending, Some(Pending::Turn { seat: 0, .. })));
-        let a = choose_turn_action(&g, 0, Persona::Susu, Difficulty::Normal);
+        let a = choose_turn_action(&g, 0, Persona::Susu, Difficulty::Fox);
 
         // Game 没实现 Clone：拿同一副牌重开一局，再对调两家暗牌
         let mut other = game();
         let (h1, h2) = (other.players[1].hand, other.players[2].hand);
         other.players[1].hand = h2;
         other.players[2].hand = h1;
-        let b = choose_turn_action(&other, 0, Persona::Susu, Difficulty::Normal);
+        let b = choose_turn_action(&other, 0, Persona::Susu, Difficulty::Fox);
         assert_eq!(a, b, "对手暗牌换了，决策却变了 —— 有人在偷看");
     }
 }

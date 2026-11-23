@@ -93,7 +93,7 @@ fn run(
             };
             let action = match pending {
                 Pending::Turn { .. } => {
-                    choose_turn_action_with(&g, seat, persona, Difficulty::Normal, policy)
+                    choose_turn_action_with(&g, seat, persona, Difficulty::Fox, policy)
                 }
                 Pending::Claim { .. } => choose_claim(&g, seat, persona),
             };

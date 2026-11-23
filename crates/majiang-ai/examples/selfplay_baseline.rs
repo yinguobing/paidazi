@@ -29,7 +29,7 @@ fn main() {
             .map(|n| SeatSpec::new(*n))
             .collect();
         let mut g = Game::new(Rules::shanxi(), mixed, seats, 0);
-        auto_play(&mut g, &|_| Persona::Laochen, Difficulty::Normal, 5000).expect("自播不应卡死");
+        auto_play(&mut g, &|_| Persona::Laochen, Difficulty::Fox, 5000).expect("自播不应卡死");
         events += g.log.len();
 
         let declared: Vec<usize> = g

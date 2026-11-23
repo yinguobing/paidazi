@@ -2,7 +2,7 @@
 
 use bevy::prelude::*;
 
-use majiang_ai::{Difficulty, Persona, choose_claim, choose_turn_action};
+use majiang_ai::{Persona, choose_claim, choose_turn_action};
 use majiang_core::engine::{Game, Pending, Phase};
 use majiang_core::hand::evaluate_discard;
 use majiang_core::tile::Tile;
@@ -202,6 +202,10 @@ pub fn ai_driver(
     clock: Res<AudioClock>,
     mut table: ResMut<Table>,
     gate: Res<crate::flow::BoardGate>,
+    // 难度：设置页里选的（`Settings.difficulty`）优先，没选过就用
+    // `MJ3D_DIFFICULTY` / 默认的狐狸。以前这里写死 `Difficulty::Fox`，
+    // 于是 AI 只有一档可玩。
+    prefs: Res<Prefs>,
     mut auto_wait: Local<f32>,
 ) {
     // `MJ3D_AUTOPLAY` 自播：一局打完停 2.5 秒就开下一局。
@@ -244,9 +248,15 @@ pub fn ai_driver(
         table.pace_key = Some(key);
         let persona = persona_of(seat);
         let action = match &pending {
-            Pending::Turn { .. } => {
-                choose_turn_action(&table.game, seat, persona, Difficulty::Normal)
-            }
+            Pending::Turn { .. } => choose_turn_action(
+                &table.game,
+                seat,
+                persona,
+                prefs
+                    .0
+                    .difficulty
+                    .unwrap_or_else(|| crate::tuning::tuning().difficulty),
+            ),
             Pending::Claim { .. } => choose_claim(&table.game, seat, persona),
         };
         let kind = pacing::classify(&action, &pending);

@@ -27,6 +27,7 @@
 | `MJ3D_AI_DELAY_MS` | ✅ 设置「节奏」（已有） |
 | `MJ3D_HINT` | ✅ 设置「听牌提示」（已有） |
 | `MJ3D_FPS_CAP` | ✅ 设置「帧率上限」（2026-11-20 新增，60 / 120 / 不限制，存盘） |
+| `MJ3D_DIFFICULTY` | ✅ 设置「电脑难度」（2026-11-23 新增，`rabbit` / `fox` / `eagle`；设置页里切的会存盘并盖过它） |
 | `MJ3D_ANIM_SCALE` | ❌ 留 env。代码里就写着"验收用的"：动画倍率一改，牌声和动画就错拍 |
 | `MJ3D_AMB_LAYERS` | ❌ 留 env。这是美术层的点单（`insects` / `leaves` / `stream`），玩家要的是一个音量 |
 | `MJ3D_DRAW_PAUSE_MS` | ❌ 留 env。摸牌前的停顿属于节奏的一部分，已经被「节奏」间接覆盖 |

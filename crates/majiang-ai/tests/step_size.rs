@@ -37,7 +37,7 @@ fn 一次动作最多推进一步() {
             let seat = pending.acting_seat();
             let persona = Persona::for_seat(seat);
             let action = match pending {
-                Pending::Turn { .. } => choose_turn_action(&g, seat, persona, Difficulty::Normal),
+                Pending::Turn { .. } => choose_turn_action(&g, seat, persona, Difficulty::Fox),
                 Pending::Claim { .. } => choose_claim(&g, seat, persona),
             };
             let before = g.log.len();

@@ -21,6 +21,8 @@ pub struct Settings {
     pub hint: Option<crate::hint::Hint>,
     /// 帧率上限（60 / 120 / 0 = 不封顶）。笔记本上封住能明显降温。
     pub fps_cap: Option<f32>,
+    /// 电脑难度（兔子 / 狐狸 / 鹰）。`None` = 没调过，用 `MJ3D_DIFFICULTY` 或默认（狐狸）。
+    pub difficulty: Option<majiang_ai::Difficulty>,
 }
 
 impl Settings {
@@ -43,6 +45,7 @@ impl Settings {
                 "ambience_volume" => s.ambience_volume = Self::number(value),
                 "hint" => s.hint = Some(crate::hint::Hint::parse(Some(value))),
                 "fps_cap" => s.fps_cap = Self::number(value),
+                "difficulty" => s.difficulty = majiang_ai::Difficulty::from_key(value),
                 _ => {}
             }
         }
@@ -76,6 +79,9 @@ impl Settings {
         }
         if let Some(v) = self.fps_cap {
             out.push_str(&format!("fps_cap={v:.0}\n"));
+        }
+        if let Some(d) = self.difficulty {
+            out.push_str(&format!("difficulty={}\n", d.key()));
         }
         if let Some(hint) = self.hint {
             let name = match hint {
@@ -134,9 +140,30 @@ mod tests {
             ambience_volume: Some(0.55),
             hint: Some(crate::hint::Hint::Full),
             fps_cap: Some(120.0),
+            difficulty: Some(majiang_ai::Difficulty::Eagle),
         };
         assert_eq!(Settings::parse(&s.to_text()), s);
         assert!(!Settings::default().to_text().contains("ai_delay"));
+    }
+
+    /// 难度要能存能读：设置页里左右键切完，下次启动还是那一档。
+    #[test]
+    fn 难度存得下读得回() {
+        use majiang_ai::Difficulty;
+        for d in Difficulty::ALL {
+            let s = Settings {
+                difficulty: Some(d),
+                ..Default::default()
+            };
+            let back = Settings::parse(&s.to_text());
+            assert_eq!(back.difficulty, Some(d), "{} 没能往返", d.key());
+        }
+        // 手写坏了就当没设（回落到环境变量/默认）
+        assert_eq!(Settings::parse("difficulty=dragon").difficulty, None);
+        assert_eq!(
+            Settings::parse("difficulty=eagle").difficulty,
+            Some(Difficulty::Eagle)
+        );
     }
 
     /// 音量/提示档位也要能存能读（手改坏了就按默认）。

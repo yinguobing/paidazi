@@ -272,7 +272,7 @@ mod tests {
             let action = match pending {
                 Pending::Turn { .. } => {
                     use majiang_ai::choose_turn_action;
-                    choose_turn_action(&g, seat, Persona::Laochen, Difficulty::Normal)
+                    choose_turn_action(&g, seat, Persona::Laochen, Difficulty::Fox)
                 }
                 Pending::Claim { .. } => {
                     use majiang_ai::choose_claim;
@@ -355,7 +355,7 @@ mod tests {
         let seats = seats();
         let mut g = Game::new(Rules::taiyuan(), 99, seats, 1);
         g.start();
-        auto_play(&mut g, &|_| Persona::Susu, Difficulty::Normal, 5000).expect("自播");
+        auto_play(&mut g, &|_| Persona::Susu, Difficulty::Fox, 5000).expect("自播");
         let mut rec = Record::new(99, 1, 0, "taiyuan");
         rec.hash = g.state_hash();
         // 从引擎日志里恢复动作是不可能的（日志只有事件），所以这里只验证

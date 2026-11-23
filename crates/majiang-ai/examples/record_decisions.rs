@@ -80,7 +80,7 @@ fn main() {
                     &g,
                     seat,
                     Persona::for_seat(seat),
-                    Difficulty::Normal,
+                    Difficulty::Fox,
                     policy,
                 ),
                 Pending::Claim { .. } => choose_claim(&g, seat, Persona::for_seat(seat)),

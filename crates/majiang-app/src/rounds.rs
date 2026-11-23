@@ -233,8 +233,7 @@ mod tests {
                 .collect();
             let mut g = Game::new(Rules::shanxi(), seed, seats, dealer);
             g.circle = circle;
-            auto_play(&mut g, &|_| Persona::Laochen, Difficulty::Normal, 5000)
-                .expect("自播不该卡住");
+            auto_play(&mut g, &|_| Persona::Laochen, Difficulty::Fox, 5000).expect("自播不该卡住");
 
             let scores: Vec<i32> = g.players.iter().map(|p| p.score).collect();
             assert_eq!(

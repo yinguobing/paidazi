@@ -76,7 +76,7 @@ fn main() {
             let seat = pending.acting_seat();
             let persona = persona_of(seat);
             let action = match pending {
-                Pending::Turn { .. } => choose_turn_action(&g, seat, persona, Difficulty::Normal),
+                Pending::Turn { .. } => choose_turn_action(&g, seat, persona, Difficulty::Fox),
                 Pending::Claim { .. } => choose_claim(&g, seat, persona),
             };
             let batch = g.act(seat, action).expect("合法动作");

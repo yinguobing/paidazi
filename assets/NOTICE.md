@@ -119,6 +119,21 @@
   截了其中一段"布擦过桌面"的起伏，低通 3.5 kHz 去掉嘶声、加了 0.12 s 起音 / 0.3 s 收尾的
   包络，单声道化并把整体响度压到 -26 dB（比洗牌轻一档，不抢牌声）。
 
+## 难度图标（CC BY 3.0）
+
+设置页「电脑难度」那三个动物剪影：`assets/textures/difficulty/{rabbit,fox,eagle}.png`，
+来自 <https://game-icons.net>，由 `tools/gen-difficulty-icons.py` 下载、单色化、
+染成象牙色（512×512，透明底）。原图为**黑底白形**，脚本按亮度取遮罩。
+
+| 图标 | 作者 | 原图 |
+|---|---|---|
+| 兔子 | Delapouite | <https://game-icons.net/1x1/delapouite/rabbit.html> |
+| 狐狸 | Lorc | <https://game-icons.net/1x1/lorc/fox-head.html> |
+| 鹰 | Delapouite | <https://game-icons.net/1x1/delapouite/eagle-head.html> |
+
+**CC BY 3.0**（署名即可商用）——作者与出处如上，就是署名要的那一笔。
+游戏里不出现这些文件名，署名放在「关于 → 素材」那一页。
+
 ## 环境声（ElevenLabs 音效库）
 
 夜里院子那层氛围声（虫鸣、风过草木、远处水声）用的是
