@@ -13,7 +13,20 @@ use serde_json::Value;
 
 #[test]
 fn 自播一百局与基线逐项一致() {
-    let raw = include_str!("fixtures/selfplay-baseline.json");
+    check(include_str!("fixtures/selfplay-baseline.json"), "shanxi");
+}
+
+/// 扣点子（本作默认）另有一份基线：点数门槛、一包三这些规矩会把整局的行为带偏，
+/// 拿番制那份基线当参照是不对的。
+#[test]
+fn 自播一百局与扣点子基线逐项一致() {
+    check(
+        include_str!("fixtures/selfplay-baseline-koudian.json"),
+        "koudian",
+    );
+}
+
+fn check(raw: &str, rule_key: &str) {
     let want: Value = serde_json::from_str(raw).expect("基线是合法 JSON");
     let games = want["games"].as_u64().expect("有局数") as usize;
 
@@ -34,7 +47,8 @@ fn 自播一百局与基线逐项一致() {
             .iter()
             .map(|n| SeatSpec::new(*n))
             .collect();
-        let mut g = Game::new(Rules::shanxi(), mixed, seats, 0);
+        let rules = Rules::preset(rule_key).unwrap_or_else(|| panic!("不认识 {rule_key}"));
+        let mut g = Game::new(rules, mixed, seats, 0);
         auto_play(&mut g, &|_| Persona::Laochen, Difficulty::Fox, 5000).expect("自播不应卡死");
         events += g.log.len();
 
@@ -76,6 +90,7 @@ fn 自播一百局与基线逐项一致() {
     }
 
     let got = serde_json::json!({
+        "rule": rule_key,
         "note": "自播 100 局的整数计数基线。改 AI/规则之后重跑 examples/selfplay_baseline.rs 并提交。",
         "games": games,
         "draws": draws,

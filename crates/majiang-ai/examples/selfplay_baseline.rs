@@ -3,13 +3,18 @@
 //! 只在**有意**改变 AI 或规则之后跑：跑完把文件一起提交，让"基线变了"这件事
 //! 留在提交里，而不是被人悄悄改掉。
 //!
-//!     cargo run -q --release -p majiang-ai --example selfplay_baseline
+//!     cargo run -q --release -p majiang-ai --example selfplay_baseline            # 番制山西
+//!     cargo run -q --release -p majiang-ai --example selfplay_baseline -- koudian # 扣点子（默认）
 
 use majiang_ai::{Difficulty, Persona, auto_play};
 use majiang_core::engine::{Game, RoundResult, SeatSpec};
 use majiang_core::rules::{Rules, is_quemen};
 
 fn main() {
+    let rule_key = std::env::args()
+        .nth(1)
+        .unwrap_or_else(|| "shanxi".to_string());
+    let rules = Rules::preset(&rule_key).unwrap_or_else(|| panic!("不认识的规矩 {rule_key}"));
     let games = 100usize;
     let mut draws = 0;
     let mut wins = 0;
@@ -28,7 +33,7 @@ fn main() {
             .iter()
             .map(|n| SeatSpec::new(*n))
             .collect();
-        let mut g = Game::new(Rules::shanxi(), mixed, seats, 0);
+        let mut g = Game::new(rules.clone(), mixed, seats, 0);
         auto_play(&mut g, &|_| Persona::Laochen, Difficulty::Fox, 5000).expect("自播不应卡死");
         events += g.log.len();
 
@@ -70,6 +75,7 @@ fn main() {
     }
 
     let got = serde_json::json!({
+        "rule": rule_key,
         "note": "自播 100 局的整数计数基线。改 AI/规则之后重跑 examples/selfplay_baseline.rs 并提交。",
         "games": games,
         "draws": draws,
@@ -83,10 +89,13 @@ fn main() {
         "declaredDealtIn": declared_dealt_in,
         "events": events,
     });
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/selfplay-baseline.json"
-    );
+    let file = if rule_key == "shanxi" {
+        "selfplay-baseline.json"
+    } else {
+        "selfplay-baseline-koudian.json"
+    };
+    let path = format!("{}/tests/fixtures/{file}", env!("CARGO_MANIFEST_DIR"));
+    let path = path.as_str();
     std::fs::write(path, serde_json::to_string_pretty(&got).unwrap() + "\n").expect("写基线");
     println!("{path}\n{got}");
 }

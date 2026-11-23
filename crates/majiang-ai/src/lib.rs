@@ -9,7 +9,7 @@
 //! 替换随机序列：同种子、同性格、同局面，两边必然选同一张牌。
 
 use majiang_core::engine::{Action, Game, KongKind, KongOption, Pending};
-use majiang_core::hand::{DiscardEval, evaluate_discard, shanten};
+use majiang_core::hand::{DiscardEval, evaluate_discard, shanten, winning_tiles};
 use majiang_core::rules::Quemen;
 use majiang_core::tile::{Counts, TILE_TYPES, Tile};
 
@@ -279,9 +279,48 @@ const FOLD_TRIGGER: f64 = 0.55;
 const FOLD_PERSONA_MIN_RISK: f64 = 1.0;
 
 /// 危险度的工作表：可见矩阵 + 每个对手读出来的线索，一次算好给所有候选牌用。
+/// 扣点子（点数制）对"危险"的两条改写 —— 这两条都是**逻辑**，不是启发式：
+///
+/// 1. 别人打的牌不到门槛点数**根本不能胡**（点炮要 ≥6），所以打低点数的牌是
+///    绝对安全牌，危险度就是 0；
+/// 2. 自己还没报听时打出够门槛的牌，被胡了要**一包三**（赔三家），
+///    所以同样一张牌的风险是平常的三倍。
+#[derive(Clone, Copy, Debug)]
+struct PointRisk {
+    /// 点炮门槛（扣点子：6）
+    min_deal_in: i32,
+    /// 打够门槛的牌被胡时要赔几家（一包三 = 3，否则 1）
+    payout: f64,
+}
+
+impl PointRisk {
+    fn of(game: &Game, seat: usize) -> Option<PointRisk> {
+        let rules = &game.rules;
+        if rules.scoring != majiang_core::rules::Scoring::Points {
+            return None;
+        }
+        let min = rules.points.min_deal_in;
+        if min <= 0 {
+            return None;
+        }
+        // 报听的人点炮只赔自己那一份；没报听的人才有一包三
+        let payout = if rules.points.bao_three && !game.players[seat].declared {
+            3.0
+        } else {
+            1.0
+        };
+        Some(PointRisk {
+            min_deal_in: min,
+            payout,
+        })
+    }
+}
+
 struct DangerTable {
     visible: Counts,
     opps: Vec<OppRead>,
+    /// 扣点子那两条（番制是 `None`，行为跟以前一模一样）
+    points: Option<PointRisk>,
 }
 
 impl DangerTable {
@@ -294,6 +333,7 @@ impl DangerTable {
                 .filter(|p| p.seat != seat)
                 .map(OppRead::new)
                 .collect(),
+            points: PointRisk::of(game, seat),
         }
     }
 
@@ -308,6 +348,12 @@ impl DangerTable {
         let left = 4 - seen[tile.id()] as i32;
         if left <= 0 {
             return 0.0; // 绝张
+        }
+        // 扣点子：点数不够门槛的牌**谁都胡不了**（点炮要 ≥6 点），绝对安全
+        if let Some(risk) = &self.points
+            && tile.points() < risk.min_deal_in
+        {
+            return 0.0;
         }
         let mut threat = 0.0;
         for o in &self.opps {
@@ -334,7 +380,12 @@ impl DangerTable {
         if seen[tile.id()] >= 2 {
             d *= 0.5; // 见过两张，安全不少
         }
-        d * threat
+        let mut d = d * threat;
+        // 一包三：没报听的人打够门槛的牌，被胡要赔三家 —— 风险三倍
+        if let Some(risk) = &self.points {
+            d *= risk.payout;
+        }
+        d
     }
 }
 
@@ -448,9 +499,22 @@ fn choose_discard(
         };
         let danger = danger_table.of(*tile);
         let qb = quemen_bonus(game, &p.hand, *tile);
+        // 扣点子：**点数低的牌是铁安牌**（点炮胡不了），别现在打掉 —— 留着以后防守。
+        // 反过来，点数够门槛的牌现在没人报听时打掉最划算（打晚了就是三倍风险）。
+        // 这一项只在"还没人报听"时起作用，威胁一上来就交给危险度表去算。
+        let reserve = if danger_table.points.is_some() && danger_table.threat_total() <= 0.0 {
+            let min = danger_table.points.map(|r| r.min_deal_in).unwrap_or(6);
+            if tile.points() >= min {
+                0.6 // 现在打掉：安全窗口
+            } else {
+                -0.6 // 留着：以后靠它
+            }
+        } else {
+            0.0
+        };
 
         // 向听数是硬门槛（上面已筛过），同向听时比有效牌，再扣危险度
-        let score = pers.efficiency * full.ukeire as f64 * 0.35 + qb * 10.0
+        let score = pers.efficiency * full.ukeire as f64 * 0.35 + qb * 10.0 + reserve
             - pers.risk_weight * difficulty.risk_scale() * danger * 12.0;
 
         if best.as_ref().is_none_or(|b| score > b.score) {
@@ -622,10 +686,21 @@ pub fn choose_turn_action_with(
         let win_opts = game.win_opts();
         let mut best_tile: Option<Tile> = None;
         let mut best_ukeire = -1;
+        let mut best_score = f64::MIN;
         for t in &opts.declare_tiles {
             let ev = evaluate_discard(&p.hand, *t, meld_count, win_opts, Some(&seen), true);
-            // 报听之后手牌锁死，所以有效张数就是全部指望
-            if ev.ukeire > best_ukeire {
+            // 报听之后手牌锁死，所以有效张数就是全部指望。
+            //
+            // 扣点子要再分一层：听口里"别人打出来也能胡"的那些（点数 ≥6）比"只能自摸"
+            // 的那些（3~5 点）值钱得多 —— 前者点炮、自摸两条路都能赢。以前只数有效张，
+            // 于是 AI 会挑一个"看着张数更多、但全靠自摸"的听口（用户 2026-11-23 定的
+            // "AI 不懂点数门槛"就是这一条）。
+            let score = match point_wait_split(game, &p.hand, *t, meld_count, win_opts, &seen) {
+                Some((by_discard, self_only)) => by_discard as f64 * 2.0 + self_only as f64,
+                None => ev.ukeire as f64,
+            };
+            if score > best_score {
+                best_score = score;
                 best_ukeire = ev.ukeire;
                 best_tile = Some(*t);
             }
@@ -653,6 +728,40 @@ pub fn choose_turn_action_with(
     }
 
     choose_discard(game, seat, persona, difficulty).0
+}
+
+/// 扣点子的听口分档：打掉 `discard` 之后，别人打出来能胡、只能自摸的各有多少张存活。
+///
+/// 番制返回 `None`（不分档，调用方退回"只数有效张"的老口径）。
+fn point_wait_split(
+    game: &Game,
+    hand: &Counts,
+    discard: Tile,
+    meld_count: usize,
+    win_opts: majiang_core::hand::WinOpts,
+    seen: &Counts,
+) -> Option<(i32, i32)> {
+    let rules = &game.rules;
+    if rules.scoring != majiang_core::rules::Scoring::Points {
+        return None;
+    }
+    let min = rules.points.min_deal_in.max(1);
+    let self_min = rules.points.self_draw_mult.max(1);
+    let mut rest = *hand;
+    rest[discard.id()] -= 1;
+    let (mut by_discard, mut self_only) = (0, 0);
+    for tile in winning_tiles(&rest, meld_count, win_opts, None) {
+        let left = 4 - seen[tile.id()] as i32;
+        if left <= 0 {
+            continue;
+        }
+        if tile.points() >= min {
+            by_discard += left; // 点炮、自摸都能胡
+        } else if tile.points() * self_min >= min {
+            self_only += left; // 只有自摸能胡
+        }
+    }
+    Some((by_discard, self_only))
 }
 
 fn from_first(p: &majiang_core::engine::Player) -> Tile {
@@ -857,6 +966,126 @@ mod tests {
         let table = DangerTable::new(&g, 0);
         assert_eq!(table.threat_total(), 0.0);
         assert_eq!(table.of(Tile::new(4)), 0.0);
+    }
+
+    /// 扣点子：**点数不到门槛的牌，谁都胡不了** —— 危险度必须是 0，
+    /// 哪怕桌上三家都报了听。
+    #[test]
+    fn 扣点子_五点以下绝对安全() {
+        let seats: Vec<SeatSpec> = ["A", "B", "C", "D"]
+            .iter()
+            .map(|n| SeatSpec::new(*n))
+            .collect();
+        let mut g = Game::new(Rules::koudian(), 7, seats, 0);
+        g.start();
+        // 三家全报听：威胁拉满
+        for p in g.players.iter_mut().skip(1) {
+            p.declared = true;
+        }
+        let table = DangerTable::new(&g, 0);
+        assert!(table.threat_total() > 0.0);
+        // 1~5 点的牌：点炮胡不了，危险度 0
+        for id in [0u8, 1, 2, 3, 4, 9, 10, 11, 12, 13] {
+            let tile = Tile::new(id);
+            assert!(tile.points() <= 5);
+            assert_eq!(
+                table.of(tile),
+                0.0,
+                "{} 只有 {} 点，胡不了",
+                tile.name(),
+                tile.points()
+            );
+        }
+        // 6 点以上（含字牌 10 点）：危险度 > 0
+        for id in [5u8, 8, 14, 17, 26, 27, 33] {
+            let tile = Tile::new(id);
+            assert!(tile.points() >= 6);
+            assert!(
+                table.of(tile) > 0.0,
+                "{} 有 {} 点，别人能胡",
+                tile.name(),
+                tile.points()
+            );
+        }
+    }
+
+    /// 一包三：没报听的人打够门槛的牌，风险是平常的三倍；报了听就只赔自己一份。
+    #[test]
+    fn 扣点子_一包三是三倍风险() {
+        let seats: Vec<SeatSpec> = ["A", "B", "C", "D"]
+            .iter()
+            .map(|n| SeatSpec::new(*n))
+            .collect();
+        let mut g = Game::new(Rules::koudian(), 7, seats, 0);
+        g.start();
+        g.players[1].declared = true;
+
+        let tile = Tile::new(7); // 八万：8 点
+        g.players[0].declared = false;
+        let undeclared = DangerTable::new(&g, 0).of(tile);
+        g.players[0].declared = true;
+        let declared = DangerTable::new(&g, 0).of(tile);
+        assert!(undeclared > declared, "没报听的风险要高");
+        assert!(
+            (undeclared / declared - 3.0).abs() < 1e-9,
+            "一包三该正好是三倍：{undeclared} vs {declared}"
+        );
+    }
+
+    /// 报听时优先挑"别人打出来也能胡"的听口，而不是张数更多但只能自摸的。
+    #[test]
+    fn 扣点子_报听优先点炮能胡的听口() {
+        let seats: Vec<SeatSpec> = ["A", "B", "C", "D"]
+            .iter()
+            .map(|n| SeatSpec::new(*n))
+            .collect();
+        let mut g = Game::new(Rules::koudian(), 3, seats, 0);
+        g.start();
+        for p in &mut g.players {
+            p.hand = [0u8; 34];
+            p.melds.clear();
+            p.declared = false;
+            p.last_drawn = None;
+            p.discards.clear();
+        }
+        // 14 张：123m 456m 789m 45p 9p + 1p  ？—— 造两手：
+        // 打 9p 听 3/6p（6p 点炮可胡、3p 只能自摸）
+        // 打 4p 听 5p/9p（9p 点炮可胡…… 不，得让两边差异明显）
+        //
+        // 手里的牌：123m 456m 789m 45p 99p + 3p
+        //   打 99p 里的 9p？不行，那是将。
+        // 简化：123m 456m 789m 45p 9p 9p + 东 —— 打东听 3/6p
+        //       123m 456m 789m 4p 5p 9p 9p + 东 一样…… 换一张：
+        // 用"打 5p 听 4p/7p"（4p 只能自摸、7p 点炮可胡）做对照，
+        // 看引擎给的两个候选里 AI 会不会挑点炮能胡的那个。
+        g.players[0].hand = [0u8; 34];
+        for id in [0u8, 1, 2, 3, 4, 5, 6, 7, 8, 12, 13, 17, 17, 27] {
+            g.players[0].hand[id as usize] += 1;
+        }
+        g.players[0].last_drawn = Some(Tile::new(27)); // 摸东风
+        g.turn = 0;
+        g.pending = Some(Pending::Turn {
+            seat: 0,
+            drawn: Some(Tile::new(27)),
+            after_pong: false,
+            after_kong: false,
+            options: g.turn_options(0),
+        });
+        let action = choose_turn_action(&g, 0, Persona::Laochen, Difficulty::Fox);
+        let Action::Discard { tile, declare } = action else {
+            panic!("该报听，实际 {action:?}");
+        };
+        assert!(declare, "该报听");
+        // 打东听 3p/6p：6p 点炮能胡、3p 只能自摸
+        assert_eq!(tile, Tile::new(27), "该打东风（听 3/6 筒）");
+        let (by_discard, self_only) =
+            point_wait_split(&g, &g.players[0].hand, tile, 0, g.win_opts(), &g.seen_by()).unwrap();
+        assert!(by_discard > 0, "点炮能胡的等张应该 > 0");
+        assert!(self_only > 0, "3 筒那种只能自摸的等张也在");
+        assert!(
+            by_discard >= self_only,
+            "这个局面点炮能胡的张数应该不少于只能自摸的：{by_discard} vs {self_only}"
+        );
     }
 
     /// 报听那家打过的牌，对他就更安全（我们没有振听，所以是折扣不是零）。

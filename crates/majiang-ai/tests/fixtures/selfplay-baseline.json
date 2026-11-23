@@ -9,6 +9,7 @@
   "note": "自播 100 局的整数计数基线。改 AI/规则之后重跑 examples/selfplay_baseline.rs 并提交。",
   "qinglong": 0,
   "quemen": 41,
+  "rule": "shanxi",
   "selfDraws": 26,
   "wins": 94
 }
