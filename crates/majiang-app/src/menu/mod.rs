@@ -501,9 +501,10 @@ pub fn setting_value(act: MenuAct, settings: &MenuSettings, rule: usize) -> Stri
         // （不给设置文件时，桌面上的确会提示"在等哪几张"）。以前菜单按 Off 显示，
         // 玩家会以为提示是关的 —— 用户 2026-11-21 就说过"听牌提示我好像从没见过"。
         MenuAct::HintCycle => hint_name(settings.inner.hint.unwrap_or_default()).to_string(),
-        // 难度这一行**只放图标**（用户 2026-11-23："难度不再需要动物名字"），
-        // 右栏文字留空；行为那句在下面的说明行里（见 `setting_explain`）。
-        MenuAct::DifficultyCycle => String::new(),
+        // 难度这一行：**动物图标 + 一句行为**（用户 2026-11-23："兔子图标 守株待兔"）。
+        // 图标由 `sync_difficulty_icon` 换，文字在这里出 —— 两者读同一个
+        // `settings.difficulty()`，不会各说各的。
+        MenuAct::DifficultyCycle => settings.difficulty().idiom().to_string(),
         MenuAct::FpsCycle => fps_name(settings.inner.fps_cap.unwrap_or_else(default_fps)),
         _ => {
             let _ = rule;
@@ -894,9 +895,7 @@ pub fn setting_explain(act: MenuAct) -> &'static str {
         MenuAct::HintCycle => "报听之后在等哪张牌；默认关，开了才看得见",
         // 三档的"行为特征"一次说全：这一行是整页宽，放得下。
         // 用用户 2026-11-23 定的口径（不重复动物名，写它怎么打）。
-        // 分隔符用 `·`：全角竖线「｜」不在字体子集里（它被记进 `LOG_ONLY` 了），
-        // 照抄会画成空格 —— 截图里量出来的。
-        MenuAct::DifficultyCycle => "守株待兔 · 谨慎多疑 · 眼观六路 —— ←→ 换一档",
+        MenuAct::DifficultyCycle => "←→ 换一档：越往右越会算、越会防守",
         MenuAct::FpsCycle => "封住帧率降温；120 更顺滑，也更费电",
         MenuAct::ResetAll => "把上面这些恢复成出厂值",
         _ => "↑↓ 选择 · ←→ 调值 · Enter 确认 · Esc 返回",
@@ -1137,14 +1136,18 @@ mod tests {
         adjust(MenuAct::DifficultyCycle, -1, &mut s, &mut c);
         assert_eq!(s.difficulty(), Difficulty::Eagle);
         // 读数：「狐狸 · 谨慎多疑」——名字加一句行为，玩家才知道这一档在干嘛
-        s.inner.difficulty = Some(Difficulty::Fox);
-        // 难度这一行**只放图标**（用户 2026-11-23："难度不再需要动物名字"）：
-        // 右栏文字留空，行为那句在页面底部的说明行里
-        assert_eq!(setting_value(MenuAct::DifficultyCycle, &s, 0), "");
+        // 难度这一行是**图标 + 行为**（用户 2026-11-23："兔子图标 守株待兔"）：
+        // 文字只写行为，不重复动物名
+        for (d, want) in [
+            (Difficulty::Rabbit, "守株待兔"),
+            (Difficulty::Fox, "谨慎多疑"),
+            (Difficulty::Eagle, "眼观六路"),
+        ] {
+            s.inner.difficulty = Some(d);
+            assert_eq!(setting_value(MenuAct::DifficultyCycle, &s, 0), want);
+        }
         let explain = setting_explain(MenuAct::DifficultyCycle);
-        assert!(explain.contains("守株待兔"), "{explain}");
-        assert!(explain.contains("谨慎多疑"), "{explain}");
-        assert!(explain.contains("眼观六路"), "{explain}");
+        assert!(explain.contains("换一档"), "{explain}");
         // 三个图标各自有文件（界面里那行直接 load 它们）
         for d in Difficulty::ALL {
             assert!(

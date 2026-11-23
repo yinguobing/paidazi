@@ -760,36 +760,47 @@ fn spawn_text(
                                     BackgroundColor(BRASS.with_alpha(0.55)),
                                 ));
                             });
-                            // 行内图标：只有「电脑难度」那一行显示（`Display` 由
-                            // `sync_difficulty_icon` 按当前难度切），别的行一直藏着。
-                            // 三档**只给图标**（用户 2026-11-23："难度不再需要动物名字"），
-                            // 行为那句写在页面底部的说明行里。
-                            row.spawn((
-                                MenuRowIcon { page, row: idx },
-                                ImageNode::new(assets.difficulty[1].clone()),
-                                Node {
-                                    width: px(26),
-                                    height: px(26),
-                                    margin: UiRect::left(px(6)),
-                                    display: Display::None,
-                                    ..default()
-                                },
-                            ));
-                            row.spawn((
-                                MenuRowPart {
-                                    page,
-                                    row: idx,
-                                    kind: RowPart::Value,
-                                },
-                                Text::new(""),
-                                small.clone(),
-                                TextColor(DIM),
-                                TextLayout::new(Justify::Left, LineBreak::WordBoundary),
-                                Node {
-                                    width: px(130),
-                                    ..default()
-                                },
-                            ));
+                            // 右栏 = **固定 130 px 的一个盒子**：里面先放图标（只有
+                            // 「电脑难度」那一行显示）再放读数。
+                            //
+                            // 为什么要有这个盒子：整行是 `justify_content: Center` 的，
+                            // 行内容一变宽，**整行就跟着左移** —— 难度行多出一个图标，
+                            // 「电脑难度」这四个字就比别的行左了 22 px（用户 2026-11-23 报的）。
+                            // 把图标塞进这个定宽盒子里，行内容的宽度对所有行都一样了。
+                            row.spawn(Node {
+                                width: px(130),
+                                height: percent(100.0),
+                                align_items: AlignItems::Center,
+                                column_gap: px(6),
+                                ..default()
+                            })
+                            .with_children(|value| {
+                                value.spawn((
+                                    MenuRowIcon { page, row: idx },
+                                    ImageNode::new(assets.difficulty[1].clone()),
+                                    Node {
+                                        width: px(26),
+                                        height: px(26),
+                                        display: Display::None,
+                                        ..default()
+                                    },
+                                ));
+                                value.spawn((
+                                    MenuRowPart {
+                                        page,
+                                        row: idx,
+                                        kind: RowPart::Value,
+                                    },
+                                    Text::new(""),
+                                    small.clone(),
+                                    TextColor(DIM),
+                                    TextLayout::new(Justify::Left, LineBreak::WordBoundary),
+                                    Node {
+                                        flex_grow: 1.0,
+                                        ..default()
+                                    },
+                                ));
+                            });
                         } else {
                             row.spawn((
                                 MenuRowPart {
