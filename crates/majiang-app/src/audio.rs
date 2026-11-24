@@ -172,14 +172,21 @@ struct SeatVoice {
     ting: Clip,
 }
 
-/// 座位 → 音色，顺序跟 `play::SEAT_NAMES` 一致（0 是你、1 老炮、2 苏苏、3 老陈）。
+/// 座位 → 音色目录，顺序跟 `play::SEAT_NAMES` 一致（0 是你、1 老炮、2 苏苏、3 陈老师）。
 ///
-/// 素材来自 JS 仓库 `web/player-voices/`，Qwen3-TTS 离线生成，每套音色有标签：
-/// vivian 女声·标准、serena 女声·轻柔、dylan 男声·北京话、eric 男声·四川话。
+/// 2026-11-24 换过一轮（用户定的）：
 ///
-/// 2026-11-18 用户要求把老炮和苏苏的调过来：老炮（凶、爱碰爱杠）配北京话男声，
-/// 苏苏（算得清、嘴上装弱）配轻柔女声 —— 原来这一对是反的。
-const VOICE_BY_SEAT: [&str; 4] = ["vivian", "dylan", "serena", "eric"];
+/// | 座位 | 谁 | 音色 | 声源 |
+/// |---|---|---|---|
+/// | 0 | 你 | `vivian` | qwen3（保留：你不是"角色"，只是播报） |
+/// | 1 | 老炮 | `tide` | DeepSeek TTS |
+/// | 2 | 苏苏 | `stella` | DeepSeek TTS |
+/// | 3 | 陈老师 | `tide-low` | DeepSeek TTS，**烘的时候已放慢 10%** |
+///
+/// 为什么三个人换成 DeepSeek：AI 的念牌音和台词必须是**同一个人**。以前念牌是
+/// qwen3 克隆、台词是云端 tide/stella，同一个老炮两副嗓子。现在两边同源。
+/// 陈老师那 10% 在烘焙时做掉（`tools/bake-callouts.py`），运行时按原速播。
+const VOICE_BY_SEAT: [&str; 4] = ["vivian", "tide", "stella", "tide-low"];
 
 impl VoiceBank {
     pub fn load(asset_server: &AssetServer) -> Self {
@@ -965,9 +972,9 @@ mod tests {
             table,
             vec![
                 ("你", "vivian"),
-                ("老炮", "dylan"),
-                ("苏苏", "serena"),
-                ("陈老师", "eric")
+                ("老炮", "tide"),
+                ("苏苏", "stella"),
+                ("陈老师", "tide-low")
             ]
         );
     }

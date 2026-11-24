@@ -73,6 +73,21 @@
 
 ## 念牌音（AI 生成，本项目自有）
 
+> **2026-11-24 改过一次**：三个 AI 座位的念牌音换成 **DeepSeek TTS** 重新烘
+> （`tools/bake-callouts.py`），因为 AI 的念牌音和台词必须是同一个人 ——
+> 以前念牌是 Qwen3 克隆、台词是云端 `tide`/`stella`，同一个老炮两副嗓子。
+>
+> | 座位 | 目录 | 声源 |
+> |---|---|---|
+> | 你 | `vivian` | Qwen3-TTS 克隆（下面这段还成立） |
+> | 老炮 | `tide` | DeepSeek TTS，原速 |
+> | 苏苏 | `stella` | DeepSeek TTS，原速 |
+> | 陈老师 | `tide-low` | DeepSeek TTS，烘的时候放慢 10% |
+>
+> Qwen3 那五套音色是给**人类玩家**选音色用的，不参与 AI 这边。
+
+
+
 `assets/voice/{vivian,serena,dylan,eric}/` 下 39 条音频（34 张牌名 + 碰/杠/胡/自摸/报听），
 来自 JS 版仓库 `web/player-voices/`：那边用本地 **Qwen3-TTS** 克隆模式批量生成
 （`tools/gen-voice.py`），说话人特征固定，声音不会每条都漂。

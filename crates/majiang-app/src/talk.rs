@@ -943,7 +943,7 @@ pub fn tick(
                 continue;
             };
             speech.seq = speech.seq.wrapping_add(1);
-            let speed = Persona::of(f.beat.seat).map(|p| p.speed).unwrap_or(1.0);
+            let speed = 1.0;
             if speech.log {
                 info!(
                     "说了（预录）：{}（{:.2}s）",
@@ -975,7 +975,8 @@ pub fn tick(
         let q = speech.queued.remove(i);
         if let Some(line) = bank.pick(q.seat, q.key, speech.seq) {
             speech.seq = speech.seq.wrapping_add(1);
-            let speed = Persona::of(q.seat).map(|p| p.speed).unwrap_or(1.0);
+            // 预烘的句子在烘焙时就定好了速度和嗓子，播放不再变速
+            let speed = 1.0;
             if speech.log {
                 info!("说了（{}）：{:.2}s", q.key, line.seconds / speed);
             }
@@ -1011,7 +1012,7 @@ pub fn tick(
             speech.remark_at = now;
             speech.remarks += 1;
             speech.discards_since_remark = 0;
-            let speed = Persona::of(seat).map(|p| p.speed).unwrap_or(1.0);
+            let speed = 1.0;
             if speech.log {
                 info!("说话（短评）：{key}（{:.2}s）", line.seconds / speed);
             }

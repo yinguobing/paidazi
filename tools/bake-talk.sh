@@ -27,10 +27,21 @@ fi
 
 mkdir -p "$OUT"
 rm -f "$OUT"/*.ogg
+# 每条都要：去首尾静音 → 陈老师那份放慢 10% → ogg。
+# 去静音是必须的：DeepSeek 每条前后各带 ~0.15 s 空白，留着节奏会被撑开。
+# 放慢也在这一步做掉，运行时就不用 `with_speed` 了（三把嗓子都按原速播）。
 for wav in "$TMP"/*.wav; do
   base="$(basename "$wav" .wav)"
-  # 24 kHz 单声道 ogg：跟念牌音同格式（Bevy 只开了 vorbis），体积约 1/12
-  ffmpeg -y -v error -i "$wav" -ac 1 -ar 24000 -c:a libvorbis -q:a 3 "$OUT/$base.ogg"
+  seat="$(echo "$base" | cut -d- -f1)"
+  trimmed="/tmp/talk-trim.wav"
+  ffmpeg -y -v error -i "$wav" \
+    -af "silenceremove=start_periods=1:start_threshold=-40dB,areverse,silenceremove=start_periods=1:start_threshold=-40dB,areverse" \
+    -ar 24000 -ac 1 "$trimmed"
+  if [ "$seat" = "3" ]; then
+    sox "$trimmed" "$OUT/$base.ogg" speed 0.9 rate -v 24000
+  else
+    sox "$trimmed" "$OUT/$base.ogg" rate -v 24000
+  fi
 done
 
 {
@@ -48,6 +59,8 @@ done
   echo '    pub seconds: f32,'
   echo '}'
   echo ''
+  # 一条一行、由脚本对齐；rustfmt 会把它拆成几百行，跳过这个文件
+  echo '#[rustfmt::skip]'
   echo 'pub const TAKES: &[Take] = &['
   for wav in $(ls "$TMP"/*.wav | sort -t/ -k2 -V); do
     base="$(basename "$wav" .wav)"

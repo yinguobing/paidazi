@@ -47,11 +47,19 @@ def seconds(path: pathlib.Path) -> float:
 
 def main() -> None:
     rows: list[tuple[str, float]] = []
-    for path in sorted(ASSETS.rglob("*.ogg")):
+    # **按 posix 字符串排序，不是按 Path 排序**：Path 是按「分段」比的，
+    # `voice/tide/...` 会排在 `voice/tide-low/...` 前面；而 Rust 的二分查找按
+    # 整个字符串比，`-`(45) < `/`(47)，`tide-low` 应该在前。两边顺序不一致时，
+    # 查表会静默返回 None（测试 `音频文件和时长表一一对应` 才发现）。
+    files = [p for p in ASSETS.rglob("*.ogg")]
+    for path in sorted(files, key=lambda p: p.relative_to(ASSETS).as_posix()):
         rel = path.relative_to(ASSETS).as_posix()
         rows.append((rel, seconds(path)))
 
     lines = [
+        # 时长是量出来的：0.318 会撞上 clippy 的"近似 1/π"检查。这是数据不是常量。
+        "#![allow(clippy::approx_constant)]",
+        "",
         "//! 每段音频多长（秒）—— **由 `tools/gen-audio-durations.py` 生成，别手改**。",
         "//!",
         "//! Bevy 的 `AudioSource` 只有字节、不给时长，所以时长在生成阶段量好写进来。",
@@ -87,7 +95,7 @@ def main() -> None:
         "    /// 最常用的几段必须查得到：牌落桌、摸牌、洗牌、念牌音。",
         "    #[test]",
         "    fn 常用音频查得到() {",
-        '        for asset in ["sfx/tile_01.ogg", "sfx/shuffle.ogg", "voice/serena/t00.ogg"] {',
+        '        for asset in ["sfx/tile_01.ogg", "sfx/shuffle.ogg", "voice/tide/t00.ogg"] {',
         "            assert!(seconds(asset).is_some(), \"查不到 {asset} 的时长\");",
         "        }",
         '        assert!(seconds("sfx/没有这个.ogg").is_none());',
