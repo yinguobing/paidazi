@@ -156,6 +156,8 @@ pub const SEATS: [Persona; 3] = [
             ("tic", &["这可咋整", "你说是不是", "我早说了", "你倒是打啊"]),
             ("open", &["三缺一，来啦", "今儿谁庄啊"]),
             ("reply", &["你说啥", "别打岔"]),
+            // 答话：别人问一句，总得有人接 —— 用户 2026-11-24："你说是不是，说完没人回答他"
+            ("ack", &["嗯哪", "可不是", "我也这么想"]),
         ],
     },
     Persona {
@@ -240,6 +242,7 @@ pub const SEATS: [Persona; 3] = [
             ("tic", &["哎呀", "差一点", "我想想", "这就来"]),
             ("open", &["我坐这儿吧", "二姨夫你坐哪"]),
             ("reply", &["等我打完", "你说什么呀"]),
+            ("ack", &["是吧", "可不是嘛", "嗯"]),
         ],
     },
     Persona {
@@ -290,6 +293,7 @@ pub const SEATS: [Persona; 3] = [
             ("tic", &["嗯", "你打", "再等等", "慢点"]),
             ("open", &["坐", "开始"]),
             ("reply", &["嗯", "听着"]),
+            ("ack", &["嗯", "对", "说不好"]),
         ],
     },
 ];
@@ -338,9 +342,9 @@ mod tests {
     /// 话术库里所有桶都得有词（`moan` 陈老师可以没有——他不抱怨）。
     #[test]
     fn 每个桶都有台词() {
-        const BUCKETS: [&str; 13] = [
+        const BUCKETS: [&str; 14] = [
             "danger", "safe", "late", "hit", "listen", "settle", "moan", "brag", "calc", "care",
-            "tic", "open", "reply",
+            "tic", "open", "reply", "ack",
         ];
         for p in SEATS {
             for key in BUCKETS {

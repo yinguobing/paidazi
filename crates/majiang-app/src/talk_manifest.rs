@@ -14,6 +14,9 @@ pub struct Take {
 
 #[rustfmt::skip]
 pub const TAKES: &[Take] = &[
+    Take { seat: 1, kind: "ack", file: "talk/1-ack-0.ogg", seconds: 0.39 },
+    Take { seat: 1, kind: "ack", file: "talk/1-ack-1.ogg", seconds: 0.60 },
+    Take { seat: 1, kind: "ack", file: "talk/1-ack-2.ogg", seconds: 0.68 },
     Take { seat: 1, kind: "bao", file: "talk/1-bao-0.ogg", seconds: 1.54 },
     Take { seat: 1, kind: "bao", file: "talk/1-bao-1.ogg", seconds: 1.26 },
     Take { seat: 1, kind: "bao", file: "talk/1-bao-2.ogg", seconds: 1.07 },
@@ -83,6 +86,9 @@ pub const TAKES: &[Take] = &[
     Take { seat: 1, kind: "win", file: "talk/1-win-1.ogg", seconds: 0.91 },
     Take { seat: 1, kind: "zimo", file: "talk/1-zimo-0.ogg", seconds: 1.52 },
     Take { seat: 1, kind: "zimo", file: "talk/1-zimo-1.ogg", seconds: 0.88 },
+    Take { seat: 2, kind: "ack", file: "talk/2-ack-0.ogg", seconds: 0.49 },
+    Take { seat: 2, kind: "ack", file: "talk/2-ack-1.ogg", seconds: 1.47 },
+    Take { seat: 2, kind: "ack", file: "talk/2-ack-2.ogg", seconds: 0.30 },
     Take { seat: 2, kind: "bao", file: "talk/2-bao-0.ogg", seconds: 1.51 },
     Take { seat: 2, kind: "bao", file: "talk/2-bao-1.ogg", seconds: 1.11 },
     Take { seat: 2, kind: "bao", file: "talk/2-bao-2.ogg", seconds: 0.79 },
@@ -151,6 +157,9 @@ pub const TAKES: &[Take] = &[
     Take { seat: 2, kind: "win", file: "talk/2-win-1.ogg", seconds: 0.48 },
     Take { seat: 2, kind: "zimo", file: "talk/2-zimo-0.ogg", seconds: 1.26 },
     Take { seat: 2, kind: "zimo", file: "talk/2-zimo-1.ogg", seconds: 1.62 },
+    Take { seat: 3, kind: "ack", file: "talk/3-ack-0.ogg", seconds: 0.22 },
+    Take { seat: 3, kind: "ack", file: "talk/3-ack-1.ogg", seconds: 0.25 },
+    Take { seat: 3, kind: "ack", file: "talk/3-ack-2.ogg", seconds: 0.54 },
     Take { seat: 3, kind: "bao", file: "talk/3-bao-0.ogg", seconds: 0.89 },
     Take { seat: 3, kind: "bao", file: "talk/3-bao-1.ogg", seconds: 0.39 },
     Take { seat: 3, kind: "bao", file: "talk/3-bao-2.ogg", seconds: 0.41 },

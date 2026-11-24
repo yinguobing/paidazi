@@ -179,6 +179,8 @@ pub struct Speech {
     observer_seq: u32,
     /// 口癖轮换的下标（谁垫场）
     tic_seq: u32,
+    /// "答话"轮换的下标（谁接那句反问）
+    ack_seq: u32,
     /// 每个短评桶这一局说过几次（上限 2）
     bucket_counts: [u8; 5],
     /// 上一次声音结束的时刻（算静默用）
@@ -275,6 +277,7 @@ impl Speech {
             last_line_end: 0.0,
             observer_seq: 0,
             tic_seq: 0,
+            ack_seq: 0,
             bucket_counts: [0; 5],
             held: None,
             // `MJ3D_SUB_TEST=1`：开局就挂一条字幕，用来截图/验收排版
@@ -1101,6 +1104,7 @@ pub fn tick(
             &mut lane,
             Some(&ready.text),
         );
+        schedule_ack(&mut speech, now, ready.beat.seat, &ready.text);
         speech.played.push(id);
     }
 
@@ -1155,6 +1159,7 @@ pub fn tick(
                 &mut lane,
                 Some(line.text),
             );
+            schedule_ack(&mut speech, now, f.beat.seat, line.text);
             speech.played.push(f.beat.id);
         }
     }
@@ -1190,6 +1195,7 @@ pub fn tick(
                 &mut lane,
                 Some(line.text),
             );
+            schedule_ack(&mut speech, now, q.seat, line.text);
         }
     }
 
@@ -1212,6 +1218,37 @@ pub fn tick(
     let _ = late;
 }
 
+#[allow(clippy::too_many_arguments)]
+/// 这句话是不是在"求一句回应"。
+///
+/// 用户 2026-11-24："老炮的短评里有很多是需要响应的，例如'你说是不是'，
+/// 这句话说完没人回答他，自言自语很出戏。"
+///
+/// 目前两类：以问号结尾的、以及固定的"你说是不是"（它是反问，句尾不带问号）。
+fn is_prompt(text: &str) -> bool {
+    let t = text.trim_end_matches(|c: char| c.is_whitespace());
+    t.ends_with('？') || t.ends_with('?') || t.contains("你说是不是")
+}
+
+/// 有人问了一句，隔一会儿让另一个人接一声。
+///
+/// `ack` 桶只有"嗯哪/可不是/是吧/对"这种短答 —— 它的作用不是补充信息，
+/// 而是让那句反问落地，不然就是一个人对着空气说话。
+fn schedule_ack(speech: &mut Speech, now: f64, speaker: usize, text: &str) {
+    if !is_prompt(text) {
+        return;
+    }
+    let others: Vec<usize> = (1..4).filter(|s| *s != speaker).collect();
+    if others.is_empty() {
+        return;
+    }
+    let seat = others[(speech.ack_seq as usize) % others.len()];
+    speech.ack_seq = speech.ack_seq.wrapping_add(1);
+    speech.say_pool(now + 1.3, seat, "ack", 1.3, false);
+}
+
+// 参数确实多（一句声音要碰音量、座位、优先级、字幕、说话通道……），
+// 拆结构体只是把复杂度换个地方，先留着。
 #[allow(clippy::too_many_arguments)]
 fn play(
     commands: &mut Commands,
@@ -1404,7 +1441,9 @@ pub fn ambient(time: Res<Time>, table: Res<Table>, mut speech: ResMut<Speech>) {
         return;
     }
     // 开局：第一手打出来之后
-    if !speech.opened && !table.game.log.is_empty() {
+    // "三缺一，来啦"是**入席时的招呼**，不是每局开场白。
+    // 用户 2026-11-24："每一局开局都说就重复了，一般只在第一句讲。"
+    if !speech.opened && !table.game.log.is_empty() && table.series.round_no == 0 {
         speech.opened = true;
         speech.say_pool(now, 1, "open", 1.0, true);
     }
