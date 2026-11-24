@@ -93,16 +93,30 @@ def analyse(path: pathlib.Path) -> tuple[float, float]:
 
 
 def trim(src: pathlib.Path, dst: pathlib.Path) -> None:
-    subprocess.run(
-        [
-            "ffmpeg", "-y", "-v", "error", "-i", str(src),
-            "-af",
+    """去首尾静音 → 补 35ms 引子 + 100ms 尾巴 → 6ms 淡入淡出。
+
+    **必须分三步**：整条链里 `apad` 之后接 `areverse` 会把整段变成静音
+    （实测 peak=0，2026-11-24 踩过一次，longshu 的念牌音整批被写成无声）。
+    """
+    t1 = dst.with_suffix(".t1.wav")
+    t2 = dst.with_suffix(".t2.wav")
+    for af, inp, out in [
+        (
             "silenceremove=start_periods=1:start_threshold=-40dB,"
             "areverse,silenceremove=start_periods=1:start_threshold=-40dB,areverse",
-            "-ar", "24000", "-ac", "1", str(dst),
-        ],
-        check=True,
-    )
+            src,
+            t1,
+        ),
+        ("adelay=35|35,apad=pad_dur=0.10", t1, t2),
+        ("afade=t=in:d=0.006,areverse,afade=t=in:d=0.006,areverse", t2, dst),
+    ]:
+        subprocess.run(
+            ["ffmpeg", "-y", "-v", "error", "-i", str(inp), "-af", af,
+             "-ar", "24000", "-ac", "1", str(out)],
+            check=True,
+        )
+    t1.unlink(missing_ok=True)
+    t2.unlink(missing_ok=True)
 
 
 def best_take(key: str, text: str, voice: str, hints, takes: int, tmp: pathlib.Path) -> pathlib.Path:

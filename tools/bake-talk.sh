@@ -34,9 +34,15 @@ for wav in "$TMP"/*.wav; do
   base="$(basename "$wav" .wav)"
   seat="$(echo "$base" | cut -d- -f1)"
   trimmed="/tmp/talk-trim.wav"
+  # **分三步**：整条链里 `apad` 后面接 `areverse` 会把整段变成静音（实测 peak=0）。
+  # 1) 剪首尾静音  2) 补前后留白  3) 淡入淡出
   ffmpeg -y -v error -i "$wav" \
     -af "silenceremove=start_periods=1:start_threshold=-40dB,areverse,silenceremove=start_periods=1:start_threshold=-40dB,areverse" \
-    -ar 24000 -ac 1 "$trimmed"
+    -ar 24000 -ac 1 /tmp/talk-t1.wav
+  ffmpeg -y -v error -i /tmp/talk-t1.wav \
+    -af "adelay=35|35,apad=pad_dur=0.10" -ar 24000 -ac 1 /tmp/talk-t2.wav
+  ffmpeg -y -v error -i /tmp/talk-t2.wav \
+    -af "afade=t=in:d=0.006,areverse,afade=t=in:d=0.006,areverse" -ar 24000 -ac 1 "$trimmed"
   # 1 = 老炮（tide 原声）、2 = 苏苏（stella 原声）：都不变调不变速。
   # 3 = 陈老师不在这条流程里 —— 他的短评是 qwen3 烘的（tools/bake-talk-chen.py）。
   sox "$trimmed" "$OUT/$base.ogg" rate -v 24000
