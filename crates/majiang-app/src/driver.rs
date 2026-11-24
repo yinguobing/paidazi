@@ -286,6 +286,11 @@ pub fn ai_driver(
             if let Some(speech) = speech.as_deref() {
                 let own = speech.seat_left(seat, now as f64);
                 let busy = speech.busy_left(now as f64);
+                // 方向二：自己有一句短评马上要说，就等它说完再打
+                let queued = speech.queued_left(seat, now as f64) as f32;
+                if queued > 0.0 {
+                    secs = secs.max(queued + pacing::BREATH);
+                }
                 if busy > 0.0 {
                     // 自己在说自己就等完；别人说着，最多让 1.2 秒
                     let wait = if own > 0.0 {

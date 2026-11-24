@@ -64,7 +64,9 @@ impl Kind {
     /// 报听之后被锁死的那一手、以及"不要"这种一眼就好的动作，几乎不停。
     pub fn hesitation_chance(self) -> f32 {
         match self {
-            Kind::Discard => 0.28,
+            // 2026-11-24：用户觉得"摸牌即打、没过脑子"。普通出牌的停顿概率
+            // 从 28% 提到 40% —— 每五手有两手真的停一下（再高就成定时器了）。
+            Kind::Discard => 0.40,
             Kind::DiscardFollowUp => 0.18,
             Kind::DiscardDeclare => 0.60,
             Kind::DeclaredAuto => 0.05,

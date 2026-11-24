@@ -41,7 +41,12 @@ use crate::talk_manifest::TAKES;
 #[derive(Resource, Clone)]
 pub struct TalkBank {
     takes: Vec<Banked>,
+    /// 每个 (座位, 桶) 的"洗牌袋"：袋里抽完才重洗，避免连着说同一句
+    bags: Bags,
 }
+
+/// (座位, 桶) → 上一次说的是第几条。轮转用，保证不连着重复。
+type Bags = std::sync::Arc<std::sync::Mutex<std::collections::HashMap<(usize, String), usize>>>;
 
 #[derive(Clone)]
 struct Banked {
@@ -54,6 +59,7 @@ struct Banked {
 impl TalkBank {
     pub fn load(server: &AssetServer) -> Self {
         TalkBank {
+            bags: Default::default(),
             takes: TAKES
                 .iter()
                 .map(|t| Banked {
@@ -83,7 +89,7 @@ impl TalkBank {
     ///
     /// `key` 是节拍键（`pong`/`zimo`…）**或者**出牌短评的三类时机
     /// （`danger`/`safe`/`late`）—— 短评不是节拍，但住在同一张清单里。
-    fn pick(&self, seat: usize, key: &str, seq: u32) -> Option<&Banked> {
+    fn pick(&self, seat: usize, key: &str, _seq: u32) -> Option<&Banked> {
         let pool: Vec<&Banked> = self
             .takes
             .iter()
@@ -92,7 +98,15 @@ impl TalkBank {
         if pool.is_empty() {
             return None;
         }
-        Some(pool[(seq as usize) % pool.len()])
+        // **轮转**：同一个桶里按 0、1、2、0… 依次说，永远不会连着重复。
+        //
+        // 以前是 `seq % len`（seq 是全局计数器），连着两次撞同一条很正常 ——
+        // 用户 2026-11-24："一句短评连着重复 2 到 3 次。"
+        let mut bags = self.bags.lock().unwrap();
+        let slot = bags.entry((seat, key.to_string())).or_insert(0);
+        let idx = *slot % pool.len();
+        *slot = (*slot + 1) % pool.len().max(1);
+        Some(pool[idx])
     }
 }
 
@@ -308,6 +322,19 @@ impl Speech {
     ///
     /// `driver` 用它决定"要不要等一句"：别人在说话时最多让 1.2 秒，
     /// 自己在说话时等自己全部说完。
+    /// 这个座位有没有一句"马上就要说"的短评，还要多久能说完。
+    ///
+    /// 用户 2026-11-24："AI 摸牌即打、好像没过脑子" —— 方向之一是"短评说完再打"。
+    /// 这里给出还要等多久（上限 2 秒），由 driver 决定要不要等。
+    pub fn queued_left(&self, seat: usize, now: f64) -> f64 {
+        self.queued
+            .iter()
+            .filter(|q| q.seat == seat && q.at <= now + 1.2)
+            .map(|q| (q.at - now).max(0.0) + 1.0)
+            .fold(0.0, f64::max)
+            .min(2.0)
+    }
+
     pub fn busy_left(&self, now: f64) -> f64 {
         match &self.playing {
             Some(p) => (p.until - now).max(0.0),
@@ -1537,6 +1564,36 @@ mod tests {
     }
 
     /// **台词库和烘出来的音频必须对得上**：改了 `persona.rs` 没重烘，这条会红。
+    /// 洗牌袋：同一个桶里的台词，全部说过一遍之前不重复。
+    ///
+    /// 用户 2026-11-24："一句短评连着重复 2 到 3 次。" 以前是 `seq % len`，
+    /// 全局计数器一撞就同一条。
+    #[test]
+    fn 同一桶不连着说同一句() {
+        let b = TalkBank {
+            bags: Default::default(),
+            takes: (0..3)
+                .map(|i| Banked {
+                    seat: 1,
+                    kind: "pong",
+                    handle: Handle::default(),
+                    seconds: 1.0 + i as f32,
+                })
+                .collect(),
+        };
+        let mut picks = Vec::new();
+        for i in 0..6 {
+            picks.push(b.pick(1, "pong", i).expect("有台词").seconds);
+        }
+        for w in picks.windows(2) {
+            assert_ne!(w[0], w[1], "连着说了同一句：{picks:?}");
+        }
+        // 三条台词轮转：每条正好两遍
+        let mut sorted = picks.clone();
+        sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        assert_eq!(sorted, vec![1.0, 1.0, 2.0, 2.0, 3.0, 3.0], "{picks:?}");
+    }
+
     #[test]
     fn 台词都有音频() {
         for persona in SEATS {
@@ -1609,6 +1666,7 @@ mod tests {
 
     fn bank() -> TalkBank {
         TalkBank {
+            bags: Default::default(),
             takes: vec![
                 Banked {
                     seat: 1,

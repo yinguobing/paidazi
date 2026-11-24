@@ -429,7 +429,9 @@ impl Tuning {
     /// 摸牌前先停多久（秒，**没缩放**）。布局层的动画延迟用这个 ——
     /// `apply_anim` 会统一乘 `MJ3D_ANIM_SCALE`，这里再乘一次就重复了（踩过）。
     pub fn draw_pause_base(&self) -> f32 {
-        self.draw_pause_ms.unwrap_or(430.0) / 1000.0
+        // 430 → 620（2026-11-24）：用户"AI 摸牌即打，好像没过脑子"。
+        // 摸牌落地到出牌之间多留 190 ms，能看出"他在看牌"。
+        self.draw_pause_ms.unwrap_or(620.0) / 1000.0
     }
 
     /// 摸牌前的停顿（秒，已按动画倍率放大）。声音、AI 等待用它。
