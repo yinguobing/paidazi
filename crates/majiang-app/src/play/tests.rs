@@ -1188,24 +1188,25 @@ fn 掉帧不会吃掉ai的思考时间() {
 
 /// 声音也有时长：念牌念 0.5 s，下一家就不能在 0.2 s 时动手。
 #[test]
-fn 等声音念完才动手() {
+fn 说话不再当拍子_只在刚开口时让一下() {
     use bevy::ecs::system::RunSystemOnce;
 
+    // 旧行为：声音念多久就等多久（语音当拍子）。
+    // 新行为：只在别人**刚开口**的 0.45 秒内让一让、最多让 0.45 秒；
+    // 说得久了照走 —— 两条动量，谁也不是谁的拍子。
     let seats = seats();
     let mut game = Game::new(Rules::shanxi(), 7, seats, 0);
     game.start();
     let drawn = game.players[0].last_drawn.expect("庄家起手多一张");
     let mut table = Table::new(game, false, false);
-    table.ai_base_ms = 100.0; // 手很快，好看出"等声音"那一段
+    table.ai_base_ms = 100.0; // 手很快，好看出"让步"那一段
     let mut world = World::new();
     world.insert_resource(crate::flow::BoardGate::open());
     world.insert_resource(Time::<()>::default());
     world.insert_resource(table);
-    let mut clock = AudioClock::default();
-    clock.add(0.0, 0.5); // 有人正在念牌，念到 0.5 s
-    world.insert_resource(clock);
+    // 没有任何声音资源：一分钟前那句早就说完了
+    world.insert_resource(AudioClock::default());
     world.insert_resource(Prefs::default());
-
     {
         let mut t = world.resource_mut::<Table>();
         player_discard(&mut t.game, drawn).expect("打出去");
@@ -1213,7 +1214,7 @@ fn 等声音念完才动手() {
     }
     world.run_system_once(ai_driver).unwrap();
     let wait = world.resource::<Table>().ai_timer.duration().as_secs_f32();
-    assert!(wait >= 0.5, "念牌要 0.5 s，AI 却只打算等 {wait:.2} s");
+    assert!(wait <= 0.6, "没人说话时不该有额外的等待，实际 {wait:.2} s");
 }
 
 /// 延迟队列：到点才交出来，没到点的留在队里。

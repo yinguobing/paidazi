@@ -269,40 +269,22 @@ pub fn ai_driver(
         } else {
             0.0
         };
-        // **声音就是拍子。**
+        // **两条动量：牌局不再由语音当拍子。**
         //
-        // 一手什么时候动，不看秒表，看桌上有没有人在说话：
-        // 1. 上一句（牌名或台词）放完，再喘一口气（`pacing::BREATH`）
-        // 2. 正在说话的是**自己**：等自己说完（谁也不能一边说话一边摸牌）
-        // 3. 正在说话的是**别人**：让一句，最多 1.2 秒（听着，不抢话）
-        // 4. 少数手会真的停一下想想（`pacing::hesitation`，报听/杠更常停）
+        // 用户 2026-11-24："人类会话与牌局双线推进，但并非完全没有影响……
+        // 二者之间存在一个松散的耦合：既不是严格对等，也不是各管各。"
         //
-        // `MJ3D_FAST` / `MJ3D_AI_DELAY_MS=0` 下这一整套都关掉：验收要的是瞬发。
+        // 所以这里不再 `clock.remaining`（等声音念完），只保留三样东西：
+        // 1. 决策难度 —— 这一手到底有多难（`turn_confidence`），这是主项；
+        // 2. **有界礼貌** —— 别人刚开口（<0.45 秒）就让一下，最多让 0.5 秒；
+        //    说久了照走，不等它说完；
+        // 3. 最低时长 —— 别低于一帧卡顿夹过的 delta（见 `min_think`）。
+        //
+        // 自己正在说话也不再等：评论和动作是并行的，人也是一边收尾一边摸牌。
         let now = time.elapsed_secs();
-        let base = table.ai_base_ms / 1000.0;
+        let base = table.ai_base_ms / 1000.0 * pacing::tempo(seat);
         let mut secs = 0.0;
         if !tuning().fast && base > 0.0 {
-            secs = clock.remaining(now) + pacing::BREATH;
-            if let Some(speech) = speech.as_deref() {
-                let own = speech.seat_left(seat, now as f64);
-                let busy = speech.busy_left(now as f64);
-                // 方向二：自己有一句短评马上要说，就等它说完再打
-                let queued = speech.queued_left(seat, now as f64) as f32;
-                if queued > 0.0 {
-                    secs = secs.max(queued + pacing::BREATH);
-                }
-                if busy > 0.0 {
-                    // 自己在说自己就等完；别人说着，最多让 1.2 秒
-                    let wait = if own > 0.0 {
-                        own.min(3.0)
-                    } else {
-                        busy.min(1.2)
-                    };
-                    secs = secs.max(wait as f32 + pacing::BREATH);
-                }
-            }
-            // 停顿不看随机数，看这一手到底有多难（决策分差）。
-            // `None`（罕见：没有候选）时退回"停半拍"，别变成瞬发。
             let conf = majiang_ai::turn_confidence(
                 &table.game,
                 seat,
@@ -316,8 +298,14 @@ pub fn ai_driver(
             if tuning().trace {
                 info!("座位 {seat} 决策分差 {conf:.2}（越大越果断）");
             }
-            secs += pacing::hesitation_from_decision(base, kind, conf);
-            secs = secs.max(pacing::min_think(kind));
+            secs = pacing::hesitation_from_decision(base, kind, conf).max(pacing::min_think(kind));
+            if let Some(sp) = speech.as_deref()
+                && let Some(ago) = sp.started_ago(now as f64)
+                && ago < 0.45
+            {
+                // 刚开口：让到"半句"，最多 0.5 秒
+                secs += (0.45 - ago) as f32;
+            }
         }
         if wait_draw > 0.0 && !tuning().fast {
             // 摸牌那一手：牌从墙上飞过来要一会儿，别在它还没落定时就打出去
@@ -354,21 +342,11 @@ pub fn ai_driver(
 
     // **声音还没落定，这一手就不动。**
     //
-    // 这是"语音时长决定出牌节奏"真正生效的地方：决策时看一次不够 ——
-    // 一句话可能在决策之后才开始说（短评是在上一手出牌之后补的）。
-    // 所以落子前再看一次：有人在说话，计时器先停，说完再走。
+    // 落子前不再看"有没有人在说话"。
     //
-    // 停的是"已经开始播的声音"，不是网络（网络那一段由 `talk::tick` 负责丢弃）。
-    // `MJ3D_FAST` / 验收脚本下不等。
-    if !tuning().fast
-        && let Some(speech) = speech.as_deref()
-    {
-        let busy = speech.busy_left(time.elapsed_secs() as f64);
-        if busy > 0.0 {
-            return;
-        }
-    }
-
+    // 这是"语音当拍子"的最后一个残留：以前计时器会在有人说话时暂停，说完再走。
+    // 两条动量的模型里不该这样 —— 人也是一边听人说话一边摸牌、出牌，
+    // 只是刚开口那一下会让一让（见上面的决策时长）。
     // 用夹过的 delta 推进：切出去再切回来、或者某一帧卡了半秒，
     // 那一帧的 delta 会把"思考"整个吃掉 —— 看起来就是"AI 突然秒出一张"
     let dt = time.delta_secs();

@@ -129,8 +129,8 @@ impl TalkBank {
 /// 正在播的那一句。
 struct Playing {
     entity: Entity,
-    /// 谁在说话（说话的人不摸牌，见 `seat_left`）
-    seat: usize,
+    /// 这一句是什么时候开口的（"刚开口就让一让"用）
+    since: f64,
     /// 到点就掐（3 秒硬上限）
     until: f64,
     prio: u8,
@@ -354,41 +354,12 @@ impl Speech {
         }
     }
 
-    /// 这个座位还有多少秒没说完（0 = 没在说）。
+    /// 现在有人正在说吗？说了多久了（秒）。
     ///
-    /// **说话的人不摸牌**：真人一边说话一边出牌会显得手忙脚乱，
-    /// 而且刚说完"这张我要了"就把牌打出去，台词就白说了。
-    /// 所以 `driver` 把这段剩余时间加到这个座位下一手的思考时间里。
-    /// 它跟"等网络"不是一回事 —— 话已经在播了，等的是一个已经发生的事。
-    /// 现在有声音在说话吗：还要几秒说完（0 = 没人说话）。
-    ///
-    /// `driver` 用它决定"要不要等一句"：别人在说话时最多让 1.2 秒，
-    /// 自己在说话时等自己全部说完。
-    /// 这个座位有没有一句"马上就要说"的短评，还要多久能说完。
-    ///
-    /// 用户 2026-11-24："AI 摸牌即打、好像没过脑子" —— 方向之一是"短评说完再打"。
-    /// 这里给出还要等多久（上限 2 秒），由 driver 决定要不要等。
-    pub fn queued_left(&self, seat: usize, now: f64) -> f64 {
-        self.queued
-            .iter()
-            .filter(|q| q.seat == seat && q.at <= now + 1.2)
-            .map(|q| (q.at - now).max(0.0) + 1.0)
-            .fold(0.0, f64::max)
-            .min(2.0)
-    }
-
-    pub fn busy_left(&self, now: f64) -> f64 {
-        match &self.playing {
-            Some(p) => (p.until - now).max(0.0),
-            None => 0.0,
-        }
-    }
-
-    pub fn seat_left(&self, seat: usize, now: f64) -> f64 {
-        match &self.playing {
-            Some(p) if p.seat == seat => (p.until - now).max(0.0),
-            _ => 0.0,
-        }
+    /// 两条动量模型里，这是牌局唯一的"礼貌让步"依据：**刚开口**才让，
+    /// 说久了就不等 —— 以前是"念完才动手"，等于让语音当拍子。
+    pub fn started_ago(&self, now: f64) -> Option<f64> {
+        self.playing.as_ref().map(|p| (now - p.since).max(0.0))
     }
 
     /// 密度、音量这些改完要生效（设置页里调的那一行）。
@@ -1293,7 +1264,7 @@ fn play(
         .id();
     speech.playing = Some(Playing {
         entity,
-        seat,
+        since: now,
         until: now + secs.min(majiang_talk::MAX_SECONDS) as f64,
         prio,
     });
