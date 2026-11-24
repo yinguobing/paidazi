@@ -178,7 +178,7 @@ struct SeatVoice {
 ///
 /// | 座位 | 谁 | 音色 | 声源 |
 /// |---|---|---|---|
-/// | 0 | 你 | `wenhuaiqing` | 阿里云 3.1（清亮柔和，只报牌） |
+/// | 0 | 你 | `longshu` | 阿里云 3.1（沉稳磁性男，只报牌） |
 /// | 1 | 老炮 | `xunanchuan` | 阿里云 3.1，**太原话 `zh-shan`** |
 /// | 2 | 苏苏 | `yeqinghe` | 阿里云 3.1 |
 /// | 3 | 陈老师 | `huozhuoshi` | 阿里云 3.1 |
@@ -191,7 +191,7 @@ struct SeatVoice {
 /// 为什么不再用 DeepSeek TTS：它只有两个音色；用变调/变速捏第三把，怎么调都像
 /// 同一个人的两种情绪。为什么不用 qwen3-tts-flash：它对 1~2 个字每次重新采样，
 /// 同一句「碰」两次请求字节都不同（实测「一万」到「九万」时长 0.56~1.36 s）。
-const VOICE_BY_SEAT: [&str; 4] = ["wenhuaiqing", "xunanchuan", "yeqinghe", "huozhuoshi"];
+const VOICE_BY_SEAT: [&str; 4] = ["longshu", "xunanchuan", "yeqinghe", "huozhuoshi"];
 
 impl VoiceBank {
     pub fn load(asset_server: &AssetServer) -> Self {
@@ -1029,7 +1029,7 @@ mod tests {
         assert_eq!(
             table,
             vec![
-                ("你", "wenhuaiqing"),
+                ("你", "longshu"),
                 ("老炮", "xunanchuan"),
                 ("苏苏", "yeqinghe"),
                 ("陈老师", "huozhuoshi")

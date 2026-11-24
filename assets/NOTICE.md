@@ -79,7 +79,7 @@
 >
 > | 座位 | 目录 | 声源（2026-11-24 起） |
 > |---|---|---|
-> | 你 | `wenhuaiqing` | 阿里云 `qwen-audio-3.1-tts-flash` |
+> | 你 | `longshu` | 阿里云 `qwen-audio-3.1-tts-flash` |
 > | 老炮 | `xunanchuan` | 同上，**太原话 `zh-shan`** |
 > | 苏苏 | `yeqinghe` | 同上 |
 > | 陈老师 | `huozhuoshi` | 同上 |
