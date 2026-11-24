@@ -143,12 +143,14 @@ pub struct Speech {
     log: bool,
     /// 这一局的荒庄已经说过了吗（`End` 事件只会来一次，这里防重）
     deadwall_seen: bool,
-    /// 攒着"等这句牌名念完就说"的预录声音（出牌短评）。预录零延迟，不走 worker。
-    instant: Vec<(usize, &'static str, f64)>,
     /// 排队等播的预录声音（说话动机调度用：起承收、簇的预算）
     queued: Vec<Queued>,
     /// 上一次声音结束的时刻（算静默用）
     quiet_since: f64,
+    /// 上一句真正播完的时刻（算"反应间隔"用，跟静默不是一回事）
+    last_line_end: f64,
+    /// 联网的句子提前回来了，但上一句刚说完、还没到反应时间 —— 先压在这儿
+    held: Option<(majiang_talk::Ready, f64)>,
     /// 这一簇从什么时候开始、已经说了几句（一簇最多 3 句）
     cluster_at: f64,
     cluster_used: u8,
@@ -219,9 +221,10 @@ impl Speech {
             log_cursor: 0,
             log: crate::tuning::env_string("MJ3D_TALK_LOG") == "1",
             deadwall_seen: false,
-            instant: Vec::new(),
             queued: Vec::new(),
             quiet_since: 0.0,
+            last_line_end: 0.0,
+            held: None,
             cluster_at: 0.0,
             cluster_used: 0,
             calc_done: [false; 2],
@@ -401,7 +404,6 @@ pub fn confirm(speech: &mut Speech, table: &Table, now: f64, voice_left: f64) {
     if log.len() < speech.log_cursor {
         speech.log_cursor = 0;
         speech.deadwall_seen = false;
-        speech.instant.clear();
         speech.queued.clear();
         speech.cluster_at = 0.0;
         speech.cluster_used = 0;
@@ -460,7 +462,18 @@ pub fn confirm(speech: &mut Speech, table: &Table, now: f64, voice_left: f64) {
                     if speech.log {
                         info!("短评触发：{key}（seat={seat}）");
                     }
-                    speech.instant.push((seat, key, now + voice_left + 0.10));
+                    // 短评不占簇的名额，但同样要等"念牌音 + 反应时间"
+                    let roll = (speech.seq.wrapping_mul(2_654_435_761) >> 8) % 1000;
+                    let gap = REACT_MIN + REACT_SPAN * (roll as f64 / 1000.0);
+                    speech.seq = speech.seq.wrapping_add(1);
+                    let at = (now + voice_left + 0.10).max(speech.last_line_end + gap);
+                    speech.queued.push(Queued {
+                        seat,
+                        key,
+                        at,
+                        big: false,
+                        gap,
+                    });
                 } else if speech.log {
                     info!(
                         "短评压着（{key}）：已说 {}/{}，间隔 {:.1}s，隔 {} 手",
@@ -542,7 +555,19 @@ struct Queued {
     at: f64,
     /// 大事件：给自己留一个"破例"名额（胡/一包三/荒庄）
     big: bool,
+    /// 说完之后要隔多久才轮到自己/别人接下一句（0.9~1.6 s，按序号错开）
+    ///
+    /// 用户 2026-11-24："有点话赶话，中间没有任何停顿——真人听完需要反应一下
+    /// 才会有下一句。" 以前这里只有 0.45 秒的"不撞车"，够不重叠，但不够像人。
+    gap: f64,
 }
+
+/// 一句话说完到下一句开口之间，至少留这么久（秒）。
+///
+/// 0.9 是下限（听到→明白），1.6 是上限（再长就冷场）。按序号在区间里错开，
+/// 同一簇里不会每句都停一样长。
+const REACT_MIN: f64 = 0.9;
+const REACT_SPAN: f64 = 0.7;
 
 /// 出牌短评的节流：**这是"牌桌安静时突然来一句"，不是每张牌都点评**。
 ///
@@ -553,6 +578,13 @@ const REMARK_GAP: f64 = 4.5;
 const REMARK_DISCARDS: u32 = 3;
 
 impl Speech {
+    #[cfg(test)]
+    fn queue_clear_for_test(&mut self) {
+        self.queued.clear();
+        self.cluster_at = 0.0;
+        self.cluster_used = 0;
+    }
+
     /// 说话动机调度：**簇**（一簇最多 3 句，句间 1.2~2.5 秒，簇间至少静 20 秒）。
     ///
     /// 这是 `docs/CHARACTERS.md` §6 那套"填空白/接话/定音"的落点：
@@ -584,8 +616,18 @@ impl Speech {
         if !self.join_cluster(now, big) {
             return false;
         }
-        let at = (now + delay).max(self.quiet_since + 0.45);
-        self.queued.push(Queued { seat, key, at, big });
+        // 反应间隔按序号在 0.9~1.6 秒之间错开（确定性，日志可复现）
+        let roll = (self.seq.wrapping_mul(2_654_435_761) >> 8) % 1000;
+        let gap = REACT_MIN + REACT_SPAN * (roll as f64 / 1000.0);
+        self.seq = self.seq.wrapping_add(1);
+        let at = (now + delay).max(self.last_line_end + gap);
+        self.queued.push(Queued {
+            seat,
+            key,
+            at,
+            big,
+            gap,
+        });
         true
     }
 
@@ -830,7 +872,6 @@ pub fn tick(
         speech.last_at = 0.0;
         speech.log_cursor = 0;
         speech.deadwall_seen = false;
-        speech.instant.clear();
         speech.queued.clear();
         speech.cluster_at = 0.0;
         speech.cluster_used = 0;
@@ -859,7 +900,19 @@ pub fn tick(
 
     // 1) 联网那一层回来的
     let mut late: Vec<u32> = Vec::new();
+    // 上一句刚说完、还没到"反应时间"：先压在这儿，等够再放
+    let mut ready_now: Vec<majiang_talk::Ready> = Vec::new();
+    if let Some((ready, at)) = speech.held.take() {
+        if now >= at {
+            ready_now.push(ready);
+        } else {
+            speech.held = Some((ready, at));
+        }
+    }
     while let Some(ready) = speech.worker.as_ref().and_then(|w| w.poll()) {
+        ready_now.push(ready);
+    }
+    for ready in ready_now {
         let id = ready.beat.id;
         late.push(id);
         if speech.played.contains(&id) {
@@ -879,6 +932,18 @@ pub fn tick(
             if speech.log {
                 info!("节拍 {id} 的音频迟到 {:.2}s，过期不说", now - event_at);
             }
+            continue;
+        }
+        // 上一句刚说完、还没到反应时间 → 压住，等够再播
+        let hold_at = speech.last_line_end + REACT_MIN;
+        if now < hold_at {
+            if speech.log {
+                info!(
+                    "节拍 {id} 到了，但上一句刚落，压到 {:.2}s 再说",
+                    hold_at - now
+                );
+            }
+            speech.held = Some((ready, hold_at));
             continue;
         }
         speech.fired.retain(|f| f.beat.id != id);
@@ -970,7 +1035,10 @@ pub fn tick(
     // 2.5) 排队里的预录（说话动机调度：起承收 / 填空白 / 定音）
     if let Some(bank) = bank.as_ref()
         && speech.playing.is_none()
-        && let Some(i) = speech.queued.iter().position(|q| q.at <= now)
+        && let Some(i) = speech
+            .queued
+            .iter()
+            .position(|q| q.at <= now && now >= speech.last_line_end + q.gap)
     {
         let q = speech.queued.remove(i);
         if let Some(line) = bank.pick(q.seat, q.key, speech.seq) {
@@ -989,42 +1057,6 @@ pub fn tick(
                 mix.talk,
                 q.seat,
                 if q.big { 9 } else { 5 },
-                now,
-                Some(line.seconds / speed),
-            );
-        }
-    }
-
-    // 3) 出牌短评：预录，零延迟，等那句牌名念完就开口
-    if let Some(bank) = bank.as_ref() {
-        let due: Vec<(usize, &'static str)> = {
-            let (now_due, later): (Vec<_>, Vec<_>) = std::mem::take(&mut speech.instant)
-                .into_iter()
-                .partition(|(_, _, at)| *at <= now);
-            speech.instant = later;
-            now_due.into_iter().map(|(s, k, _)| (s, k)).collect()
-        };
-        for (seat, key) in due {
-            let Some(line) = bank.pick(seat, key, speech.seq) else {
-                continue;
-            };
-            speech.seq = speech.seq.wrapping_add(1);
-            speech.remark_at = now;
-            speech.remarks += 1;
-            speech.discards_since_remark = 0;
-            let speed = 1.0;
-            if speech.log {
-                info!("说话（短评）：{key}（{:.2}s）", line.seconds / speed);
-            }
-            play(
-                &mut commands,
-                &mut speech,
-                &mut ambience,
-                line.handle.clone(),
-                speed,
-                mix.talk,
-                seat,
-                4,
                 now,
                 Some(line.seconds / speed),
             );
@@ -1082,9 +1114,10 @@ fn play(
         prio,
     });
     // 声音什么时候结束 —— "填空白"靠它判断桌子静了多久
-    speech.quiet_since = speech
-        .quiet_since
-        .max(now + secs.min(majiang_talk::MAX_SECONDS) as f64);
+    let end = now + secs.min(majiang_talk::MAX_SECONDS) as f64;
+    speech.quiet_since = speech.quiet_since.max(end);
+    // **这一句真正播完的时刻** —— "反应间隔"以它为起点（跟静默不是一回事）
+    speech.last_line_end = speech.last_line_end.max(end);
     // 环境声让路（跟念牌音同一套接口）
     if let Some(amb) = ambience.as_deref_mut() {
         amb.note_voice((now as f32) + secs.min(3.0));
@@ -1381,6 +1414,31 @@ mod tests {
         // 边张（一/九）也不算中张
         let t = table();
         assert_eq!(remark_for(&t, Some(Tile::new(0))), None);
+    }
+
+    /// 两句之间要留"反应时间"，而且不是每句都一模一样。
+    ///
+    /// 用户 2026-11-24 玩了两局："有点话赶话，中间没有任何停顿——真人听完需要
+    /// 反应一下才会有下一句。" 以前只有 0.45 秒的"不撞车"，够不重叠但不够像人。
+    #[test]
+    fn 两句之间留反应时间() {
+        let mut s = pitched(Mode::Templates);
+        s.last_line_end = 100.0;
+        assert!(s.say_pool(100.0, 1, "hit", 0.0, false));
+        let gap = s.queued.last().unwrap().gap;
+        assert!((0.9..=1.6).contains(&gap), "反应间隔 {gap:.2}s 不在范围里");
+        assert!(s.queued.last().unwrap().at >= 100.0 + gap);
+        // 多排几句：间隔要错开，不能每句一样长
+        let mut gaps = Vec::new();
+        for _ in 0..12 {
+            s.queue_clear_for_test();
+            assert!(s.say_pool(100.0, 1, "hit", 0.0, false));
+            gaps.push(s.queued.last().unwrap().gap);
+        }
+        assert!(
+            gaps.iter().any(|g| (*g - gaps[0]).abs() > 1e-6),
+            "间隔全一样"
+        );
     }
 
     /// 一簇最多三句，大事件可以多两句；过了 20 秒算新的一簇。
