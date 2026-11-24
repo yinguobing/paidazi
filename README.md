@@ -182,6 +182,15 @@ cargo run -p majiang-ai --example stats -- 400 # 四 AI 自播 400 局的牌力�
 
 这两条是体检，不是标准答案：AI 策略想改就改，改了之后重新量、把新数字写在这里。
 
+## 开发：构建目录会越攒越大
+
+`majiang-app` 的 build script 每次构建都往 `target/*/build/majiang-app/` 里写一套
+字体子集和素材清单，cargo 不会删旧的。跑几十次之后它就是十几 G
+（2026-11-24 实测：debug 28 G + release 12 G，把盘撑满过一次）。
+
+    tools/clean.sh          # 清 target/debug、target/dist、旧的 build/majiang-app
+    tools/clean.sh --all    # 连 target 一起删（下次全量编译）
+
 ## 目录
 
 ```
