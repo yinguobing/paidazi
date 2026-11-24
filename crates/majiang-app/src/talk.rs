@@ -297,6 +297,26 @@ impl Speech {
             }),
             _ => None,
         };
+        // 联网模式起不来时**必须吼一声**：以前是静默退回预录，
+        // 用户看到的是"设置里开着联网，但 AI 只会说预录那几句"（2026-11-25 实测）。
+        if mode == Mode::Live && worker.is_none() {
+            let missing = [
+                (
+                    key().is_none(),
+                    "DeepSeek（写词）→ ~/.config/majiang-3d/deepseek.key",
+                ),
+                (
+                    dashscope_key().is_none(),
+                    "阿里云（念）→ ~/.config/majiang-3d/dashscope.key",
+                ),
+            ]
+            .into_iter()
+            .filter(|(m, _)| *m)
+            .map(|(_, s)| s)
+            .collect::<Vec<_>>()
+            .join("；");
+            warn!("联网模式缺 key，退回预录：{missing}");
+        }
         info!(
             "牌搭子：{} · 密度 {} · {}",
             mode.name(),
@@ -609,7 +629,7 @@ pub fn confirm(speech: &mut Speech, table: &Table, now: f64, voice_left: f64) {
                 // 一个事件刷屏几千行、`隔 N 手` 涨到 23、后面的节拍确认全被跳过）。
                 let capped = bucket_index(key).is_some_and(|i| speech.bucket_counts[i] >= 2);
                 if capped {
-                    if speech.log {
+                    if crate::tuning::tuning().trace {
                         info!("短评桶 {key} 本局已满，跳过");
                     }
                 } else if speech.remark_allowed(now) {
@@ -1118,7 +1138,7 @@ pub fn tick(
             w.bump();
         }
     }
-    if speech.log && table.game.log.len() != speech.log_cursor {
+    if crate::tuning::tuning().trace && table.game.log.len() != speech.log_cursor {
         info!(
             "看到 {} 条新事件（游标 {}）",
             table.game.log.len() - speech.log_cursor,
@@ -1248,9 +1268,13 @@ pub fn tick(
             let due = match speech.mode {
                 Mode::Templates => 0.0,
                 // 接话可以等久一点（3.2 秒）：它是玩家主动开口换来的，
-                // 等成"嗯"比等不到更糟。节拍类还按 1.8 秒 —— 牌桌不等人。
+                // 等成"嗯"比等不到更糟。
+                //
+                // 节拍类 1.8 → 3.5 秒（2026-11-25）：端到端要 2~3.5 秒，
+                // 1.8 秒的兜底永远先响，联网那条路等于白跑 —— 日志里
+                // 全是"迟到 3.25s，过期不说"。语音是并行线程，等一会儿不挡牌桌。
                 Mode::Live if f.beat.kind == BeatKind::Reply => 3.2,
-                Mode::Live => 1.8,
+                Mode::Live => 3.5,
                 Mode::Off => continue,
             };
             if wait >= due {
