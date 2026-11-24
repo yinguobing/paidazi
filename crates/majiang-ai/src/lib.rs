@@ -445,6 +445,94 @@ pub struct Choice {
     pub ukeire: i32,
 }
 
+/// 这一手有多"难"：最优动作与次优动作的分数差，归一到 0~1。
+///
+/// 0 = 两个选择几乎一样（真犹豫），1 = 一眼就好（果断）。
+///
+/// 为什么单独算一遍而不是从 `choose_discard` 里带出来：`Choice` 是私有的，
+/// 而这里只要"分差"这一个数，顺手把候选分数重算一遍比改一串签名安全。
+/// **打分公式必须和 `choose_discard` 保持一致**，否则"难度"会和真实决策错位。
+pub fn turn_confidence(
+    game: &Game,
+    seat: usize,
+    persona: Persona,
+    difficulty: Difficulty,
+) -> Option<f64> {
+    let pers = persona.params();
+    let p = &game.players[seat];
+    let meld_count = p.melds.len();
+    let seen = game.seen_by();
+    let danger_table = DangerTable::new(game, seat);
+    let win_opts = game.win_opts();
+
+    // 能胡/能报听/能杠：这是"定式手"，不犹豫
+    if let Some(Pending::Turn { options, .. }) = &game.pending
+        && (options.win || !options.kong.is_empty() || !options.declare_tiles.is_empty())
+    {
+        return Some(1.0);
+    }
+
+    let candidates: Vec<Tile> = (0..TILE_TYPES)
+        .filter(|&t| p.hand[t] > 0)
+        .map(|t| Tile::new(t as u8))
+        .filter(|tile| !(game.rules.locked_tiles > 0 && !p.declared && p.locked.contains(tile)))
+        .collect();
+    let rough: Vec<(Tile, DiscardEval)> = candidates
+        .iter()
+        .map(|&tile| {
+            (
+                tile,
+                evaluate_discard(&p.hand, tile, meld_count, win_opts, Some(&seen), false),
+            )
+        })
+        .collect();
+    let min_shanten = rough.iter().map(|(_, ev)| ev.shanten).min()?;
+
+    let mut best = f64::NEG_INFINITY;
+    let mut second = f64::NEG_INFINITY;
+    for (tile, ev) in &rough {
+        if ev.shanten != min_shanten {
+            continue;
+        }
+        let full = if difficulty.use_ukeire() {
+            evaluate_discard(&p.hand, *tile, meld_count, win_opts, Some(&seen), true)
+        } else {
+            DiscardEval {
+                ukeire: 0,
+                ..ev.clone()
+            }
+        };
+        let danger = danger_table.of(*tile);
+        let qb = quemen_bonus(game, &p.hand, *tile);
+        let reserve = if danger_table.points.is_some() && danger_table.threat_total() <= 0.0 {
+            let min = danger_table.points.map(|r| r.min_deal_in).unwrap_or(6);
+            if tile.points() >= min { 0.6 } else { -0.6 }
+        } else {
+            0.0
+        };
+        let score = pers.efficiency * full.ukeire as f64 * 0.35 + qb * 10.0 + reserve
+            - pers.risk_weight * difficulty.risk_scale() * danger * 12.0;
+        if score > best {
+            second = best;
+            best = score;
+        } else if score > second {
+            second = score;
+        }
+    }
+    if !best.is_finite() {
+        return None;
+    }
+    if !second.is_finite() {
+        return Some(1.0); // 只有一个候选：没得选，也就没什么可犹豫的
+    }
+    // 归一：分数是"有效张 × 效率"量级（几十），先按最好那一手的规模缩放，
+    // 再用 1-e^-x 压到 0~1 —— 线性除法的折扣太大，实测全挤在 0.0~0.2，
+    // 等于"每一手都很难"，停顿就变成了新的定时器。
+    let scale = 0.08 * best.abs() + 1.5;
+    let conf = 1.0 - (-(best - second) / scale).exp();
+    Some(conf.clamp(0.0, 1.0))
+}
+
 /// 选一张牌打出去。
 fn choose_discard(
     game: &Game,

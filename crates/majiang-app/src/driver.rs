@@ -301,7 +301,23 @@ pub fn ai_driver(
                     secs = secs.max(wait as f32 + pacing::BREATH);
                 }
             }
-            secs += pacing::hesitation(base, kind, seat, table.pace_seq);
+            // 停顿不看随机数，看这一手到底有多难（决策分差）。
+            // `None`（罕见：没有候选）时退回"停半拍"，别变成瞬发。
+            let conf = majiang_ai::turn_confidence(
+                &table.game,
+                seat,
+                persona,
+                prefs
+                    .0
+                    .difficulty
+                    .unwrap_or_else(|| crate::tuning::tuning().difficulty),
+            )
+            .unwrap_or(0.5);
+            if tuning().trace {
+                info!("座位 {seat} 决策分差 {conf:.2}（越大越果断）");
+            }
+            secs += pacing::hesitation_from_decision(base, kind, conf);
+            secs = secs.max(pacing::min_think(kind));
         }
         if wait_draw > 0.0 && !tuning().fast {
             // 摸牌那一手：牌从墙上飞过来要一会儿，别在它还没落定时就打出去

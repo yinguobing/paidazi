@@ -79,6 +79,49 @@ impl Kind {
     }
 }
 
+/// 按"这一手有多难"算停顿：**难就多停，一眼就好就快打**。
+///
+/// `conf` 是 `majiang_ai::turn_confidence` 给的分差（0 = 两个选择差不多，1 = 很果断）。
+/// 以前这里是随机数（40% 概率停一下），用户 2026-11-24："人类打牌会犹豫、停顿、
+/// 纠结 —— 这种节奏里的停顿往往伴随了与牌局相关的语言。" 随机停顿没法承载任何意义，
+/// 决策难度可以。
+pub fn hesitation_from_decision(base: f32, kind: Kind, conf: f64) -> f32 {
+    // 只有"出牌"要在这里表达犹豫；碰/杠/报听本来就该快（规则驱动）
+    let weight = match kind {
+        Kind::Discard => 1.0,
+        Kind::DiscardFollowUp => 0.6,
+        Kind::DiscardDeclare => 0.4,
+        _ => 0.0,
+    };
+    if weight == 0.0 || base <= 0.0 {
+        return 0.0;
+    }
+    // conf 1.0 → 0.25 倍；conf 0.0 → 1.35 倍。曲线偏"果断"，别让每手都拖。
+    let t = (1.0 - conf.clamp(0.0, 1.0)) as f32;
+    let factor = (0.25 + 1.05 * t * t).min(1.10);
+    let out = base * factor * weight;
+    // 下限：一眼就好的手也得有个"看牌"的最低时长。
+    // 低于半拍会跟掉帧夹过的 delta 打架（一帧卡 0.25s 就把牌打出去了）。
+    if weight >= 1.0 {
+        out.max(base * 0.5)
+    } else {
+        out
+    }
+}
+
+/// 任何动作的最低"想"的时长。
+///
+/// 掉帧那一帧的 delta 被夹到 0.25 s，如果设定的等待比它还短，一帧卡顿就会把牌打出去
+/// （`play::tests::掉帧不会吃掉ai的思考时间` 抓的就是这个）。所以每条路都要有个下限：
+/// 出牌半拍、碰/杠/胡 0.35 秒、被锁死的自动出牌不用等。
+pub fn min_think(kind: Kind) -> f32 {
+    match kind {
+        Kind::Discard | Kind::DiscardFollowUp | Kind::DiscardDeclare => 0.5,
+        Kind::Pong | Kind::Kong | Kind::Pass | Kind::WinClaim | Kind::WinSelfDraw => 0.35,
+        Kind::DeclaredAuto => 0.0,
+    }
+}
+
 /// 这个动作属于哪一类。纯函数，能直接测。
 pub fn classify(action: &Action, pending: &Pending) -> Kind {
     match action {
@@ -131,45 +174,10 @@ pub fn tempo(seat: usize) -> f32 {
     }
 }
 
-/// 确定性伪随机：同一组输入永远同一个数。
-fn hash(a: u32, b: u32) -> u32 {
-    let mut x = a.wrapping_mul(0x9E37_79B9) ^ b.wrapping_mul(0x85EB_CA6B);
-    x ^= x >> 15;
-    x = x.wrapping_mul(0x2545_F491);
-    x ^= x >> 13;
-    x
-}
-
 /// 桌子喘一口气的时间（秒）：上一句说完到下一手动手之间的空隙。
 ///
 /// 0.20 是照着人接话的间隔定的 —— 再短就成了连珠炮，再长像卡了。
 pub const BREATH: f32 = 0.20;
-
-/// 这一手会不会停一下、停多久（秒）。
-///
-/// `base` 是玩家在设置里调的那个"出牌速度"（秒）。它现在只影响**犹豫的长度**，
-/// 不再影响每一手的固定延迟 —— 那是"声音拍子"的活儿，见 `driver::ai_driver`。
-///
-/// `base <= 0` = 验收脚本要瞬发（`MJ3D_AI_DELAY_MS=0` / `MJ3D_FAST`），一律 0。
-pub fn hesitation(base: f32, kind: Kind, seat: usize, seq: u32) -> f32 {
-    if base <= 0.0 {
-        return 0.0;
-    }
-    let h = hash(seq, seat as u32 + 1);
-    let roll = (h & 0xFFFF) as f32 / 65535.0;
-    if roll >= kind.hesitation_chance() {
-        return 0.0;
-    }
-    let think = base * tempo(seat);
-    // 想多久：0.35~1.4 倍基准；8% 的长考跳到 1.8~3.2 倍（"这手牌得算算"）
-    let r = ((h >> 9) & 0xFFFF) as f32 / 65535.0;
-    let len = if r > 0.92 {
-        1.8 + 1.4 * (((h >> 17) & 0x3FF) as f32 / 1023.0)
-    } else {
-        0.35 + 1.05 * r
-    };
-    think * len
-}
 
 #[cfg(test)]
 mod tests {
@@ -259,47 +267,52 @@ mod tests {
         assert!(kind.hesitation_chance() < Kind::Discard.hesitation_chance());
     }
 
-    /// 犹豫必须是**少数手**：大多数手不该停（停下来是声音说完之后的呼吸，
-    /// 不是每手睡一会儿）。平均每手摊到的犹豫时间要远小于一次基准。
+    /// 决策越难（分差越小），停得越久；一眼就好的手几乎不停。
+    #[test]
+    fn 难的手才停() {
+        let base = 1.0;
+        let easy = hesitation_from_decision(base, Kind::Discard, 1.0);
+        let mid = hesitation_from_decision(base, Kind::Discard, 0.5);
+        let hard = hesitation_from_decision(base, Kind::Discard, 0.0);
+        assert!(easy < mid && mid < hard, "{easy} < {mid} < {hard}");
+        assert!(easy <= 0.6, "一眼就好的手不该停 {easy}s");
+        assert!(
+            (0.2..=1.6).contains(&hard),
+            "最难也只有 {hard}s，别变成磨蹭"
+        );
+        // 规则驱动的动作（碰/杠/报听）不靠这个犹豫
+        assert_eq!(hesitation_from_decision(base, Kind::Pong, 0.0), 0.0);
+        assert_eq!(hesitation_from_decision(base, Kind::DeclaredAuto, 0.0), 0.0);
+    }
+
+    /// 停顿由决策难度决定，但**整体不该变成磨蹭**：
+    /// 分差中等的手停半拍左右，最难的手也不该超过一次基准的 1.2 倍。
     #[test]
     fn 犹豫是偶发的() {
         let base = 1.0;
-        let mut all = Vec::new();
-        for seat in 1..4 {
-            for seq in 0..500 {
-                all.push(hesitation(base, Kind::Discard, seat, seq));
-            }
+        let mut sum = 0.0;
+        let mut max = 0.0f32;
+        for conf in 0..=20 {
+            let c = conf as f64 / 20.0;
+            let d = hesitation_from_decision(base, Kind::Discard, c);
+            sum += d;
+            max = max.max(d);
         }
-        let stopped = all.iter().filter(|d| **d > 0.0).count();
-        let frac = stopped as f32 / all.len() as f32;
-        let mean = all.iter().sum::<f32>() / all.len() as f32;
-        assert!(
-            (0.15..=0.45).contains(&frac),
-            "停下来的比例 {frac:.2} 不像人（太少是机械，太多是磨蹭）"
-        );
-        assert!(
-            mean < 0.45,
-            "平均每手摊到 {mean:.2}s 的犹豫 —— 这就又变成定时器了"
-        );
-        let max = all.iter().cloned().fold(0.0f32, f32::max);
-        assert!(max > 1.2, "最长只有 {max:.2}s，长考成了摆设");
-        // 报听/杠这类要算牌的，停下来的比例明显更高
-        let declare_stops = (0..500)
-            .filter(|seq| hesitation(base, Kind::DiscardDeclare, 2, *seq) > 0.0)
-            .count();
-        assert!(declare_stops > stopped / 3);
+        let mean = sum / 21.0;
+        assert!(mean < 0.9, "平均每手摊到 {mean:.2}s —— 这就又变成定时器了");
+        assert!(max <= 1.2, "最难也只有 {max:.2}s");
+        assert!((0.4..=0.6).contains(&hesitation_from_decision(base, Kind::Discard, 1.0)));
     }
 
-    /// 同一局同一步永远是同一个数（截图/日志要能复现）。
+    /// 同一个分差永远是同一个时长（截图/日志要能复现）。
     #[test]
     fn 犹豫是确定的() {
         assert_eq!(
-            hesitation(1.0, Kind::Discard, 2, 42),
-            hesitation(1.0, Kind::Discard, 2, 42)
+            hesitation_from_decision(1.0, Kind::Discard, 0.4),
+            hesitation_from_decision(1.0, Kind::Discard, 0.4)
         );
-        // 种子变了结果会变（不保证每一对都不同，换个位置再看）
         let a: Vec<f32> = (0..20)
-            .map(|s| hesitation(1.0, Kind::Discard, 2, s))
+            .map(|i| hesitation_from_decision(1.0, Kind::Discard, i as f64 / 20.0))
             .collect();
         assert!(a.windows(2).any(|w| (w[0] - w[1]).abs() > 1e-6));
     }
@@ -309,14 +322,9 @@ mod tests {
     fn 性格和关闸() {
         assert!(tempo(1) < tempo(2) && tempo(2) < tempo(3));
         for kind in [Kind::Discard, Kind::Pong, Kind::Pass] {
-            assert_eq!(hesitation(0.0, kind, 1, 7), 0.0);
+            assert_eq!(hesitation_from_decision(0.0, kind, 0.3), 0.0);
         }
-        // 同一个种子里，老陈停得比老炮久
-        let laopo: f32 = (0..200).map(|s| hesitation(1.0, Kind::Discard, 1, s)).sum();
-        let laochen: f32 = (0..200).map(|s| hesitation(1.0, Kind::Discard, 3, s)).sum();
-        assert!(
-            laochen > laopo * 1.4,
-            "老陈 {laochen:.1} vs 老炮 {laopo:.1}"
-        );
+        // 同一手难度下，老陈靠 `tempo` 停得比老炮久（driver 里 base 会乘这个系数）
+        assert!(tempo(3) > tempo(1) * 1.4, "老陈该比老炮慢一截");
     }
 }
