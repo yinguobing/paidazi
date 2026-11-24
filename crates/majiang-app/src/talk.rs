@@ -131,10 +131,13 @@ impl TalkBank {
 /// `MJ3D_JUDGE=1` + 有 DeepSeek key 才起来。每个事件把态势快照丢给模型，
 /// 问它"此刻有没有值得说的一句"，回答只写日志 —— 先看它想说什么、多久想说一次，
 /// 再决定要不要接进播放。
+/// 判断线程回来的结果：(谁, 事件, 说的话（None = 不说）, 花了多久)
+type Verdict = (usize, String, Option<String>, f64);
+
 pub struct Judge {
     tx: std::sync::mpsc::SyncSender<(usize, String, majiang_talk::Messages)>,
     /// `mpsc::Receiver` 不是 `Sync`，装在 `Mutex` 里才能放进 Bevy 资源
-    rx: std::sync::Mutex<std::sync::mpsc::Receiver<(usize, String, Option<String>, f64)>>,
+    rx: std::sync::Mutex<std::sync::mpsc::Receiver<Verdict>>,
 }
 
 impl Judge {
@@ -327,7 +330,7 @@ impl Speech {
             last_line_end: 0.0,
             remarks_on: std::env::var("MJ3D_REMARKS").as_deref() != Ok("off"),
             judge: (std::env::var("MJ3D_JUDGE").as_deref() == Ok("1"))
-                .then(|| key())
+                .then(key)
                 .flatten()
                 .map(Judge::spawn),
             observer_seq: 0,
