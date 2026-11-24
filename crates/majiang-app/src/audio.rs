@@ -271,6 +271,39 @@ impl VoiceBank {
     }
 }
 
+/// **说话通道**：同一时刻只许一个人开口。
+///
+/// 念牌音（"六筒"）和台词（"这张没用"）分属两条播放路径，以前只做了音量让路，
+/// 结果同一个人能把牌名和短评叠在一起说 —— 用户 2026-11-24："一个人的念牌和
+/// 短评重叠了……对于人类来说，抢别人话是不礼貌的。"
+///
+/// 现在两句都先占这条通道：`free_at` 之前不许开口。念牌音占得早（它跟着动作
+/// 一起出），台词就排在它后面；反过来台词在播时，下一句念牌音等它说完。
+#[derive(Resource, Debug, Default)]
+pub struct SpeechLane {
+    /// 到这一刻之前，通道都被人占着
+    pub free_at: f64,
+}
+
+impl SpeechLane {
+    /// 通道现在能开口吗（`at` 是打算开口的时刻）。
+    pub fn free(&self, at: f64) -> bool {
+        at >= self.free_at - 1e-3
+    }
+
+    /// 占住通道到 `end`。
+    pub fn claim(&mut self, end: f64) {
+        self.free_at = self.free_at.max(end);
+    }
+
+    /// 从 `at` 开始说 `seconds` 秒，返回**实际**开口时刻（被占就往后挪）。
+    pub fn schedule(&mut self, at: f64, seconds: f32) -> f64 {
+        let start = at.max(self.free_at);
+        self.free_at = start + seconds as f64;
+        start
+    }
+}
+
 /// 念牌音的实体标记。
 ///
 /// 牌搭子（`talk::duck`）说话时要把念牌音压到 45%：念牌音是玩法
@@ -444,6 +477,7 @@ pub fn play_event_sounds(
     mut commands: Commands,
     time: Res<Time>,
     table: Res<Table>,
+    mut lane: ResMut<SpeechLane>,
     bank: Option<Res<SoundBank>>,
     voice: Option<Res<VoiceBank>>,
     mix: Res<Mix>,
@@ -515,8 +549,10 @@ pub fn play_event_sounds(
 
         // 念牌音压在音效之上：报牌比碰撞重要
         if let Some(clip) = voice.as_ref().and_then(|v| v.clip_for(event)) {
-            // 同一帧里前一条还在念：排队，别抢话（典型就是 报听 + 牌名）
-            let at = (now + base_wait).max(voice_until);
+            // 同一帧里前一条还在念：排队，别抢话（典型就是 报听 + 牌名）。
+            // 还要看**说话通道**：别人（台词/短评）在说的时候，牌名等他说完。
+            let desired = (now + base_wait).max(voice_until);
+            let at = lane.schedule(desired as f64, clip.seconds) as f32;
             clock.add(at, clip.seconds);
             // 环境声给念牌音让路（`ambience::DUCK_DEPTH`）：蛐蛐不该盖住"碰"
             if let Some(amb) = ambience.as_deref_mut() {
@@ -844,6 +880,23 @@ pub fn play_shuffle(
 mod tests {
     use super::*;
     use bevy::ecs::system::RunSystemOnce;
+
+    /// 说话通道：谁先占谁先说完，后来的人往后挪，绝不重叠。
+    #[test]
+    fn 说话通道排得开() {
+        let mut lane = SpeechLane::default();
+        assert!(lane.free(100.0));
+        // 第一句 100 秒开始、说 1.0 秒
+        assert!((lane.schedule(100.0, 1.0) - 100.0).abs() < 1e-6);
+        // 第二句本来想 100.2 秒开口，被顶到 101.0
+        let at = lane.schedule(100.2, 0.8);
+        assert!((at - 101.0).abs() < 1e-6, "被占时该往后挪，实际 {at}");
+        // 第三句想 101.2，又撞上第二句（到 101.8）→ 顶到 101.8
+        assert!((lane.schedule(101.2, 0.5) - 101.8).abs() < 1e-6);
+        // 已经空出来的时候不挪
+        assert!(lane.free(102.5));
+        assert!((lane.schedule(102.5, 0.4) - 102.5).abs() < 1e-6);
+    }
     use majiang_core::engine::{Event, Game, SeatSpec};
     use majiang_core::rules::Rules;
     use majiang_core::tile::Tile;
@@ -1003,6 +1056,7 @@ mod tests {
         world.insert_resource(Mix::default());
         world.insert_resource(AudioClock::default());
         world.insert_resource(DelayedSfx::default());
+        world.insert_resource(SpeechLane::default());
 
         world.run_system_once(play_event_sounds).unwrap();
 

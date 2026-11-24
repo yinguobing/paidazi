@@ -857,6 +857,7 @@ pub fn tick(
     bank: Option<Res<TalkBank>>,
     mix: Res<Mix>,
     clock: Res<crate::audio::AudioClock>,
+    mut lane: Option<ResMut<crate::audio::SpeechLane>>,
     mut speech: ResMut<Speech>,
     mut sources: ResMut<Assets<AudioSource>>,
     mut ambience: Option<ResMut<crate::ambience::Ambience>>,
@@ -934,8 +935,11 @@ pub fn tick(
             }
             continue;
         }
-        // 上一句刚说完、还没到反应时间 → 压住，等够再播
-        let hold_at = speech.last_line_end + REACT_MIN;
+        // 上一句刚说完、还没到反应时间（或说话通道被念牌音占着）→ 压住
+        let mut hold_at = speech.last_line_end + REACT_MIN;
+        if let Some(l) = lane.as_deref() {
+            hold_at = hold_at.max(l.free_at + 0.05);
+        }
         if now < hold_at {
             if speech.log {
                 info!(
@@ -978,12 +982,16 @@ pub fn tick(
             ready.beat.kind.priority(),
             now,
             Some(secs),
+            &mut lane,
         );
         speech.played.push(id);
     }
 
-    // 2) 预录：等太久了就用它顶上（联网那条路 1.8 秒还没消息，八成是卡了）
-    if let Some(bank) = bank.as_ref() {
+    // 2) 预录：等太久了就用它顶上（联网那条路 1.8 秒还没消息，八成是卡了）。
+    //    说话通道被占（有人在念牌）就先不动，下一帧再看。
+    if let Some(bank) = bank.as_ref()
+        && lane.as_deref().is_none_or(|l| l.free(now))
+    {
         let mut use_template: Vec<usize> = Vec::new();
         for (i, f) in speech.fired.iter().enumerate() {
             if !f.confirmed {
@@ -1027,6 +1035,7 @@ pub fn tick(
                 f.beat.kind.priority(),
                 now,
                 Some(line.seconds / speed),
+                &mut lane,
             );
             speech.played.push(f.beat.id);
         }
@@ -1035,10 +1044,11 @@ pub fn tick(
     // 2.5) 排队里的预录（说话动机调度：起承收 / 填空白 / 定音）
     if let Some(bank) = bank.as_ref()
         && speech.playing.is_none()
-        && let Some(i) = speech
-            .queued
-            .iter()
-            .position(|q| q.at <= now && now >= speech.last_line_end + q.gap)
+        && let Some(i) = speech.queued.iter().position(|q| {
+            q.at <= now
+                && now >= speech.last_line_end + q.gap
+                && lane.as_deref().is_none_or(|l| l.free(now))
+        })
     {
         let q = speech.queued.remove(i);
         if let Some(line) = bank.pick(q.seat, q.key, speech.seq) {
@@ -1059,6 +1069,7 @@ pub fn tick(
                 if q.big { 9 } else { 5 },
                 now,
                 Some(line.seconds / speed),
+                &mut lane,
             );
         }
     }
@@ -1088,6 +1099,7 @@ fn play(
     prio: u8,
     now: f64,
     seconds: Option<f32>,
+    lane: &mut Option<ResMut<crate::audio::SpeechLane>>,
 ) {
     // 正在说的时候来了更高优先级的：旧的让位（120 ms 淡出做不到就用直接掐）
     if let Some(p) = &speech.playing {
@@ -1118,6 +1130,10 @@ fn play(
     speech.quiet_since = speech.quiet_since.max(end);
     // **这一句真正播完的时刻** —— "反应间隔"以它为起点（跟静默不是一回事）
     speech.last_line_end = speech.last_line_end.max(end);
+    // 说话通道也占住：念牌音不许跟台词叠在一起（反过来由 `audio` 那边排队）
+    if let Some(l) = lane.as_deref_mut() {
+        l.claim(end);
+    }
     // 环境声让路（跟念牌音同一套接口）
     if let Some(amb) = ambience.as_deref_mut() {
         amb.note_voice((now as f32) + secs.min(3.0));

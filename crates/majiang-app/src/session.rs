@@ -113,6 +113,8 @@ pub fn install_game(
     commands.insert_resource(crate::talk::Speech::new(&prefs));
     // 麦克风：只在这句里开一次（放在"装一局"的清单里，三条来路都有）
     commands.insert_resource(crate::voice_in::Recorder::new());
+    // 说话通道：同一时刻只许一个人开口（念牌音、短评、台词共用）
+    commands.init_resource::<crate::audio::SpeechLane>();
     // 声音那几样：以前只在 `start_game` 里挂，从存档继续那条路漏了（一进牌局就 panic）
     commands.insert_resource(boot.sounds());
     commands.insert_resource(crate::ambience::Ambience::load(server));
