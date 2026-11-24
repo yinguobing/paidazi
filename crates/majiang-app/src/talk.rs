@@ -175,6 +175,12 @@ pub struct Speech {
     deadwall_seen: bool,
     /// 排队等播的预录声音（说话动机调度用：起承收、簇的预算）
     queued: Vec<Queued>,
+    /// 短评旁观者轮换的下标
+    observer_seq: u32,
+    /// 口癖轮换的下标（谁垫场）
+    tic_seq: u32,
+    /// 每个短评桶这一局说过几次（上限 2）
+    bucket_counts: [u8; 5],
     /// 上一次声音结束的时刻（算静默用）
     quiet_since: f64,
     /// 上一句真正播完的时刻（算"反应间隔"用，跟静默不是一回事）
@@ -267,6 +273,9 @@ impl Speech {
             queued: Vec::new(),
             quiet_since: 0.0,
             last_line_end: 0.0,
+            observer_seq: 0,
+            tic_seq: 0,
+            bucket_counts: [0; 5],
             held: None,
             // `MJ3D_SUB_TEST=1`：开局就挂一条字幕，用来截图/验收排版
             subtitle: std::env::var("MJ3D_SUB_TEST")
@@ -481,6 +490,7 @@ pub fn confirm(speech: &mut Speech, table: &Table, now: f64, voice_left: f64) {
         speech.tic_at = 0.0;
         speech.remark_at = 0.0;
         speech.remarks = 0;
+        speech.bucket_counts = [0; 5];
         speech.discards_since_remark = 0;
     }
     if log.len() <= speech.log_cursor {
@@ -524,8 +534,17 @@ pub fn confirm(speech: &mut Speech, table: &Table, now: f64, voice_left: f64) {
         if ev.kind == EventKind::Discard {
             speech.discards_since_remark += 1;
             if let Some(key) = remark_for(table, ev.tile) {
-                // 挑一个不是出牌者的 AI；陈老师也可以（他的短评是 qwen3 烘的）
-                let observer = (1..4).find(|s| *s != seat).unwrap_or(2);
+                // 挑一个不是出牌者的 AI，**轮换**着来：以前固定取最小的那个座位，
+                // 结果总是老炮在评（用户："老炮太嘴碎了"）。
+                let cands: Vec<usize> = (1..4).filter(|s| *s != seat).collect();
+                let observer = cands[speech.observer_seq as usize % cands.len()];
+                speech.observer_seq = speech.observer_seq.wrapping_add(1);
+                // 同一个桶一局最多说两次，免得"缩了吧"复读
+                if let Some(i) = bucket_index(key)
+                    && speech.bucket_counts[i] >= 2
+                {
+                    return;
+                }
                 if speech.remark_allowed(now) {
                     if speech.log {
                         info!("短评触发：{key}（{observer} 评 {seat}）");
@@ -544,6 +563,12 @@ pub fn confirm(speech: &mut Speech, table: &Table, now: f64, voice_left: f64) {
                         big: false,
                         gap,
                     });
+                    // 计数（以前漏了这两处：每局上限和"隔几手"从来没生效过）
+                    speech.remarks += 1;
+                    speech.discards_since_remark = 0;
+                    if let Some(i) = bucket_index(key) {
+                        speech.bucket_counts[i] += 1;
+                    }
                 } else if speech.log {
                     info!(
                         "短评压着（{key}）：已说 {}/{}，间隔 {:.1}s，隔 {} 手",
@@ -644,8 +669,10 @@ const REACT_SPAN: f64 = 0.7;
 /// 一局 50 多手出牌，如果每手都说一句，桌子就成播客了；一句不说又回到
 /// "冷冰冰的念牌"。密度档给的是"一局最多几句"，另外还有两道闸：
 /// 间隔 ≥4.5 秒、两句话之间至少隔 3 手。
-const REMARK_GAP: f64 = 4.5;
-const REMARK_DISCARDS: u32 = 3;
+// 2026-11-24：用户要"多一点跟牌局有关的"。间隔 4.5→3.2，手数 3→2，
+// 每局 2/4/8 → 3/6/10（配合每桶上限 2，不会又变成复读）。
+const REMARK_GAP: f64 = 3.2;
+const REMARK_DISCARDS: u32 = 2;
 
 impl Speech {
     #[cfg(test)]
@@ -710,20 +737,23 @@ impl Speech {
         }
     }
 
-    /// "填空白"的冷却：少 30 秒、中 18、多 10。
+    /// "填空白"的冷却：少 45 秒、中 30、多 18。
+    ///
+    /// 2026-11-24 拉长：用户"老炮太嘴碎了，大部分时候的短评跟牌局无关"。
+    /// 口癖本来就是垫场用的，比重应该低于"跟牌有关的话"。
     fn tic_cooldown(&self) -> f64 {
         match self.density {
-            Density::Low => 30.0,
-            Density::Mid => 18.0,
-            Density::High => 10.0,
+            Density::Low => 60.0,
+            Density::Mid => 40.0,
+            Density::High => 22.0,
         }
     }
 
     fn remark_budget(&self) -> u32 {
         match self.density {
-            Density::Low => 2,
-            Density::Mid => 4,
-            Density::High => 8,
+            Density::Low => 3,
+            Density::Mid => 6,
+            Density::High => 10,
         }
     }
 
@@ -742,20 +772,33 @@ impl Speech {
 /// 1. `late`：牌墙只剩十来张 —— 桌上最紧张的时候
 /// 2. `danger`：打了个中张（四五六）又没人打过 —— 生张，敢打是有戏的
 /// 3. `safe`：有人报听了，这手打的是字牌或幺九 —— 明显在缩
+// 短评桶 → 下标，`bucket_counts` 用。
+fn bucket_index(key: &str) -> Option<usize> {
+    ["danger", "safe", "late", "hit", "listen"]
+        .iter()
+        .position(|k| *k == key)
+}
+
 fn remark_for(table: &Table, tile: Option<Tile>) -> Option<&'static str> {
     let tile = tile?;
+    // 2026-11-24 重配：以前 `safe` 一家独大（两分钟 9 句 safe、0 句 danger/late），
+    // 听着就变成"缩了吧、老实牌"的复读机，跟牌局对不上。
     let wall = table.game.drawable();
-    if wall <= 12 {
-        return Some("late");
-    }
-    let seen = table.game.seen_by()[tile.id()] > 0;
+    let seen = table.game.seen_by()[tile.id()];
     let declared = table.game.players.iter().any(|p| p.declared);
     let rank = tile.rank();
+    // 见底：最紧张的一段，优先说
+    if wall <= 20 {
+        return Some("late");
+    }
+    // 中张**生张**（河里一张没见过）：真正的危险张，比"安全牌"有内容
+    if (3..=7).contains(&rank) && seen == 0 {
+        return Some("danger");
+    }
+    // 安全牌：有人报听、打的是幺九/字牌。满桌都是这一句的问题靠"每桶每局 2 句"压住，
+    // 不在这里加时间条件 —— 加了就变成"该评的时候也不评"。
     if declared && (tile.is_honor() || rank == 1 || rank == 9) {
         return Some("safe");
-    }
-    if (4..=6).contains(&rank) && !seen {
-        return Some("danger");
     }
     None
 }
@@ -957,6 +1000,7 @@ pub fn tick(
         speech.tic_at = 0.0;
         speech.remark_at = 0.0;
         speech.remarks = 0;
+        speech.bucket_counts = [0; 5];
         speech.discards_since_remark = 0;
         if let Some(w) = &speech.worker {
             w.bump();
@@ -1364,14 +1408,21 @@ pub fn ambient(time: Res<Time>, table: Res<Table>, mut speech: ResMut<Speech>) {
         speech.opened = true;
         speech.say_pool(now, 1, "open", 1.0, true);
     }
-    // 填空白
+    // 填空白：**三个人轮着说**。
+    //
+    // 2026-11-24：用户"老炮太嘴碎了"。量下来 5 分钟里老炮 19 句、苏苏 10、陈老师 3 ——
+    // 一大半是老炮的口癖和"开局"，它们以前写死给座位 1。现在轮换，口癖不再等于
+    // "老炮的专属垫场"。
     if speech.playing.is_none()
         && speech.queued.is_empty()
-        && now - speech.quiet_since > 8.0
+        && now - speech.quiet_since > 10.0
         && now - speech.tic_at > speech.tic_cooldown()
-        && speech.say_pool(now, 1, "tic", 0.0, false)
     {
-        speech.tic_at = now;
+        let tic_seat = 1 + (speech.tic_seq % 3) as usize;
+        if speech.say_pool(now, tic_seat, "tic", 0.0, false) {
+            speech.tic_at = now;
+            speech.tic_seq = speech.tic_seq.wrapping_add(1);
+        }
     }
     // 牌墙见少：苏苏算账、老炮报数
     let wall = table.game.drawable();
