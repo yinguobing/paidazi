@@ -35,6 +35,8 @@ pub struct Settings {
     pub talk_density: Option<majiang_talk::Density>,
     /// 牌搭子的音量（0..1.5）。
     pub talk_volume: Option<f32>,
+    /// 台词字幕（`Some(false)` = 关）。`None` = 开。
+    pub subtitles: Option<bool>,
     /// 缺门这一项（`off` / `hard` / `bonus`）。`None` = 用预设自己的。
     ///
     /// 扣点子（忻州）默认不限；这里是给"别家亲戚那套必须缺一门"留的入口，
@@ -69,6 +71,7 @@ impl Settings {
                 "quemen" => s.quemen = crate::tuning::parse_quemen(value),
                 "talk" => s.talk = majiang_talk::Mode::parse(value),
                 "talk_density" => s.talk_density = majiang_talk::Density::parse(value),
+                "subtitles" => s.subtitles = Some(value != "off"),
                 "talk_volume" => s.talk_volume = Self::number(value).filter(|v| *v >= 0.0),
                 _ => {}
             }
@@ -136,6 +139,10 @@ impl Settings {
         }
         if let Some(t) = self.talk {
             out.push_str(&format!("talk={}\n", t.key()));
+        }
+        // 默认是开 —— 只有"关"才写进文件，免得老设置文件多出一行没必要的
+        if self.subtitles == Some(false) {
+            out.push_str("subtitles=off\n");
         }
         if let Some(d) = self.talk_density {
             out.push_str(&format!("talk_density={}\n", d.key()));
@@ -218,6 +225,7 @@ mod tests {
             quemen: Some(majiang_core::rules::Quemen::Off),
             talk: Some(majiang_talk::Mode::Live),
             talk_density: Some(majiang_talk::Density::Mid),
+            subtitles: None,
             talk_volume: Some(0.75),
         };
         assert_eq!(Settings::parse(&s.to_text()), s);
@@ -227,10 +235,11 @@ mod tests {
     /// 牌搭子那三行：档位、密度、音量。存不下的话"关掉之后重启又说话了"。
     #[test]
     fn 牌搭子设置存得下读得回() {
-        let text = "talk=llm\ntalk_density=high\ntalk_volume=0.65\n";
+        let text = "talk=llm\ntalk_density=high\ntalk_volume=0.65\nsubtitles=off\n";
         let s = Settings::parse(text);
         assert_eq!(s.talk, Some(majiang_talk::Mode::Live));
         assert_eq!(s.talk_density, Some(majiang_talk::Density::High));
+        assert_eq!(s.subtitles, Some(false));
         assert_eq!(s.talk_volume, Some(0.65));
         let back = Settings::parse(&s.to_text());
         assert_eq!(back.talk, s.talk);

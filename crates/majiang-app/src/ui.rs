@@ -569,15 +569,22 @@ pub fn spawn_ui(commands: &mut Commands, font: Handle<Font>) {
 #[allow(clippy::type_complexity)]
 pub fn sync_subtitle(
     speech: Res<crate::talk::Speech>,
+    prefs: Option<Res<crate::driver::Prefs>>,
     mut texts: Query<&mut Text, With<SubtitleText>>,
     mut bars: Query<(&mut Visibility, &Children), (With<SubtitleBar>, Without<SubtitleText>)>,
     mut child_vis: Query<&mut Visibility, (With<SubtitleText>, Without<SubtitleBar>)>,
 ) {
-    let want = speech
-        .subtitle
-        .as_ref()
-        .map(|(t, _)| t.clone())
-        .unwrap_or_default();
+    // 设置页里可以关掉（`字幕 开/关`）
+    let on = prefs.is_none_or(|p| p.0.subtitles != Some(false));
+    let want = if !on {
+        String::new()
+    } else {
+        speech
+            .subtitle
+            .as_ref()
+            .map(|(t, _)| t.clone())
+            .unwrap_or_default()
+    };
     for mut text in &mut texts {
         if text.0 != want {
             text.0 = want.clone();

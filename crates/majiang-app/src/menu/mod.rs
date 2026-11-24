@@ -138,6 +138,8 @@ pub enum MenuAct {
     TalkCycle,
     /// 说话密度（少 / 中 / 多，循环）
     TalkDensityCycle,
+    /// 台词字幕（开 / 关，切换）
+    SubtitleCycle,
     /// 显示模式（窗口 / 全屏，切换）
     DisplayCycle,
     ResetAll,
@@ -540,6 +542,13 @@ pub fn setting_value(act: MenuAct, settings: &MenuSettings, rule: usize) -> Stri
         // 牌搭子：默认「预录」（有声音、不联网、不花钱），联网要自己开
         MenuAct::TalkCycle => talk_name(settings.talk()).to_string(),
         MenuAct::TalkDensityCycle => settings.talk_density().name().to_string(),
+        MenuAct::SubtitleCycle => {
+            if settings.inner.subtitles == Some(false) {
+                "关".to_string()
+            } else {
+                "开".to_string()
+            }
+        }
         MenuAct::Volume(4) => pct(Some(
             settings
                 .inner
@@ -607,6 +616,7 @@ pub fn is_adjustable(act: MenuAct) -> bool {
             | MenuAct::QuemenCycle
             | MenuAct::TalkCycle
             | MenuAct::TalkDensityCycle
+            | MenuAct::SubtitleCycle
             | MenuAct::DisplayCycle
     )
 }
@@ -663,6 +673,10 @@ pub fn adjust(act: MenuAct, dir: i8, settings: &mut MenuSettings, choice: &mut M
         MenuAct::QuemenCycle => settings.cycle_quemen(dir),
         MenuAct::TalkCycle => settings.cycle_talk(dir),
         MenuAct::TalkDensityCycle => settings.cycle_talk_density(dir),
+        MenuAct::SubtitleCycle => {
+            // 只有开/关两档，按哪个方向都是切换
+            settings.inner.subtitles = Some(settings.inner.subtitles != Some(false));
+        }
         MenuAct::DifficultyCycle => settings.cycle_difficulty(dir),
         MenuAct::FpsCycle => settings.cycle_fps(dir),
         MenuAct::DisplayCycle => settings.cycle_display(),
@@ -698,6 +712,7 @@ pub fn page_items(page: u8) -> Vec<(&'static str, MenuAct)> {
             ("缺门", MenuAct::QuemenCycle),
             ("牌搭子说话", MenuAct::TalkCycle),
             ("说话密度", MenuAct::TalkDensityCycle),
+            ("台词字幕", MenuAct::SubtitleCycle),
             ("听牌提示", MenuAct::HintCycle),
             ("帧率上限", MenuAct::FpsCycle),
             ("显示模式", MenuAct::DisplayCycle),
@@ -848,6 +863,7 @@ pub fn apply(
         | MenuAct::QuemenCycle
         | MenuAct::TalkCycle
         | MenuAct::TalkDensityCycle
+        | MenuAct::SubtitleCycle
         | MenuAct::DisplayCycle => adjust(act, 1, settings, choice),
         MenuAct::ResetAll => settings.reset(),
     }
@@ -1086,6 +1102,7 @@ pub fn setting_explain(act: MenuAct) -> &'static str {
             "关 / 预录 / 联网。说话不耽误牌局，最多三秒；联网要把 key 放在 ~/.config/majiang-3d/deepseek.key"
         }
         MenuAct::TalkDensityCycle => "少 = 一局三句，中 = 八句，多 = 十六句",
+        MenuAct::SubtitleCycle => "台词配字幕（念牌音不加）",
         MenuAct::Volume(4) => "牌搭子说话那一路，跟牌声、念牌分开调",
         MenuAct::ResetAll => "把上面这些恢复成出厂值",
         _ => "↑↓ 选择 · ←→ 调值 · Enter 确认 · Esc 返回",

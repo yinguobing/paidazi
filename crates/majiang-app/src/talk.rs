@@ -534,7 +534,9 @@ pub fn confirm(speech: &mut Speech, table: &Table, now: f64, voice_left: f64) {
                     let roll = (speech.seq.wrapping_mul(2_654_435_761) >> 8) % 1000;
                     let gap = REACT_MIN + REACT_SPAN * (roll as f64 / 1000.0);
                     speech.seq = speech.seq.wrapping_add(1);
-                    let at = (now + voice_left + 0.10).max(speech.last_line_end + gap);
+                    // 念牌音自己已经带了 0.12s 尾巴（见 tools/pack-qwen31.sh 的 pad），
+                    // 这里再留 0.28s 才起口 —— 人喊完"碰"不会立刻接一句话。
+                    let at = (now + voice_left + 0.28).max(speech.last_line_end + gap);
                     speech.queued.push(Queued {
                         seat: observer,
                         key,
