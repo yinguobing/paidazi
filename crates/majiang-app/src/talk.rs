@@ -471,11 +471,9 @@ pub fn predict(
     delay: f32,
     now: f64,
 ) {
-    // 陈老师只报牌 + 短评，不聊天（用户 2026-11-24）：节拍句永远轮不到他，
-    // 他的报牌由念牌音负责
-    if seat == 3 {
-        return;
-    }
+    // 2026-11-25 修：这里曾经写着"陈老师只报牌、不聊天"就 `return` —— 那是
+    // 他还跟老炮同音色时的临时措施。三把嗓子分开之后他的聊天恢复了，但这个
+    // `return` 留着：结果他的碰/杠/报听/胡 永远不出声，一局里他几乎是个哑巴。
     let Some(persona) = Persona::of(seat) else {
         return;
     };
@@ -484,6 +482,13 @@ pub fn predict(
     };
     let at = now + delay as f64;
     if !speech.allowed(at) {
+        if speech.log {
+            info!(
+                "节拍 {kind:?} seat={seat} 被密度压住（已说 {}/{}）",
+                speech.said,
+                speech.density.budget().1
+            );
+        }
         return;
     }
     // 动作落地那一刻它才"真的发生"：先把 id 占上，事件来了再确认
@@ -692,6 +697,9 @@ pub fn confirm(speech: &mut Speech, table: &Table, now: f64, voice_left: f64) {
                 .find(|f| !f.confirmed && f.beat.seat == seat && f.beat.kind == kind)
         {
             f.confirmed = true;
+            if speech.log {
+                info!("确认 {:?} seat={}", f.beat.kind, f.beat.seat);
+            }
             // 真实落地时刻以这一刻为准（预告只是估计）
             f.beat.at = now;
             f.event_at = now;
@@ -1203,6 +1211,23 @@ pub fn tick(
         );
         schedule_ack(&mut speech, now, ready.beat.seat, &ready.text);
         speech.played.push(id);
+    }
+
+    // 1.5) 预测了、但引擎没让动作落地的节拍：2 秒后丢掉。
+    //      以前会一直留在 `fired` 里，既不说也不清，越攒越多。
+    let log = speech.log;
+    let mut orphans: Vec<(&'static str, usize)> = Vec::new();
+    speech.fired.retain(|f| {
+        let stale = !f.confirmed && now - f.event_at > 2.0;
+        if stale {
+            orphans.push((f.beat.kind.key(), f.beat.seat));
+        }
+        !stale
+    });
+    if log {
+        for (kind, seat) in orphans {
+            info!("节拍 {kind} seat={seat} 没落地，丢弃");
+        }
     }
 
     // 2) 预录：等太久了就用它顶上（联网那条路 1.8 秒还没消息，八成是卡了）。
