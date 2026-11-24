@@ -575,7 +575,18 @@ pub fn confirm(speech: &mut Speech, table: &Table, now: f64, voice_left: f64) {
                 if speech.allowed(now) {
                     speech.burn(now);
                     match speech.mode {
-                        Mode::Live => say_live(speech, table, persona, b, now),
+                        Mode::Live => {
+                            say_live(speech, table, persona, b.clone(), now);
+                            // 荒庄这条事件**已经发生**（`End`），没有"落地确认"可言。
+                            // 以前走 say_live 时 confirmed=false，2 秒后就被当孤儿丢掉
+                            // （日志：`节拍 deadwall seat=2 没落地，丢弃`）。
+                            if let Some(f) = speech.fired.last_mut()
+                                && f.beat.id == b.id
+                            {
+                                f.confirmed = true;
+                                f.event_at = now;
+                            }
+                        }
                         Mode::Templates => speech.fired.push(Fired {
                             beat: b,
                             confirmed: true,
@@ -656,7 +667,7 @@ pub fn confirm(speech: &mut Speech, table: &Table, now: f64, voice_left: f64) {
                     if let Some(i) = bucket_index(key) {
                         speech.bucket_counts[i] += 1;
                     }
-                } else if speech.log {
+                } else if crate::tuning::tuning().trace {
                     info!(
                         "短评压着（{key}）：已说 {}/{}，间隔 {:.1}s，隔 {} 手",
                         speech.remarks,
@@ -1172,7 +1183,13 @@ pub fn tick(
         };
         let (confirmed, event_at) = (fired.confirmed, fired.event_at);
         if !confirmed {
-            if speech.log {
+            // 音频先回来、事件同帧还没确认（`confirm` 在 `tick` 之前跑，但同一帧的
+            // 日志可能在这之后才补）—— 先压住，下一帧再确认。
+            // 以前直接丢弃：日志里 `节拍 1 的动作没落地` 出现在 `确认 Declare seat=1`
+            // 之前一行，白扔一句已经合成好的话。
+            if now - event_at < 2.0 {
+                speech.held = Some((ready, now));
+            } else if speech.log {
                 info!("节拍 {id} 的动作没落地（被引擎拒了？），这句不说");
             }
             continue;
@@ -1260,8 +1277,13 @@ pub fn tick(
         && lane.as_deref().is_none_or(|l| l.free(now))
     {
         let mut use_template: Vec<usize> = Vec::new();
+        let held_id = speech.held.as_ref().map(|(r, _)| r.beat.id);
         for (i, f) in speech.fired.iter().enumerate() {
             if !f.confirmed {
+                continue;
+            }
+            // 联网音频已经到了、只是在等"反应间隔"：别用预录把它顶掉
+            if held_id == Some(f.beat.id) {
                 continue;
             }
             let wait = now - f.event_at;
