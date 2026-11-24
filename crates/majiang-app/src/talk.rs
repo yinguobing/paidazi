@@ -54,21 +54,37 @@ struct Banked {
     kind: &'static str,
     handle: Handle<AudioSource>,
     seconds: f32,
+    /// 这句在说什么 —— 字幕用。念牌音不走这里（念牌不需要字幕）。
+    text: &'static str,
 }
 
 impl TalkBank {
     pub fn load(server: &AssetServer) -> Self {
         TalkBank {
             bags: Default::default(),
-            takes: TAKES
-                .iter()
-                .map(|t| Banked {
-                    seat: t.seat,
-                    kind: t.kind,
-                    handle: server.load(t.file),
-                    seconds: t.seconds,
-                })
-                .collect(),
+            takes: {
+                // 同一 (座位, 桶) 的第几条：用来把音频对回台词（字幕）
+                let mut nth: std::collections::HashMap<(usize, &'static str), usize> =
+                    Default::default();
+                TAKES
+                    .iter()
+                    .map(|t| {
+                        let n = nth.entry((t.seat, t.kind)).or_insert(0);
+                        let lines = Persona::of(t.seat)
+                            .map(|p| p.lines_by_key(t.kind))
+                            .unwrap_or(&[]);
+                        let text = lines.get(*n).copied().unwrap_or("");
+                        *n += 1;
+                        Banked {
+                            seat: t.seat,
+                            kind: t.kind,
+                            handle: server.load(t.file),
+                            seconds: t.seconds,
+                            text,
+                        }
+                    })
+                    .collect()
+            },
         }
     }
 
@@ -165,6 +181,11 @@ pub struct Speech {
     last_line_end: f64,
     /// 联网的句子提前回来了，但上一句刚说完、还没到反应时间 —— 先压在这儿
     held: Option<(majiang_talk::Ready, f64)>,
+    /// 屏幕下方的字幕：`(谁：台词, 到什么时候)`
+    ///
+    /// 用户 2026-11-24："能不能给语音加字幕？念牌不需要。但是太原话其实很少有人
+    /// 能听懂。" —— 只给台词加，念牌音（本来字正腔圆）不加。
+    pub subtitle: Option<(String, f64)>,
     /// 这一簇从什么时候开始、已经说了几句（一簇最多 3 句）
     cluster_at: f64,
     cluster_used: u8,
@@ -247,6 +268,10 @@ impl Speech {
             quiet_since: 0.0,
             last_line_end: 0.0,
             held: None,
+            // `MJ3D_SUB_TEST=1`：开局就挂一条字幕，用来截图/验收排版
+            subtitle: std::env::var("MJ3D_SUB_TEST")
+                .ok()
+                .map(|_| ("老炮：三缺一，来啦".to_string(), f64::MAX)),
             cluster_at: 0.0,
             cluster_used: 0,
             calc_done: [false; 2],
@@ -1028,6 +1053,7 @@ pub fn tick(
             now,
             Some(secs),
             &mut lane,
+            Some(&ready.text),
         );
         speech.played.push(id);
     }
@@ -1081,6 +1107,7 @@ pub fn tick(
                 now,
                 Some(line.seconds / speed),
                 &mut lane,
+                Some(line.text),
             );
             speech.played.push(f.beat.id);
         }
@@ -1115,8 +1142,16 @@ pub fn tick(
                 now,
                 Some(line.seconds / speed),
                 &mut lane,
+                Some(line.text),
             );
         }
+    }
+
+    // 字幕到点自己消失
+    if let Some((_, until)) = &speech.subtitle
+        && now > *until
+    {
+        speech.subtitle = None;
     }
 
     // 4) 3 秒天花板：到点就掐（宁可断，也不能压着下一手）
@@ -1145,6 +1180,7 @@ fn play(
     now: f64,
     seconds: Option<f32>,
     lane: &mut Option<ResMut<crate::audio::SpeechLane>>,
+    subtitle: Option<&str>,
 ) {
     // 正在说的时候来了更高优先级的：旧的让位（120 ms 淡出做不到就用直接掐）
     if let Some(p) = &speech.playing {
@@ -1178,6 +1214,16 @@ fn play(
     // 说话通道也占住：念牌音不许跟台词叠在一起（反过来由 `audio` 那边排队）
     if let Some(l) = lane.as_deref_mut() {
         l.claim(end);
+    }
+    // 字幕：跟声音同起同落（留 0.3 秒余韵，别话说完了字幕立刻消失）
+    if let Some(t) = subtitle
+        && !t.is_empty()
+    {
+        let name = crate::play::SEAT_NAMES.get(seat).copied().unwrap_or("他");
+        if speech.log {
+            info!("字幕：{name}：{t}");
+        }
+        speech.subtitle = Some((format!("{name}：{t}"), end + 0.3));
     }
     // 环境声让路（跟念牌音同一套接口）
     if let Some(amb) = ambience.as_deref_mut() {
@@ -1578,6 +1624,7 @@ mod tests {
                     kind: "pong",
                     handle: Handle::default(),
                     seconds: 1.0 + i as f32,
+                    text: "",
                 })
                 .collect(),
         };
@@ -1673,12 +1720,14 @@ mod tests {
                     kind: "pong",
                     handle: Handle::default(),
                     seconds: 1.4,
+                    text: "",
                 },
                 Banked {
                     seat: 1,
                     kind: "pong",
                     handle: Handle::default(),
                     seconds: 1.3,
+                    text: "",
                 },
             ],
         }

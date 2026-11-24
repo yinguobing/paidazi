@@ -85,6 +85,7 @@ cargo run -p majiang-ai --example stats -- 400 # 四 AI 自播 400 局的牌力�
 | `MJ3D_ASR_FILE` | — | 验收用：把这段 WAV 丢给真 ASR（验上传格式与识别） |
 | `MJ3D_TALK_LOG` | 关 | `1` = 每个节拍打一行：预告、说了什么、落地后几秒就绪、从哪一层来 |
 | `DEEPSEEK_API_KEY` | — | 联网说话**写词**用的 key（也可以放 `~/.config/majiang-3d/deepseek.key`）。**不写进 `settings.conf`** |
+| `MJ3D_SUB_TEST` | — | `1` = 开局挂一条假字幕，用来截图验收排版 |
 | `DASHSCOPE_API_KEY` | — | 联网说话**念**用的阿里云 key（`~/.config/majiang-3d/dashscope.key`）。两把都要有，「联网」档才出声 |
 | `MJ3D_QUEMEN` | 预设自己的 | 缺门这一项：`off`（不挑门，扣点子默认）/ `hard`（必须缺一门）/ `bonus`（缺门加分）。设置文件里也能写 `quemen=` |
 | `MJ3D_SEED` | 时间 | 固定洗牌种子（启动日志会打印） |

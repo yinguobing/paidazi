@@ -391,6 +391,7 @@ pub fn run() {
                 driver::adjust_mix,
                 driver::toggle_pause,
                 ui::sync_hud,
+                ui::sync_subtitle,
                 play::log_result,
                 scene::animate_fireflies,
                 scene::camera_control,

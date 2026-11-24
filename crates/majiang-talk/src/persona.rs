@@ -47,6 +47,15 @@ impl Persona {
             .unwrap_or(&[])
     }
 
+    /// 按桶名取台词（字幕用：`talk_manifest` 里存的是字符串键）。
+    pub fn lines_by_key(&self, key: &str) -> &'static [&'static str] {
+        self.lines
+            .iter()
+            .find(|(k, _)| *k == key)
+            .map(|(_, lines)| *lines)
+            .unwrap_or(&[])
+    }
+
     /// 某个座位的人（0 是玩家自己，不说话 —— 玩家要说说他的，见 ASR）。
     pub fn of(seat: usize) -> Option<Persona> {
         SEATS.iter().copied().find(|p| p.seat == seat)

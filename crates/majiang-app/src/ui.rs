@@ -505,6 +505,44 @@ pub fn spawn_ui(commands: &mut Commands, font: Handle<Font>) {
             ));
         });
 
+    // 字幕：底部居中一条。默认隐藏，有人说话才出现。
+    //
+    // 位置放在牌河上方、手牌之上（bottom 12%），不挡牌桌中心。
+    commands
+        .spawn((
+            // 不要 `UiRoot`：它是"主界面根节点"的标记，测试按它数份数
+            SubtitleBar,
+            Visibility::Hidden,
+            Node {
+                position_type: PositionType::Absolute,
+                bottom: percent(15.5),
+                left: px(0),
+                width: percent(100),
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+        ))
+        .with_children(|parent| {
+            parent.spawn((
+                SubtitleText,
+                Node {
+                    padding: UiRect::axes(px(16), px(8)),
+                    border_radius: BorderRadius::all(px(6)),
+                    max_width: percent(72),
+                    ..default()
+                },
+                BackgroundColor(INK_PANEL),
+                Text::new(""),
+                TextFont {
+                    font: font_for_overlay.clone().into(),
+                    font_size: FontSize::Px(26.0),
+                    ..default()
+                },
+                TextColor(TEXT_LIGHT),
+                TextLayout::new(Justify::Center, LineBreak::WordBoundary),
+            ));
+        });
+
     // 底部动作栏：**默认不生成**。动作已经改成桌上的 3D 筹码（`chips.rs`），
     // 这块只剩 `MJ3D_UI_2D=1` 时的对照/兜底。留着代码是因为按钮的
     // "该显示哪些、点了做什么"（`buttons_for` / `resolve`）跟 3D 是共用的。
@@ -527,6 +565,45 @@ pub fn spawn_ui(commands: &mut Commands, font: Handle<Font>) {
     }
 }
 
+/// 把 `Speech::subtitle` 画到屏幕下方那条上。
+#[allow(clippy::type_complexity)]
+pub fn sync_subtitle(
+    speech: Res<crate::talk::Speech>,
+    mut texts: Query<&mut Text, With<SubtitleText>>,
+    mut bars: Query<(&mut Visibility, &Children), (With<SubtitleBar>, Without<SubtitleText>)>,
+    mut child_vis: Query<&mut Visibility, (With<SubtitleText>, Without<SubtitleBar>)>,
+) {
+    let want = speech
+        .subtitle
+        .as_ref()
+        .map(|(t, _)| t.clone())
+        .unwrap_or_default();
+    for mut text in &mut texts {
+        if text.0 != want {
+            text.0 = want.clone();
+        }
+    }
+    for (mut vis, children) in &mut bars {
+        let show = !want.is_empty();
+        let want_vis = if show {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        if *vis != want_vis {
+            *vis = want_vis;
+        }
+        // 子节点也一起收/放：父节点 Inherited 时子节点默认可见
+        for child in children.iter() {
+            if let Ok(mut v) = child_vis.get_mut(child)
+                && *v != want_vis
+            {
+                *v = want_vis;
+            }
+        }
+    }
+}
+
 /// HUD 上的文字分几块。
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 pub enum HudKind {
@@ -538,6 +615,16 @@ pub enum HudKind {
 
 #[derive(Component)]
 pub struct HudText(pub HudKind);
+
+/// 字幕条：屏幕下方居中，只在有人说话时出现。
+///
+/// 用户 2026-11-24："能不能给语音加字幕？念牌不需要。但是太原话其实很少有人能听懂。"
+/// 念牌音（字正腔圆）不加；台词用这一条（谁 + 说了什么）。
+#[derive(Component)]
+pub struct SubtitleBar;
+
+#[derive(Component)]
+pub struct SubtitleText;
 
 /// 左上角那块小牌的根节点：没有状态要显示时整块隐藏。
 #[derive(Component)]
