@@ -96,9 +96,11 @@ pub fn hesitation_from_decision(base: f32, kind: Kind, conf: f64) -> f32 {
     if weight == 0.0 || base <= 0.0 {
         return 0.0;
     }
-    // conf 1.0 → 0.25 倍；conf 0.0 → 1.35 倍。曲线偏"果断"，别让每手都拖。
+    // 用户 2026-11-24："整体舒缓了，但停顿的差异还不明显。"
+    // 把曲线拉陡：果断 → 0.18 倍（几乎立刻走），最难 → 2.0 倍（真的在算）。
+    // 用 t^2.2 而不是 t²：中段更平，两头差别更开。
     let t = (1.0 - conf.clamp(0.0, 1.0)) as f32;
-    let factor = (0.25 + 1.05 * t * t).min(1.10);
+    let factor = (0.18 + 1.82 * t.powf(2.2)).min(2.0);
     let out = base * factor * weight;
     // 下限：一眼就好的手也得有个"看牌"的最低时长。
     // 低于半拍会跟掉帧夹过的 delta 打架（一帧卡 0.25s 就把牌打出去了）。
@@ -277,8 +279,8 @@ mod tests {
         assert!(easy < mid && mid < hard, "{easy} < {mid} < {hard}");
         assert!(easy <= 0.6, "一眼就好的手不该停 {easy}s");
         assert!(
-            (0.2..=1.6).contains(&hard),
-            "最难也只有 {hard}s，别变成磨蹭"
+            (1.9..=2.1).contains(&hard),
+            "最难的 {hard}s —— 要拉得开，也别磨蹭"
         );
         // 规则驱动的动作（碰/杠/报听）不靠这个犹豫
         assert_eq!(hesitation_from_decision(base, Kind::Pong, 0.0), 0.0);
@@ -299,9 +301,10 @@ mod tests {
             max = max.max(d);
         }
         let mean = sum / 21.0;
-        assert!(mean < 0.9, "平均每手摊到 {mean:.2}s —— 这就又变成定时器了");
-        assert!(max <= 1.2, "最难也只有 {max:.2}s");
-        assert!((0.4..=0.6).contains(&hesitation_from_decision(base, Kind::Discard, 1.0)));
+        assert!(mean < 1.3, "平均每手摊到 {mean:.2}s —— 这就又变成定时器了");
+        assert!(max <= 2.1, "最难也只有 {max:.2}s");
+        // 最果断的那一档落在地上限：0.5s
+        assert!((0.45..=0.55).contains(&hesitation_from_decision(base, Kind::Discard, 1.0)));
     }
 
     /// 同一个分差永远是同一个时长（截图/日志要能复现）。

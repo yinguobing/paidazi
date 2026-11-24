@@ -140,6 +140,8 @@ pub enum MenuAct {
     TalkDensityCycle,
     /// 台词字幕（开 / 关，切换）
     SubtitleCycle,
+    /// 出牌短评（开 / 关，切换）
+    RemarkCycle,
     /// 显示模式（窗口 / 全屏，切换）
     DisplayCycle,
     ResetAll,
@@ -542,6 +544,13 @@ pub fn setting_value(act: MenuAct, settings: &MenuSettings, rule: usize) -> Stri
         // 牌搭子：默认「预录」（有声音、不联网、不花钱），联网要自己开
         MenuAct::TalkCycle => talk_name(settings.talk()).to_string(),
         MenuAct::TalkDensityCycle => settings.talk_density().name().to_string(),
+        MenuAct::RemarkCycle => {
+            if settings.inner.remarks == Some(false) {
+                "关".to_string()
+            } else {
+                "开".to_string()
+            }
+        }
         MenuAct::SubtitleCycle => {
             if settings.inner.subtitles == Some(false) {
                 "关".to_string()
@@ -617,6 +626,7 @@ pub fn is_adjustable(act: MenuAct) -> bool {
             | MenuAct::TalkCycle
             | MenuAct::TalkDensityCycle
             | MenuAct::SubtitleCycle
+            | MenuAct::RemarkCycle
             | MenuAct::DisplayCycle
     )
 }
@@ -677,6 +687,9 @@ pub fn adjust(act: MenuAct, dir: i8, settings: &mut MenuSettings, choice: &mut M
             // 只有开/关两档，按哪个方向都是切换
             settings.inner.subtitles = Some(settings.inner.subtitles != Some(false));
         }
+        MenuAct::RemarkCycle => {
+            settings.inner.remarks = Some(settings.inner.remarks != Some(false));
+        }
         MenuAct::DifficultyCycle => settings.cycle_difficulty(dir),
         MenuAct::FpsCycle => settings.cycle_fps(dir),
         MenuAct::DisplayCycle => settings.cycle_display(),
@@ -713,6 +726,7 @@ pub fn page_items(page: u8) -> Vec<(&'static str, MenuAct)> {
             ("牌搭子说话", MenuAct::TalkCycle),
             ("说话密度", MenuAct::TalkDensityCycle),
             ("台词字幕", MenuAct::SubtitleCycle),
+            ("出牌短评", MenuAct::RemarkCycle),
             ("听牌提示", MenuAct::HintCycle),
             ("帧率上限", MenuAct::FpsCycle),
             ("显示模式", MenuAct::DisplayCycle),
@@ -864,6 +878,7 @@ pub fn apply(
         | MenuAct::TalkCycle
         | MenuAct::TalkDensityCycle
         | MenuAct::SubtitleCycle
+        | MenuAct::RemarkCycle
         | MenuAct::DisplayCycle => adjust(act, 1, settings, choice),
         MenuAct::ResetAll => settings.reset(),
     }
@@ -1103,6 +1118,7 @@ pub fn setting_explain(act: MenuAct) -> &'static str {
         }
         MenuAct::TalkDensityCycle => "少 = 一局三句，中 = 八句，多 = 十六句",
         MenuAct::SubtitleCycle => "台词配字幕（念牌音不加）",
+        MenuAct::RemarkCycle => "出牌点评（生张/安全牌/见底）——测试时可以关掉",
         MenuAct::Volume(4) => "牌搭子说话那一路，跟牌声、念牌分开调",
         MenuAct::ResetAll => "把上面这些恢复成出厂值",
         _ => "↑↓ 选择 · ←→ 调值 · Enter 确认 · Esc 返回",

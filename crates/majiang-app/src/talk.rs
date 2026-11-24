@@ -183,6 +183,10 @@ pub struct Speech {
     ack_seq: u32,
     /// 每个短评桶这一局说过几次（上限 2）
     bucket_counts: [u8; 5],
+    /// 出牌短评（danger/safe/late）总开关。测试时可以关掉。
+    ///
+    /// 用户 2026-11-24："临时关闭随机短评，它在干扰我的测试。"
+    remarks_on: bool,
     /// 上一次声音结束的时刻（算静默用）
     quiet_since: f64,
     /// 上一句真正播完的时刻（算"反应间隔"用，跟静默不是一回事）
@@ -275,6 +279,7 @@ impl Speech {
             queued: Vec::new(),
             quiet_since: 0.0,
             last_line_end: 0.0,
+            remarks_on: std::env::var("MJ3D_REMARKS").as_deref() != Ok("off"),
             observer_seq: 0,
             tic_seq: 0,
             ack_seq: 0,
@@ -393,6 +398,9 @@ impl Speech {
         }
         if let Some(d) = prefs.talk_density {
             self.density = d;
+        }
+        if let Some(on) = prefs.remarks {
+            self.remarks_on = on;
         }
     }
 }
@@ -534,7 +542,7 @@ pub fn confirm(speech: &mut Speech, table: &Table, now: f64, voice_left: f64) {
         //
         // **说的人是"旁观"，不是出牌的那家**：台词写的是"这张你也敢扔"，
         // 让出牌的人自己夸自己就不对了（之前就是这么错的）。
-        if ev.kind == EventKind::Discard {
+        if ev.kind == EventKind::Discard && speech.remarks_on {
             speech.discards_since_remark += 1;
             if let Some(key) = remark_for(table, ev.tile) {
                 // 挑一个不是出牌者的 AI，**轮换**着来：以前固定取最小的那个座位，
