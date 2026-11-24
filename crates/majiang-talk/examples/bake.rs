@@ -16,7 +16,6 @@
 
 use std::path::PathBuf;
 
-use majiang_talk::beat::BeatKind;
 use majiang_talk::cache::wav;
 use majiang_talk::net::{Http, Transport};
 use majiang_talk::persona::SEATS;
@@ -36,11 +35,9 @@ fn main() {
         for (kind_key, lines) in p.lines {
             // 键不一定是节拍：出牌短评（danger/safe/late）也在这张表里，
             // 所以这里不再要求 `BeatKind::from_key` 认得出来（以前会直接 panic）
-            assert!(
-                BeatKind::from_key(kind_key).is_some()
-                    || matches!(*kind_key, "danger" | "safe" | "late"),
-                "台词表里出现了没人认识的键：{kind_key}"
-            );
+            // 键有两类：节拍（pong/kong/…）和"桶"（danger/hit/settle/tic/…）。
+            // 只要不是空字符串就烘 —— 键的合法性由 `persona.rs` 的测试守。
+            assert!(!kind_key.is_empty(), "台词表里有空键");
             for (i, line) in lines.iter().enumerate() {
                 let pcm = match http.tts(line, p.voice) {
                     Ok(p) => p,

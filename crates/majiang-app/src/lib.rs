@@ -501,6 +501,7 @@ pub fn run() {
             talk::duck,
             talk::toggle_mute,
             talk::sync_settings,
+            talk::ambient,
             talk::push_to_talk,
             talk::poll_heard,
             talk::scripted_say,

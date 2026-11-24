@@ -145,6 +145,26 @@ pub struct Speech {
     deadwall_seen: bool,
     /// 攒着"等这句牌名念完就说"的预录声音（出牌短评）。预录零延迟，不走 worker。
     instant: Vec<(usize, &'static str, f64)>,
+    /// 排队等播的预录声音（说话动机调度用：起承收、簇的预算）
+    queued: Vec<Queued>,
+    /// 上一次声音结束的时刻（算静默用）
+    quiet_since: f64,
+    /// 这一簇从什么时候开始、已经说了几句（一簇最多 3 句）
+    cluster_at: f64,
+    cluster_used: u8,
+    /// 每局只能一次的触发（牌墙 30/20、关心、开局）
+    calc_done: [bool; 2],
+    cared: bool,
+    opened: bool,
+    /// 连续摸废张的计数（每个座位）
+    moan_streak: [u32; 4],
+    /// 上次"填空白"的时刻（老炮的口癖，冷却看密度）
+    tic_at: f64,
+    /// 这一局"被碰"和"别人报听"各说了几次（密度档给上限）
+    hit_count: u32,
+    listen_count: u32,
+    /// 玩家从什么时候开始等他自己的那一手（长考 >8 秒触发一次关心）
+    human_since: Option<f64>,
     /// 短评节流：上一句的时刻、这一局说了几句、上一句之后又打了几手
     remark_at: f64,
     remarks: u32,
@@ -200,6 +220,18 @@ impl Speech {
             log: crate::tuning::env_string("MJ3D_TALK_LOG") == "1",
             deadwall_seen: false,
             instant: Vec::new(),
+            queued: Vec::new(),
+            quiet_since: 0.0,
+            cluster_at: 0.0,
+            cluster_used: 0,
+            calc_done: [false; 2],
+            cared: false,
+            opened: false,
+            moan_streak: [0; 4],
+            tic_at: 0.0,
+            hit_count: 0,
+            listen_count: 0,
+            human_since: None,
             remark_at: 0.0,
             remarks: 0,
             discards_since_remark: 0,
@@ -370,6 +402,16 @@ pub fn confirm(speech: &mut Speech, table: &Table, now: f64, voice_left: f64) {
         speech.log_cursor = 0;
         speech.deadwall_seen = false;
         speech.instant.clear();
+        speech.queued.clear();
+        speech.cluster_at = 0.0;
+        speech.cluster_used = 0;
+        speech.calc_done = [false; 2];
+        speech.cared = false;
+        speech.opened = false;
+        speech.moan_streak = [0; 4];
+        speech.hit_count = 0;
+        speech.listen_count = 0;
+        speech.tic_at = 0.0;
         speech.remark_at = 0.0;
         speech.remarks = 0;
         speech.discards_since_remark = 0;
@@ -430,6 +472,52 @@ pub fn confirm(speech: &mut Speech, table: &Table, now: f64, voice_left: f64) {
                 }
             }
         }
+        // 被碰/被杠：被打的那家说一句（"专挑我的碰"）
+        if matches!(ev.kind, EventKind::Pong | EventKind::Kong)
+            && let Some(from) = ev.from
+            && from != 0
+            && from != seat
+            && speech.hit_count < speech.relational_budget()
+            && speech.say_pool(now, from, "hit", 0.9, false)
+        {
+            speech.hit_count += 1;
+        }
+        // 别人报听：挑一家提醒（"他听了，收着点"）
+        if ev.kind == EventKind::Declare
+            && let Some(other) = (1..4).find(|s| *s != seat)
+            && speech.listen_count < speech.relational_budget()
+            && speech.say_pool(now, other, "listen", 1.4, false)
+        {
+            speech.listen_count += 1;
+        }
+        // 摸废张：连续三张都不成搭，就该抱怨了
+        if ev.kind == EventKind::Draw
+            && let Some(tile) = ev.tile
+            && seat != 0
+        {
+            if dead_draw(table, seat, tile) {
+                speech.moan_streak[seat] += 1;
+            } else {
+                speech.moan_streak[seat] = 0;
+            }
+            if speech.moan_streak[seat] >= 3 {
+                speech.moan_streak[seat] = 0;
+                speech.say_pool(now, seat, "moan", 0.7, false);
+            }
+        }
+        // 结算：一包三 / 马后炮（第三家）
+        if ev.kind == EventKind::Win
+            && let Some(majiang_core::engine::RoundResult::Win(w)) = &table.game.result
+        {
+            if w.bao_three
+                && let Some(from) = w.from
+                && from != 0
+            {
+                speech.say_pool(now, from, "bao", 0.9, true);
+            } else if let Some(third) = (1..4).find(|s| *s != w.seat && Some(*s) != w.from) {
+                speech.say_pool(now, third, "settle", 1.4, true);
+            }
+        }
         if let Some(kind) = kind_of_event(ev)
             && let Some(f) = speech
                 .fired
@@ -446,6 +534,16 @@ pub fn confirm(speech: &mut Speech, table: &Table, now: f64, voice_left: f64) {
     speech.log_cursor = log.len();
 }
 
+/// 一句排着队的预录声音。
+#[derive(Clone, Debug)]
+struct Queued {
+    seat: usize,
+    key: &'static str,
+    at: f64,
+    /// 大事件：给自己留一个"破例"名额（胡/一包三/荒庄）
+    big: bool,
+}
+
 /// 出牌短评的节流：**这是"牌桌安静时突然来一句"，不是每张牌都点评**。
 ///
 /// 一局 50 多手出牌，如果每手都说一句，桌子就成播客了；一句不说又回到
@@ -455,6 +553,60 @@ const REMARK_GAP: f64 = 4.5;
 const REMARK_DISCARDS: u32 = 3;
 
 impl Speech {
+    /// 说话动机调度：**簇**（一簇最多 3 句，句间 1.2~2.5 秒，簇间至少静 20 秒）。
+    ///
+    /// 这是 `docs/CHARACTERS.md` §6 那套"填空白/接话/定音"的落点：
+    /// 谁开口由触发点决定，能不能开口由这里决定。
+    fn join_cluster(&mut self, now: f64, big: bool) -> bool {
+        if now - self.cluster_at > 20.0 {
+            self.cluster_at = now;
+            self.cluster_used = 0;
+        }
+        if self.cluster_used >= 3 && !(big && self.cluster_used < 5) {
+            return false;
+        }
+        self.cluster_used += 1;
+        true
+    }
+
+    /// 排一句预录。`delay` 是"现在之后多久开口"。
+    fn say_pool(
+        &mut self,
+        now: f64,
+        seat: usize,
+        key: &'static str,
+        delay: f64,
+        big: bool,
+    ) -> bool {
+        if self.mode == Mode::Off {
+            return false;
+        }
+        if !self.join_cluster(now, big) {
+            return false;
+        }
+        let at = (now + delay).max(self.quiet_since + 0.45);
+        self.queued.push(Queued { seat, key, at, big });
+        true
+    }
+
+    /// 关系类触发的每局上限：少 1/1、中 2/2、多 3/3（被碰 / 别人报听）。
+    fn relational_budget(&self) -> u32 {
+        match self.density {
+            Density::Low => 1,
+            Density::Mid => 2,
+            Density::High => 3,
+        }
+    }
+
+    /// "填空白"的冷却：少 30 秒、中 18、多 10。
+    fn tic_cooldown(&self) -> f64 {
+        match self.density {
+            Density::Low => 30.0,
+            Density::Mid => 18.0,
+            Density::High => 10.0,
+        }
+    }
+
     fn remark_budget(&self) -> u32 {
         match self.density {
             Density::Low => 2,
@@ -510,6 +662,26 @@ pub fn reply_seat(table: &Table) -> usize {
     (1..4)
         .find(|s| table.game.players[*s].declared)
         .unwrap_or(1)
+}
+
+/// 这张摸到的牌是不是"废张"：手里只有它一张，而且同门前后两张都不在身边。
+///
+/// 只用来数"连续几张没用的"，够粗糙也够准 —— 真正算向听要走 `majiang-core`，
+/// 而抱怨这种事本来就模糊。
+fn dead_draw(table: &Table, seat: usize, tile: Tile) -> bool {
+    let hand = &table.game.players[seat].hand;
+    if hand[tile.id()] != 1 {
+        return false;
+    }
+    if tile.is_honor() {
+        return true; // 单张字牌，除非成对，否则就是废
+    }
+    let rank = tile.rank() as i32;
+    let base = tile.id() - (tile.rank() as usize - 1);
+    !(0..9).any(|i| {
+        let id = base + i;
+        id != tile.id() && ((i as i32 + 1) - rank).abs() <= 2 && hand[id] > 0
+    })
 }
 
 /// 荒庄让谁开口：优先没胡但报了听的人（"都听了还荒"最有戏），否则庄家。
@@ -659,6 +831,16 @@ pub fn tick(
         speech.log_cursor = 0;
         speech.deadwall_seen = false;
         speech.instant.clear();
+        speech.queued.clear();
+        speech.cluster_at = 0.0;
+        speech.cluster_used = 0;
+        speech.calc_done = [false; 2];
+        speech.cared = false;
+        speech.opened = false;
+        speech.moan_streak = [0; 4];
+        speech.hit_count = 0;
+        speech.listen_count = 0;
+        speech.tic_at = 0.0;
         speech.remark_at = 0.0;
         speech.remarks = 0;
         speech.discards_since_remark = 0;
@@ -785,6 +967,33 @@ pub fn tick(
         }
     }
 
+    // 2.5) 排队里的预录（说话动机调度：起承收 / 填空白 / 定音）
+    if let Some(bank) = bank.as_ref()
+        && speech.playing.is_none()
+        && let Some(i) = speech.queued.iter().position(|q| q.at <= now)
+    {
+        let q = speech.queued.remove(i);
+        if let Some(line) = bank.pick(q.seat, q.key, speech.seq) {
+            speech.seq = speech.seq.wrapping_add(1);
+            let speed = Persona::of(q.seat).map(|p| p.speed).unwrap_or(1.0);
+            if speech.log {
+                info!("说了（{}）：{:.2}s", q.key, line.seconds / speed);
+            }
+            play(
+                &mut commands,
+                &mut speech,
+                &mut ambience,
+                line.handle.clone(),
+                speed,
+                mix.talk,
+                q.seat,
+                if q.big { 9 } else { 5 },
+                now,
+                Some(line.seconds / speed),
+            );
+        }
+    }
+
     // 3) 出牌短评：预录，零延迟，等那句牌名念完就开口
     if let Some(bank) = bank.as_ref() {
         let due: Vec<(usize, &'static str)> = {
@@ -871,6 +1080,10 @@ fn play(
         until: now + secs.min(majiang_talk::MAX_SECONDS) as f64,
         prio,
     });
+    // 声音什么时候结束 —— "填空白"靠它判断桌子静了多久
+    speech.quiet_since = speech
+        .quiet_since
+        .max(now + secs.min(majiang_talk::MAX_SECONDS) as f64);
     // 环境声让路（跟念牌音同一套接口）
     if let Some(amb) = ambience.as_deref_mut() {
         amb.note_voice((now as f32) + secs.min(3.0));
@@ -989,6 +1202,58 @@ pub fn scripted_say(
             }
             Err(err) => warn!("读不了 {path}：{err}"),
         }
+    }
+}
+
+/// 说话动机：**谁在没人说话的时候开口**。
+///
+/// - 老炮「填空白」：静了 8 秒还没人说话，他就得说点什么（口癖，18 秒冷却）
+/// - 老炮「开局」：第一手牌打出来之后招呼一句
+/// - 苏苏「算计」/老炮「牌墙」：牌墙 30 / 20 张时各一次
+/// - 陈老师「关心」：你自己那一手想了 8 秒还没出牌，他说一句（每局一次）
+pub fn ambient(time: Res<Time>, table: Res<Table>, mut speech: ResMut<Speech>) {
+    let now = time.elapsed_secs() as f64;
+    if speech.mode == Mode::Off {
+        return;
+    }
+    // 开局：第一手打出来之后
+    if !speech.opened && !table.game.log.is_empty() {
+        speech.opened = true;
+        speech.say_pool(now, 1, "open", 1.0, true);
+    }
+    // 填空白
+    if speech.playing.is_none()
+        && speech.queued.is_empty()
+        && now - speech.quiet_since > 8.0
+        && now - speech.tic_at > speech.tic_cooldown()
+        && speech.say_pool(now, 1, "tic", 0.0, false)
+    {
+        speech.tic_at = now;
+    }
+    // 牌墙见少：苏苏算账、老炮报数
+    let wall = table.game.drawable();
+    if wall <= 30 && !speech.calc_done[0] {
+        speech.calc_done[0] = true;
+        speech.say_pool(now, 2, "calc", 0.6, false);
+    }
+    if wall <= 20 && !speech.calc_done[1] {
+        speech.calc_done[1] = true;
+        speech.say_pool(now, 1, "calc", 0.6, false);
+    }
+    // 你长考：陈老师关心一句
+    let human_thinking = table
+        .game
+        .pending
+        .as_ref()
+        .is_some_and(|p| p.acting_seat() == 0);
+    match (human_thinking, speech.human_since) {
+        (true, None) => speech.human_since = Some(now),
+        (false, _) => speech.human_since = None,
+        (true, Some(since)) if !speech.cared && now - since > 8.0 => {
+            speech.cared = true;
+            speech.say_pool(now, 3, "care", 0.0, false);
+        }
+        _ => {}
     }
 }
 
@@ -1115,6 +1380,67 @@ mod tests {
         // 边张（一/九）也不算中张
         let t = table();
         assert_eq!(remark_for(&t, Some(Tile::new(0))), None);
+    }
+
+    /// 一簇最多三句，大事件可以多两句；过了 20 秒算新的一簇。
+    #[test]
+    fn 一簇最多三句() {
+        let mut s = pitched(Mode::Templates);
+        assert!(s.join_cluster(100.0, false));
+        assert!(s.join_cluster(101.0, false));
+        assert!(s.join_cluster(102.0, false));
+        assert!(!s.join_cluster(103.0, false), "第四句该被拦");
+        assert!(!s.join_cluster(103.0, true) || s.cluster_used <= 5);
+        // 过了 20 秒：新的一簇
+        assert!(s.join_cluster(130.0, false));
+        assert_eq!(s.cluster_used, 1);
+    }
+
+    /// 密度档要真的影响"关系类"触发，不然「少」档照样吵。
+    #[test]
+    fn 密度管得住关系类触发() {
+        let low = pitched(Mode::Templates);
+        let mut mid = pitched(Mode::Templates);
+        mid.density = Density::Mid;
+        assert_eq!(low.relational_budget(), 1);
+        assert_eq!(mid.relational_budget(), 2);
+        assert!(mid.tic_cooldown() < low.tic_cooldown());
+    }
+
+    /// 摸到的是不是废张：单张字牌一定废，孤张数牌前后两张都没人陪也算废。
+    #[test]
+    fn 废张判得出来() {
+        let mut t = table();
+        // 手里清空，只剩一张东风和一串不相邻的数牌
+        for p in &mut t.game.players {
+            p.hand = [0u8; 34];
+        }
+        t.game.players[1].hand[Tile::new(27).id()] = 1; // 东风
+        assert!(dead_draw(&t, 1, Tile::new(27)), "单张字牌是废张");
+        t.game.players[1].hand[Tile::new(27).id()] = 2;
+        for p in &mut t.game.players {
+            p.hand = [0u8; 34];
+        }
+        t.game.players[1].hand[Tile::new(2).id()] = 1; // 三万（孤张）
+        assert!(dead_draw(&t, 1, Tile::new(2)));
+        t.game.players[1].hand[Tile::new(3).id()] = 1; // 旁边有 四万
+        assert!(!dead_draw(&t, 1, Tile::new(2)), "有搭子就不算废");
+    }
+
+    /// **台词库和烘出来的音频必须对得上**：改了 `persona.rs` 没重烘，这条会红。
+    #[test]
+    fn 台词都有音频() {
+        for persona in SEATS {
+            for (key, lines) in persona.lines {
+                for (i, _) in lines.iter().enumerate() {
+                    let want = format!("{}-{}-{}.ogg", persona.seat, key, i);
+                    assert!(
+                        TAKES.iter().any(|t| t.file.ends_with(&want)),
+                        "缺音频 {want}（改了台词要重跑 tools/bake-talk.sh）"
+                    );
+                }
+            }
+        }
     }
 
     /// 短评不能变成播客：一局有上限，两句话之间要隔几手。

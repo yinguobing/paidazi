@@ -967,7 +967,7 @@ mod tests {
                 ("你", "vivian"),
                 ("老炮", "dylan"),
                 ("苏苏", "serena"),
-                ("老陈", "eric")
+                ("陈老师", "eric")
             ]
         );
     }
