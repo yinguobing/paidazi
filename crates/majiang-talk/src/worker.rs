@@ -231,7 +231,7 @@ impl Talk {
                                     Source::Cache,
                                 )
                             }
-                            None => match transport.tts(&text, voice) {
+                            None => match transport.tts(&text, voice, job.persona.hints) {
                                 Ok(pcm) => {
                                     cache.put(&text, voice, &pcm.bytes);
                                     (pcm, Source::Live)

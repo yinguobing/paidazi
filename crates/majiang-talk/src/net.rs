@@ -66,8 +66,8 @@ impl Pcm {
 pub trait Transport: Send + Sync + 'static {
     /// 写一句话（返回模型给的原始文本，JSON 由收口层解析）。
     fn chat(&self, messages: &Messages) -> Result<String, Error>;
-    /// 念一句话（返回裸 PCM）。
-    fn tts(&self, text: &str, voice: &str) -> Result<Pcm, Error>;
+    /// 念一句话（返回裸 PCM）。`hints` 是方言（阿里云 `language_hints`）。
+    fn tts(&self, text: &str, voice: &str, hints: Option<&str>) -> Result<Pcm, Error>;
     /// 把一段 WAV 听成文字（玩家按住 `V` 说的那句）。
     fn asr(&self, wav: &[u8]) -> Result<String, Error>;
 }
@@ -209,7 +209,7 @@ impl Transport for Http {
         Ok(text)
     }
 
-    fn tts(&self, text: &str, voice: &str) -> Result<Pcm, Error> {
+    fn tts(&self, text: &str, voice: &str, _hints: Option<&str>) -> Result<Pcm, Error> {
         let body = serde_json::json!({
             "text": text,
             "voice_id": voice,
@@ -224,6 +224,137 @@ impl Transport for Http {
             bytes,
             rate: 24_000,
         })
+    }
+}
+
+// --- 阿里云 DashScope（TTS） -------------------------------------------
+
+/// 阿里云百炼 `qwen-audio-3.1-tts-flash`。**只负责念**，写词仍然交给 DeepSeek。
+///
+/// 为什么换：DeepSeek TTS 只有两把嗓子，而阿里云这套有 83 个中文音色、支持方言
+/// （老炮要太原话 `zh-shan`），而且同输入即同输出 —— 短词不会每次重新采样。
+pub struct Dashscope {
+    agent: ureq::Agent,
+    key: String,
+    base: String,
+}
+
+impl Dashscope {
+    pub fn new(key: String) -> Self {
+        let agent = ureq::AgentBuilder::new()
+            .timeout_connect(Duration::from_millis(800))
+            .timeout(Duration::from_secs(20))
+            .user_agent(concat!("paidazi/", env!("CARGO_PKG_VERSION")))
+            .build();
+        Dashscope {
+            agent,
+            key,
+            base: "https://dashscope.aliyuncs.com".to_string(),
+        }
+    }
+
+    pub fn with_base(mut self, base: impl Into<String>) -> Self {
+        self.base = base.into();
+        self
+    }
+}
+
+impl Transport for Dashscope {
+    fn chat(&self, _m: &Messages) -> Result<String, Error> {
+        Err(Error::Bad(
+            "DashScope 只做 TTS，写词走 DeepSeek".to_string(),
+        ))
+    }
+
+    fn asr(&self, _wav: &[u8]) -> Result<String, Error> {
+        Err(Error::Bad("DashScope 只做 TTS".to_string()))
+    }
+
+    fn tts(&self, text: &str, voice: &str, hints: Option<&str>) -> Result<Pcm, Error> {
+        let mut input = serde_json::json!({
+            "text": text,
+            "voice": voice,
+            "format": "wav",
+            "sample_rate": 24_000,
+        });
+        if let Some(h) = hints {
+            input["language_hints"] = serde_json::json!([h]);
+        }
+        let body = serde_json::json!({
+            "model": "qwen-audio-3.1-tts-flash",
+            "input": input,
+        });
+        let url = format!("{}/api/v1/services/audio/tts/SpeechSynthesizer", self.base);
+        let payload = serde_json::to_string(&body).map_err(|e| Error::Bad(e.to_string()))?;
+        let res = self
+            .agent
+            .post(&url)
+            .set("Authorization", &format!("Bearer {}", self.key))
+            .set("Content-Type", "application/json")
+            .send_string(&payload);
+        let raw = match res {
+            Ok(r) => r.into_string().map_err(|e| Error::Network(e.to_string()))?,
+            Err(ureq::Error::Status(code, r)) => {
+                return Err(Error::Status(code, r.into_string().unwrap_or_default()));
+            }
+            Err(ureq::Error::Transport(t)) => return Err(Error::Network(t.to_string())),
+        };
+        let v: serde_json::Value =
+            serde_json::from_str(&raw).map_err(|e| Error::Bad(e.to_string()))?;
+        let audio = v
+            .pointer("/output/audio/url")
+            .and_then(|u| u.as_str())
+            .ok_or_else(|| Error::Bad(format!("没有音频地址：{}", &raw[..raw.len().min(200)])))?;
+        // 返回的是 24 小时有效的 URL，得再取一次
+        let mut bytes = Vec::new();
+        {
+            use std::io::Read;
+            self.agent
+                .get(audio)
+                .call()
+                .map_err(|e| Error::Network(e.to_string()))?
+                .into_reader()
+                .read_to_end(&mut bytes)
+                .map_err(|e| Error::Network(e.to_string()))?;
+        }
+        Ok(strip_wav(bytes))
+    }
+}
+
+/// 把 WAV 拆成裸 PCM。阿里云返回的 WAV 数据长度字段有时是占位值（0x7fffff…），
+/// 交给 rodio 解会各说各话，所以统一剥掉头、自己按 24k 单声道重封。
+fn strip_wav(bytes: Vec<u8>) -> Pcm {
+    const RATE: u32 = 24_000;
+    if bytes.len() > 44
+        && &bytes[0..4] == b"RIFF"
+        && let Some(pos) = bytes.windows(4).position(|w| w == b"data")
+    {
+        let start = pos + 8; // "data" + 4 字节长度
+        if start < bytes.len() {
+            return Pcm {
+                bytes: bytes[start..].to_vec(),
+                rate: RATE,
+            };
+        }
+    }
+    Pcm { bytes, rate: RATE }
+}
+
+/// 写词和听音用 DeepSeek，念用阿里云。
+pub struct Cloud {
+    pub llm: Http,
+    pub tts: Dashscope,
+}
+
+impl Transport for Cloud {
+    fn chat(&self, m: &Messages) -> Result<String, Error> {
+        self.llm.chat(m)
+    }
+    fn asr(&self, wav: &[u8]) -> Result<String, Error> {
+        self.llm.asr(wav)
+    }
+    fn tts(&self, text: &str, voice: &str, hints: Option<&str>) -> Result<Pcm, Error> {
+        self.tts.tts(text, voice, hints)
     }
 }
 
@@ -315,7 +446,7 @@ impl Transport for Fake {
         q.remove(0)
     }
 
-    fn tts(&self, _text: &str, _voice: &str) -> Result<Pcm, Error> {
+    fn tts(&self, _text: &str, _voice: &str, _hints: Option<&str>) -> Result<Pcm, Error> {
         self.nap();
         let n = self
             .tts_calls
@@ -362,7 +493,7 @@ mod tests {
             user: String::new(),
         };
         assert_eq!(f.chat(&m).unwrap(), r#"{"say":"要"}"#);
-        let pcm = f.tts("要", "tide").unwrap();
+        let pcm = f.tts("要", "tide", None).unwrap();
         assert!((pcm.seconds() - 0.5).abs() < 1e-3);
     }
 

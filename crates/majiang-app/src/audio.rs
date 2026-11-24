@@ -178,18 +178,20 @@ struct SeatVoice {
 ///
 /// | 座位 | 谁 | 音色 | 声源 |
 /// |---|---|---|---|
-/// | 0 | 你 | `vivian` | qwen3（保留：你不是"角色"，只是播报） |
-/// | 1 | 老炮 | `tide` | DeepSeek TTS |
-/// | 2 | 苏苏 | `stella` | DeepSeek TTS |
-/// | 3 | 陈老师 | `eric` | **qwen3-tts**（另一套模型，所以跟老炮是真两个男声） |
+/// | 0 | 你 | `wenhuaiqing` | 阿里云 3.1（清亮柔和，只报牌） |
+/// | 1 | 老炮 | `xunanchuan` | 阿里云 3.1，**太原话 `zh-shan`** |
+/// | 2 | 苏苏 | `yeqinghe` | 阿里云 3.1 |
+/// | 3 | 陈老师 | `huozhuoshi` | 阿里云 3.1 |
 ///
 /// 为什么三个人换成 DeepSeek：AI 的念牌音和台词必须是**同一个人**。以前念牌是
 /// qwen3 克隆、台词是云端 tide/stella，同一个老炮两副嗓子。现在两边同源。
-/// 2026-11-24 最终版：老炮 tide **原声**、苏苏 stella 原声、陈老师 qwen3 的 eric。
-/// 三个人的三把嗓子来自**两个模型**——这是唯一能真的分开两个男声的办法
-/// （同一把 tide 靠变调/变速捏出来的第三把，怎么调都像同一个人的两种情绪）。
-/// 陈老师只报牌 + 短评，不聊天；他的短评由 `tools/bake-talk-chen.py` 烘。
-const VOICE_BY_SEAT: [&str; 4] = ["vivian", "tide", "stella", "eric"];
+/// 2026-11-24 最终版：四个人全部用**阿里云 `qwen-audio-3.1-tts-flash`** 烘，
+/// 一个模型、四把真音色（老炮还带太原话）。预烘和联网现场句同源。
+///
+/// 为什么不再用 DeepSeek TTS：它只有两个音色；用变调/变速捏第三把，怎么调都像
+/// 同一个人的两种情绪。为什么不用 qwen3-tts-flash：它对 1~2 个字每次重新采样，
+/// 同一句「碰」两次请求字节都不同（实测「一万」到「九万」时长 0.56~1.36 s）。
+const VOICE_BY_SEAT: [&str; 4] = ["wenhuaiqing", "xunanchuan", "yeqinghe", "huozhuoshi"];
 
 impl VoiceBank {
     pub fn load(asset_server: &AssetServer) -> Self {
@@ -1027,10 +1029,10 @@ mod tests {
         assert_eq!(
             table,
             vec![
-                ("你", "vivian"),
-                ("老炮", "tide"),
-                ("苏苏", "stella"),
-                ("陈老师", "eric")
+                ("你", "wenhuaiqing"),
+                ("老炮", "xunanchuan"),
+                ("苏苏", "yeqinghe"),
+                ("陈老师", "huozhuoshi")
             ]
         );
     }

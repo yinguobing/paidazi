@@ -77,12 +77,15 @@
 > （`tools/bake-callouts.py`），因为 AI 的念牌音和台词必须是同一个人 ——
 > 以前念牌是 Qwen3 克隆、台词是云端 `tide`/`stella`，同一个老炮两副嗓子。
 >
-> | 座位 | 目录 | 声源 |
+> | 座位 | 目录 | 声源（2026-11-24 起） |
 > |---|---|---|
-> | 你 | `vivian` | Qwen3-TTS 克隆（下面这段还成立） |
-> | 老炮 | `tide` | DeepSeek TTS，原声 |
-> | 苏苏 | `stella` | DeepSeek TTS，原声 |
-> | 陈老师 | `eric` | **Qwen3-TTS 克隆**（`web/player-voices/eric/`，跟念牌同一套） |
+> | 你 | `wenhuaiqing` | 阿里云 `qwen-audio-3.1-tts-flash` |
+> | 老炮 | `xunanchuan` | 同上，**太原话 `zh-shan`** |
+> | 苏苏 | `yeqinghe` | 同上 |
+> | 陈老师 | `huozhuoshi` | 同上 |
+>
+> 生成脚本 `tools/bake-qwen31.py`（短词 3 遍取中位），打包 `tools/pack-qwen31.sh`。
+> 下面这段 Qwen3-TTS 的历史说明保留，`{dylan,serena,eric,vivian}` 目录已不在包里。
 >
 > Qwen3 那五套音色是给**人类玩家**选音色用的，不参与 AI 这边。
 

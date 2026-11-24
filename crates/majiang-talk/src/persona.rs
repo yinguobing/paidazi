@@ -19,6 +19,8 @@ pub struct Persona {
     pub voice: &'static str,
     /// 播放语速。1.0 是原声，0.9 = 降调 + 放慢。
     pub speed: f32,
+    /// 方言提示（阿里云 `language_hints`）。老炮是太原话，其它人没有。
+    pub hints: Option<&'static str>,
     /// 角色卡（拼进提示词）
     pub prompt: &'static str,
     /// 预录台词：每类节拍至少两句，烘成音频随包发（没 key / 没网时用）
@@ -59,7 +61,9 @@ pub const SEATS: [Persona; 3] = [
     Persona {
         seat: 1,
         name: "老炮",
-        voice: "tide",
+        voice: "xunanchuan_v3.1",
+        // 太原话：用户 2026-11-24 听过对比，说"许南川 + 太原话更有沉浸感"
+        hints: Some("zh-shan"),
         // 原声：不变调不变速（用户 2026-11-24）
         speed: 1.0,
         prompt: "你叫老炮，四十五岁，太原人，开出租的，打了二十多年麻将。
@@ -98,7 +102,8 @@ pub const SEATS: [Persona; 3] = [
     Persona {
         seat: 2,
         name: "苏苏",
-        voice: "stella",
+        voice: "yeqinghe_v3.1",
+        hints: None,
         speed: 1.0,
         prompt: "你叫苏苏，二十八岁，会计，朋友拉来凑桌的。
 你算得比谁都清，但嘴上一直谦让，把人惹毛了还一脸无辜。
@@ -132,7 +137,8 @@ pub const SEATS: [Persona; 3] = [
         seat: 3,
         name: "陈老师",
         // 他不走云端：音色是 qwen3 的 eric，只烘不合成（现场句永远轮不到他）
-        voice: "eric",
+        voice: "huozhuoshi_v3.1",
+        hints: None,
         // 联网现场句用的语速：只放慢 5%，**不降调**（tide 本来就沉）。
         // 预烘的那份是在烘焙时用 `tempo 0.95` 做的，音高完全不动；
         // 运行时只有 `with_speed`（重采样），所以现场句会顺带低 5%。
@@ -140,18 +146,32 @@ pub const SEATS: [Persona; 3] = [
         prompt: "你叫陈老师，五十二岁，退休的语文老师，话极少。老炮叫你老陈，苏苏叫你二姨夫。
 你打牌只看结果，不带情绪。别人吵你也不接话，偶尔一句能把全场噎住。
 你和老炮是老邻居，知道他在吹，但懒得拆穿。苏苏是你妻外甥女，你带她来的。",
-        // 陈老师（qwen3 音色）：**只报牌 + 短评，不聊天**。
+        // 陈老师（云端 3.1 的 huozhuoshi）：三把嗓子分开之后，他恢复"聊天"。
         //
-        // 用户 2026-11-24 定的：三个人里只有两把云端嗓子，第三个人硬捏只会更像。
-        // 所以他退成"只出声说牌、偶尔评一句"的老派角色 —— 定音、关心、复盘这些
-        // 聊天类台词全部下线，转给老炮/苏苏。他的音色用 qwen3 的 eric（另一套模型），
-        // 跟老炮的 tide 是真正的两个男声。
+        // 2026-11-24：上一版为了避开"老炮和陈老师同音色"只让他报牌；
+        // 现在老炮是许南川的太原话、他是霍拙石，两个人一听就分开，所以
+        // 定音/关心/一包三这些台词还给他。
         lines: &[
+            ("pong", &["要", "正好", "嗯"]),
+            ("kong", &["杠", "嗯，杠", "杠了"]),
+            ("declare", &["听了", "嗯", "听"]),
+            ("zimo", &["自摸", "和了"]),
+            ("win", &["承让", "胡"]),
+            ("lose", &["嗯", "输了"]),
+            ("deadwall", &["荒了", "再来"]),
+            ("bao", &["一包三", "记住了", "赔吧"]),
             ("danger", &["生张", "胆子不小", "留着"]),
             ("safe", &["稳", "嗯，安全"]),
             ("late", &["快荒了", "看牌墙"]),
             ("hit", &["嗯", "拿去", "碰吧"]),
             ("listen", &["小心", "稳着打"]),
+            ("settle", &["记住这手", "再来"]),
+            ("brag", &["看牌", "有戏"]),
+            ("calc", &["剩八张", "二十张"]),
+            ("care", &["再想想", "不急"]),
+            ("tic", &["嗯", "你打", "再等等", "慢点"]),
+            ("open", &["坐", "开始"]),
+            ("reply", &["嗯", "听着"]),
         ],
     },
 ];
@@ -166,10 +186,12 @@ mod tests {
         let laopo = Persona::of(1).unwrap();
         let susu = Persona::of(2).unwrap();
         let laochen = Persona::of(3).unwrap();
-        assert_eq!(laopo.voice, "tide");
-        assert_eq!(susu.voice, "stella");
-        // 陈老师用 qwen3 的 eric —— 跟老炮的 tide 是两个真音色，不靠语速硬分
-        assert_eq!(laochen.voice, "eric");
+        // 2026-11-24 起四个人全部用阿里云 3.1，四把真音色（老炮还带太原话）
+        assert_eq!(laopo.voice, "xunanchuan_v3.1");
+        assert_eq!(susu.voice, "yeqinghe_v3.1");
+        assert_eq!(laochen.voice, "huozhuoshi_v3.1");
+        assert_eq!(laopo.hints, Some("zh-shan"), "老炮说太原话");
+        assert_eq!(laochen.hints, None);
         assert_ne!(laochen.voice, laopo.voice);
         // 老炮回到原声（用户 2026-11-24：不变调不变速）
         assert!((laopo.speed - 1.0).abs() < 1e-6);

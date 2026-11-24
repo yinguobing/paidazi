@@ -21,7 +21,7 @@ pub mod sanitize;
 pub mod worker;
 
 pub use beat::{Beat, BeatKind};
-pub use net::{Error, Http, Transport};
+pub use net::{Cloud, Dashscope, Error, Http, Transport};
 pub use persona::Persona;
 pub use prompt::{Facts, Messages, SeatFact};
 pub use worker::{Ready, Source, Talk, TalkStats};

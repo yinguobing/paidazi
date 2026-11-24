@@ -187,9 +187,17 @@ impl Speech {
             warn!("牌搭子：选了「联网」但没有 API Key，会退回预录台词");
         }
         let worker = match mode {
-            Mode::Live => key().map(|key| {
-                let transport = std::sync::Arc::new(majiang_talk::Http::new(key));
-                Talk::spawn(transport, majiang_talk::cache::Cache::new(cache_dir()))
+            // 写词走 DeepSeek、念走阿里云（两把 key 都要有）
+            Mode::Live => key().and_then(|llm| {
+                let tts = dashscope_key()?;
+                let transport = std::sync::Arc::new(majiang_talk::Cloud {
+                    llm: majiang_talk::Http::new(llm),
+                    tts: majiang_talk::Dashscope::new(tts),
+                });
+                Some(Talk::spawn(
+                    transport,
+                    majiang_talk::cache::Cache::new(cache_dir()),
+                ))
             }),
             _ => None,
         };
@@ -1342,6 +1350,20 @@ pub fn key() -> Option<String> {
         }
     }
     let path = crate::settings::path()?.parent()?.join("deepseek.key");
+    let raw = std::fs::read_to_string(path).ok()?;
+    let k = raw.trim().to_string();
+    (!k.is_empty()).then_some(k)
+}
+
+/// 阿里云的 key：环境变量优先，其次 `~/.config/majiang-3d/dashscope.key`。
+pub fn dashscope_key() -> Option<String> {
+    if let Ok(k) = std::env::var("DASHSCOPE_API_KEY") {
+        let k = k.trim().to_string();
+        if !k.is_empty() {
+            return Some(k);
+        }
+    }
+    let path = crate::settings::path()?.parent()?.join("dashscope.key");
     let raw = std::fs::read_to_string(path).ok()?;
     let k = raw.trim().to_string();
     (!k.is_empty()).then_some(k)

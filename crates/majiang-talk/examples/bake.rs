@@ -43,7 +43,7 @@ fn main() {
             // 只要不是空字符串就烘 —— 键的合法性由 `persona.rs` 的测试守。
             assert!(!kind_key.is_empty(), "台词表里有空键");
             for (i, line) in lines.iter().enumerate() {
-                let pcm = match http.tts(line, p.voice) {
+                let pcm = match http.tts(line, p.voice, p.hints) {
                     Ok(p) => p,
                     Err(e) => {
                         eprintln!("{kind_key}「{line}」失败：{e}");
