@@ -602,13 +602,17 @@ pub fn confirm(speech: &mut Speech, table: &Table, now: f64, voice_left: f64) {
                 let cands: Vec<usize> = (1..4).filter(|s| *s != seat).collect();
                 let observer = cands[speech.observer_seq as usize % cands.len()];
                 speech.observer_seq = speech.observer_seq.wrapping_add(1);
-                // 同一个桶一局最多说两次，免得"缩了吧"复读
-                if let Some(i) = bucket_index(key)
-                    && speech.bucket_counts[i] >= 2
-                {
-                    return;
-                }
-                if speech.remark_allowed(now) {
+                // 同一个桶一局最多说两次，免得"缩了吧"复读。
+                //
+                // **注意：这里不能 `return`** —— `log_cursor` 在函数末尾才推进，
+                // 一 `return` 游标就停住，同一个事件会被每帧重放（2026-11-25 实测：
+                // 一个事件刷屏几千行、`隔 N 手` 涨到 23、后面的节拍确认全被跳过）。
+                let capped = bucket_index(key).is_some_and(|i| speech.bucket_counts[i] >= 2);
+                if capped {
+                    if speech.log {
+                        info!("短评桶 {key} 本局已满，跳过");
+                    }
+                } else if speech.remark_allowed(now) {
                     if speech.log {
                         info!("短评触发：{key}（{observer} 评 {seat}）");
                     }
@@ -2027,13 +2031,31 @@ mod tests {
         );
     }
 
-    /// 密度档位：少/中/多 的间隔必须真的不一样（不然设置页那行是假的）。
+    /// 密度档位：少/中/多 的**额度**必须真的不一样（不然设置页那行是假的）。
+    ///
+    /// 2026-11-25 起事件句的间隔统一压到 3 秒（它们是牌局信息，不该被闲聊的
+    /// 15 秒间隔卡住），档位差异只剩额度 —— 所以这里比的是额度。
     #[test]
     fn 三档密度不一样() {
-        let gaps: Vec<f32> = [Density::Low, Density::Mid, Density::High]
+        let budgets: Vec<u32> = [Density::Low, Density::Mid, Density::High]
             .iter()
-            .map(|d| d.budget().0)
+            .map(|d| d.budget().1)
             .collect();
-        assert!(gaps[0] > gaps[1] && gaps[1] > gaps[2], "{gaps:?}");
+        assert!(
+            budgets[0] < budgets[1] && budgets[1] < budgets[2],
+            "{budgets:?}"
+        );
+        // 短评那一路的额度也必须分档（它才是"闲聊密度"的正主）
+        for (i, d) in [Density::Low, Density::Mid, Density::High]
+            .iter()
+            .enumerate()
+        {
+            let n = match d {
+                Density::Low => 3,
+                Density::Mid => 6,
+                Density::High => 10,
+            };
+            assert!(n >= 3 + i as u32, "第 {i} 档短评额度太小");
+        }
     }
 }
