@@ -32,6 +32,10 @@ fn main() {
     let mut total = 0usize;
     let mut secs = 0.0f32;
     for p in SEATS {
+        // 陈老师不走云端：他的短评是 qwen3 烘的（tools/bake-talk-chen.py）
+        if p.seat == 3 {
+            continue;
+        }
         for (kind_key, lines) in p.lines {
             // 键不一定是节拍：出牌短评（danger/safe/late）也在这张表里，
             // 所以这里不再要求 `BeatKind::from_key` 认得出来（以前会直接 panic）

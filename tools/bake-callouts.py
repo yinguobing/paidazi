@@ -38,16 +38,13 @@ API = "https://api.deepseek.com/v1/tools/tts"
 # 念牌用的动词。跟 `majiang-app/src/audio.rs` 的 `VoiceClip` 一一对应。
 VERBS = {"pong": "碰", "kong": "杠", "hu": "胡了", "zimo": "自摸", "ting": "报听"}
 
-# 座位 → (输出目录, voice_id, 处理)。目录名就是真实的音色，别叫 dylan 了。
+# 座位 → (输出目录, voice_id, 处理)。目录名就是真实的音色。
 #
-# 2026-11-24 用户听完 A/B 定的：
-#   老炮   耦合提速 1.08（音高 +8%、语速 +8%，重采样，无算法痕迹）
-#   陈老师 只放慢 0.95（音高不动 —— tide 本来就沉，再压就闷）
-SEATS = [
-    (1, "tide", "tide", ("speed", 1.08)),
-    (2, "stella", "stella", None),
-    (3, "tide-slow", "tide", ("tempo", 0.95)),
-]
+# 2026-11-24 最终定的（两把云端嗓子 + 一把 qwen3）：
+#   老炮   tide    原声（不变调不变速）
+#   苏苏   stella  原声
+#   （陈老师不在这里：他的音色是 qwen3 的 eric，素材从 JS 仓库恢复）
+SEATS = [(1, "tide", "tide", None), (2, "stella", "stella", None)]
 
 
 def wav_header(pcm: bytes, rate: int = 24000) -> bytes:

@@ -60,8 +60,8 @@ pub const SEATS: [Persona; 3] = [
         seat: 1,
         name: "老炮",
         voice: "tide",
-        // 现场句语速：跟预烘对齐（烘焙时 `speed 1.08`，音高 +8%、语速 +8%）
-        speed: 1.08,
+        // 原声：不变调不变速（用户 2026-11-24）
+        speed: 1.0,
         prompt: "你叫老炮，四十五岁，太原人，开出租的，打了二十多年麻将。
 说话冲，爱损人，赢了显摆，输了甩锅给手气，但不算真恶意。
 你总想教苏苏打牌，每次都把她惹毛。你有点怕老陈 —— 他一句话顶你十句。
@@ -131,7 +131,8 @@ pub const SEATS: [Persona; 3] = [
     Persona {
         seat: 3,
         name: "陈老师",
-        voice: "tide",
+        // 他不走云端：音色是 qwen3 的 eric，只烘不合成（现场句永远轮不到他）
+        voice: "eric",
         // 联网现场句用的语速：只放慢 5%，**不降调**（tide 本来就沉）。
         // 预烘的那份是在烘焙时用 `tempo 0.95` 做的，音高完全不动；
         // 运行时只有 `with_speed`（重采样），所以现场句会顺带低 5%。
@@ -139,28 +140,18 @@ pub const SEATS: [Persona; 3] = [
         prompt: "你叫陈老师，五十二岁，退休的语文老师，话极少。老炮叫你老陈，苏苏叫你二姨夫。
 你打牌只看结果，不带情绪。别人吵你也不接话，偶尔一句能把全场噎住。
 你和老炮是老邻居，知道他在吹，但懒得拆穿。苏苏是你妻外甥女，你带她来的。",
-        // 陈老师：2~4 字。一局 1~2 句，所以每句都得是"事件"。
+        // 陈老师（qwen3 音色）：**只报牌 + 短评，不聊天**。
+        //
+        // 用户 2026-11-24 定的：三个人里只有两把云端嗓子，第三个人硬捏只会更像。
+        // 所以他退成"只出声说牌、偶尔评一句"的老派角色 —— 定音、关心、复盘这些
+        // 聊天类台词全部下线，转给老炮/苏苏。他的音色用 qwen3 的 eric（另一套模型），
+        // 跟老炮的 tide 是真正的两个男声。
         lines: &[
-            ("pong", &["要", "正好", "嗯"]),
-            ("kong", &["杠", "嗯，杠", "杠了"]),
-            ("declare", &["听了", "嗯", "听"]),
-            ("zimo", &["自摸", "和了"]),
-            ("win", &["承让", "胡"]),
-            ("lose", &["嗯", "输了"]),
-            ("deadwall", &["荒了", "再来"]),
-            ("bao", &["一包三", "记住了", "赔吧"]),
             ("danger", &["生张", "胆子不小", "留着"]),
             ("safe", &["稳", "嗯，安全"]),
             ("late", &["快荒了", "看牌墙"]),
             ("hit", &["嗯", "拿去", "碰吧"]),
             ("listen", &["小心", "稳着打"]),
-            ("settle", &["记住这手", "再来"]),
-            ("brag", &["看牌", "有戏"]),
-            ("calc", &["剩八张", "二十张"]),
-            ("care", &["再想想", "不急"]),
-            ("tic", &["嗯", "你打", "再等等", "慢点"]),
-            ("open", &["坐", "开始"]),
-            ("reply", &["嗯", "听着"]),
         ],
     },
 ];
@@ -177,12 +168,11 @@ mod tests {
         let laochen = Persona::of(3).unwrap();
         assert_eq!(laopo.voice, "tide");
         assert_eq!(susu.voice, "stella");
-        assert_eq!(laochen.voice, "tide");
-        assert!(
-            (laochen.speed - laopo.speed).abs() > 0.05,
-            "老陈必须跟老炮不一样，否则两个男声没法分"
-        );
-        assert!((susu.speed - 1.0).abs() < 1e-6);
+        // 陈老师用 qwen3 的 eric —— 跟老炮的 tide 是两个真音色，不靠语速硬分
+        assert_eq!(laochen.voice, "eric");
+        assert_ne!(laochen.voice, laopo.voice);
+        // 老炮回到原声（用户 2026-11-24：不变调不变速）
+        assert!((laopo.speed - 1.0).abs() < 1e-6);
     }
 
     /// 玩家自己（座位 0）不替他说 —— 他想说什么由他自己按 V 说（ASR）。
@@ -214,6 +204,11 @@ mod tests {
         ];
         for p in SEATS {
             for key in BUCKETS {
+                // 陈老师只留"报牌 + 短评"：聊天类（moan/brag/calc/care/tic/open/
+                // settle/reply）全下线
+                if p.seat == 3 && !matches!(key, "danger" | "safe" | "late" | "hit" | "listen") {
+                    continue;
+                }
                 let lines = p
                     .lines
                     .iter()
@@ -289,7 +284,8 @@ mod tests {
     /// 每类节拍都得有预录台词，而且必须念得完（不能烘出一条超 3 秒的）。
     #[test]
     fn 每类节拍都有预录台词且念得完() {
-        for p in SEATS {
+        // 陈老师只报牌 + 短评，不聊天（用户 2026-11-24），节拍类台词只要求前两家
+        for p in SEATS.iter().filter(|p| p.seat != 3) {
             for kind in [
                 BeatKind::Pong,
                 BeatKind::Kong,

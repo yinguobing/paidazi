@@ -366,6 +366,11 @@ pub fn predict(
     delay: f32,
     now: f64,
 ) {
+    // 陈老师只报牌 + 短评，不聊天（用户 2026-11-24）：节拍句永远轮不到他，
+    // 他的报牌由念牌音负责
+    if seat == 3 {
+        return;
+    }
     let Some(persona) = Persona::of(seat) else {
         return;
     };
@@ -453,14 +458,17 @@ pub fn confirm(speech: &mut Speech, table: &Table, now: f64, voice_left: f64) {
         }
         let Some(seat) = ev.seat else { continue };
         // 出牌：数一手，看看值不值得说一句（预录，等这句牌名念完就开口）
+        //
+        // **说的人是"旁观"，不是出牌的那家**：台词写的是"这张你也敢扔"，
+        // 让出牌的人自己夸自己就不对了（之前就是这么错的）。
         if ev.kind == EventKind::Discard {
             speech.discards_since_remark += 1;
-            if seat != 0
-                && let Some(key) = remark_for(table, ev.tile)
-            {
+            if let Some(key) = remark_for(table, ev.tile) {
+                // 挑一个不是出牌者的 AI；陈老师也可以（他的短评是 qwen3 烘的）
+                let observer = (1..4).find(|s| *s != seat).unwrap_or(2);
                 if speech.remark_allowed(now) {
                     if speech.log {
-                        info!("短评触发：{key}（seat={seat}）");
+                        info!("短评触发：{key}（{observer} 评 {seat}）");
                     }
                     // 短评不占簇的名额，但同样要等"念牌音 + 反应时间"
                     let roll = (speech.seq.wrapping_mul(2_654_435_761) >> 8) % 1000;
@@ -468,7 +476,7 @@ pub fn confirm(speech: &mut Speech, table: &Table, now: f64, voice_left: f64) {
                     speech.seq = speech.seq.wrapping_add(1);
                     let at = (now + voice_left + 0.10).max(speech.last_line_end + gap);
                     speech.queued.push(Queued {
-                        seat,
+                        seat: observer,
                         key,
                         at,
                         big: false,
@@ -527,7 +535,7 @@ pub fn confirm(speech: &mut Speech, table: &Table, now: f64, voice_left: f64) {
                 && from != 0
             {
                 speech.say_pool(now, from, "bao", 0.9, true);
-            } else if let Some(third) = (1..4).find(|s| *s != w.seat && Some(*s) != w.from) {
+            } else if let Some(third) = (1..3).find(|s| *s != w.seat && Some(*s) != w.from) {
                 speech.say_pool(now, third, "settle", 1.4, true);
             }
         }
@@ -697,13 +705,15 @@ fn remark_for(table: &Table, tile: Option<Tile>) -> Option<&'static str> {
 pub fn reply_seat(table: &Table) -> usize {
     if let Some(p) = &table.game.pending {
         let s = p.acting_seat();
-        if s != 0 {
+        // 只有老炮/苏苏会接话（陈老师不聊天）
+        if s != 0 && s != 3 {
             return s;
         }
     }
-    (1..4)
-        .find(|s| table.game.players[*s].declared)
-        .unwrap_or(1)
+    if let Some(s) = (1..3).find(|s| table.game.players[*s].declared) {
+        return s;
+    }
+    1
 }
 
 /// 这张摸到的牌是不是"废张"：手里只有它一张，而且同门前后两张都不在身边。
@@ -1301,7 +1311,8 @@ pub fn ambient(time: Res<Time>, table: Res<Table>, mut speech: ResMut<Speech>) {
         (false, _) => speech.human_since = None,
         (true, Some(since)) if !speech.cared && now - since > 8.0 => {
             speech.cared = true;
-            speech.say_pool(now, 3, "care", 0.0, false);
+            // 关心的话只有苏苏会说（陈老师不聊天）
+            speech.say_pool(now, 2, "care", 0.0, false);
         }
         _ => {}
     }
@@ -1396,7 +1407,8 @@ mod tests {
             after_kong: false,
             options: Default::default(),
         });
-        assert_eq!(reply_seat(&t), 3);
+        // 陈老师不聊天：轮到他在想牌，也改由老炮接
+        assert_eq!(reply_seat(&t), 1);
     }
 
     /// 三类出牌时机各自认得出来 —— **这是"什么时候该说话"的核心判断**。
@@ -1539,6 +1551,7 @@ mod tests {
     /// 三个角色都有预录；座位 0（玩家）没有 —— 玩家想说话，按住 V 自己说。
     #[test]
     fn 预录覆盖三个角色() {
+        // 陈老师只报牌 + 短评，不聊天（用户 2026-11-24）
         for kind in [
             BeatKind::Pong,
             BeatKind::Kong,
@@ -1547,7 +1560,7 @@ mod tests {
             BeatKind::WinDeal,
             BeatKind::DeadWall,
         ] {
-            for seat in 1..=3 {
+            for seat in 1..=2 {
                 let n = TAKES
                     .iter()
                     .filter(|t| t.seat == seat && t.kind == kind.key())
