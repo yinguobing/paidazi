@@ -38,8 +38,16 @@ API = "https://api.deepseek.com/v1/tools/tts"
 # 念牌用的动词。跟 `majiang-app/src/audio.rs` 的 `VoiceClip` 一一对应。
 VERBS = {"pong": "碰", "kong": "杠", "hu": "胡了", "zimo": "自摸", "ting": "报听"}
 
-# 座位 → (输出目录, voice_id, 语速)。目录名就是真实的音色，别叫 dylan 了。
-SEATS = [(1, "tide", "tide", 1.0), (2, "stella", "stella", 1.0), (3, "tide-low", "tide", 0.9)]
+# 座位 → (输出目录, voice_id, 处理)。目录名就是真实的音色，别叫 dylan 了。
+#
+# 2026-11-24 用户听完 A/B 定的：
+#   老炮   耦合提速 1.08（音高 +8%、语速 +8%，重采样，无算法痕迹）
+#   陈老师 只放慢 0.95（音高不动 —— tide 本来就沉，再压就闷）
+SEATS = [
+    (1, "tide", "tide", ("speed", 1.08)),
+    (2, "stella", "stella", None),
+    (3, "tide-slow", "tide", ("tempo", 0.95)),
+]
 
 
 def wav_header(pcm: bytes, rate: int = 24000) -> bytes:
@@ -92,24 +100,25 @@ def main() -> int:
     tmp = pathlib.Path("/tmp/callout-bake")
     tmp.mkdir(exist_ok=True)
 
-    for seat, folder, voice, speed in SEATS:
+    for seat, folder, voice, effect in SEATS:
         out = OUT / folder
         out.mkdir(parents=True, exist_ok=True)
-        print(f"座位 {seat} → {folder}（{voice}，{speed}×）")
+        print(f"座位 {seat} → {folder}（{voice}，{effect}）")
         for name, text in zip(keys, texts):
             raw = tmp / f"{name}.pcm"
             raw.write_bytes(wav_header(tts(key, text, voice)))
             trimmed = tmp / f"{name}.trim.wav"
             trim(raw, trimmed)
             final = out / f"{name}.ogg"
-            if abs(speed - 1.0) > 1e-6:
-                subprocess.run(
-                    ["sox", str(trimmed), str(final), "speed", str(speed), "rate", "-v", "24000"],
-                    check=True,
-                )
-            else:
+            if effect is None:
                 subprocess.run(
                     ["sox", str(trimmed), str(final), "rate", "-v", "24000"], check=True
+                )
+            else:
+                kind, amount = effect
+                subprocess.run(
+                    ["sox", str(trimmed), str(final), kind, str(amount), "rate", "-v", "24000"],
+                    check=True,
                 )
             dur = float(
                 subprocess.run(

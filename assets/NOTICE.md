@@ -80,9 +80,9 @@
 > | 座位 | 目录 | 声源 |
 > |---|---|---|
 > | 你 | `vivian` | Qwen3-TTS 克隆（下面这段还成立） |
-> | 老炮 | `tide` | DeepSeek TTS，原速 |
+> | 老炮 | `tide` | DeepSeek TTS，烘的时候耦合提速 8%（音高+语速） |
 > | 苏苏 | `stella` | DeepSeek TTS，原速 |
-> | 陈老师 | `tide-low` | DeepSeek TTS，烘的时候放慢 10% |
+> | 陈老师 | `tide-slow` | DeepSeek TTS，烘的时候只放慢 5%（**音高不动**） |
 >
 > Qwen3 那五套音色是给**人类玩家**选音色用的，不参与 AI 这边。
 

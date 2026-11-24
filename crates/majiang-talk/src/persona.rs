@@ -60,7 +60,8 @@ pub const SEATS: [Persona; 3] = [
         seat: 1,
         name: "老炮",
         voice: "tide",
-        speed: 1.0,
+        // 现场句语速：跟预烘对齐（烘焙时 `speed 1.08`，音高 +8%、语速 +8%）
+        speed: 1.08,
         prompt: "你叫老炮，四十五岁，太原人，开出租的，打了二十多年麻将。
 说话冲，爱损人，赢了显摆，输了甩锅给手气，但不算真恶意。
 你总想教苏苏打牌，每次都把她惹毛。你有点怕老陈 —— 他一句话顶你十句。
@@ -131,8 +132,10 @@ pub const SEATS: [Persona; 3] = [
         seat: 3,
         name: "陈老师",
         voice: "tide",
-        // 第三把嗓子：同一个人声，慢 10%，听着就老十岁
-        speed: 0.9,
+        // 联网现场句用的语速：只放慢 5%，**不降调**（tide 本来就沉）。
+        // 预烘的那份是在烘焙时用 `tempo 0.95` 做的，音高完全不动；
+        // 运行时只有 `with_speed`（重采样），所以现场句会顺带低 5%。
+        speed: 0.95,
         prompt: "你叫陈老师，五十二岁，退休的语文老师，话极少。老炮叫你老陈，苏苏叫你二姨夫。
 你打牌只看结果，不带情绪。别人吵你也不接话，偶尔一句能把全场噎住。
 你和老炮是老邻居，知道他在吹，但懒得拆穿。苏苏是你妻外甥女，你带她来的。",
@@ -196,7 +199,8 @@ mod tests {
         let laochen = Persona::of(3).unwrap();
         assert_eq!(laopo.chars(BeatKind::Pong), 8, "局中 8 字");
         assert_eq!(laopo.chars(BeatKind::WinSelf), 11, "局末 11 字（≈3 秒）");
-        assert_eq!(laochen.chars(BeatKind::WinSelf), 9, "慢 10% 就少说两个字");
+        // 陈老师只慢 5%（不是 10%）：局末 11 字 × 0.95 → 10 字
+        assert_eq!(laochen.chars(BeatKind::WinSelf), 10, "慢 5% 就少说一个字");
         // 3 秒 / 0.27 秒每字 ≈ 11 字：这个上限不能随手调大
         assert!(laopo.chars(BeatKind::WinSelf) <= 11);
     }

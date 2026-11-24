@@ -37,8 +37,13 @@ for wav in "$TMP"/*.wav; do
   ffmpeg -y -v error -i "$wav" \
     -af "silenceremove=start_periods=1:start_threshold=-40dB,areverse,silenceremove=start_periods=1:start_threshold=-40dB,areverse" \
     -ar 24000 -ac 1 "$trimmed"
-  if [ "$seat" = "3" ]; then
-    sox "$trimmed" "$OUT/$base.ogg" speed 0.9 rate -v 24000
+  # 座位 1 = 老炮：耦合提速 8%（音高和语速一起，重采样没有算法痕迹）
+  # 座位 3 = 陈老师：只放慢 5%（tempo，音高不动 —— tide 本来就沉）
+  # 座位 2 = 苏苏：原速
+  if [ "$seat" = "1" ]; then
+    sox "$trimmed" "$OUT/$base.ogg" speed 1.08 rate -v 24000
+  elif [ "$seat" = "3" ]; then
+    sox "$trimmed" "$OUT/$base.ogg" tempo 0.95 rate -v 24000
   else
     sox "$trimmed" "$OUT/$base.ogg" rate -v 24000
   fi
