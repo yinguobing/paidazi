@@ -112,7 +112,7 @@ fn happened(p: &Persona, b: &Beat, f: &Facts) -> String {
 
 impl Facts {
     /// 牌桌那一行：谁报听了、谁碰了几副、分差多少。
-    fn table_line(&self) -> String {
+    pub fn table_line(&self) -> String {
         let parts: Vec<String> = self
             .seats
             .iter()
@@ -136,7 +136,7 @@ impl Facts {
     }
 
     /// 分差那一行只写"谁领先多少"，不写绝对分 —— 模型对数字不敏感，对"领先"敏感。
-    fn gap_line(&self) -> String {
+    pub fn gap_line(&self) -> String {
         let mut order: Vec<&SeatFact> = self.seats.iter().collect();
         order.sort_by_key(|s| -s.score);
         match (order.first(), order.last()) {

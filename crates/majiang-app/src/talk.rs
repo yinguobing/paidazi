@@ -126,6 +126,48 @@ impl TalkBank {
     }
 }
 
+/// 实验版"值不值得说"的判断器（只读，不发声）。
+///
+/// `MJ3D_JUDGE=1` + 有 DeepSeek key 才起来。每个事件把态势快照丢给模型，
+/// 问它"此刻有没有值得说的一句"，回答只写日志 —— 先看它想说什么、多久想说一次，
+/// 再决定要不要接进播放。
+pub struct Judge {
+    tx: std::sync::mpsc::SyncSender<(usize, String, majiang_talk::Messages)>,
+    /// `mpsc::Receiver` 不是 `Sync`，装在 `Mutex` 里才能放进 Bevy 资源
+    rx: std::sync::Mutex<std::sync::mpsc::Receiver<(usize, String, Option<String>, f64)>>,
+}
+
+impl Judge {
+    fn spawn(key: String) -> Self {
+        // 有界队列：牌桌比模型快的时候，宁可少问几个，也不能积一堆过期的问题
+        let (tx, jobs) =
+            std::sync::mpsc::sync_channel::<(usize, String, majiang_talk::Messages)>(3);
+        let (back, rx) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
+            .name("talk-judge".into())
+            .spawn(move || {
+                use majiang_talk::Transport as _;
+                let http = majiang_talk::Http::new(key);
+                while let Ok((seat, event, msgs)) = jobs.recv() {
+                    let t = std::time::Instant::now();
+                    let say = match http.chat(&msgs) {
+                        Ok(raw) => majiang_talk::judge::parse(&raw),
+                        Err(e) => {
+                            info!("判断失败：{e}");
+                            None
+                        }
+                    };
+                    let _ = back.send((seat, event, say, t.elapsed().as_secs_f64()));
+                }
+            })
+            .expect("判断线程起不来");
+        Judge {
+            tx,
+            rx: std::sync::Mutex::new(rx),
+        }
+    }
+}
+
 /// 正在播的那一句。
 struct Playing {
     entity: Entity,
@@ -177,6 +219,8 @@ pub struct Speech {
     queued: Vec<Queued>,
     /// 短评旁观者轮换的下标
     observer_seq: u32,
+    /// 实验版判断器：旁观轮换的下标
+    judge_seq: u32,
     /// 口癖轮换的下标（谁垫场）
     tic_seq: u32,
     /// "答话"轮换的下标（谁接那句反问）
@@ -193,6 +237,8 @@ pub struct Speech {
     last_line_end: f64,
     /// 联网的句子提前回来了，但上一句刚说完、还没到反应时间 —— 先压在这儿
     held: Option<(majiang_talk::Ready, f64)>,
+    /// 实验版判断器（`MJ3D_JUDGE=1`）
+    judge: Option<Judge>,
     /// 屏幕下方的字幕：`(谁：台词, 到什么时候)`
     ///
     /// 用户 2026-11-24："能不能给语音加字幕？念牌不需要。但是太原话其实很少有人
@@ -280,7 +326,12 @@ impl Speech {
             quiet_since: 0.0,
             last_line_end: 0.0,
             remarks_on: std::env::var("MJ3D_REMARKS").as_deref() != Ok("off"),
+            judge: (std::env::var("MJ3D_JUDGE").as_deref() == Ok("1"))
+                .then(|| key())
+                .flatten()
+                .map(Judge::spawn),
             observer_seq: 0,
+            judge_seq: 0,
             tic_seq: 0,
             ack_seq: 0,
             bucket_counts: [0; 5],
@@ -509,6 +560,28 @@ pub fn confirm(speech: &mut Speech, table: &Table, now: f64, voice_left: f64) {
             continue;
         }
         let Some(seat) = ev.seat else { continue };
+        // 实验版：每个事件都问一句"值得说吗"（只记日志，不发声）
+        if speech.judge.is_some()
+            && let Some(text) = event_line(table, ev, seat)
+        {
+            // **评的人不是当事人**：以前拿 `seat` 去问，结果"老炮打出一张南风"
+            // 由老炮自己判断"你不怕我碰"——一个人对着自己说话。改成旁观轮换。
+            let cands: Vec<usize> = (1..4).filter(|s| *s != seat).collect();
+            let who = cands[speech.judge_seq as usize % cands.len().max(1)];
+            speech.judge_seq = speech.judge_seq.wrapping_add(1);
+            if let Some(p) = Persona::of(who)
+                && let Some(j) = &speech.judge
+            {
+                let f = facts(table);
+                let recent: Vec<String> = speech.recent.iter().cloned().collect();
+                let msgs = majiang_talk::judge::build(&p, &text, &f, &situation(table), &recent);
+                if let Err(std::sync::mpsc::TrySendError::Full(_)) =
+                    j.tx.try_send((who, text, msgs))
+                {
+                    // 牌桌走得太快，判断跟不上：跳过这一条（实验版只记日志）
+                }
+            }
+        }
         // 出牌：数一手，看看值不值得说一句（预录，等这句牌名念完就开口）
         //
         // **说的人是"旁观"，不是出牌的那家**：台词写的是"这张你也敢扔"，
@@ -886,6 +959,48 @@ fn fill_tile(b: &mut Beat, table: &Table, seat: usize, action: &Action) {
 }
 
 /// 拼好这一句的上下文（只放桌面上看得见的东西，见 `majiang_talk::prompt`）。
+/// 把一条事件写成一句话，喂给判断器（"3 号打出一张六筒"）。
+fn event_line(table: &Table, ev: &majiang_core::engine::Event, seat: usize) -> Option<String> {
+    use majiang_core::engine::EventKind as K;
+    let who = SEAT_NAMES.get(seat).copied().unwrap_or("那家");
+    let tile = ev.tile.map(|t| t.name()).unwrap_or("");
+    let line = match ev.kind {
+        K::Discard => format!("{who}打出一张{tile}"),
+        K::Pong => format!("{who}碰了{tile}"),
+        K::Kong => format!("{who}杠了{tile}"),
+        K::Declare => format!("{who}报听了"),
+        K::Win => "有人胡了".to_string(),
+        K::Draw => return None,
+        _ => return None,
+    };
+    let _ = table;
+    Some(line)
+}
+
+/// 当前态势，一句话（报听、牌墙、分差）。
+fn situation(table: &Table) -> String {
+    let declared: Vec<String> = (1..4)
+        .filter(|s| table.game.players[*s].declared)
+        .map(|s| SEAT_NAMES.get(s).copied().unwrap_or("那家").to_string())
+        .collect();
+    let listen = if declared.is_empty() {
+        "没人报听".to_string()
+    } else {
+        format!("{} 已报听", declared.join("、"))
+    };
+    let (_, total) = crate::play::scores(table);
+    format!(
+        "牌墙剩 {} 张；{}；分差 {}（按你/老炮/苏苏/陈老师）",
+        table.game.drawable(),
+        listen,
+        total
+            .iter()
+            .map(|s| s.to_string())
+            .collect::<Vec<_>>()
+            .join("/")
+    )
+}
+
 fn facts(table: &Table) -> Facts {
     let (_, total) = crate::play::scores(table);
     let circle = ["东圈", "南圈", "西圈", "北圈"][table.game.circle.min(3)];
@@ -1175,6 +1290,18 @@ pub fn tick(
                 Some(line.text),
             );
             schedule_ack(&mut speech, now, q.seat, line.text);
+        }
+    }
+
+    // 实验版判断器的回答（只写日志，不发声）
+    if let Some(j) = &speech.judge {
+        let answers: Vec<_> = j.rx.lock().unwrap().try_iter().collect();
+        for (seat, event, say, secs) in answers {
+            let who = SEAT_NAMES.get(seat).copied().unwrap_or("那家");
+            match say {
+                Some(t) => info!("判断[{who}] {event} → 说「{t}」（{secs:.2}s）"),
+                None => info!("判断[{who}] {event} → 不说（{secs:.2}s）"),
+            }
         }
     }
 

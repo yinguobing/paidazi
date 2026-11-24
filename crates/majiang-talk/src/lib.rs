@@ -14,6 +14,7 @@
 
 pub mod beat;
 pub mod cache;
+pub mod judge;
 pub mod net;
 pub mod persona;
 pub mod prompt;
