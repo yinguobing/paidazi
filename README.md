@@ -79,7 +79,8 @@ cargo run -p majiang-ai --example stats -- 400 # 四 AI 自播 400 局的牌力�
 |---|---|---|
 | `MJ3D_RULE` | `koudian` | 规矩预设：`koudian`（**默认：扣点子（忻州）**，点数制）/ `shanxi`（番制忻州）/ `taiyuan` / `yuci` / `changzhi` |
 | `MJ3D_TALK` | `llm` | 牌搭子说话：`off` 关 / `llm` 联网（判定器写词 + TTS 念；两把 key 缺一把会自动静音并提示）。设置文件里也能写 `talk=` |
-| `MJ3D_TALK_DENSITY` | `low` | 说话密度：两句之间隔 `low` 16 秒 · `mid` 10 秒 · `high` 6 秒（每局上限 10/16/24 句） |
+| `MJ3D_TALK_DENSITY` | `low` | 旧密度档：代码里已不再读它（现在由判定器自己决定说不说） |
+| `MJ3D_TALK_SEAT` | `2` | 谁说话：`1` 老炮 / `2` 苏苏 / `3` 陈老师 / `all` 三家都开（调试用；每家一份对话、一条判断线程） |
 | `MJ3D_TALK_VOL` | 0.9 | 牌搭子那一路的音量（跟牌声/念牌分开） |
 | `MJ3D_SAY` | — | 验收用：直接当成"玩家说的一句话"，跳过录音和 ASR（验接话链路） |
 | `MJ3D_ASR_FILE` | — | 验收用：把这段 WAV 丢给真 ASR（验上传格式与识别） |

@@ -16,8 +16,9 @@
 //!   **自己的手牌**、触发事件
 //! - 它自己的每一轮回答（含 `{"say":""}` 的沉默）都原样进历史 ——
 //!   换一次请求就是真多轮，而不是把"最近说过"拼成文字
-//! - 调试期只开一个座位（`MJ3D_TALK_SEAT`，默认 2 = 苏苏），
-//!   另外两家完全不出声，念牌/报牌音照常
+//! - `MJ3D_TALK_SEAT` 决定谁说话：`1`/`2`/`3` 一个座位，`all` 三家都开。
+//!   每家一份对话、一条判断线程（并排，不排队），
+//!   说出口的话会作为 `user` 消息进另外两家的历史 —— 他们听得见，才能接话
 //!
 //! 念牌音（碰/杠/胡/报听）不归这里管 —— 它们是规则驱动的，见 `audio.rs`。
 
@@ -191,8 +192,8 @@ pub struct Speech {
     pub density: Density,
     /// 联网那一层
     worker: Option<Talk>,
-    /// 判断器
-    judge: Option<Judge>,
+    /// 判断器：一个座位一条线程。三家同时问，谁也不排在谁后面（排队就全过期了）
+    judges: [Option<Judge>; 4],
     /// 最近播出去的几句（只用来记"本来会拦下重复句"）
     recent: VecDeque<String>,
     next_id: u32,
@@ -205,30 +206,32 @@ pub struct Speech {
     log_cursor: usize,
     /// `MJ3D_TALK_LOG=1`
     log: bool,
-    /// 这一局的开局消息发过没有（一局一条，就是历史的第一条）
-    opening_pending: bool,
-    /// 这一局的结算消息问过没有（一局一条，在最后）
-    settled: bool,
+    /// 这一局的开局消息发过没有（一局一条，就是历史的第一条）—— 按座位记
+    opening_pending: [bool; 4],
+    /// 这一局的结算消息问过没有（一局一条，在最后）—— 按座位记
+    settled: [bool; 4],
     /// 上一局怎么收的场（下一局【开局】要说给它们听）
     last_round: String,
-    /// 上一次发出去的副露数（变了才在下一步消息里补一句）
-    seen_melds: [usize; 4],
-    /// 上一次发出去的报听状态（同上）
-    seen_declared: [bool; 4],
+    /// 上一次发给这个座位的副露数（变了才在下一步消息里补一句）
+    ///
+    /// 每个座位各算各的：A 看见 B 碰牌该知道，但 A 自己的历史里"说过没有"是独立的。
+    seen_melds: [[usize; 4]; 4],
+    /// 上一次发给这个座位的报听状态（同上）
+    seen_declared: [[bool; 4]; 4],
     /// 上一句真正播完的时刻
     last_line_end: f64,
     /// 音频回来了、但要等反应间隔：先压着
     held: Option<(majiang_talk::Ready, f64)>,
-    /// 上一次问判断器的时刻
-    judge_ask_at: f64,
+    /// 上一次问这个座位的判断器的时刻
+    judge_ask_at: [f64; 4],
     /// 这一局已经说了几句
     judge_lines: u32,
     /// 每个座位自己的对话历史
     histories: [Vec<Turn>; 4],
-    /// 这一局只有这个座位会说话（`MJ3D_TALK_SEAT`，默认 2 = 苏苏）
-    talking: Option<usize>,
-    /// 有一个问题已经在判断器那里了
-    judging: bool,
+    /// 这一局哪几个座位会说话（`MJ3D_TALK_SEAT`：1/2/3 一个、`all` 三家；默认 2 = 苏苏）
+    talking: Vec<usize>,
+    /// 这个座位有一个问题已经在判断器那里了
+    judging: [bool; 4],
     /// 屏幕下方的字幕：`(谁：台词, 到什么时候)`
     pub subtitle: Option<(String, f64)>,
 }
@@ -280,33 +283,46 @@ impl Speech {
             }
             _ => None,
         };
-        let judge = if live {
-            llm_key.map(Judge::spawn)
+        // `MJ3D_TALK_SEAT`：`1`/`2`/`3` 只开一个，`all` 三家都开（调试用）
+        let seat_env = crate::tuning::env_string("MJ3D_TALK_SEAT");
+        let talking: Vec<usize> = if seat_env.trim() == "all" {
+            vec![1, 2, 3]
         } else {
-            None
+            seat_env
+                .parse::<usize>()
+                .ok()
+                .filter(|s| (1..4).contains(s))
+                .map(|s| vec![s])
+                .unwrap_or_else(|| vec![2])
         };
-        let talking = crate::tuning::env_string("MJ3D_TALK_SEAT")
-            .parse::<usize>()
-            .ok()
-            .filter(|s| (1..4).contains(s))
-            .or(Some(2));
+        // 每个座位一条判断线程：三家同时问，谁也不排谁的队
+        let judges: [Option<Judge>; 4] = std::array::from_fn(|seat| {
+            if live && talking.contains(&seat) {
+                llm_key.clone().map(Judge::spawn)
+            } else {
+                None
+            }
+        });
         let how = if worker.is_some() {
             "联网（判定器写词 + TTS 念）"
         } else {
             "不说话"
         };
+        let who = talking
+            .iter()
+            .filter_map(|s| SEAT_NAMES.get(*s).copied())
+            .collect::<Vec<_>>()
+            .join("、");
         info!(
             "牌搭子    说话：{} · {how} · 密度 {}（现在不起作用）",
-            talking
-                .and_then(|s| SEAT_NAMES.get(s).copied())
-                .unwrap_or("谁都不说"),
+            if who.is_empty() { "谁都不说" } else { &who },
             density.name(),
         );
         Speech {
             mode,
             density,
             worker,
-            judge,
+            judges,
             recent: VecDeque::new(),
             next_id: 1,
             fired: Vec::new(),
@@ -315,18 +331,18 @@ impl Speech {
             primed: false,
             log_cursor: 0,
             log: crate::tuning::env_string("MJ3D_TALK_LOG") == "1",
-            opening_pending: false,
-            settled: false,
+            opening_pending: [false; 4],
+            settled: [false; 4],
             last_round: "无，本将第一局".to_string(),
-            seen_melds: [0; 4],
-            seen_declared: [false; 4],
+            seen_melds: [[0; 4]; 4],
+            seen_declared: [[false; 4]; 4],
             last_line_end: 0.0,
             held: None,
-            judge_ask_at: 0.0,
+            judge_ask_at: [0.0; 4],
             judge_lines: 0,
             histories: std::array::from_fn(|_| Vec::new()),
             talking,
-            judging: false,
+            judging: [false; 4],
             subtitle: std::env::var("MJ3D_SUB_TEST")
                 .ok()
                 .map(|_| ("老炮：三缺一，来啦".to_string(), f64::MAX)),
@@ -342,29 +358,29 @@ impl Speech {
         self.fired.clear();
         self.playing = None;
         self.log_cursor = 0;
-        self.opening_pending = true;
-        self.settled = false;
-        self.seen_melds = [0; 4];
-        self.seen_declared = [false; 4];
+        self.opening_pending = [true; 4];
+        self.settled = [false; 4];
+        self.seen_melds = [[0; 4]; 4];
+        self.seen_declared = [[false; 4]; 4];
         self.judge_lines = 0;
-        self.judge_ask_at = 0.0;
+        self.judge_ask_at = [0.0; 4];
         self.histories = std::array::from_fn(|_| Vec::new());
-        self.judging = false;
+        self.judging = [false; 4];
     }
 
     /// 现在不能问判断器的原因（`None` = 可以问）。
     ///
     /// 只有物理原因：说话=关 / 没有说话渠道 / 上一个问题还在飞。
-    fn judge_holdoff(&self, at: f64) -> Option<String> {
+    fn judge_holdoff(&self, seat: usize, at: f64) -> Option<&'static str> {
         if self.mode == Mode::Off {
-            return Some("说话=关".to_string());
+            return Some("说话=关");
         }
-        if self.judge.is_none() {
-            return Some("没有说话渠道".to_string());
+        if self.judges[seat].is_none() {
+            return Some("没有说话渠道");
         }
-        // 一次只问一件；判断线程卡死超过 8 秒就放行，别把整局堵死
-        if self.judging && at - self.judge_ask_at < 8.0 {
-            return Some("判断器在忙".to_string());
+        // 这个座位一次只问一件；判断线程卡死超过 8 秒就放行，别把整局堵死
+        if self.judging[seat] && at - self.judge_ask_at[seat] < 8.0 {
+            return Some("判断器在忙");
         }
         None
     }
@@ -374,44 +390,46 @@ impl Speech {
         self.fired.iter().filter(|f| f.judged).count()
     }
 
-    /// 把一件事交给判断器。
+    /// 把一件事交给**一个座位**的判断器。
     ///
     /// `stage` 决定这一问给什么消息：一局一条的【开局】/【结算】，或者行牌中的一步。
-    fn ask_judge(&mut self, table: &Table, stage: Stage, event: &str, at: f64) -> bool {
-        if let Some(why) = self.judge_holdoff(at) {
+    fn ask_one(&mut self, table: &Table, seat: usize, stage: Stage, event: &str, at: f64) -> bool {
+        let line = event.replace('\n', " / ");
+        if let Some(why) = self.judge_holdoff(seat, at) {
             // 【开局】和【结算】问不出去就下一帧再来，它们不会丢；只有行牌中的事件
             // 是真的"这一句没了"，才值得记一行。否则结算那一秒能刷六十行"跳"。
             if self.mode != Mode::Off && matches!(stage, Stage::Step) {
-                info!("跳          {event} · {why}");
+                info!("跳      {}  {line} · {why}", judge_name(seat));
             }
             return false;
         }
-        let Some(seat) = self.talking else {
-            return false;
-        };
         let Some(persona) = Persona::of(seat) else {
             return false;
         };
-        let Some(j) = &self.judge else {
+        let Some(j) = &self.judges[seat] else {
             return false;
         };
+        if matches!(stage, Stage::Settle) {
+            self.last_round = last_round_text(table);
+        }
         // 增量：这一步之前没发出去的变化（被跳过的碰/杠/报听）在这里补上，
         // 免得模型对不上账。问不成之前不许记账 —— 否则变化就丢了。
         let (also, melds, declared) = match stage {
             Stage::Step => {
-                let (text, m, d) = self.catch_up(table);
+                let (text, m, d) = self.catch_up(table, seat);
                 (text, m, d)
             }
-            Stage::Opening | Stage::Settle => (String::new(), self.seen_melds, self.seen_declared),
+            Stage::Opening | Stage::Settle => (
+                String::new(),
+                self.seen_melds[seat],
+                self.seen_declared[seat],
+            ),
         };
         let rules = majiang_talk::judge::rules_text(&table.game.rules);
         let user = match stage {
             Stage::Opening => opening(table, seat, &self.last_round),
             Stage::Step => step(table, seat, event, &also),
-            Stage::Settle => {
-                self.last_round = last_round_text(table);
-                settle(table, seat)
-            }
+            Stage::Settle => settle(table, seat),
         };
         let msgs =
             majiang_talk::judge::build(&persona, user.clone(), &rules, &self.histories[seat]);
@@ -420,22 +438,44 @@ impl Speech {
         match j.tx.try_send((id, seat, event.to_string(), user, at, msgs)) {
             Ok(()) => {
                 self.next_id += 1;
-                self.judge_ask_at = at;
-                self.judging = true;
-                self.seen_melds = melds;
-                self.seen_declared = declared;
-                info!("问 #{id}   {}", event.replace('\n', " / "));
+                self.judge_ask_at[seat] = at;
+                self.judging[seat] = true;
+                self.seen_melds[seat] = melds;
+                self.seen_declared[seat] = declared;
+                info!("问 #{id}  {line}  → {}", judge_name(seat));
                 true
             }
             Err(std::sync::mpsc::TrySendError::Full(_)) => {
                 if crate::tuning::tuning().trace {
-                    info!("跳          {} · 判断器在忙", event.replace('\n', " / "));
+                    info!("跳      {}  {line} · 判断器在忙", judge_name(seat));
                 }
                 false
             }
             Err(std::sync::mpsc::TrySendError::Disconnected(_)) => {
-                warn!("判断线程没了：这一局不再判定");
+                warn!("判断线程没了：{} 这一局不再判定", judge_name(seat));
                 false
+            }
+        }
+    }
+
+    /// 把一件事交给**桌上所有会说话的人**。
+    ///
+    /// 三家各问各的：每家有自己的一份对话（system 是人设，历史是自己的），
+    /// 所以同一件事在他们眼里不一样 —— 苏苏看的是自己的手牌，老炮看的是他自己的。
+    fn ask_all(&mut self, table: &Table, stage: Stage, event: &str, at: f64) {
+        for seat in self.talking.clone() {
+            match stage {
+                Stage::Opening if !self.opening_pending[seat] => continue,
+                Stage::Settle if self.settled[seat] => continue,
+                _ => {}
+            }
+            if !self.ask_one(table, seat, stage, event, at) {
+                continue;
+            }
+            match stage {
+                Stage::Opening => self.opening_pending[seat] = false,
+                Stage::Settle => self.settled[seat] = true,
+                Stage::Step => {}
             }
         }
     }
@@ -444,15 +484,15 @@ impl Speech {
     ///
     /// 返回 `(要说的话, 新的副露数, 新的报听状态)`。纯函数：不记账，
     /// 由 `ask_judge` 在真的问出去以后才记。
-    fn catch_up(&self, table: &Table) -> (String, [usize; 4], [bool; 4]) {
+    fn catch_up(&self, table: &Table, seat: usize) -> (String, [usize; 4], [bool; 4]) {
         let mut items: Vec<String> = Vec::new();
         for s in 0..4 {
             let p = &table.game.players[s];
-            if p.declared && !self.seen_declared[s] {
+            if p.declared && !self.seen_declared[seat][s] {
                 items.push(format!("{}报听", judge_name(s)));
             }
-            if p.melds.len() > self.seen_melds[s] {
-                for m in &p.melds[self.seen_melds[s].min(p.melds.len())..] {
+            if p.melds.len() > self.seen_melds[seat][s] {
+                for m in &p.melds[self.seen_melds[seat][s].min(p.melds.len())..] {
                     let what = match m.kind {
                         MeldKind::Pong => format!("碰{}", m.tile.name()),
                         MeldKind::Kong => format!("杠{}", m.tile.name()),
@@ -627,7 +667,7 @@ pub fn confirm(speech: &mut Speech, table: &Table, now: f64) {
     if log.len() <= speech.log_cursor {
         return;
     }
-    if speech.opening_pending {
+    if speech.talking.iter().any(|s| speech.opening_pending[*s]) {
         // 【开局】还没发出去：这一刻桌上的东西都会写进【开局】（起手牌、牌河），
         // 不能再一件件重发一遍。游标跟着走，别攒着。
         speech.log_cursor = log.len();
@@ -636,7 +676,7 @@ pub fn confirm(speech: &mut Speech, table: &Table, now: f64) {
     for ev in &log[speech.log_cursor..] {
         let Some(seat) = ev.seat else { continue };
         if let Some(text) = event_line(table, ev, seat) {
-            speech.ask_judge(table, Stage::Step, &text, now);
+            speech.ask_all(table, Stage::Step, &text, now);
         }
     }
     speech.log_cursor = log.len();
@@ -1001,7 +1041,7 @@ pub fn tick(
         speech.primed = true;
         speech.scene = table.scene;
         speech.log_cursor = table.game.log.len();
-        speech.opening_pending = true;
+        speech.opening_pending = [true; 4];
     }
     if table.scene != speech.scene {
         speech.scene = table.scene;
@@ -1014,11 +1054,8 @@ pub fn tick(
     // 以前一启动就在菜单里自报"本局开始"，人还没坐下来。
     let at_table = *state.get() == crate::AppState::Play;
     // 一局两条：开始问一次【开局】，打完问一次【结算】。
-    if at_table
-        && speech.opening_pending
-        && speech.ask_judge(&table, Stage::Opening, "本局开始", now)
-    {
-        speech.opening_pending = false;
+    if at_table {
+        speech.ask_all(&table, Stage::Opening, "本局开始", now);
     }
     if crate::tuning::tuning().trace && table.game.log.len() != speech.log_cursor {
         info!(
@@ -1031,21 +1068,17 @@ pub fn tick(
         confirm(&mut speech, &table, now);
     }
     // 结算：问出去才算数 —— 判断器忙（上一手还在飞）就下一帧再来，别把这一条吞了。
-    if at_table
-        && table.game.result.is_some()
-        && !speech.settled
-        && speech.ask_judge(&table, Stage::Settle, "本局结束", now)
-    {
-        speech.settled = true;
+    if at_table && table.game.result.is_some() {
+        speech.ask_all(&table, Stage::Settle, "本局结束", now);
     }
 
     // 1) 判断器的回答：进历史 + 选要不要说
-    let verdicts: Vec<Verdict> = match &speech.judge {
-        Some(j) => j.rx.lock().unwrap().try_iter().collect(),
-        None => Vec::new(),
-    };
+    let mut verdicts: Vec<Verdict> = Vec::new();
+    for j in speech.judges.iter().flatten() {
+        verdicts.extend(j.rx.lock().unwrap().try_iter());
+    }
     for v in verdicts {
-        speech.judging = false;
+        speech.judging[v.seat] = false;
         // 历史成对进：这一问看到的牌桌 + 它当时的回答（含沉默和理由）
         if !v.user_text.is_empty() && !v.raw.is_empty() {
             let h = &mut speech.histories[v.seat];
@@ -1142,6 +1175,21 @@ pub fn tick(
         speech.recent.push_back(ready.text.clone());
         while speech.recent.len() > 5 {
             speech.recent.pop_front();
+        }
+        // 说出口的话，另外两家听得见 —— 各自的历史里多一条"谁说了什么"。
+        // 没有这一条，三家就是各说各的、互相不接茬，那只是三个独白，不叫热闹。
+        let who = SEAT_NAMES.get(ready.beat.seat).copied().unwrap_or("他");
+        let heard = format!("{who}：{}", ready.text);
+        for other in speech.talking.clone() {
+            if other == ready.beat.seat {
+                continue;
+            }
+            let h = &mut speech.histories[other];
+            h.push(Turn::named(who, heard.clone()));
+            if h.len() > 400 {
+                let cut = h.len() - 400;
+                h.drain(0..cut);
+            }
         }
         info!(
             "播 #{id}  「{}」{} 字 {:.1}s 音频 · 判断 {:.2} + 合成 {:.2}",
@@ -1493,26 +1541,27 @@ mod tests {
     #[test]
     fn 关了就一句不说() {
         let s = pitched(Mode::Off);
-        assert!(s.judge_holdoff(100.0).is_some(), "关着就不该问");
+        assert!(s.judge_holdoff(2, 100.0).is_some(), "关着就不该问");
     }
 
     /// 没有判断器（没 key）：不问，但也不崩。
     #[test]
     fn 没有渠道就不问() {
         let s = pitched(Mode::Live);
-        assert!(s.judge_holdoff(100.0).is_some());
+        assert!(s.judge_holdoff(2, 100.0).is_some());
     }
 
     /// 一个在飞的问题：等它回来再问下一件；卡死 8 秒就放行。
     #[test]
     fn 一次只问一件() {
         let mut s = pitched(Mode::Live);
-        s.judge = Some(Judge::stub());
-        assert!(s.judge_holdoff(100.0).is_none(), "有渠道、没在忙就该问");
-        s.judging = true;
-        s.judge_ask_at = 100.0;
-        assert!(s.judge_holdoff(100.5).is_some(), "一次只问一件");
-        assert!(s.judge_holdoff(109.0).is_none(), "卡太久要放行");
+        s.judges[2] = Some(Judge::stub());
+        assert!(s.judge_holdoff(2, 100.0).is_none(), "有渠道、没在忙就该问");
+        assert!(s.judge_holdoff(1, 100.0).is_some(), "没开的座位不问");
+        s.judging[2] = true;
+        s.judge_ask_at[2] = 100.0;
+        assert!(s.judge_holdoff(2, 100.5).is_some(), "一次只问一件");
+        assert!(s.judge_holdoff(2, 109.0).is_none(), "卡太久要放行");
     }
 
     /// 紧凑写法：一个字一张牌，重复几次就几张。
@@ -1606,14 +1655,19 @@ mod tests {
             2,
         ));
         t.game.players[3].declared = true;
-        let (text, melds, declared) = s.catch_up(&t);
+        let (text, melds, declared) = s.catch_up(&t, 2);
         assert_eq!(text, "老炮碰二万、陈老师报听");
         assert_eq!(melds[1], 1);
         assert!(declared[3]);
-        // 记上账以后就不该再说一遍
-        s.seen_melds = melds;
-        s.seen_declared = declared;
-        assert_eq!(s.catch_up(&t).0, "");
+        // 记上账以后就不该再说一遍（记账按座位：只对问过的那个座位生效）
+        s.seen_melds[2] = melds;
+        s.seen_declared[2] = declared;
+        assert_eq!(s.catch_up(&t, 2).0, "");
+        assert_eq!(
+            s.catch_up(&t, 1).0,
+            "老炮碰二万、陈老师报听",
+            "另一个座位还没被告知过，得再说一次"
+        );
     }
 
     /// 阶段 3：摊牌 + 结算，四家手牌全开，报听的人听的牌直接写出来。
@@ -1695,7 +1749,7 @@ mod tests {
         {
             let mut speech = pitched(Mode::Live);
             speech.scene = world.resource::<Table>().scene;
-            speech.talking = Some(2);
+            speech.talking = vec![2];
             speech.worker = Some(majiang_talk::Talk::spawn(
                 std::sync::Arc::new(Fake::ok("要")),
                 Cache::new(None),
