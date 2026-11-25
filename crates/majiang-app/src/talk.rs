@@ -379,13 +379,26 @@ impl Speech {
         }
     }
 
-    /// 这一手现在允许说话吗（间隔 + 每局上限）。
-    fn allowed(&self, at: f64) -> bool {
+    /// 把"想说话的时刻"排进额度与间隔里。
+    ///
+    /// 返回 `Some(t)` = 实际可以开口的时刻（可能比 `at` 晚）；`None` = 不说。
+    ///
+    /// 2026-11-25 用户："晚 2 秒说问题不大，太晚的不对。" 所以间隔不够时**不是丢**、
+    /// 而是**往后挪**：两句事件台词只差 0.5 秒，就把第二句排到 `上一句 + gap`。
+    /// 挪得太多（超过 `MAX_SLIP`）才放弃 —— 那时候场面已经变了，说了反而错位。
+    fn slot_for(&self, at: f64) -> Option<f64> {
         if self.mode == Mode::Off {
-            return false;
+            return None;
         }
         let (gap, budget) = self.density.budget();
-        self.said < budget && (self.last_at <= 0.0 || at - self.last_at >= gap as f64)
+        if self.said >= budget {
+            return None;
+        }
+        let mut slot = at;
+        if self.last_at > 0.0 {
+            slot = slot.max(self.last_at + gap as f64);
+        }
+        (slot - at <= MAX_SLIP).then_some(slot)
     }
 
     fn burn(&mut self, at: f64) {
@@ -506,30 +519,36 @@ pub fn predict(
         return;
     };
     let at = now + delay as f64;
-    if !speech.allowed(at) {
-        let (gap, budget) = speech.density.budget();
+    let (gap, budget) = speech.density.budget();
+    let Some(slot) = speech.slot_for(at) else {
         if speech.log {
             if speech.said >= budget {
                 info!(
-                    "节拍 {kind:?} seat={seat} 被**额度**压住（已说 {}/{}）",
-                    speech.said, budget
+                    "节拍 {kind:?} seat={seat} 被**额度**压住（已说 {speech_said}/{budget}）",
+                    speech_said = speech.said
                 );
             } else {
                 info!(
-                    "节拍 {kind:?} seat={seat} 被**间隔**压住（距上一句 {:.2}s < {gap:.1}s，额度 {}/{budget}）",
-                    at - speech.last_at,
-                    speech.said
+                    "节拍 {kind:?} seat={seat} 推迟超过 {MAX_SLIP:.1}s，不说（距上一句 {:.2}s）",
+                    at - speech.last_at
                 );
             }
         }
         return;
+    };
+    if speech.log && slot > at + 0.05 {
+        info!(
+            "节拍 {kind:?} seat={seat} 往后挪 {:.2}s（距上一句 {:.2}s < {gap:.1}s）",
+            slot - at,
+            at - speech.last_at
+        );
     }
     // 动作落地那一刻它才"真的发生"：先把 id 占上，事件来了再确认
-    let mut b = Beat::new(kind, seat, at, persona.chars(kind));
+    let mut b = Beat::new(kind, seat, slot, persona.chars(kind));
     fill_tile(&mut b, table, seat, action);
     b.id = speech.next_id;
     speech.next_id += 1;
-    speech.burn(at);
+    speech.burn(slot);
     if speech.log {
         info!("节拍 {:?} seat={} 预告（{:.2}s 后落地）", kind, seat, delay);
     }
@@ -585,8 +604,9 @@ pub fn confirm(speech: &mut Speech, table: &Table, now: f64, voice_left: f64) {
                 );
                 b.id = speech.next_id;
                 speech.next_id += 1;
-                if speech.allowed(now) {
-                    speech.burn(now);
+                if let Some(slot) = speech.slot_for(now) {
+                    speech.burn(slot);
+                    b.at = slot;
                     match speech.mode {
                         Mode::Live => {
                             say_live(speech, table, persona, b.clone(), now);
@@ -775,6 +795,9 @@ struct Queued {
 ///
 /// 0.9 是下限（听到→明白），1.6 是上限（再长就冷场）。按序号在区间里错开，
 /// 同一簇里不会每句都停一样长。
+/// 事件台词最多往后挪多久（秒）。超过就放弃：再晚场面已经变了。
+const MAX_SLIP: f64 = 2.5;
+
 const REACT_MIN: f64 = 0.9;
 const REACT_SPAN: f64 = 0.7;
 
@@ -1852,6 +1875,23 @@ mod tests {
         // 边张（一/九）也不算中张
         let t = table();
         assert_eq!(remark_for(&t, Some(Tile::new(0))), None);
+    }
+
+    /// 间隔不够时**往后挪**，不是丢；挪得太离谱才放弃。
+    #[test]
+    fn 间隔不够就往后挪() {
+        let mut s = pitched(Mode::Templates);
+        s.density = Density::Mid; // 间隔 3 秒、额度 12
+        s.last_at = 100.0;
+        // 想在第 100.5 秒说：排到 103.0（挪 2.5，正好在 MAX_SLIP 边界）
+        assert_eq!(s.slot_for(100.5), Some(103.0));
+        // 想在第 104 秒说：间隔够，不挪
+        assert_eq!(s.slot_for(104.0), Some(104.0));
+        // 想在第 100.2 秒说：要挪 2.8 秒，超过上限，放弃
+        assert_eq!(s.slot_for(100.2), None);
+        // 额度用完：直接放弃
+        s.said = 12;
+        assert_eq!(s.slot_for(200.0), None);
     }
 
     /// "闲聊关了"要能真的关掉 care/tic，但保留结算。
