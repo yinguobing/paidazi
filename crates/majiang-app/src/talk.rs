@@ -69,6 +69,9 @@ const JUDGE_DEPTH: usize = 1;
 
 impl Judge {
     fn spawn(key: String) -> Self {
+        // `MJ3D_TALK_DUMP=1`：把真正发出去的提示词原样打到 stderr（调试用）。
+        // 提示词是这套东西唯一的产品接口 —— 它写什么，模型就只能看什么。
+        let dump = crate::tuning::env_string("MJ3D_TALK_DUMP") == "1";
         // 有界队列：牌桌比模型快的时候，宁可少问几个，也不能积一堆过期的问题
         let (tx, jobs) =
             std::sync::mpsc::sync_channel::<(usize, String, f64, bool, majiang_talk::Messages)>(
@@ -81,6 +84,15 @@ impl Judge {
                 use majiang_talk::Transport as _;
                 let http = majiang_talk::Http::new(key);
                 while let Ok((seat, event, at, big, msgs)) = jobs.recv() {
+                    if dump {
+                        use std::io::Write as _;
+                        let mut err = std::io::stderr().lock();
+                        let _ = writeln!(
+                            err,
+                            "\n===== 发给 LLM 的提示词（事件：{event}，迟到判定基准 {at:.2}s）=====\n-- system --\n{}\n-- user --\n{}\n===== 结束 =====",
+                            msgs.system, msgs.user
+                        );
+                    }
                     let t = std::time::Instant::now();
                     let say = match http.chat(&msgs) {
                         Ok(raw) => majiang_talk::judge::parse(&raw),
