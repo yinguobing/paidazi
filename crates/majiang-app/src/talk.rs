@@ -40,9 +40,9 @@ use crate::settings::Settings;
 
 /// 判断器回来的结果。
 struct Verdict {
+    /// 这一问的编号（问 = 答 = 播，同一个号，日志里能对上）
+    id: u32,
     seat: usize,
-    /// 触发这一问的事件（日志用）
-    event: String,
     /// 这一问看到的牌桌快照（跟 assistant 那条配对进历史）
     user_text: String,
     /// 事件发生的时刻
@@ -60,7 +60,7 @@ struct Verdict {
 
 /// 判断器：一条线程，一次一问。
 pub struct Judge {
-    tx: std::sync::mpsc::SyncSender<(usize, String, String, f64, majiang_talk::Messages)>,
+    tx: std::sync::mpsc::SyncSender<(u32, usize, String, String, f64, majiang_talk::Messages)>,
     /// `mpsc::Receiver` 不是 `Sync`，装在 `Mutex` 里才能放进 Bevy 资源
     rx: std::sync::Mutex<std::sync::mpsc::Receiver<Verdict>>,
 }
@@ -85,23 +85,27 @@ impl Judge {
     fn spawn(key: String) -> Self {
         // `MJ3D_TALK_DUMP=1`：把真正发出去的对话原样打到 stderr（调试用）。
         let dump = crate::tuning::env_string("MJ3D_TALK_DUMP") == "1";
-        let (tx, jobs) =
-            std::sync::mpsc::sync_channel::<(usize, String, String, f64, majiang_talk::Messages)>(
-                JUDGE_DEPTH,
-            );
+        let (tx, jobs) = std::sync::mpsc::sync_channel::<(
+            u32,
+            usize,
+            String,
+            String,
+            f64,
+            majiang_talk::Messages,
+        )>(JUDGE_DEPTH);
         let (back, rx) = std::sync::mpsc::channel();
         std::thread::Builder::new()
             .name("talk-judge".into())
             .spawn(move || {
                 use majiang_talk::Transport as _;
                 let http = majiang_talk::Http::new(key);
-                while let Ok((seat, event, user_text, at, msgs)) = jobs.recv() {
+                while let Ok((id, seat, event, user_text, at, msgs)) = jobs.recv() {
                     if dump {
                         use std::io::Write as _;
                         let mut err = std::io::stderr().lock();
                         let _ = writeln!(
                             err,
-                            "\n===== 发给 LLM 的对话（事件：{event}）=====\n-- system --\n{}\n\
+                            "\n===== 问 #{id}（{event}）=====\n-- system --\n{}\n\
                              -- turns（{} 条）--\n{}\n===== 结束 =====",
                             msgs.system,
                             msgs.turns.len(),
@@ -124,13 +128,13 @@ impl Judge {
                             (raw, judged)
                         }
                         Err(e) => {
-                            info!("判断失败：{e}");
+                            info!("答 #{id}  出错了：{e}");
                             (String::new(), majiang_talk::judge::Judged::default())
                         }
                     };
                     let verdict = Verdict {
+                        id,
                         seat,
-                        event,
                         user_text,
                         at,
                         asked_at: at,
@@ -278,18 +282,17 @@ impl Speech {
             .ok()
             .filter(|s| (1..4).contains(s))
             .or(Some(2));
+        let how = if worker.is_some() {
+            "联网（判定器写词 + TTS 念）"
+        } else {
+            "不说话"
+        };
         info!(
-            "牌搭子：{} · 密度 {} · 说话的是 {} · {}",
-            mode.name(),
-            density.name(),
+            "牌搭子    说话：{} · {how} · 密度 {}（现在不起作用）",
             talking
                 .and_then(|s| SEAT_NAMES.get(s).copied())
                 .unwrap_or("谁都不说"),
-            if worker.is_some() {
-                "联网（判定器写词 + TTS 念）"
-            } else {
-                "不说话"
-            }
+            density.name(),
         );
         Speech {
             mode,
@@ -369,7 +372,7 @@ impl Speech {
     fn ask_judge(&mut self, table: &Table, stage: Stage, event: &str, at: f64) -> bool {
         if let Some(why) = self.judge_holdoff(at) {
             if self.mode != Mode::Off {
-                info!("跳问：{event}（{why}）");
+                info!("跳          {event} · {why}");
             }
             return false;
         }
@@ -402,17 +405,21 @@ impl Speech {
         };
         let msgs =
             majiang_talk::judge::build(&persona, user.clone(), &rules, &self.histories[seat]);
-        match j.tx.try_send((seat, event.to_string(), user, at, msgs)) {
+        // 编号：问 = 答 = 播，同一个号。日志里靠它对起来。
+        let id = self.next_id;
+        match j.tx.try_send((id, seat, event.to_string(), user, at, msgs)) {
             Ok(()) => {
+                self.next_id += 1;
                 self.judge_ask_at = at;
                 self.judging = true;
                 self.seen_melds = melds;
                 self.seen_declared = declared;
+                info!("问 #{id}   {}", event.replace('\n', " / "));
                 true
             }
             Err(std::sync::mpsc::TrySendError::Full(_)) => {
                 if crate::tuning::tuning().trace {
-                    info!("判断器在忙，跳问：{event}");
+                    info!("跳          {} · 判断器在忙", event.replace('\n', " / "));
                 }
                 false
             }
@@ -462,17 +469,24 @@ impl Speech {
         // 判"判断器花了多久"（网络），语义过期由播之前的 `JUDGE_LATE` 管
         if now - v.asked_at > VERDICT_FRESH {
             info!(
-                "判定说「{text}」，但判断花了 {:.2}s（超过 {VERDICT_FRESH:.1}s），不说了",
-                now - v.asked_at
+                "弃 #{id}  「{text}」判断花了 {:.2}s（红线 {VERDICT_FRESH:.1}s）",
+                now - v.asked_at,
+                id = v.id
             );
             return;
         }
         if self.synthesizing() >= SYNTH_QUEUE_MAX {
-            info!("判定「{text}」作废：合成排到 {SYNTH_QUEUE_MAX} 句了，说也来不及");
+            info!(
+                "弃 #{id}  「{text}」合成已经排了 {SYNTH_QUEUE_MAX} 句",
+                id = v.id
+            );
             return;
         }
         if self.recent.iter().any(|r| similar(r, text)) {
-            info!("（本来会拦下重复句）「{text}」");
+            info!(
+                "重 #{id}  「{text}」跟最近一句撞了（只记账，不拦）",
+                id = v.id
+            );
         }
         let Some(worker) = &self.worker else {
             return;
@@ -482,8 +496,7 @@ impl Speech {
         };
         let chars = text.chars().count().max(1);
         let mut beat = Beat::new(BeatKind::Reply, v.seat, v.at, chars);
-        beat.id = self.next_id;
-        self.next_id += 1;
+        beat.id = v.id;
         let job = Job {
             kind: majiang_talk::worker::Kind::Verdict {
                 text: text.to_string(),
@@ -992,7 +1005,7 @@ pub fn tick(
     }
     if crate::tuning::tuning().trace && table.game.log.len() != speech.log_cursor {
         info!(
-            "看到 {} 条新事件（游标 {}）",
+            "桌        {} 条新事件（游标 {}）",
             table.game.log.len() - speech.log_cursor,
             speech.log_cursor
         );
@@ -1025,30 +1038,30 @@ pub fn tick(
             }
         }
         let who = SEAT_NAMES.get(v.seat).copied().unwrap_or("那家");
-        let event_line = v.event.replace('\n', " / ");
         match &v.say {
             Some(t) => {
                 info!(
-                    "判断[{who}] {event_line} → 说「{t}」（{} 字）（理由：{}）（{:.2}s）",
-                    v.chars, v.why, v.secs
+                    "答 #{id}  {who} 说「{t}」{} 字 {:.2}s · {why}",
+                    v.chars,
+                    v.secs,
+                    id = v.id,
+                    why = v.why
                 );
                 speech.speak_verdict(&table, &v, now);
             }
-            None => {
-                // 写了但被裁没了（超过 12 字、前 12 字里又没标点）—— 这也要记账，
-                // 否则"量它想写多长"这件事就成了瞎子摸象。
-                if v.chars > 0 {
-                    info!(
-                        "判断[{who}] {event_line} → 写了 {} 字，太长没说（理由：{}）（{:.2}s）",
-                        v.chars, v.why, v.secs
-                    );
-                } else {
-                    info!(
-                        "判断[{who}] {event_line} → 不说（理由：{}）（{:.2}s）",
-                        v.why, v.secs
-                    );
-                }
-            }
+            None if v.chars > 0 => info!(
+                "答 #{id}  {who} 写了 {} 字但没成句 {:.2}s · {why}",
+                v.chars,
+                v.secs,
+                id = v.id,
+                why = v.why
+            ),
+            None => info!(
+                "答 #{id}  {who} 不说 {:.2}s · {why}",
+                v.secs,
+                id = v.id,
+                why = v.why
+            ),
         }
     }
 
@@ -1071,13 +1084,17 @@ pub fn tick(
         };
         let (event_at, sent_at, judged) = (fired.event_at, fired.sent_at, fired.judged);
         if now - event_at > STALE_SECONDS as f64 {
-            info!("节拍 {id} 的音频迟到 {:.2}s，过期不说", now - event_at);
+            info!(
+                "丢 #{id}  「{}」{:.2}s 还没回来",
+                ready.text,
+                now - event_at
+            );
             speech.fired.retain(|f| f.beat.id != id);
             continue;
         }
         if judged && now - event_at > JUDGE_LATE {
             info!(
-                "判定句「{}」晚了 {:.2}s（判断 {:.2}s + 合成 {:.2}s），不说了",
+                "迟 #{id}  「{}」{:.2}s（判断 {:.2} + 合成 {:.2}）超过 {JUDGE_LATE:.1}s",
                 ready.text,
                 now - event_at,
                 sent_at - event_at,
@@ -1093,10 +1110,10 @@ pub fn tick(
         }
         if now < hold_at {
             if let Some((old, _)) = speech.held.take() {
-                info!("（没播）压着的那句被顶掉：{}", old.text);
+                info!("替 #{}  「{}」压着的那句被顶掉", old.beat.id, old.text);
             }
             if speech.log {
-                info!("节拍 {id} 到了，压到 {:.2}s 再说", hold_at - now);
+                info!("压 #{id}  等 {:.2}s（上一句刚说完）", hold_at - now);
             }
             speech.held = Some((ready, hold_at));
             continue;
@@ -1107,8 +1124,7 @@ pub fn tick(
             speech.recent.pop_front();
         }
         info!(
-            "说了（{}）：{}（判断 {:.2}s + 合成 {:.2}s = {:.2}s）",
-            ready.source.name(),
+            "播 #{id}  「{}」判断 {:.2} + 合成 {:.2} = {:.2}s",
             ready.text,
             sent_at - event_at,
             now - sent_at,
@@ -1151,7 +1167,7 @@ pub fn tick(
         keep
     });
     if !expired.is_empty() {
-        info!("（没播）等不到音频的判定句：{}", expired.join("、"));
+        info!("丢        等不到音频：{}", expired.join("、"));
     }
 
     // 字幕到点自己消失
@@ -1267,9 +1283,7 @@ fn play(
         && !t.is_empty()
     {
         let name = crate::play::SEAT_NAMES.get(seat).copied().unwrap_or("他");
-        if speech.log {
-            info!("字幕：{name}：{t}");
-        }
+
         speech.subtitle = Some((format!("{name}：{t}"), end + 0.3));
     }
     if let Some(amb) = ambience.as_deref_mut() {
@@ -1346,7 +1360,7 @@ pub fn poll_heard(mut speech: ResMut<Speech>, mut table: ResMut<Table>, time: Re
     let Some(text) = speech.worker().and_then(|w| w.poll_heard()) else {
         return;
     };
-    info!("听到：{text}");
+    info!("听        玩家：{text}");
     table.toast = Some((format!("你说：{text}"), 2.4));
     speech.heard(text, &table, time.elapsed_secs() as f64);
 }
@@ -1673,8 +1687,8 @@ mod tests {
             speech.last_line_end = -5.0;
             let t = table();
             let v = Verdict {
+                id: 7,
                 seat: 2,
-                event: "老炮打出一张六筒".to_string(),
                 user_text: String::new(),
                 at: 0.0,
                 asked_at: 0.0,

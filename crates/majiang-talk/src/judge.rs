@@ -19,6 +19,12 @@ use crate::prompt::{Messages, Turn};
 /// 实测 4.3 字/秒，12 字 ≈ 2.8 秒。说一半比不说更糟。
 pub const MAX_CHARS: usize = 12;
 
+/// `why` 最多留几个字（只进日志，不进牌桌）。
+///
+/// 16 字会把"顺带损老炮一句，不泄露牌型"切在"不泄露"这种半句上，日志读着别扭；
+/// 24 字够写完一句理由，而且 `max_tokens` 由 64 顶着，不会撑爆。
+const WHY_CHARS: usize = 24;
+
 /// 把这一桌的规矩写成模型能读的几条。
 ///
 /// 2026-11-25 用户："不如直接把玩牌规则发给它让它自己判断。" ——
@@ -168,7 +174,7 @@ pub fn parse(raw: &str) -> Judged {
         .unwrap_or("")
         .trim()
         .chars()
-        .take(16)
+        .take(WHY_CHARS)
         .collect::<String>();
     let say = v
         .get("say")
