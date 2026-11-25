@@ -32,6 +32,12 @@ pub enum Kind {
     Beat,
     /// 接话：玩家说了 `heard`，这个座位回一句
     Reply { heard: String },
+    /// 判定器已经写好的一句话：**只念、不再问模型**。
+    ///
+    /// 判定驱动那套（`MJ3D_GATE=judge`）里，"说什么"已经由看局势的那一层定了；
+    /// 这里再过一遍收口（脏话、听口、字数）就送去合成。再问一次模型只会得到
+    /// 另一句话，把判定器的判断作废。
+    Verdict { text: String },
 }
 
 /// 一次"要说的话"。
@@ -157,6 +163,26 @@ impl Talk {
                             continue;
                         }
                         let started = std::time::Instant::now();
+                        // 判定器写好的句子：不过模型，直接收口 → 合成
+                        if let Kind::Verdict { text } = &job.kind {
+                            let max = job.beat.chars.max(1);
+                            match sanitize::check_reply(text, max, job.declared_any) {
+                                Ok(t) => {
+                                    TalkStats::inc(&stats.written);
+                                    if text_send(&text_tx, job, t, started).is_err() {
+                                        break;
+                                    }
+                                }
+                                Err(sanitize::Reject::Silent) => {
+                                    TalkStats::inc(&stats.silent);
+                                }
+                                Err(rej) => {
+                                    TalkStats::inc(&stats.rejected);
+                                    eprintln!("[talk] 收口拦下一句判定：{rej:?} {text}");
+                                }
+                            }
+                            continue;
+                        }
                         let msgs = match &job.kind {
                             Kind::Beat => {
                                 prompt::build(&job.persona, &job.beat, &job.facts, &job.recent)
@@ -164,6 +190,7 @@ impl Talk {
                             Kind::Reply { heard } => {
                                 prompt::build_reply(&job.persona, heard, &job.facts, &job.recent)
                             }
+                            Kind::Verdict { .. } => unreachable!("上面已经处理过"),
                         };
                         match transport.chat(&msgs) {
                             Ok(raw) => {
@@ -179,6 +206,7 @@ impl Talk {
                                         job.beat.chars,
                                         job.declared_any,
                                     ),
+                                    Kind::Verdict { .. } => unreachable!("上面已经处理过"),
                                 };
                                 match checked {
                                     Ok(text) => {
@@ -400,6 +428,49 @@ mod tests {
             declared_any: false,
             epoch: 0,
         }
+    }
+
+    /// 判定器写好的句子：**不再问模型**，直接合成。
+    ///
+    /// 这一条是判定驱动那套的地基 —— 如果它又去问一次模型，
+    /// "值不值得说"的判断和"说什么"就分裂成两次独立生成。
+    #[test]
+    fn 判定的句子只念不再问模型() {
+        let fake = Arc::new(Fake::ok("不该被用到的剧本"));
+        let talk = Talk::spawn(fake.clone(), Cache::new(None));
+        let mut j = job(1);
+        j.kind = Kind::Verdict {
+            text: "这巡还敢打生张".to_string(),
+        };
+        j.beat.kind = BeatKind::Reply;
+        j.beat.chars = 20;
+        assert!(talk.say(j));
+        let ready = wait(&talk, Duration::from_secs(2)).expect("该念出来");
+        assert_eq!(ready.text, "这巡还敢打生张");
+        assert_eq!(
+            fake.chat_calls.load(Ordering::SeqCst),
+            0,
+            "判定器定好的话不许再问模型"
+        );
+        assert_eq!(fake.tts_calls.load(Ordering::SeqCst), 1);
+    }
+
+    /// 判定器的句子照样过收口：没报听之前不许提别人的听口。
+    #[test]
+    fn 判定的句子也要过收口() {
+        let fake = Arc::new(Fake::ok("不该被用到"));
+        let talk = Talk::spawn(fake.clone(), Cache::new(None));
+        let mut j = job(1);
+        j.kind = Kind::Verdict {
+            text: "他在等三六万".to_string(),
+        };
+        j.beat.kind = BeatKind::Reply;
+        j.beat.chars = 20;
+        j.declared_any = false;
+        talk.say(j);
+        assert!(wait(&talk, Duration::from_millis(300)).is_none());
+        assert_eq!(fake.tts_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(TalkStats::get(&talk.stats().rejected), 1);
     }
 
     #[test]

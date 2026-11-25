@@ -126,32 +126,51 @@ impl TalkBank {
     }
 }
 
-/// 实验版"值不值得说"的判断器（只读，不发声）。
+/// 实验版"值不值得说"的判断器。
 ///
-/// `MJ3D_JUDGE=1` + 有 DeepSeek key 才起来。每个事件把态势快照丢给模型，
-/// 问它"此刻有没有值得说的一句"，回答只写日志 —— 先看它想说什么、多久想说一次，
-/// 再决定要不要接进播放。
-/// 判断线程回来的结果：(谁, 事件, 说的话（None = 不说）, 花了多久)
-type Verdict = (usize, String, Option<String>, f64);
+/// 两种用法：
+/// - `MJ3D_JUDGE=1`：**只读观测** —— 每个事件丢一个态势快照给模型，回答只写日志
+///   （先看它想说什么、多久想说一次）
+/// - `MJ3D_GATE=judge`：**转正** —— 它的回答就是这一桌唯一会说的话（见 [`Gate`]）
+///
+/// 判断线程回来的结果：谁、什么事、什么时候发生的、说的话（None = 不说）、花了多久。
+struct Verdict {
+    seat: usize,
+    event: String,
+    /// 事件发生的时刻（秒）。回答回来得太晚，这件事就不值得说了。
+    at: f64,
+    /// 大事件（胡牌、荒庄）：可以插队，不受"两句之间要留白"的限制
+    big: bool,
+    say: Option<String>,
+    secs: f64,
+}
 
 pub struct Judge {
-    tx: std::sync::mpsc::SyncSender<(usize, String, majiang_talk::Messages)>,
+    tx: std::sync::mpsc::SyncSender<(usize, String, f64, bool, majiang_talk::Messages)>,
     /// `mpsc::Receiver` 不是 `Sync`，装在 `Mutex` 里才能放进 Bevy 资源
     rx: std::sync::Mutex<std::sync::mpsc::Receiver<Verdict>>,
 }
+
+/// 判断器排队深度。
+///
+/// 只有 2 而不是 3：判断一次要 0.8 秒上下，排到第 3 个的时候第一个事件已经
+/// 过去 2 秒多 —— 那种回答回来也只能丢掉（见 `VERDICT_FRESH`）。
+const JUDGE_DEPTH: usize = 2;
 
 impl Judge {
     fn spawn(key: String) -> Self {
         // 有界队列：牌桌比模型快的时候，宁可少问几个，也不能积一堆过期的问题
         let (tx, jobs) =
-            std::sync::mpsc::sync_channel::<(usize, String, majiang_talk::Messages)>(3);
+            std::sync::mpsc::sync_channel::<(usize, String, f64, bool, majiang_talk::Messages)>(
+                JUDGE_DEPTH,
+            );
         let (back, rx) = std::sync::mpsc::channel();
         std::thread::Builder::new()
             .name("talk-judge".into())
             .spawn(move || {
                 use majiang_talk::Transport as _;
                 let http = majiang_talk::Http::new(key);
-                while let Ok((seat, event, msgs)) = jobs.recv() {
+                while let Ok((seat, event, at, big, msgs)) = jobs.recv() {
                     let t = std::time::Instant::now();
                     let say = match http.chat(&msgs) {
                         Ok(raw) => majiang_talk::judge::parse(&raw),
@@ -160,7 +179,17 @@ impl Judge {
                             None
                         }
                     };
-                    let _ = back.send((seat, event, say, t.elapsed().as_secs_f64()));
+                    let verdict = Verdict {
+                        seat,
+                        event,
+                        at,
+                        big,
+                        say,
+                        secs: t.elapsed().as_secs_f64(),
+                    };
+                    if back.send(verdict).is_err() {
+                        break;
+                    }
                 }
             })
             .expect("判断线程起不来");
@@ -169,6 +198,21 @@ impl Judge {
             rx: std::sync::Mutex::new(rx),
         }
     }
+}
+
+/// 这一桌的话从哪来 —— 老方案 vs 新方案。
+///
+/// 用户 2026-11-25："AI 说什么，要根据实际的牌局态势来……如果 AI 不想说，
+/// 就不要强制选择随机短评。"
+///
+/// - [`Gate::Throttle`]（老）：事件触发 → 一串节流（间隔/额度/簇）→ 从预录池里抽一句。
+///   密度可调，**相关性不可调**：牌打完了它还在说"这可咋整"。
+/// - [`Gate::Judge`]（新）：每个公开事件问一次"此刻值不值得说"，说就说这一句
+///   （现场写、现场合成），不说就静着。沉默是默认，长度跟内容走。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Gate {
+    Throttle,
+    Judge,
 }
 
 /// 正在播的那一句。
@@ -191,6 +235,11 @@ struct Fired {
     /// 过期判定和"等太久了换预录"都要从这里算：预告比落地早 0.3~1.2 秒，
     /// 拿预告时刻去算的话，实际只给了网络 1.8~2.7 秒，超时率凭空高一截。
     event_at: f64,
+    /// 这句是判定器现场写的（不是"事件→抽一句"）。
+    ///
+    /// 判定句**不许**被预录兜底顶掉：`reply` 那个桶里是"嗯？""你说啥"这种万能答复，
+    /// 顶上来说的就不是这件事了（实测 2026-11-25：21 句里有 2 句被换成 `reply`）。
+    judged: bool,
 }
 
 /// 说话的整套状态。装进世界的是 `session::install_game`（三条来路共用）。
@@ -240,8 +289,16 @@ pub struct Speech {
     last_line_end: f64,
     /// 联网的句子提前回来了，但上一句刚说完、还没到反应时间 —— 先压在这儿
     held: Option<(majiang_talk::Ready, f64)>,
-    /// 实验版判断器（`MJ3D_JUDGE=1`）
+    /// 实验版判断器（`MJ3D_JUDGE=1` 只读观测；`MJ3D_GATE=judge` 转正）
     judge: Option<Judge>,
+    /// 这一桌的话由谁定（见 [`Gate`]）
+    gate: Gate,
+    /// 上一次问判断器的时刻（别把判断器当复读机问）
+    judge_ask_at: f64,
+    /// 判断驱动这一局已经说了几句（上限见 `judge_cap`）
+    judge_lines: u32,
+    /// 上一句判定句开口的时刻（"话不能一句接一句"靠它）
+    judge_at: f64,
     /// 屏幕下方的字幕：`(谁：台词, 到什么时候)`
     ///
     /// 用户 2026-11-24："能不能给语音加字幕？念牌不需要。但是太原话其实很少有人
@@ -282,9 +339,26 @@ impl Speech {
         if mode == Mode::Live && key().is_none() {
             warn!("牌搭子：选了「联网」但没有 API Key，会退回预录台词");
         }
+        // 判定驱动（新方案）：`MJ3D_GATE=judge`。
+        //
+        // 没有 key 就没有判断器，那就退回老方案 —— 而不是让一桌人变哑巴。
+        let mut gate = if crate::tuning::env_string("MJ3D_GATE") == "judge" {
+            Gate::Judge
+        } else {
+            Gate::Throttle
+        };
+        let llm_key = key();
+        let judge = (gate == Gate::Judge || std::env::var("MJ3D_JUDGE").as_deref() == Ok("1"))
+            .then(|| llm_key.clone())
+            .flatten()
+            .map(Judge::spawn);
+        if gate == Gate::Judge && judge.is_none() {
+            warn!("判定驱动（MJ3D_GATE=judge）需要 DeepSeek key，退回老的节流方案");
+            gate = Gate::Throttle;
+        }
         let worker = match mode {
             // 写词走 DeepSeek、念走阿里云（两把 key 都要有）
-            Mode::Live => key().and_then(|llm| {
+            Mode::Live => llm_key.clone().and_then(|llm| {
                 let tts = dashscope_key()?;
                 let transport = std::sync::Arc::new(majiang_talk::Cloud {
                     llm: majiang_talk::Http::new(llm),
@@ -317,10 +391,22 @@ impl Speech {
             .join("；");
             warn!("联网模式缺 key，退回预录：{missing}");
         }
+        // 判定驱动是"现场写、现场合成"，没有 TTS 就一句都出不来 ——
+        // 这种组合（预录档 + 判定驱动）必须吼一声，不然就是"打开了却一桌哑巴"。
+        if gate == Gate::Judge && worker.is_none() {
+            warn!(
+                "判定驱动要现场合成，当前档位（{}）没有 TTS：这一局不会开口",
+                mode.name()
+            );
+        }
         info!(
-            "牌搭子：{} · 密度 {} · {}",
+            "牌搭子：{} · 密度 {} · 说话方式 {} · {}",
             mode.name(),
             density.name(),
+            match gate {
+                Gate::Judge => "判定驱动（沉默是默认）",
+                Gate::Throttle => "事件触发 + 节流",
+            },
             if worker.is_some() {
                 "联网（LLM 写词 + TTS 念）"
             } else if mode == Mode::Live {
@@ -357,10 +443,11 @@ impl Speech {
             remarks_on: prefs
                 .remarks
                 .unwrap_or_else(|| std::env::var("MJ3D_REMARKS").as_deref() != Ok("off")),
-            judge: (std::env::var("MJ3D_JUDGE").as_deref() == Ok("1"))
-                .then(key)
-                .flatten()
-                .map(Judge::spawn),
+            judge,
+            gate,
+            judge_ask_at: 0.0,
+            judge_lines: 0,
+            judge_at: 0.0,
             observer_seq: 0,
             judge_seq: 0,
             tic_seq: 0,
@@ -414,6 +501,160 @@ impl Speech {
         self.last_at = at;
     }
 
+    /// 这一局判断驱动最多说几句。不是"想不想说"，是"防跑飞的硬上限"。
+    fn judge_cap(&self) -> u32 {
+        match self.density {
+            Density::Low => 10,
+            Density::Mid => 16,
+            Density::High => 24,
+        }
+    }
+
+    /// 两句判定之间至少隔多久（秒）：**这才是"话赶不赶"的那根弦**。
+    ///
+    /// 光有每局上限会变成"前一分钟说满、后面两分钟哑巴"（2026-11-25 实测：
+    /// 中档 12 句在 90 秒里说完，之后 2 分钟一句没有）。密度档管的应该是
+    /// "多久一句"，不是"一共几句"。
+    fn judge_gap(&self) -> f64 {
+        match self.density {
+            Density::Low => 16.0,
+            Density::Mid => 10.0,
+            Density::High => 6.0,
+        }
+    }
+
+    /// 把一件事交给判断器："此刻值不值得说一句？"
+    ///
+    /// 这里**不排队、不抽词、不按桶计数** —— 那些都是老的"事件触发"方案的零件。
+    /// 这里只交代两件事：发生了什么（`event`），桌面上是什么局势（`situation`）。
+    fn ask_judge(&mut self, table: &Table, actor: Option<usize>, event: &str, big: bool, at: f64) {
+        if self.mode == Mode::Off || !self.remarks_on {
+            return;
+        }
+        if at - self.judge_ask_at < JUDGE_ASK_GAP {
+            return;
+        }
+        // **评的人不是当事人**：让出牌的人自己夸自己，怎么听都不对。
+        let cands: Vec<usize> = (1..4).filter(|s| Some(*s) != actor).collect();
+        if cands.is_empty() {
+            return;
+        }
+        let who = cands[self.judge_seq as usize % cands.len()];
+        self.judge_seq = self.judge_seq.wrapping_add(1);
+        let Some(p) = Persona::of(who) else {
+            return;
+        };
+        let Some(j) = &self.judge else {
+            return;
+        };
+        let recent: Vec<String> = self.recent.iter().cloned().collect();
+        // "距上次开口多少秒"也交给它 —— 让它在自己心里排队，而不是在门口被丢掉
+        let since = (self.judge_at > 0.0).then_some(at - self.judge_at);
+        let msgs =
+            majiang_talk::judge::build(&p, event, &facts(table), &situation(table), &recent, since);
+        match j.tx.try_send((who, event.to_string(), at, big, msgs)) {
+            Ok(()) => self.judge_ask_at = at,
+            Err(std::sync::mpsc::TrySendError::Full(_)) => {
+                // 判断器还在想上一件：这一件算了（沉默是默认，不是"欠一句"）
+                if crate::tuning::tuning().trace {
+                    info!("判定跳过（{event}）：判断器还在想上一件");
+                }
+            }
+            Err(std::sync::mpsc::TrySendError::Disconnected(_)) => {
+                warn!("判断线程没了：这一局不再判定");
+            }
+        }
+    }
+
+    /// 判断器说了一句 —— 交给后台合成，再走正常的播放路径。
+    ///
+    /// 和老的节拍相比少了两件事：没有"预告"（判断发生在事后），
+    /// 也不用预录兜底（预录是"事件→抽一句"，和"这件事值不值得说"无关）。
+    fn speak_verdict(
+        &mut self,
+        table: &Table,
+        seat: usize,
+        text: &str,
+        at: f64,
+        big: bool,
+        now: f64,
+    ) {
+        if now - at > VERDICT_FRESH {
+            if self.log {
+                info!(
+                    "判定说「{text}」，但这件事已经过去 {:.2}s，不说了",
+                    now - at
+                );
+            }
+            return;
+        }
+        if self.judge_lines >= self.judge_cap() {
+            if self.log {
+                info!("判定额度用完（{} 句），这一句不说", self.judge_cap());
+            }
+            return;
+        }
+        // 上一句判定还在合成、还没开口：别再接一句。
+        // TTS 只有一条通道，叠起来第二句必然更晚（实测 4.49 秒才就绪）。
+        if self.fired.iter().any(|f| f.judged) {
+            if crate::tuning::tuning().trace {
+                info!("判定「{text}」作废：上一句判定还没说完");
+            }
+            return;
+        }
+        // 节奏：判定句之间按密度档留白。一句话说完再隔一会儿，才是聊天；
+        // 一句接一句就是解说。
+        if !big && self.judge_at > 0.0 && now - self.judge_at < self.judge_gap() {
+            if crate::tuning::tuning().trace {
+                info!(
+                    "判定「{text}」作废：距上一句只隔 {:.1}s（该隔 {:.0}s）",
+                    now - self.judge_at,
+                    self.judge_gap()
+                );
+            }
+            return;
+        }
+        // 复读：最近三句里有同一句（或者只多一个字）就不说
+        if self.recent.iter().any(|r| similar(r, text)) {
+            if crate::tuning::tuning().trace {
+                info!("判定「{text}」作废：刚才说过一句一样的");
+            }
+            return;
+        }
+        let Some(worker) = &self.worker else {
+            return;
+        };
+        let Some(persona) = Persona::of(seat) else {
+            return;
+        };
+        let chars = text.chars().count().max(1);
+        let mut beat = Beat::new(BeatKind::Reply, seat, at, chars);
+        beat.id = self.next_id;
+        self.next_id += 1;
+        let job = Job {
+            kind: majiang_talk::worker::Kind::Verdict {
+                text: text.to_string(),
+            },
+            beat: beat.clone(),
+            persona,
+            facts: facts(table),
+            recent: self.recent.iter().cloned().collect(),
+            declared_any: table.game.players.iter().any(|p| p.declared),
+            epoch: 0,
+        };
+        if worker.say(job) {
+            // 判定出来的话没有"落地确认"可言 —— 事件在问之前就已经发生了
+            self.fired.push(Fired {
+                beat,
+                confirmed: true,
+                event_at: at,
+                judged: true,
+            });
+            self.judge_lines += 1;
+            self.judge_at = now;
+        }
+    }
+
     pub fn worker(&self) -> Option<&Talk> {
         self.worker.as_ref()
     }
@@ -445,6 +686,7 @@ impl Speech {
                 beat,
                 confirmed: true,
                 event_at: now,
+                judged: false,
             });
         }
     }
@@ -517,6 +759,14 @@ pub fn predict(
     delay: f32,
     now: f64,
 ) {
+    // 判定驱动：节拍不再"预告"。
+    //
+    // 老方案能提前 0.3~0.9 秒动手，是因为它知道"碰"这个动作一定会说话；
+    // 新方案要等事件落地、看局势才知道要不要说 —— 提前量得用别的方式补上
+    // （现在靠"判断 0.8 秒 + 合成 1.5 秒"，见 `VERDICT_FRESH`）。
+    if speech.gate == Gate::Judge {
+        return;
+    }
     // 2026-11-25 修：这里曾经写着"陈老师只报牌、不聊天"就 `return` —— 那是
     // 他还跟老炮同音色时的临时措施。三把嗓子分开之后他的聊天恢复了，但这个
     // `return` 留着：结果他的碰/杠/报听/胡 永远不出声，一局里他几乎是个哑巴。
@@ -567,6 +817,7 @@ pub fn predict(
                 beat: b,
                 confirmed: false,
                 event_at: at,
+                judged: false,
             });
         }
         Mode::Live => say_live(speech, table, persona, b, at),
@@ -593,6 +844,9 @@ pub fn confirm(speech: &mut Speech, table: &Table, now: f64, voice_left: f64) {
         speech.remarks = 0;
         speech.bucket_counts = [0; 5];
         speech.discards_since_remark = 0;
+        speech.judge_lines = 0;
+        speech.judge_ask_at = 0.0;
+        speech.judge_at = 0.0;
     }
     if log.len() <= speech.log_cursor {
         return;
@@ -602,6 +856,11 @@ pub fn confirm(speech: &mut Speech, table: &Table, now: f64, voice_left: f64) {
         // 以前放在后面，荒庄永远说不了（实测 2026-11-23：第一局荒庄，一句都没有）。
         if ev.kind == EventKind::End && ev.reason == Some("荒庄") && !speech.deadwall_seen {
             speech.deadwall_seen = true;
+            // 判定驱动：荒庄也交给它 —— "都听了还荒"值不值得说，看局势
+            if speech.gate == Gate::Judge {
+                speech.ask_judge(table, None, "牌墙摸完了，荒庄", true, now);
+                continue;
+            }
             let speaker = deadwall_speaker(table);
             if let Some(persona) = Persona::of(speaker) {
                 let mut b = Beat::new(
@@ -632,6 +891,7 @@ pub fn confirm(speech: &mut Speech, table: &Table, now: f64, voice_left: f64) {
                             beat: b,
                             confirmed: true,
                             event_at: now,
+                            judged: false,
                         }),
                         Mode::Off => {}
                     }
@@ -640,27 +900,29 @@ pub fn confirm(speech: &mut Speech, table: &Table, now: f64, voice_left: f64) {
             continue;
         }
         let Some(seat) = ev.seat else { continue };
-        // 实验版：每个事件都问一句"值得说吗"（只记日志，不发声）
-        if speech.judge.is_some()
-            && let Some(text) = event_line(table, ev, seat)
-        {
-            // **评的人不是当事人**：以前拿 `seat` 去问，结果"老炮打出一张南风"
-            // 由老炮自己判断"你不怕我碰"——一个人对着自己说话。改成旁观轮换。
-            let cands: Vec<usize> = (1..4).filter(|s| *s != seat).collect();
-            let who = cands[speech.judge_seq as usize % cands.len().max(1)];
-            speech.judge_seq = speech.judge_seq.wrapping_add(1);
-            if let Some(p) = Persona::of(who)
-                && let Some(j) = &speech.judge
+        // 判断器：两种用法走同一个入口。
+        //
+        // - `Gate::Judge`（转正）：它的回答就是这一桌的话，下面的旧闸门整段让开
+        // - 否则（`MJ3D_JUDGE=1` 只读）：照旧只写日志，不发一声
+        if let Some(text) = event_line(table, ev, seat) {
+            let big = matches!(ev.kind, EventKind::Win);
+            speech.ask_judge(table, Some(seat), &text, big, now);
+        }
+        if speech.gate == Gate::Judge {
+            // 节拍确认照旧走（判定模式下 `predict` 不预告，这段是空转，
+            // 但 `heard` 那条路还要靠它把"接话"标成落地）。
+            if let Some(kind) = kind_of_event(ev)
+                && let Some(f) = speech
+                    .fired
+                    .iter_mut()
+                    .rev()
+                    .find(|f| !f.confirmed && f.beat.seat == seat && f.beat.kind == kind)
             {
-                let f = facts(table);
-                let recent: Vec<String> = speech.recent.iter().cloned().collect();
-                let msgs = majiang_talk::judge::build(&p, &text, &f, &situation(table), &recent);
-                if let Err(std::sync::mpsc::TrySendError::Full(_)) =
-                    j.tx.try_send((who, text, msgs))
-                {
-                    // 牌桌走得太快，判断跟不上：跳过这一条（实验版只记日志）
-                }
+                f.confirmed = true;
+                f.beat.at = now;
+                f.event_at = now;
             }
+            continue;
         }
         // 出牌：数一手，看看值不值得说一句（预录，等这句牌名念完就开口）
         //
@@ -809,6 +1071,24 @@ const MAX_SLIP: f64 = 2.5;
 const REACT_MIN: f64 = 0.9;
 const REACT_SPAN: f64 = 0.7;
 
+/// 两次问判断器之间至少隔这么久（秒）。
+///
+/// 判断器只有一条线程、一次 0.8 秒上下；出牌是 1 秒一手，不问间隔的话
+/// 队列永远是满的，问到的都是"上半秒那张牌"。
+const JUDGE_ASK_GAP: f64 = 0.35;
+
+/// 判断器的回答回来时，那件事最多能过去多久（秒）。
+///
+/// 用户 2026-11-25："晚 2 秒说问题不大，太晚的不对。" 判断要 0.6~1.5 秒，
+/// 合成还要 1~2 秒 —— 到播的时候还认得出说的是哪一手，才说。
+const VERDICT_FRESH: f64 = 2.2;
+
+/// 判定句从"事情发生"到"能播"最多允许多久（秒）。
+///
+/// 判断 0.6~1.5 秒 + 合成 1~2 秒 = 常态 2.5 秒上下。再久就不是"反应"而是"另起话题"：
+/// 实测有一句 4.49 秒才就绪，那时候牌桌已经换了两次手。
+const JUDGE_LATE: f64 = 3.6;
+
 /// 出牌短评的节流：**这是"牌桌安静时突然来一句"，不是每张牌都点评**。
 ///
 /// 一局 50 多手出牌，如果每手都说一句，桌子就成播客了；一句不说又回到
@@ -859,6 +1139,13 @@ impl Speech {
             }
         }
         if self.mode == Mode::Off {
+            return false;
+        }
+        // 判定驱动：预录池整条路关掉。
+        //
+        // 例外是 `ack`（"嗯哪/可不是"）—— 它不是在点评牌局，是接住上一句反问，
+        // 而反问可能是判断器现场写的。让一个人对着空气说话更糟。
+        if self.gate == Gate::Judge && key != "ack" {
             return false;
         }
         // **闲聊总开关**：关掉之后只留"牌局信息"（结算、一包三）。
@@ -1066,16 +1353,30 @@ fn fill_tile(b: &mut Beat, table: &Table, seat: usize, action: &Action) {
 
 /// 拼好这一句的上下文（只放桌面上看得见的东西，见 `majiang_talk::prompt`）。
 /// 把一条事件写成一句话，喂给判断器（"3 号打出一张六筒"）。
+///
+/// 写得越具体，判断器越不容易说空话。2026-11-25 实测：胡牌那条只写"有人胡了"，
+/// 它反问「谁胡的？」—— 自己不知道还怪别人，得把赢家和点炮的人写进去。
 fn event_line(table: &Table, ev: &majiang_core::engine::Event, seat: usize) -> Option<String> {
     use majiang_core::engine::EventKind as K;
     let who = SEAT_NAMES.get(seat).copied().unwrap_or("那家");
+    let other = ev.from.and_then(|s| SEAT_NAMES.get(s).copied());
     let tile = ev.tile.map(|t| t.name()).unwrap_or("");
     let line = match ev.kind {
         K::Discard => format!("{who}打出一张{tile}"),
-        K::Pong => format!("{who}碰了{tile}"),
-        K::Kong => format!("{who}杠了{tile}"),
+        K::Pong => match other {
+            Some(from) => format!("{who}碰了{from}的{tile}"),
+            None => format!("{who}碰了{tile}"),
+        },
+        K::Kong => match other {
+            Some(from) => format!("{who}杠了{from}的{tile}"),
+            None => format!("{who}杠了{tile}"),
+        },
         K::Declare => format!("{who}报听了"),
-        K::Win => "有人胡了".to_string(),
+        K::Win if ev.self_draw => format!("{who}自摸胡了"),
+        K::Win => match other {
+            Some(from) => format!("{who}胡了{from}打出的{tile}"),
+            None => format!("{who}胡了"),
+        },
         K::Draw => return None,
         _ => return None,
     };
@@ -1134,6 +1435,7 @@ fn say_live(speech: &mut Speech, table: &Table, persona: Persona, beat: Beat, at
             beat,
             confirmed: false,
             event_at: at,
+            judged: false,
         });
         return;
     };
@@ -1154,6 +1456,7 @@ fn say_live(speech: &mut Speech, table: &Table, persona: Persona, beat: Beat, at
             beat,
             confirmed: false,
             event_at: at,
+            judged: false,
         });
         return;
     }
@@ -1161,6 +1464,7 @@ fn say_live(speech: &mut Speech, table: &Table, persona: Persona, beat: Beat, at
         beat,
         confirmed: false,
         event_at: at,
+        judged: false,
     });
 }
 
@@ -1205,6 +1509,9 @@ pub fn tick(
         speech.remarks = 0;
         speech.bucket_counts = [0; 5];
         speech.discards_since_remark = 0;
+        speech.judge_lines = 0;
+        speech.judge_ask_at = 0.0;
+        speech.judge_at = 0.0;
         if let Some(w) = &speech.worker {
             w.bump();
         }
@@ -1241,7 +1548,7 @@ pub fn tick(
         let Some(fired) = speech.fired.iter().find(|f| f.beat.id == id) else {
             continue;
         };
-        let (confirmed, event_at) = (fired.confirmed, fired.event_at);
+        let (confirmed, event_at, judged) = (fired.confirmed, fired.event_at, fired.judged);
         if !confirmed {
             // 音频先回来、事件同帧还没确认（`confirm` 在 `tick` 之前跑，但同一帧的
             // 日志可能在这之后才补）—— 先压住，下一帧再确认。
@@ -1258,6 +1565,18 @@ pub fn tick(
             if speech.log {
                 info!("节拍 {id} 的音频迟到 {:.2}s，过期不说", now - event_at);
             }
+            speech.fired.retain(|f| f.beat.id != id);
+            continue;
+        }
+        // 判定句对时间更敏感：它不是"牌局信息"，是"对这件事的反应"。
+        // 3.6 秒之后再开口，那一手牌桌上已经换人了（用户："太晚的不对"）。
+        if judged && now - event_at > JUDGE_LATE {
+            info!(
+                "判定句「{}」晚了 {:.2}s（判断 + 合成），不说了",
+                ready.text,
+                now - event_at
+            );
+            speech.fired.retain(|f| f.beat.id != id);
             continue;
         }
         // 上一句刚说完、还没到反应时间（或说话通道被念牌音占着）→ 压住
@@ -1294,8 +1613,13 @@ pub fn tick(
         }
         let pcm = majiang_talk::net::to_wav(&ready.pcm);
         let handle = sources.add(AudioSource { bytes: pcm.into() });
-        let speed = Persona::of(ready.beat.seat).map(|p| p.speed).unwrap_or(1.0);
-        let secs = ready.seconds() / speed.max(0.1);
+        // 超过 3 秒的句子会被 `play` 硬掐 —— 掐在半个词上是这个功能最难听的一种坏。
+        // 先稍微说快一点（最多比本来的语速快 35%），实在压不回来才让它掐。
+        let base_speed = Persona::of(ready.beat.seat).map(|p| p.speed).unwrap_or(1.0);
+        let raw = ready.seconds();
+        let need = raw / (majiang_talk::MAX_SECONDS * 0.97);
+        let speed = base_speed.max(need.min(base_speed * 1.35));
+        let secs = raw / speed.max(0.1);
         play(
             &mut commands,
             &mut speech,
@@ -1320,10 +1644,13 @@ pub fn tick(
     let mut orphans: Vec<(&'static str, usize)> = Vec::new();
     speech.fired.retain(|f| {
         let stale = !f.confirmed && now - f.event_at > 2.0;
+        // 确认过、但过了"该来"的窗还没来音频：判定器写的句子没有预录兜底，
+        // 不收掉的话每帧都会去池子里找一条不存在的台词（而且永远找不到）。
+        let gone = now - f.event_at > STALE_SECONDS as f64 + 0.5;
         if stale {
             orphans.push((f.beat.kind.key(), f.beat.seat));
         }
-        !stale
+        !(stale || gone)
     });
     if log {
         for (kind, seat) in orphans {
@@ -1340,6 +1667,11 @@ pub fn tick(
         let held_id = speech.held.as_ref().map(|(r, _)| r.beat.id);
         for (i, f) in speech.fired.iter().enumerate() {
             if !f.confirmed {
+                continue;
+            }
+            // 判定器现场写的句子：预录里没有对应的一句，等它（或者过期丢掉）。
+            // 拿 `reply` 那种万能答复顶上，说的就不是这件事了。
+            if f.judged {
                 continue;
             }
             // 联网音频已经到了、只是在等"反应间隔"：别用预录把它顶掉
@@ -1364,10 +1696,20 @@ pub fn tick(
             }
         }
         for i in use_template.into_iter().rev() {
-            let f = speech.fired.remove(i);
-            let Some(line) = bank.pick(f.beat.seat, f.beat.kind.key(), speech.seq) else {
+            // **先看有没有预录可用，再动 `fired`。**
+            //
+            // 以前是先 `remove` 再 `pick`：池子空的时候（接话、判定器写的句子
+            // 都没有预录）这一条就被永久删掉，而网络那条路正是在这种情况下
+            // 还在生成 —— 一句已经写好、正在合成的话，就因为"没有预录兜底"
+            // 被扔掉了。`pick` 对空池是立即返回 None，不会动洗牌袋，放心先问。
+            let Some(line) = bank.pick(
+                speech.fired[i].beat.seat,
+                speech.fired[i].beat.kind.key(),
+                speech.seq,
+            ) else {
                 continue;
             };
+            let f = speech.fired.remove(i);
             speech.seq = speech.seq.wrapping_add(1);
             let speed = 1.0;
             if speech.log {
@@ -1431,14 +1773,28 @@ pub fn tick(
         }
     }
 
-    // 实验版判断器的回答（只写日志，不发声）
-    if let Some(j) = &speech.judge {
-        let answers: Vec<_> = j.rx.lock().unwrap().try_iter().collect();
-        for (seat, event, say, secs) in answers {
-            let who = SEAT_NAMES.get(seat).copied().unwrap_or("那家");
-            match say {
-                Some(t) => info!("判断[{who}] {event} → 说「{t}」（{secs:.2}s）"),
-                None => info!("判断[{who}] {event} → 不说（{secs:.2}s）"),
+    // 判断器的回答
+    //
+    // 转正（`MJ3D_GATE=judge`）：它说就合成播出，它不说就静着。
+    // 只读观测（`MJ3D_JUDGE=1`）：只写日志。
+    let verdicts: Vec<Verdict> = match &speech.judge {
+        Some(j) => j.rx.lock().unwrap().try_iter().collect(),
+        None => Vec::new(),
+    };
+    for v in verdicts {
+        let who = SEAT_NAMES.get(v.seat).copied().unwrap_or("那家");
+        match &v.say {
+            Some(t) => {
+                info!("判断[{who}] {} → 说「{t}」（{:.2}s）", v.event, v.secs);
+                if speech.gate == Gate::Judge {
+                    let (seat, text, at, big) = (v.seat, t.clone(), v.at, v.big);
+                    speech.speak_verdict(&table, seat, &text, at, big, now);
+                }
+            }
+            None => {
+                if speech.log {
+                    info!("判断[{who}] {} → 不说（{:.2}s）", v.event, v.secs);
+                }
             }
         }
     }
@@ -1460,6 +1816,44 @@ pub fn tick(
     let keep = speech.next_id.saturating_sub(8);
     speech.played.retain(|id| *id >= keep);
     let _ = late;
+}
+
+/// 两句话是不是"同一句"（判重复读用）。
+///
+/// 现场写的句子不会一模一样，但会差一个语气词：`报得倒早` / `报得倒早啊`、
+/// `苏苏听牌了` / `苏苏听牌了？`。所以先去掉标点空格，再看是不是互相包含。
+fn similar(a: &str, b: &str) -> bool {
+    let clean = |s: &str| -> String {
+        s.chars()
+            .filter(|c| {
+                !matches!(
+                    c,
+                    '，' | '。'
+                        | '！'
+                        | '？'
+                        | '、'
+                        | '；'
+                        | '：'
+                        | ','
+                        | '.'
+                        | '!'
+                        | '?'
+                        | ';'
+                        | ':'
+                        | ' '
+                )
+            })
+            .collect()
+    };
+    let (x, y) = (clean(a), clean(b));
+    if x.is_empty() || y.is_empty() {
+        return false;
+    }
+    if x == y {
+        return true;
+    }
+    // 只对够长的句子做包含判断，否则"听了"会吃掉一切
+    x.chars().count().min(y.chars().count()) >= 4 && (x.contains(&y) || y.contains(&x))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2141,6 +2535,176 @@ mod tests {
         let mut s = Speech::new(&Settings::default());
         s.mode = mode;
         s
+    }
+
+    /// 判定驱动：预录池整条路关掉，只留"接住上一句反问"的答话。
+    ///
+    /// 用户 2026-11-25："AI 说什么，要根据实际的牌局态势来……如果 AI 不想说，
+    /// 就不要强制选择随机短评。" 池子里那些句子跟态势无关，所以新方案里
+    /// 一句都不许从池子里冒出来。
+    #[test]
+    fn 判定模式不出预录短评() {
+        let mut s = pitched(Mode::Templates);
+        s.gate = Gate::Judge;
+        assert!(!s.say_pool(100.0, 1, "danger", 0.0, false), "短评该被关掉");
+        assert!(!s.say_pool(100.0, 2, "tic", 0.0, false), "口癖该被关掉");
+        assert!(
+            !s.say_pool(100.0, 1, "settle", 0.0, true),
+            "结算也交给判定器"
+        );
+        // 答话例外：反问可能是判定器现场写的，没人接就是对着空气说话
+        assert!(s.say_pool(100.0, 2, "ack", 0.0, false), "答话还要能说");
+    }
+
+    /// 判定驱动：节拍不预告。判断发生在事情之后，预告就没有意义了。
+    #[test]
+    fn 判定模式不预告节拍() {
+        let t = table();
+        let mut s = pitched(Mode::Templates);
+        s.gate = Gate::Judge;
+        s.scene = t.scene;
+        predict(&mut s, &t, 1, &Action::Pong, 0.0, 1.0);
+        assert!(s.fired.is_empty(), "判定模式不许抢跑");
+        assert_eq!(s.said, 0, "也不许占额度");
+    }
+
+    /// 判定说了一句：新鲜就合成，过期就不说。
+    ///
+    /// 这里验的是"判断回来得太晚"那一道闸 —— 合成那一段在 `majiang-talk`
+    /// 里已经有用例（`判定的句子只念不再问模型`）。
+    #[test]
+    fn 判定太晚就不说() {
+        use majiang_talk::cache::Cache;
+        use majiang_talk::net::Fake;
+        let t = table();
+        let fake = std::sync::Arc::new(Fake::ok("用不上"));
+        let mut s = pitched(Mode::Live);
+        s.worker = Some(majiang_talk::Talk::spawn(fake, Cache::new(None)));
+
+        // 事件过去太久（判断器画了 3 秒）：不说
+        s.speak_verdict(&t, 1, "这话说晚了", 10.0, false, 10.0 + VERDICT_FRESH + 0.1);
+        assert!(s.fired.is_empty());
+        assert_eq!(s.judge_lines, 0);
+
+        // 新鲜：说，并且占掉一句额度
+        s.speak_verdict(&t, 1, "这手牌够狠", 20.0, false, 20.6);
+        assert_eq!(s.fired.len(), 1);
+        assert_eq!(s.judge_lines, 1);
+        assert!(s.fired[0].confirmed, "判定的话没有落地确认一说");
+    }
+
+    /// 判定句不许被预录兜底顶掉。
+    ///
+    /// 2026-11-25 实测：判定器说了一句，合成慢了 3.2 秒，预录兜底拿 `reply` 桶里
+    /// 的"万能答复"把它顶了 —— 听上去像换了句话，其实把这件事的回答删了。
+    #[test]
+    fn 判定的句子不会被预录顶掉() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        let t = table();
+        let mut speech = pitched(Mode::Templates);
+        speech.scene = t.scene;
+        let mut b = Beat::new(BeatKind::Reply, 1, -1.0, 6);
+        b.id = 99;
+        speech.fired.push(Fired {
+            beat: b,
+            confirmed: true,
+            event_at: -1.0,
+            judged: true,
+        });
+        let mut bank = bank();
+        bank.takes.push(Banked {
+            seat: 1,
+            kind: "reply",
+            handle: Handle::default(),
+            seconds: 0.5,
+            text: "嗯？",
+        });
+
+        let mut world = World::new();
+        world.insert_resource(Time::<()>::default());
+        world.insert_resource(t);
+        world.insert_resource(bank);
+        world.insert_resource(speech);
+        world.insert_resource(Mix::default());
+        world.insert_resource(Assets::<AudioSource>::default());
+        world.insert_resource(crate::audio::AudioClock::default());
+        world.run_system_once(tick).unwrap();
+        assert_eq!(
+            world.query::<&TalkVoice>().iter(&world).count(),
+            0,
+            "判定句还在路上，不许拿 reply 顶上"
+        );
+        assert_eq!(
+            world.resource::<Speech>().fired.len(),
+            1,
+            "也不许把它从队列里删掉（删了就等不到音频了）"
+        );
+    }
+
+    /// 判定驱动的每局硬上限：判断器再兴奋也不能变成播客。
+    #[test]
+    fn 判定有额度上限() {
+        use majiang_talk::cache::Cache;
+        use majiang_talk::net::Fake;
+        let t = table();
+        let mut s = pitched(Mode::Live);
+        s.density = Density::Low;
+        s.worker = Some(majiang_talk::Talk::spawn(
+            std::sync::Arc::new(Fake::ok("用不上")),
+            Cache::new(None),
+        ));
+        // 每句都等它"播完"（`fired` 清掉），间隔也拉满，只留额度这道闸
+        for i in 0..30 {
+            let at = 100.0 + i as f64 * 20.0;
+            s.speak_verdict(&t, 1, "这叫什么事", at, false, at + 0.2);
+            if !s.fired.is_empty() {
+                s.fired.clear();
+            }
+        }
+        assert_eq!(s.judge_lines, s.judge_cap(), "额度用完就该闭嘴");
+    }
+
+    /// 判定句之间要留白：一秒钟里冒出三句，就是解说不是聊天。
+    #[test]
+    fn 判定句之间要留白() {
+        use majiang_talk::cache::Cache;
+        use majiang_talk::net::Fake;
+        let t = table();
+        let mut s = pitched(Mode::Live);
+        s.density = Density::Mid;
+        s.worker = Some(majiang_talk::Talk::spawn(
+            std::sync::Arc::new(Fake::ok("用不上")),
+            Cache::new(None),
+        ));
+        s.speak_verdict(&t, 1, "这张敢打", 100.0, false, 100.2);
+        assert_eq!(s.judge_lines, 1);
+        s.fired.clear(); // 上一句已经播完
+        s.speak_verdict(&t, 2, "有点意思", 103.0, false, 103.2);
+        assert_eq!(s.judge_lines, 1, "隔 3 秒太挤了，中档该隔 10 秒");
+        s.fired.clear();
+        s.speak_verdict(&t, 2, "有点意思", 111.0, false, 111.2);
+        assert_eq!(s.judge_lines, 2, "隔够了就该说");
+    }
+
+    /// 判定句不许复读：现场写出来的句子也会撞（"报得倒早"说两遍）。
+    #[test]
+    fn 判定句不复读() {
+        use majiang_talk::cache::Cache;
+        use majiang_talk::net::Fake;
+        let t = table();
+        let mut s = pitched(Mode::Live);
+        s.density = Density::High;
+        s.worker = Some(majiang_talk::Talk::spawn(
+            std::sync::Arc::new(Fake::ok("用不上")),
+            Cache::new(None),
+        ));
+        s.recent.push_back("报得倒早".to_string());
+        s.speak_verdict(&t, 1, "报得倒早啊。", 100.0, false, 100.2);
+        assert_eq!(s.judge_lines, 0, "差一个语气词也是同一句");
+        // 不是同一句：照说
+        s.speak_verdict(&t, 1, "这手牌打得糙", 100.0, false, 100.2);
+        assert_eq!(s.judge_lines, 1);
     }
 
     /// **这条是整件事的底线**：解说说话不许拖慢牌局。
