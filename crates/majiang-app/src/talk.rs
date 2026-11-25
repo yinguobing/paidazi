@@ -278,16 +278,37 @@ impl Speech {
 
     /// 现在该不该问判断器。
     ///
-    /// 只看"说话=关"和问的间隔 —— 没有任何"闲聊开关"（那一档已经删了）。
-    fn may_ask_judge(&self, at: f64) -> bool {
-        self.mode != Mode::Off && at - self.judge_ask_at >= JUDGE_ASK_GAP
+    /// **问的前提是"它说值得，这一句真的能播"**。2026-11-25 用户实测：日志里
+    /// 连着八句「判断…→ 说」，耳朵里只听到一两句 —— 因为判断发生在门口，
+    /// 而门槛（间隔 / 在途）在门里又筛了一遍。那就成了"事件触发 + 节流"的老毛病：
+    /// 它明明判断了，我们却把判断扔掉。
+    ///
+    /// 现在把门槛挪到**问之前**：说不了的时候就不问。于是日志里
+    /// 「判断 → 说」基本等于「说了」。
+    fn may_ask_judge(&self, at: f64, big: bool) -> bool {
+        if self.mode == Mode::Off {
+            return false;
+        }
+        // 判断器一条线程，问得太密只会积压过期的问题
+        if at - self.judge_ask_at < JUDGE_ASK_GAP {
+            return false;
+        }
+        // 上一句还在合成 / 还在路上：TTS 只有一条通道，第二句必然更晚
+        if self.fired.iter().any(|f| f.judged) {
+            return false;
+        }
+        // 还在"两句之间"的留白期：这一句就算值得，也说不出去
+        if !big && self.judge_at > 0.0 && at - self.judge_at < self.judge_gap() {
+            return false;
+        }
+        true
     }
 
     /// 把一件事交给判断器："此刻值不值得说一句？"
     ///
     /// 这里只交代两件事：发生了什么（`event`），桌面上是什么局势（`situation`）。
     fn ask_judge(&mut self, table: &Table, actor: Option<usize>, event: &str, big: bool, at: f64) {
-        if !self.may_ask_judge(at) {
+        if !self.may_ask_judge(at, big) {
             return;
         }
         // **评的人不是当事人**：让出牌的人自己夸自己，怎么听都不对。
@@ -346,35 +367,27 @@ impl Speech {
             return;
         }
         if self.judge_lines >= self.judge_cap() {
-            if self.log {
-                info!("判定额度用完（{} 句），这一句不说", self.judge_cap());
-            }
+            info!("判定额度用完（{} 句），这一句不说", self.judge_cap());
             return;
         }
         // 上一句判定还在合成、还没开口：别再接一句。
         // TTS 只有一条通道，叠起来第二句必然更晚（实测 4.49 秒才就绪）。
         if self.fired.iter().any(|f| f.judged) {
-            if crate::tuning::tuning().trace {
-                info!("判定「{text}」作废：上一句判定还没说完");
-            }
+            info!("判定「{text}」作废：上一句判定还没说完（本该在问之前拦住）");
             return;
         }
         // 节奏：两句之间按密度档留白。一句话说完再隔一会儿，才是聊天。
         if !big && self.judge_at > 0.0 && now - self.judge_at < self.judge_gap() {
-            if crate::tuning::tuning().trace {
-                info!(
-                    "判定「{text}」作废：距上一句只隔 {:.1}s（该隔 {:.0}s）",
-                    now - self.judge_at,
-                    self.judge_gap()
-                );
-            }
+            info!(
+                "判定「{text}」作废：距上一句只隔 {:.1}s（该隔 {:.0}s，本该在问之前拦住）",
+                now - self.judge_at,
+                self.judge_gap()
+            );
             return;
         }
         // 复读：最近三句里有同一句（或者只多一个字）就不说
         if self.recent.iter().any(|r| similar(r, text)) {
-            if crate::tuning::tuning().trace {
-                info!("判定「{text}」作废：刚才说过一句一样的");
-            }
+            info!("判定「{text}」作废：刚才说过一句一样的");
             return;
         }
         let Some(worker) = &self.worker else {
@@ -1223,11 +1236,41 @@ mod tests {
     #[test]
     fn 关了就一句不说() {
         let mut s = pitched(Mode::Off);
-        assert!(!s.may_ask_judge(100.0), "关着就不该问");
+        assert!(!s.may_ask_judge(100.0, false), "关着就不该问");
         let t = table();
         s.speak_verdict(&t, 1, "这手牌打得糙", 100.0, false, 100.2);
         assert_eq!(s.judge_lines, 0);
         assert!(s.fired.is_empty());
+    }
+
+    /// **说不了的时候不问** —— 日志里「判断 → 说」必须等于「说了」。
+    ///
+    /// 2026-11-25 用户实测：连着八句「判断…→ 说」，只听到一两句。
+    /// 根因是门槛在"判断之后"：它判断了，我们在门口把判断扔掉。
+    #[test]
+    fn 说不了的时候不问了() {
+        use majiang_talk::cache::Cache;
+        use majiang_talk::net::Fake;
+        let t = table();
+        let mut s = pitched(Mode::Live);
+        s.density = Density::Mid; // 10 秒
+        s.worker = Some(majiang_talk::Talk::spawn(
+            std::sync::Arc::new(Fake::ok("用不上")),
+            Cache::new(None),
+        ));
+
+        // 第一句说出去（此时它"在路上"）：什么都不许再问
+        s.speak_verdict(&t, 1, "这张敢打", 100.0, false, 100.2);
+        assert_eq!(s.judge_lines, 1);
+        assert!(!s.may_ask_judge(101.0, true), "上一句还在合成，胡牌也得等");
+
+        // 上一句落地了：留白期内还是不问，但大事件可以插队
+        s.fired.clear();
+        assert!(!s.may_ask_judge(101.0, false), "留白期内不该问");
+        assert!(s.may_ask_judge(101.0, true), "胡牌/荒庄可以插队");
+
+        // 留白期（中档 10 秒）过了才问
+        assert!(s.may_ask_judge(111.0, false), "隔够了就该问");
     }
 
     /// **这条是整件事的底线**：解说说话不许拖慢牌局。
