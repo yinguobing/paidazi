@@ -24,6 +24,8 @@ pub const MAX_CHARS: usize = 12;
 pub struct Judged {
     /// 要说的话（`None` = 不说）
     pub say: Option<String>,
+    /// 说的是【刚发生】里第几件（从 1 开始；单件时可以不给）
+    pub on: Option<usize>,
     /// 为什么（≤8 字，只进日志）
     pub why: String,
 }
@@ -48,6 +50,9 @@ pub fn build(
          1. **反常**：有人做了不合常理的决定（明显在冒险、明显在缩、被逼到墙角）。\n\
          2. **局面变了**：报听、牌墙见底、一炮多响、分差翻盘 —— 这一手改变了谁的局面。\n\
          3. **你知道一句有用的话**：提醒、施压、拆穿、调侃，而且这话对着**具体的人**说才有意义。\n\n\
+         如果【刚发生】里带编号（①②③…），**挑一件说你真想说的**，用 \"on\" 指出是第几件；\
+         两件合起来才成立（\"他碰完就打这个给我\"）可以合成一句，\"on\" 给其中更关键的那件。\n\
+         不要为了覆盖全部而一件说一句。\n\n\
          不必开口的情形：\n\
          - 只是复述刚发生的事（\"苏苏打了六筒\"不是话）\n\
          - 跟这一手没关系，或者换谁来打都一样\n\
@@ -59,7 +64,7 @@ pub fn build(
          - 只许用【刚发生】【桌上】【河里】里给过的牌名，不许自己编。\n\
          - 不许念牌名以外的解释，不许旁白，不许括号和表情。\n\
          - 【态势】里没人报听之前，不许提\"听\"\"等张\"\"点炮\"；报了听就可以聊。\n\n\
-         输出 JSON：{{\"say\": \"要说的话\", \"why\": \"不超过八个字的理由\"}}；\n\
+         输出 JSON：{{\"say\": \"要说的话\", \"on\": 1, \"why\": \"不超过八个字的理由\"}}；\n\
          不说就输出 {{\"say\": \"\", \"why\": \"为什么不说\"}}。\n",
         persona = p.prompt,
         max = MAX_CHARS,
@@ -105,6 +110,11 @@ pub fn parse(raw: &str) -> Judged {
         Ok(v) => v,
         Err(_) => return Judged::default(),
     };
+    let on = v
+        .get("on")
+        .and_then(|o| o.as_u64())
+        .map(|o| o as usize)
+        .filter(|o| *o > 0);
     let why = v
         .get("why")
         .and_then(|w| w.as_str())
@@ -120,11 +130,16 @@ pub fn parse(raw: &str) -> Judged {
         .trim()
         .to_string();
     if say.is_empty() {
-        return Judged { say: None, why };
+        return Judged {
+            say: None,
+            on: None,
+            why,
+        };
     }
     let cut = clamp(&say);
     Judged {
         say: (!cut.is_empty()).then_some(cut),
+        on,
         why,
     }
 }
@@ -195,6 +210,10 @@ mod tests {
         assert_eq!(v.why, "生张+刚报听");
         // 没给理由也不许炸
         assert_eq!(parse(r#"{"say": "要"}"#).why, "");
+        // `on`：说的是第几件（给了 0 或负数当没给）
+        assert_eq!(parse(r#"{"say": "要", "on": 2}"#).on, Some(2));
+        assert_eq!(parse(r#"{"say": "要", "on": 0}"#).on, None);
+        assert_eq!(parse(r#"{"say": "要"}"#).on, None);
     }
 
     #[test]
