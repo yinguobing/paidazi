@@ -228,7 +228,10 @@ pub struct Speech {
     judge_lines: u32,
     /// 每个座位自己的对话历史
     histories: [Vec<Turn>; 4],
-    /// 这一局哪几个座位会说话（`MJ3D_TALK_SEAT`：1/2/3 一个、`all` 三家；默认 2 = 苏苏）
+    /// 这一局哪几个座位会说话。
+    ///
+    /// `MJ3D_TALK_SEAT`：`1`/`2`/`3` 只开一个（调试某个角色用）、`all` 或不设 = 三家。
+    /// 2026-11-26 用户："我打了一局，只有苏苏在说话。" —— 默认只开了 2，三家才是常态。
     talking: Vec<usize>,
     /// 这个座位有一个问题已经在判断器那里了
     judging: [bool; 4],
@@ -283,17 +286,15 @@ impl Speech {
             }
             _ => None,
         };
-        // `MJ3D_TALK_SEAT`：`1`/`2`/`3` 只开一个，`all` 三家都开（调试用）
+        // `MJ3D_TALK_SEAT`：`1`/`2`/`3` 只开一个（调试单个角色），其余一律三家
         let seat_env = crate::tuning::env_string("MJ3D_TALK_SEAT");
-        let talking: Vec<usize> = if seat_env.trim() == "all" {
-            vec![1, 2, 3]
-        } else {
-            seat_env
-                .parse::<usize>()
-                .ok()
-                .filter(|s| (1..4).contains(s))
-                .map(|s| vec![s])
-                .unwrap_or_else(|| vec![2])
+        let single = seat_env
+            .parse::<usize>()
+            .ok()
+            .filter(|s| (1..4).contains(s));
+        let talking: Vec<usize> = match single {
+            Some(s) => vec![s],
+            None => vec![1, 2, 3],
         };
         // 每个座位一条判断线程：三家同时问，谁也不排谁的队
         let judges: [Option<Judge>; 4] = std::array::from_fn(|seat| {
