@@ -1029,11 +1029,8 @@ pub fn tick(
         match &v.say {
             Some(t) => {
                 info!(
-                    "判断[{who}] {event_line} → 说「{t}」（{} 字，裁成 {} 字）（理由：{}）（{:.2}s）",
-                    v.chars,
-                    t.chars().count(),
-                    v.why,
-                    v.secs
+                    "判断[{who}] {event_line} → 说「{t}」（{} 字）（理由：{}）（{:.2}s）",
+                    v.chars, v.why, v.secs
                 );
                 speech.speak_verdict(&table, &v, now);
             }

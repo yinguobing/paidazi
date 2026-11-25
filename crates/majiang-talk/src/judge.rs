@@ -184,10 +184,12 @@ pub fn parse(raw: &str) -> Judged {
             chars: 0,
         };
     }
+    // 2026-11-25 用户："解除 12 字的限制，看下 AI 写的长文本究竟是什么内容。"
+    // 所以这一层**不裁**：原样交给调用方，长度记在 `chars` 里，怎么念由播放那层
+    // 自己的物理上限决定（3 秒音频）。要恢复裁剪，把 `clamp` 接回来即可。
     let chars = say.chars().count();
-    let cut = clamp(&say);
     Judged {
-        say: (!cut.is_empty()).then_some(cut),
+        say: Some(say),
         on,
         why,
         chars,
@@ -199,7 +201,9 @@ pub fn parse(raw: &str) -> Judged {
 /// 2026-11-25 实测的反例：`苏苏听牌还打白板，胆子不` —— 硬截 12 个字，
 /// 最后一个词断在半路。模型偶尔写超，这不是"短一点"的问题：这句本身不成立了。
 /// 断不出一个像样的句子就干脆不说。
-fn clamp(say: &str) -> String {
+///
+/// **现在 `parse` 不调它**（用户在量模型自己的长度），留着给量完以后接回去用。
+pub fn clamp(say: &str) -> String {
     let chars: Vec<char> = say.chars().collect();
     if chars.len() <= MAX_CHARS {
         return say.trim().to_string();
@@ -252,27 +256,35 @@ mod tests {
         assert_eq!(parse(r#"{"say": "要"}"#).on, None);
     }
 
+    /// 长度：**现在不裁**，原样留着（用户在量模型自己想写多长）。
+    ///
+    /// 2026-11-25 用户："解除 12 字的限制，看下 AI 写的长文本究竟是什么内容。"
     #[test]
-    fn 太长就在标点处断开() {
-        // 断在第一个逗号上：7 个字，一句完整的话
+    fn 超长的话原样保留并记下长度() {
         let long = "这一手打得漂亮，可惜点炮了，你说是不是";
+        let v = parse(&format!(r#"{{"say": "{long}"}}"#));
+        assert_eq!(v.say.as_deref(), Some(long), "一个字都不许动");
+        assert_eq!(v.chars, long.chars().count());
+        assert!(v.chars > MAX_CHARS);
+        // 空就是空
+        assert_eq!(parse(r#"{"say":""}"#).chars, 0);
+        assert_eq!(parse(r#"{"say":"要"}"#).chars, 1);
+    }
+
+    /// 裁剪这一层还留着（量完长度要接回去），规矩不变：断不出整句就不说。
+    #[test]
+    fn 裁剪在标点处断_断不出就不说() {
+        // 断在第一个逗号上：7 个字，一句完整的话
         assert_eq!(
-            parse(&format!(r#"{{"say": "{long}"}}"#)).say.unwrap(),
+            clamp("这一手打得漂亮，可惜点炮了，你说是不是"),
             "这一手打得漂亮"
         );
         // 长句里没有标点可断：不说，而不是说半截
-        let wall = "啊".repeat(60);
-        assert_eq!(parse(&format!(r#"{{"say": "{wall}"}}"#)).say, None);
-        // 原始长度要留下：提示词里已经没有字数限制，全靠这个数量"它想写多长"
-        let v = parse(&format!(r#"{{"say": "{long}"}}"#));
-        assert_eq!(v.chars, long.chars().count(), "裁之前多长就记多长");
-        assert!(v.say.unwrap().chars().count() < v.chars);
-        assert_eq!(parse(r#"{"say":"要"}"#).chars, 1);
-        assert_eq!(parse(r#"{"say":""}"#).chars, 0);
+        assert_eq!(clamp(&"啊".repeat(60)), "");
         // 刚好放得下：原样保留
         let fit = "十一个字的一句话啊啊啊啊";
         assert_eq!(fit.chars().count(), MAX_CHARS, "这条用例要正好卡上线");
-        assert_eq!(parse(&format!(r#"{{"say": "{fit}"}}"#)).say.unwrap(), fit);
+        assert_eq!(clamp(fit), fit);
     }
 
     /// 结构：system = 人设 + 规矩；历史照原样带上；这一轮是带名字的【牌桌】。
