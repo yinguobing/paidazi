@@ -134,14 +134,12 @@ pub enum MenuAct {
     DifficultyCycle,
     /// 缺门这一项（不挑门 / 必须缺一门 / 缺门加分，循环）
     QuemenCycle,
-    /// 牌搭子说话（关 / 预录 / 联网，循环）
+    /// 牌搭子说话（关 / 联网，循环）
     TalkCycle,
     /// 说话密度（少 / 中 / 多，循环）
     TalkDensityCycle,
     /// 台词字幕（开 / 关，切换）
     SubtitleCycle,
-    /// 出牌短评（开 / 关，切换）
-    RemarkCycle,
     /// 显示模式（窗口 / 全屏，切换）
     DisplayCycle,
     ResetAll,
@@ -544,13 +542,6 @@ pub fn setting_value(act: MenuAct, settings: &MenuSettings, rule: usize) -> Stri
         // 牌搭子：默认「预录」（有声音、不联网、不花钱），联网要自己开
         MenuAct::TalkCycle => talk_name(settings.talk()).to_string(),
         MenuAct::TalkDensityCycle => settings.talk_density().name().to_string(),
-        MenuAct::RemarkCycle => {
-            if settings.inner.remarks == Some(false) {
-                "关".to_string()
-            } else {
-                "开".to_string()
-            }
-        }
         MenuAct::SubtitleCycle => {
             if settings.inner.subtitles == Some(false) {
                 "关".to_string()
@@ -626,7 +617,6 @@ pub fn is_adjustable(act: MenuAct) -> bool {
             | MenuAct::TalkCycle
             | MenuAct::TalkDensityCycle
             | MenuAct::SubtitleCycle
-            | MenuAct::RemarkCycle
             | MenuAct::DisplayCycle
     )
 }
@@ -694,11 +684,6 @@ pub fn adjust(act: MenuAct, dir: i8, settings: &mut MenuSettings, choice: &mut M
             settings.inner.subtitles = Some(!on);
             settings.saved();
         }
-        MenuAct::RemarkCycle => {
-            let on = settings.inner.remarks != Some(false);
-            settings.inner.remarks = Some(!on);
-            settings.saved();
-        }
         MenuAct::DifficultyCycle => settings.cycle_difficulty(dir),
         MenuAct::FpsCycle => settings.cycle_fps(dir),
         MenuAct::DisplayCycle => settings.cycle_display(),
@@ -735,7 +720,6 @@ pub fn page_items(page: u8) -> Vec<(&'static str, MenuAct)> {
             ("牌搭子说话", MenuAct::TalkCycle),
             ("说话密度", MenuAct::TalkDensityCycle),
             ("台词字幕", MenuAct::SubtitleCycle),
-            ("搭子闲聊", MenuAct::RemarkCycle),
             ("听牌提示", MenuAct::HintCycle),
             ("帧率上限", MenuAct::FpsCycle),
             ("显示模式", MenuAct::DisplayCycle),
@@ -887,7 +871,6 @@ pub fn apply(
         | MenuAct::TalkCycle
         | MenuAct::TalkDensityCycle
         | MenuAct::SubtitleCycle
-        | MenuAct::RemarkCycle
         | MenuAct::DisplayCycle => adjust(act, 1, settings, choice),
         MenuAct::ResetAll => settings.reset(),
     }
@@ -982,12 +965,12 @@ impl MenuSettings {
         self.saved();
     }
 
-    /// 牌搭子说话当前档：设置文件优先，其次 `MJ3D_TALK`，再不行「预录」。
+    /// 牌搭子说话当前档：设置文件优先，其次 `MJ3D_TALK`，再不行「联网」。
     pub fn talk(&self) -> majiang_talk::Mode {
         self.inner
             .talk
             .or_else(|| majiang_talk::Mode::parse(&crate::tuning::env_string("MJ3D_TALK")))
-            .unwrap_or(majiang_talk::Mode::Templates)
+            .unwrap_or_default()
     }
 
     /// 说话密度当前档。
@@ -1000,13 +983,12 @@ impl MenuSettings {
             .unwrap_or_default()
     }
 
-    /// 说话档循环：关 → 预录 → 联网。
+    /// 说话档循环：关 → 联网（预录那一档已经删了）。
     ///
     /// 没 key 的时候「联网」也让人选 —— 只是进去没声音，页脚会说明去哪儿放 key。
-    /// 拦着不给选的话，玩家会以为这游戏就这两个档。
     fn cycle_talk(&mut self, dir: i8) {
         use majiang_talk::Mode;
-        let order = [Mode::Off, Mode::Templates, Mode::Live];
+        let order = [Mode::Off, Mode::Live];
         let now = self.talk();
         let at = order.iter().position(|m| *m == now).unwrap_or(1) as i8;
         let next = order[(at + dir.signum()).rem_euclid(order.len() as i8) as usize];
@@ -1123,11 +1105,10 @@ pub fn setting_explain(act: MenuAct) -> &'static str {
         MenuAct::DisplayCycle => "全屏铺满整屏；F11 或 Alt+Enter 随时切",
         MenuAct::QuemenCycle => "三门里只用两门：不挑门 / 必须缺 / 缺门加分。下一局生效",
         MenuAct::TalkCycle => {
-            "关 / 预录 / 联网。说话不耽误牌局，最多三秒；联网要把 key 放在 ~/.config/majiang-3d/deepseek.key"
+            "关 / 联网。说话不耽误牌局，最多三秒；联网要把 key 放在 ~/.config/majiang-3d/deepseek.key"
         }
-        MenuAct::TalkDensityCycle => "少 = 一局三句，中 = 八句，多 = 十六句",
+        MenuAct::TalkDensityCycle => "少 = 隔 16 秒才一句，中 = 10 秒，多 = 6 秒",
         MenuAct::SubtitleCycle => "台词配字幕（念牌音不加）",
-        MenuAct::RemarkCycle => "关掉后只报牌和结算：口癖/关心/数墙/点评都不说",
         MenuAct::Volume(4) => "牌搭子说话那一路，跟牌声、念牌分开调",
         MenuAct::ResetAll => "把上面这些恢复成出厂值",
         _ => "↑↓ 选择 · ←→ 调值 · Enter 确认 · Esc 返回",
@@ -1143,11 +1124,10 @@ fn quemen_name(q: majiang_core::rules::Quemen) -> &'static str {
     }
 }
 
-/// 说话三档的名字（读数、页脚、提示共用）。
+/// 说话两档的名字（读数、页脚、提示共用）。
 fn talk_name(m: majiang_talk::Mode) -> &'static str {
     match m {
         majiang_talk::Mode::Off => "关",
-        majiang_talk::Mode::Templates => "预录",
         majiang_talk::Mode::Live => "联网",
     }
 }
@@ -1200,17 +1180,14 @@ mod tests {
         use majiang_talk::{Density, Mode};
         let mut settings = MenuSettings::default();
         let mut choice = MenuChoice::default();
-        // 默认「预录」：有声音、不联网、不花钱
-        assert_eq!(settings.talk(), Mode::Templates);
-        assert_eq!(setting_value(MenuAct::TalkCycle, &settings, 0), "预录");
-        adjust(MenuAct::TalkCycle, 1, &mut settings, &mut choice);
+        // 默认「联网」：牌搭子的话只有现场写的这一路
         assert_eq!(settings.talk(), Mode::Live);
         assert_eq!(setting_value(MenuAct::TalkCycle, &settings, 0), "联网");
         adjust(MenuAct::TalkCycle, 1, &mut settings, &mut choice);
         assert_eq!(settings.talk(), Mode::Off);
         assert_eq!(setting_value(MenuAct::TalkCycle, &settings, 0), "关");
         adjust(MenuAct::TalkCycle, 1, &mut settings, &mut choice);
-        assert_eq!(settings.talk(), Mode::Templates, "转一圈回到预录");
+        assert_eq!(settings.talk(), Mode::Live, "转一圈回到联网");
 
         assert_eq!(settings.talk_density(), Density::Low, "默认少");
         adjust(MenuAct::TalkDensityCycle, 1, &mut settings, &mut choice);
@@ -1256,29 +1233,14 @@ mod tests {
         }
     }
 
-    /// 字幕 / 出牌短评 两个开关：拨一下要真的变，读数也要跟着变。
+    /// 字幕开关：拨一下要真的变，读数也要跟着变（而且要写盘）。
     ///
-    /// 2026-11-25 用户："菜单设置项不起作用" —— 这两行以前只改内存不写盘
-    /// （少了 `saved()`），回到牌局 `Prefs` 从磁盘重读，等于没改。
+    /// 2026-11-25 用户："菜单设置项不起作用" —— 只改内存不写盘，
+    /// 回到牌局 `Prefs` 从磁盘重读，等于没改。
     #[test]
-    fn 字幕和短评开关能拨() {
+    fn 字幕开关能拨() {
         let mut settings = MenuSettings::default();
         let mut choice = MenuChoice::default();
-        let before = settings.inner.remarks;
-        adjust(MenuAct::RemarkCycle, 1, &mut settings, &mut choice);
-        assert_ne!(settings.inner.remarks, before);
-        assert!(matches!(
-            setting_value(MenuAct::RemarkCycle, &settings, 0).as_str(),
-            "开" | "关"
-        ));
-        // `None` 和 `Some(true)` 都是"开"，比的是语义不是那个 Option
-        adjust(MenuAct::RemarkCycle, 1, &mut settings, &mut choice);
-        assert_eq!(
-            settings.inner.remarks != Some(false),
-            before != Some(false),
-            "再拨一下回到原样"
-        );
-
         let before = settings.inner.subtitles;
         adjust(MenuAct::SubtitleCycle, -1, &mut settings, &mut choice);
         assert_ne!(settings.inner.subtitles, before);
@@ -1286,6 +1248,13 @@ mod tests {
             setting_value(MenuAct::SubtitleCycle, &settings, 0).as_str(),
             "开" | "关"
         ));
+        adjust(MenuAct::SubtitleCycle, 1, &mut settings, &mut choice);
+        // 拨回来：`None` 和 `Some(true)` 都是"开"，比语义不比那个 Option
+        assert_eq!(
+            settings.inner.subtitles != Some(false),
+            before != Some(false),
+            "再拨一下回到原样"
+        );
     }
 
     /// 设置页的「缺门」那一行：三档循环、读数对得上、存盘能读懂。

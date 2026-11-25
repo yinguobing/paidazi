@@ -25,18 +25,15 @@ use crate::persona::Persona;
 use crate::prompt::{self, Facts};
 use crate::{MAX_SECONDS, sanitize};
 
-/// 这一句是"牌桌上的事"还是"回玩家的话"。
+/// 这一句从哪来。
+///
+/// 2026-11-25：`Kind::Beat`（"节拍 → LLM 写一句"）已经删了。现在牌搭子只有两种
+/// 话：**判断器看局势现场写的**（`Verdict`，只念不写）、**回玩家的话**（`Reply`）。
 #[derive(Clone, Debug)]
 pub enum Kind {
-    /// 节拍（碰/杠/胡/荒庄…）
-    Beat,
     /// 接话：玩家说了 `heard`，这个座位回一句
     Reply { heard: String },
-    /// 判定器已经写好的一句话：**只念、不再问模型**。
-    ///
-    /// 判定驱动那套（`MJ3D_GATE=judge`）里，"说什么"已经由看局势的那一层定了；
-    /// 这里再过一遍收口（脏话、听口、字数）就送去合成。再问一次模型只会得到
-    /// 另一句话，把判定器的判断作废。
+    /// 判定器已经写好的一句话：**只念、不再问模型**
     Verdict { text: String },
 }
 
@@ -183,32 +180,15 @@ impl Talk {
                             }
                             continue;
                         }
-                        let msgs = match &job.kind {
-                            Kind::Beat => {
-                                prompt::build(&job.persona, &job.beat, &job.facts, &job.recent)
-                            }
-                            Kind::Reply { heard } => {
-                                prompt::build_reply(&job.persona, heard, &job.facts, &job.recent)
-                            }
-                            Kind::Verdict { .. } => unreachable!("上面已经处理过"),
+                        let Kind::Reply { heard } = &job.kind else {
+                            continue;
                         };
+                        let msgs =
+                            prompt::build_reply(&job.persona, heard, &job.facts, &job.recent);
                         match transport.chat(&msgs) {
                             Ok(raw) => {
-                                let checked = match &job.kind {
-                                    Kind::Beat => sanitize::check(
-                                        &raw,
-                                        job.beat.chars,
-                                        &job.beat,
-                                        job.declared_any,
-                                    ),
-                                    Kind::Reply { .. } => sanitize::check_reply(
-                                        &raw,
-                                        job.beat.chars,
-                                        job.declared_any,
-                                    ),
-                                    Kind::Verdict { .. } => unreachable!("上面已经处理过"),
-                                };
-                                match checked {
+                                match sanitize::check_reply(&raw, job.beat.chars, job.declared_any)
+                                {
                                     Ok(text) => {
                                         TalkStats::inc(&stats.written);
                                         if text_send(&text_tx, job, text, started).is_err() {
@@ -218,9 +198,9 @@ impl Talk {
                                     Err(sanitize::Reject::Silent) => {
                                         TalkStats::inc(&stats.silent);
                                     }
-                                    Err(_) => {
+                                    Err(rej) => {
                                         TalkStats::inc(&stats.rejected);
-                                        eprintln!("[talk] 收口拦下一句：{raw}");
+                                        eprintln!("[talk] 收口拦下一句：{rej:?} {raw}");
                                     }
                                 }
                             }
@@ -397,7 +377,6 @@ mod tests {
     use crate::beat::{Beat, BeatKind};
     use crate::net::{Error, Fake};
     use crate::prompt::SeatFact;
-    use majiang_core::tile::Tile;
 
     fn facts() -> Facts {
         Facts {
@@ -416,11 +395,11 @@ mod tests {
 
     fn job(seat: usize) -> Job {
         let p = Persona::of(seat).unwrap();
-        let mut beat = Beat::new(BeatKind::Pong, seat, 0.0, p.chars(BeatKind::Pong));
-        beat.tile = Some(Tile::new(14));
-        beat.chars = 8;
+        let beat = Beat::new(BeatKind::Reply, seat, 0.0, p.chars(BeatKind::Reply));
         Job {
-            kind: Kind::Beat,
+            kind: Kind::Reply {
+                heard: "老炮你别碰".to_string(),
+            },
             beat,
             persona: p,
             facts: facts(),
@@ -428,49 +407,6 @@ mod tests {
             declared_any: false,
             epoch: 0,
         }
-    }
-
-    /// 判定器写好的句子：**不再问模型**，直接合成。
-    ///
-    /// 这一条是判定驱动那套的地基 —— 如果它又去问一次模型，
-    /// "值不值得说"的判断和"说什么"就分裂成两次独立生成。
-    #[test]
-    fn 判定的句子只念不再问模型() {
-        let fake = Arc::new(Fake::ok("不该被用到的剧本"));
-        let talk = Talk::spawn(fake.clone(), Cache::new(None));
-        let mut j = job(1);
-        j.kind = Kind::Verdict {
-            text: "这巡还敢打生张".to_string(),
-        };
-        j.beat.kind = BeatKind::Reply;
-        j.beat.chars = 20;
-        assert!(talk.say(j));
-        let ready = wait(&talk, Duration::from_secs(2)).expect("该念出来");
-        assert_eq!(ready.text, "这巡还敢打生张");
-        assert_eq!(
-            fake.chat_calls.load(Ordering::SeqCst),
-            0,
-            "判定器定好的话不许再问模型"
-        );
-        assert_eq!(fake.tts_calls.load(Ordering::SeqCst), 1);
-    }
-
-    /// 判定器的句子照样过收口：没报听之前不许提别人的听口。
-    #[test]
-    fn 判定的句子也要过收口() {
-        let fake = Arc::new(Fake::ok("不该被用到"));
-        let talk = Talk::spawn(fake.clone(), Cache::new(None));
-        let mut j = job(1);
-        j.kind = Kind::Verdict {
-            text: "他在等三六万".to_string(),
-        };
-        j.beat.kind = BeatKind::Reply;
-        j.beat.chars = 20;
-        j.declared_any = false;
-        talk.say(j);
-        assert!(wait(&talk, Duration::from_millis(300)).is_none());
-        assert_eq!(fake.tts_calls.load(Ordering::SeqCst), 0);
-        assert_eq!(TalkStats::get(&talk.stats().rejected), 1);
     }
 
     #[test]

@@ -78,16 +78,13 @@ cargo run -p majiang-ai --example stats -- 400 # 四 AI 自播 400 局的牌力�
 | 开关 | 默认 | 作用 |
 |---|---|---|
 | `MJ3D_RULE` | `koudian` | 规矩预设：`koudian`（**默认：扣点子（忻州）**，点数制）/ `shanxi`（番制忻州）/ `taiyuan` / `yuci` / `changzhi` |
-| `MJ3D_TALK` | `templates` | 牌搭子说话：`off` 关 / `templates` 只用随包预录台词 / `llm` 联网（LLM 写词 + TTS 念）。设置文件里也能写 `talk=` |
-| `MJ3D_TALK_DENSITY` | `low` | 说话密度：`low` 3 句/局 · `mid` 8 句 · `high` 16 句（间隔 15/6/3 秒） |
+| `MJ3D_TALK` | `llm` | 牌搭子说话：`off` 关 / `llm` 联网（判定器写词 + TTS 念；两把 key 缺一把会自动静音并提示）。设置文件里也能写 `talk=` |
+| `MJ3D_TALK_DENSITY` | `low` | 说话密度：两句之间隔 `low` 16 秒 · `mid` 10 秒 · `high` 6 秒（每局上限 10/16/24 句） |
 | `MJ3D_TALK_VOL` | 0.9 | 牌搭子那一路的音量（跟牌声/念牌分开） |
 | `MJ3D_SAY` | — | 验收用：直接当成"玩家说的一句话"，跳过录音和 ASR（验接话链路） |
 | `MJ3D_ASR_FILE` | — | 验收用：把这段 WAV 丢给真 ASR（验上传格式与识别） |
 | `MJ3D_TALK_LOG` | 关 | `1` = 每个节拍打一行：预告、说了什么、落地后几秒就绪、从哪一层来 |
 | `DEEPSEEK_API_KEY` | — | 联网说话**写词**用的 key（也可以放 `~/.config/majiang-3d/deepseek.key`）。**不写进 `settings.conf`** |
-| `MJ3D_JUDGE` | — | `1` = 判定器**只读观测**：每件事问一次"值不值得说"，回答只写日志（需要 `DEEPSEEK_API_KEY`） |
-| `MJ3D_GATE` | `throttle` | 说话方式：`throttle` 事件触发 + 节流（老）/ `judge` **判定驱动**（每件事问一次"值不值得说"，说就现场写现场合成，不说就静着；需要 key）。见 `docs/TALK.md` §4.4 |
-| `MJ3D_REMARKS` | — | `off` = 关掉出牌短评（生张/安全牌/见底），测试用；也可在设置页切 |
 | `MJ3D_SUB_TEST` | — | `1` = 开局挂一条假字幕，用来截图验收排版 |
 | `DASHSCOPE_API_KEY` | — | 联网说话**念**用的阿里云 key（`~/.config/majiang-3d/dashscope.key`）。两把都要有，「联网」档才出声 |
 | `MJ3D_QUEMEN` | 预设自己的 | 缺门这一项：`off`（不挑门，扣点子默认）/ `hard`（必须缺一门）/ `bonus`（缺门加分）。设置文件里也能写 `quemen=` |
