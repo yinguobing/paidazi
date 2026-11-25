@@ -62,9 +62,10 @@ pub struct Judge {
 
 /// 判断器排队深度。
 ///
-/// 只有 2 而不是 3：判断一次要 0.8 秒上下，排到第 3 个的时候第一个事件已经
-/// 过去 2 秒多 —— 那种回答回来也只能丢掉（见 `VERDICT_FRESH`）。
-const JUDGE_DEPTH: usize = 2;
+/// **1**：一次只排一个问题。2 的时候实测出现过「判断答应了、但前一句刚说完
+/// 1.1 秒，在门口被留白期作废」—— 那正是要消灭的"判断被扔掉"。
+/// 排队深度 1 等于"问完这件再问下一件"，顺序清楚，也不会积压过期问题。
+const JUDGE_DEPTH: usize = 1;
 
 impl Judge {
     fn spawn(key: String) -> Self {
@@ -124,6 +125,9 @@ struct Fired {
     beat: Beat,
     /// 事件 / 开口请求的时刻（秒）。过期判定从这里算。
     event_at: f64,
+    /// 交给后台合成的时刻。`sent_at - event_at` 是判断花了多久，
+    /// 回来时的 `now - sent_at` 是合成花了多久 —— 晚到要能拆开看是谁慢。
+    sent_at: f64,
     /// 这句是判定器现场写的（不是"回玩家的话"）。
     judged: bool,
 }
@@ -285,30 +289,39 @@ impl Speech {
     ///
     /// 现在把门槛挪到**问之前**：说不了的时候就不问。于是日志里
     /// 「判断 → 说」基本等于「说了」。
-    fn may_ask_judge(&self, at: f64, big: bool) -> bool {
+    /// 现在为什么不能问（`None` = 可以问）。
+    ///
+    /// 分三种：说话关了、判断器自己在忙、上一句还在合成 / 还在留白期。
+    /// 每种都要能在日志里说清楚 —— 用户 2026-11-25："请在日志中打印 AI 的判断"。
+    fn judge_holdoff(&self, at: f64, big: bool) -> Option<String> {
         if self.mode == Mode::Off {
-            return false;
+            return Some("说话=关".to_string());
         }
         // 判断器一条线程，问得太密只会积压过期的问题
         if at - self.judge_ask_at < JUDGE_ASK_GAP {
-            return false;
+            return Some("判断器在忙".to_string());
         }
         // 上一句还在合成 / 还在路上：TTS 只有一条通道，第二句必然更晚
         if self.fired.iter().any(|f| f.judged) {
-            return false;
+            return Some("上一句还在合成".to_string());
         }
         // 还在"两句之间"的留白期：这一句就算值得，也说不出去
         if !big && self.judge_at > 0.0 && at - self.judge_at < self.judge_gap() {
-            return false;
+            return Some(format!(
+                "两句之间（{:.0}s/{}s）",
+                at - self.judge_at,
+                self.judge_gap() as i64
+            ));
         }
-        true
+        None
     }
 
-    /// 把一件事交给判断器："此刻值不值得说一句？"
-    ///
-    /// 这里只交代两件事：发生了什么（`event`），桌面上是什么局势（`situation`）。
     fn ask_judge(&mut self, table: &Table, actor: Option<usize>, event: &str, big: bool, at: f64) {
-        if !self.may_ask_judge(at, big) {
+        if let Some(why) = self.judge_holdoff(at, big) {
+            // 说话关掉的时候不问也不打（那是常态，不是"判断"）
+            if self.mode != Mode::Off {
+                info!("跳问：{event}（{why}）");
+            }
             return;
         }
         // **评的人不是当事人**：让出牌的人自己夸自己，怎么听都不对。
@@ -416,6 +429,7 @@ impl Speech {
             self.fired.push(Fired {
                 beat,
                 event_at: at,
+                sent_at: now,
                 judged: true,
             });
             self.judge_lines += 1;
@@ -452,6 +466,7 @@ impl Speech {
             self.fired.push(Fired {
                 beat,
                 event_at: now,
+                sent_at: now,
                 judged: false,
             });
         }
@@ -685,9 +700,9 @@ pub fn tick(
                 speech.speak_verdict(&table, seat, &text, at, big, now);
             }
             None => {
-                if speech.log {
-                    info!("判断[{who}] {} → 不说（{:.2}s）", v.event, v.secs);
-                }
+                // **不说也要打**：用户 2026-11-25 "请在日志中打印 AI 的判断"。
+                // 只打"说了"的话，看不到的那一半就成了黑箱。
+                info!("判断[{who}] {} → 不说（{:.2}s）", v.event, v.secs);
             }
         }
     }
@@ -709,7 +724,7 @@ pub fn tick(
         let Some(fired) = speech.fired.iter().find(|f| f.beat.id == id) else {
             continue;
         };
-        let (event_at, judged) = (fired.event_at, fired.judged);
+        let (event_at, sent_at, judged) = (fired.event_at, fired.sent_at, fired.judged);
         if now - event_at > STALE_SECONDS as f64 {
             if speech.log {
                 info!("节拍 {id} 的音频迟到 {:.2}s，过期不说", now - event_at);
@@ -720,9 +735,11 @@ pub fn tick(
         // 判定句对时间更敏感：它不是"牌局信息"，是"对这一手的反应"。
         if judged && now - event_at > JUDGE_LATE {
             info!(
-                "判定句「{}」晚了 {:.2}s（判断 + 合成），不说了",
+                "判定句「{}」晚了 {:.2}s（判断 {:.2}s + 合成 {:.2}s），不说了",
                 ready.text,
-                now - event_at
+                now - event_at,
+                sent_at - event_at,
+                now - sent_at
             );
             speech.fired.retain(|f| f.beat.id != id);
             continue;
@@ -749,9 +766,11 @@ pub fn tick(
         }
         if speech.log {
             info!(
-                "说了（{}）：{}（落地后 {:.2}s 就绪）",
+                "说了（{}）：{}（判断 {:.2}s + 合成 {:.2}s = {:.2}s）",
                 ready.source.name(),
                 ready.text,
+                sent_at - event_at,
+                now - sent_at,
                 now - event_at
             );
         }
@@ -858,8 +877,12 @@ const VERDICT_FRESH: f64 = 2.2;
 
 /// 判定句从"事情发生"到"能播"最多允许多久（秒）。
 ///
-/// 判断 0.6~1.5 秒 + 合成 1~2 秒 = 常态 2.5 秒上下。再久就不是"反应"而是"另起话题"。
-const JUDGE_LATE: f64 = 3.6;
+/// 2026-11-25 调过一次：用户看到「晚了 3.74s」觉得不对，拆开看是
+/// **判断 0.82 s + 合成 2.92 s** —— 合成那段是阿里云的抖动，不是判断慢。
+/// 3.6 秒会把这种"只是合成慢了一点"的句子丢掉，而它说的还是桌上的事
+/// （"老陈你这报得也太早了"，人还报着听），所以放到 4.5。
+/// 绝对红线仍是 `STALE_SECONDS`（5 秒）。
+const JUDGE_LATE: f64 = 4.5;
 
 // 参数确实多（一句声音要碰音量、座位、优先级、字幕、说话通道……），
 // 拆结构体只是把复杂度换个地方，先留着。
@@ -1236,7 +1259,7 @@ mod tests {
     #[test]
     fn 关了就一句不说() {
         let mut s = pitched(Mode::Off);
-        assert!(!s.may_ask_judge(100.0, false), "关着就不该问");
+        assert!(s.judge_holdoff(100.0, false).is_some(), "关着就不该问");
         let t = table();
         s.speak_verdict(&t, 1, "这手牌打得糙", 100.0, false, 100.2);
         assert_eq!(s.judge_lines, 0);
@@ -1262,15 +1285,18 @@ mod tests {
         // 第一句说出去（此时它"在路上"）：什么都不许再问
         s.speak_verdict(&t, 1, "这张敢打", 100.0, false, 100.2);
         assert_eq!(s.judge_lines, 1);
-        assert!(!s.may_ask_judge(101.0, true), "上一句还在合成，胡牌也得等");
+        assert!(
+            s.judge_holdoff(101.0, true).is_some(),
+            "上一句还在合成，胡牌也得等"
+        );
 
         // 上一句落地了：留白期内还是不问，但大事件可以插队
         s.fired.clear();
-        assert!(!s.may_ask_judge(101.0, false), "留白期内不该问");
-        assert!(s.may_ask_judge(101.0, true), "胡牌/荒庄可以插队");
+        assert!(s.judge_holdoff(101.0, false).is_some(), "留白期内不该问");
+        assert!(s.judge_holdoff(101.0, true).is_none(), "胡牌/荒庄可以插队");
 
         // 留白期（中档 10 秒）过了才问
-        assert!(s.may_ask_judge(111.0, false), "隔够了就该问");
+        assert!(s.judge_holdoff(111.0, false).is_none(), "隔够了就该问");
     }
 
     /// **这条是整件事的底线**：解说说话不许拖慢牌局。
