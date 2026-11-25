@@ -495,8 +495,17 @@ impl Speech {
         let recent: Vec<String> = self.recent.iter().cloned().collect();
         // "距上次开口多少秒"也交给它 —— 让它在自己心里排队，而不是在门口被丢掉
         let since = (self.judge_at > 0.0).then_some(now - self.judge_at);
-        let msgs =
-            majiang_talk::judge::build(&p, event, &facts(table), &situation(table), &recent, since);
+        // 把**这一桌真实的规矩**给它，让它按牌理自己判断（用户 2026-11-25）
+        let rules = majiang_talk::judge::rules_text(&table.game.rules);
+        let msgs = majiang_talk::judge::build(
+            &p,
+            event,
+            &facts(table),
+            &situation(table),
+            &recent,
+            since,
+            &rules,
+        );
         match j
             .tx
             .try_send((who, event.to_string(), times, now, big, msgs))

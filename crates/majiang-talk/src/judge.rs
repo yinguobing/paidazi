@@ -19,6 +19,58 @@ use crate::prompt::{Facts, Messages};
 /// 实测 4.3 字/秒，12 字 ≈ 2.8 秒。说一半比不说更糟。
 pub const MAX_CHARS: usize = 12;
 
+/// 把这一桌的规矩写成模型能读的几条。
+///
+/// 2026-11-25 用户："不如直接把玩牌规则发给它让它自己判断。" ——
+/// 与其我手写"生张算不算冒险"这种猜测，不如把**真实规则**给它：
+/// 报听之后手牌锁死、点炮要满六点、一包三赔三家 —— 这些约束本身就在告诉它
+/// "什么算拼/算稳"。
+pub fn rules_text(r: &majiang_core::rules::Rules) -> String {
+    let mut out = vec![format!("这一桌的规矩（{}）：", r.name)];
+    out.push(match (r.allow_chow, r.allow_pong, r.allow_kong) {
+        (false, true, true) => "- 不能吃，只能碰和杠。".to_string(),
+        (true, true, true) => "- 可以吃、碰、杠。".to_string(),
+        (false, true, false) => "- 不能吃，只能碰。".to_string(),
+        _ => "- 只能自摸。".to_string(),
+    });
+    if r.must_declare_tenpai {
+        out.push(
+            "- 必须报听才能胡。报听之后手牌锁死，摸什么打什么；扣点子允许杠、不许换牌。"
+                .to_string(),
+        );
+    } else {
+        out.push("- 成牌就能胡，不用报听。".to_string());
+    }
+    let p = &r.points;
+    if p.min_deal_in > 0 {
+        out.push(format!(
+            "- 点炮要满 {} 点才算胡；自摸点数 ×{}，所以自摸 {} 点就能胡。",
+            p.min_deal_in,
+            p.self_draw_mult,
+            (p.min_deal_in / p.self_draw_mult.max(1))
+        ));
+    }
+    if p.bao_three {
+        out.push("- 没报听的人点的炮，被胡时一包三：他一个人赔三家。".to_string());
+    }
+    if p.dragon_bonus > 0 {
+        out.push(format!(
+            "- 龙胡（七对 / 一条龙 / 清一色）另加 {} 点。",
+            p.dragon_bonus
+        ));
+    }
+    out.push(match r.quemen {
+        majiang_core::rules::Quemen::Hard => "- 必须缺一门。".to_string(),
+        majiang_core::rules::Quemen::Bonus => "- 缺一门有加分。".to_string(),
+        majiang_core::rules::Quemen::Off => "- 不挑门。".to_string(),
+    });
+    if r.locked_tiles > 0 {
+        out.push(format!("- 开局要锁死 {} 张牌，打不出去。", r.locked_tiles));
+    }
+    out.push("- 牌墙摸完没人胡算荒庄，重来。".to_string());
+    out.join("\n")
+}
+
 /// 模型的回答。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Judged {
@@ -42,31 +94,26 @@ pub fn build(
     situation: &str,
     recent: &[String],
     since: Option<f64>,
+    rules: &str,
 ) -> Messages {
     let system = format!(
-        "{persona}\n\n你在一桌山西扣点子麻将上，和另外三个人打牌。\n\
-         现在桌上刚发生一件事。你要判断：**此刻有没有一句非说不可的话**。\n\n\
-         判断标准 —— 下面三条里至少一条成立，才开口：\n\
-         1. **反常**：有人做了不合常理的决定（明显在冒险、明显在缩、被逼到墙角）。\n\
-         2. **局面变了**：报听、牌墙见底、一炮多响、分差翻盘 —— 这一手改变了谁的局面。\n\
-         3. **你知道一句有用的话**：提醒、施压、拆穿、调侃，而且这话对着**具体的人**说才有意义。\n\n\
-         如果【刚发生】里带编号（①②③…），**挑一件说你真想说的**，用 \"on\" 指出是第几件；\
-         两件合起来才成立（\"他碰完就打这个给我\"）可以合成一句，\"on\" 给其中更关键的那件。\n\
-         不要为了覆盖全部而一件说一句。\n\n\
-         不必开口的情形：\n\
-         - 只是复述刚发生的事（\"苏苏打了六筒\"不是话）\n\
-         - 跟这一手没关系，或者换谁来打都一样\n\
-         - 同一件事你已经点过一次\n\
-         - 只是为了填个安静\n\n\
-         说不说由你定 —— 觉得值得就说，觉得没话就别说。**没有「一局只能说几句」这回事。**\n\n\
+        "{persona}\n\n{rules}\n\n\
+         你在这桌牌上打牌，不是解说。桌上刚发生一件事（有时是连着几件，编号①②③）。\n\
+         你要判断：**此刻有没有一句非说不可的话**。\n\
+         判断依据就是上面这套规矩和牌理 —— 什么算拼、什么算稳、什么话对谁有用，\
+         你自己看。沉默不丢人，说废话才丢人。\n\n\
          落笔要求：\n\
-         - 中文口语，像真的在牌桌上说；一般 5~12 个字，**最多 {max} 个字**。\n\
+         - 说，就说给**具体的人**听（\"炮叔，这手你是拼了\"），不是自言自语。\n\
+         - 别复述刚发生的事（\"苏苏打了六筒\"不是话）。\n\
+         - 把牌名换成别的牌还成立的话，就别说了。\n\
+         - 一句 5~10 个字，**最多 {max} 个字**；中文口语，不加引号括号表情。\n\
          - 只许用【刚发生】【桌上】【河里】里给过的牌名，不许自己编。\n\
-         - 不许念牌名以外的解释，不许旁白，不许括号和表情。\n\
-         - 【态势】里没人报听之前，不许提\"听\"\"等张\"\"点炮\"；报了听就可以聊。\n\n\
+         - 【态势】里没人报听之前，不许提\"听\"\"等张\"\"点炮\"。\n\
+         - 如果【刚发生】带编号，用 \"on\" 指出你说的是第几件。\n\n\
          输出 JSON：{{\"say\": \"要说的话\", \"on\": 1, \"why\": \"不超过八个字的理由\"}}；\n\
          不说就输出 {{\"say\": \"\", \"why\": \"为什么不说\"}}。\n",
         persona = p.prompt,
+        rules = rules,
         max = MAX_CHARS,
     );
     let recent_line = if recent.is_empty() {
@@ -247,15 +294,16 @@ mod tests {
             "牌墙 24 张，2 号已报听",
             &[],
             None,
+            &rules_text(&majiang_core::rules::Rules::koudian()),
         );
         assert!(m.user.contains("六筒"));
         assert!(m.user.contains("2 号已报听"));
-        assert!(m.system.contains("非说不可"), "要有判断标准");
-        assert!(m.system.contains("反常"));
-        assert!(m.system.contains("局面变了"));
+        assert!(m.system.contains("非说不可"), "要有判断要求");
+        assert!(m.system.contains("报听之后手牌锁死"), "规则要发过去");
+        assert!(m.system.contains("一包三"), "点炮规矩要发过去");
         assert!(m.system.contains("\"why\""), "要它给出理由");
-        for banned in ["三五次", "10 秒", "沉默不扣分"] {
-            assert!(!m.system.contains(banned), "配额暗示还在：{banned}");
+        for banned in ["三五次", "10 秒", "沉默不扣分", "反常"] {
+            assert!(!m.system.contains(banned), "手写标准还在：{banned}");
         }
     }
 }
