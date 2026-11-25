@@ -1892,12 +1892,19 @@ mod tests {
     /// 菜单显示「闲聊 关」，进去还是「三缺一，来啦」）。
     #[test]
     fn 新建语音继承闲聊开关() {
-        let mut prefs = crate::settings::Settings::default();
-        prefs.remarks = Some(false);
-        let s = Speech::new(&prefs);
-        assert!(!s.remarks_on, "设置里关了，新 Speech 也该是关的");
-        prefs.remarks = Some(true);
-        assert!(Speech::new(&prefs).remarks_on);
+        let off = crate::settings::Settings {
+            remarks: Some(false),
+            ..Default::default()
+        };
+        assert!(
+            !Speech::new(&off).remarks_on,
+            "设置里关了，新 Speech 也该是关的"
+        );
+        let on = crate::settings::Settings {
+            remarks: Some(true),
+            ..Default::default()
+        };
+        assert!(Speech::new(&on).remarks_on);
     }
 
     /// 间隔不够时**往后挪**，不是丢；挪得太离谱才放弃。
