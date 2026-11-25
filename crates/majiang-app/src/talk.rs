@@ -371,7 +371,9 @@ impl Speech {
     /// `stage` 决定这一问给什么消息：一局一条的【开局】/【结算】，或者行牌中的一步。
     fn ask_judge(&mut self, table: &Table, stage: Stage, event: &str, at: f64) -> bool {
         if let Some(why) = self.judge_holdoff(at) {
-            if self.mode != Mode::Off {
+            // 【开局】和【结算】问不出去就下一帧再来，它们不会丢；只有行牌中的事件
+            // 是真的"这一句没了"，才值得记一行。否则结算那一秒能刷六十行"跳"。
+            if self.mode != Mode::Off && matches!(stage, Stage::Step) {
                 info!("跳          {event} · {why}");
             }
             return false;
