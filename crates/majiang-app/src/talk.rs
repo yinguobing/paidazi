@@ -397,13 +397,8 @@ impl Speech {
                 settle(table, seat)
             }
         };
-        let msgs = majiang_talk::judge::build(
-            &persona,
-            stage,
-            user.clone(),
-            &rules,
-            &self.histories[seat],
-        );
+        let msgs =
+            majiang_talk::judge::build(&persona, user.clone(), &rules, &self.histories[seat]);
         match j.tx.try_send((seat, event.to_string(), user, at, msgs)) {
             Ok(()) => {
                 self.judge_ask_at = at;

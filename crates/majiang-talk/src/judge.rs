@@ -116,34 +116,32 @@ const TABLE: &str = "\
 ///
 /// 「最多 12 个字」不是风格要求，是 TTS 的 3 秒天花板（`MAX_SECONDS`）：
 /// 实测 4.3 字/秒，超了会被掐成半截话，比不说更糟。
-const WRITE_STEP: &str = "\
-当你收到消息后，你可以选择说一句话或者不说。如果要说，记得不要泄露自己的底牌，语言要简短，有幽默感就更好了。
-（一句话最多 12 个字：念不完会被掐掉，成了半截话。）";
-
-/// 结算的落笔要求：摊牌了，底牌是明摆着的，可以放开点评。
+/// 落笔要求：用户原话，只多一条物理上限、一句"摊牌后没有底牌"。
 ///
-/// 2026-11-25 用户："阶段3 解禁听口。"
-const WRITE_SETTLE: &str = "\
-这一局已经结束了，四家的牌都摊在桌上，谁在等什么都是明摆着的 —— 现在可以放开点评，不用再捂着底牌。
-语言要简短，有幽默感就更好了。（一句话最多 12 个字。）";
+/// - 「最多 12 个字」不是风格要求，是 TTS 的 3 秒天花板（`MAX_SECONDS`）：
+///   实测 4.3 字/秒，超了会被掐成半截话，比不说更糟。
+/// - 结算不让换 system（2026-11-25 用户："system prompt 是统一的。不要在结算时做
+///   system prompt 的替换工作。"），所以"摊牌以后没底牌可藏"这句写在这里一次，
+///   三个阶段共用。
+const WRITE: &str = "\
+当你收到消息后，你可以选择说一句话或者不说。如果要说，记得不要泄露自己的底牌（打完了大家摊牌，那就没底牌可藏了），语言要简短，有幽默感就更好了。
+（一句话最多 12 个字：念不完会被掐掉，成了半截话。）";
 
 /// 收尾：怎么输出。
 const JSON_LINE: &str = "输出JSON：{\"say\": \"要说的话\", \"why\": \"简短的理由\"}；不说就输出 {\"say\": \"\", \"why\": \"为什么不说\"}。\n\n玩得开心！";
 
 /// 拼"要不要说、说什么"的对话。
 ///
-/// `user` 是这一阶段给它的牌桌消息（开局 / 一步 / 结算），`history` 是这个角色
+/// `user` 是这一轮给它的牌桌消息（开局 / 一步 / 结算），`history` 是这个角色
 /// 自己的对话历史（含它选择沉默的那些轮）。`system` = 人设 + 这一桌的规矩。
 ///
 /// 2026-11-25 用户定的结构：**每个 AI 一份对话，各自有自己的 system**；
-/// 牌桌现状用 `user + name` 提供。
-pub fn build(p: &Persona, stage: Stage, user: String, rules: &str, history: &[Turn]) -> Messages {
-    let write = match stage {
-        Stage::Settle => WRITE_SETTLE,
-        Stage::Opening | Stage::Step => WRITE_STEP,
-    };
+/// 牌桌现状用 `user + name` 提供。**system 一局不换** —— 阶段差异全在 user 那条
+/// 消息里（"system prompt 是统一的。不要在结算时做 system prompt 的替换工作。"）。
+/// 这也正好吃到前缀缓存：同一局里 system 不会被改写。
+pub fn build(p: &Persona, user: String, rules: &str, history: &[Turn]) -> Messages {
     let system = format!(
-        "{persona}\n\n{rules}\n\n{TABLE}\n\n{write}\n\n{JSON_LINE}",
+        "{persona}\n\n{rules}\n\n{TABLE}\n\n{WRITE}\n\n{JSON_LINE}",
         persona = p.prompt,
         rules = rules,
     );
@@ -281,7 +279,6 @@ mod tests {
         ];
         let m = build(
             &p,
-            Stage::Step,
             "【墙 40 · 第 3 巡】3 号打出一张六筒".to_string(),
             &rules,
             &history,
@@ -301,29 +298,26 @@ mod tests {
         }
     }
 
-    /// 三个阶段发出去的消息不一样，但 system 只差最后那段落笔要求。
+    /// 一局的三种消息共用同一份 system —— 阶段差异只在 user 那条里。
     ///
-    /// 2026-11-25 用户："给 message 划分阶段……阶段3 解禁听口。"
+    /// 2026-11-25 用户："system prompt 是统一的。不要在结算时做 system prompt
+    /// 的替换工作。" 顺带的好处：同一局里 system 不变，前缀缓存一直命中。
     #[test]
-    fn 结算解禁听口_行牌不解禁() {
+    fn 三个阶段共用同一份system() {
         let p = Persona::of(2).unwrap();
         let rules = rules_text(&majiang_core::rules::Rules::koudian());
-        let step = build(&p, Stage::Step, "【我】万 15".into(), &rules, &[]);
-        let settle = build(&p, Stage::Settle, "【摊牌】…".into(), &rules, &[]);
-        assert!(step.system.contains("不要泄露自己的底牌"));
-        assert!(
-            !settle.system.contains("不要泄露自己的底牌"),
-            "结算已经摊牌了，底牌是明摆着的"
-        );
-        assert!(settle.system.contains("可以放开点评"), "要明确解禁");
-        // 开局跟行牌同一套（还没摊牌，自己手里的话不能漏）
-        let opening = build(&p, Stage::Opening, "【开局】…".into(), &rules, &[]);
-        assert_eq!(opening.system, step.system, "开局和行牌只差用户消息");
-        // 三种消息的格式说明三份都要有 —— 否则结算时看不懂【摊牌】
-        for s in [&step.system, &settle.system] {
-            for what in ["【开局】", "【墙N · 第M巡】", "【摊牌】", "「万1559」"] {
-                assert!(s.contains(what), "格式说明缺 {what}");
-            }
+        let opening = build(&p, "【开局】…".into(), &rules, &[]);
+        let step = build(&p, "【墙 40 · 第 3 巡】…".into(), &rules, &[]);
+        let settle = build(&p, "【本局结束】…".into(), &rules, &[]);
+        assert_eq!(opening.system, step.system);
+        assert_eq!(step.system, settle.system, "结算不许换 system");
+        // 三个阶段都得看得懂三种消息（否则结算时不知道【摊牌】是什么）
+        for what in ["【开局】", "【墙N · 第M巡】", "【本局结束】", "「万1559」"]
+        {
+            assert!(settle.system.contains(what), "格式说明缺 {what}");
         }
+        // 底牌：行牌时藏着，摊牌后没得藏 —— 一句话说清两件事
+        assert!(settle.system.contains("不要泄露自己的底牌"));
+        assert!(settle.system.contains("摊牌，那就没底牌可藏了"));
     }
 }
