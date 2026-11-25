@@ -527,11 +527,19 @@ impl Speech {
     ///
     /// 这里**不排队、不抽词、不按桶计数** —— 那些都是老的"事件触发"方案的零件。
     /// 这里只交代两件事：发生了什么（`event`），桌面上是什么局势（`situation`）。
+    /// 现在该不该问判断器。
+    ///
+    /// **不看"搭子闲聊"那个开关。** 那个开关是为老的"事件→抽一句"设的：它拦的是
+    /// 跟这一手无关的池子短评。判定句全部从这一手长出来，拿它来拦等于把整个
+    /// 新方案关掉。2026-11-25 实际踩到：用户设置里 `remarks=off`（早就关了旧短评），
+    /// 判定驱动整局一句没说 —— `ask_judge` 第一行就被闲聊开关挡住了。
+    /// 要全静音：`T` 热键，或者"牌搭子说话=关"。
+    fn may_ask_judge(&self, at: f64) -> bool {
+        self.mode != Mode::Off && at - self.judge_ask_at >= JUDGE_ASK_GAP
+    }
+
     fn ask_judge(&mut self, table: &Table, actor: Option<usize>, event: &str, big: bool, at: f64) {
-        if self.mode == Mode::Off || !self.remarks_on {
-            return;
-        }
-        if at - self.judge_ask_at < JUDGE_ASK_GAP {
+        if !self.may_ask_judge(at) {
             return;
         }
         // **评的人不是当事人**：让出牌的人自己夸自己，怎么听都不对。
@@ -1145,7 +1153,12 @@ impl Speech {
         //
         // 例外是 `ack`（"嗯哪/可不是"）—— 它不是在点评牌局，是接住上一句反问，
         // 而反问可能是判断器现场写的。让一个人对着空气说话更糟。
-        if self.gate == Gate::Judge && key != "ack" {
+        // 它也**不看闲聊开关**：判定驱动这一档里，"闲聊"这个词已经不适用了。
+        if self.gate == Gate::Judge {
+            if key != "ack" {
+                return false;
+            }
+        } else if !self.remarks_on && !matches!(key, "settle" | "bao") {
             return false;
         }
         // **闲聊总开关**：关掉之后只留"牌局信息"（结算、一包三）。
@@ -1155,9 +1168,6 @@ impl Speech {
         //
         // 用户 2026-11-25："我已关闭短评，AI 还在讲'喝口水吧''这可咋整'" ——
         // 那两句一个来自 care、一个来自 tic，以前不受开关管。
-        if !self.remarks_on && !matches!(key, "settle" | "bao") {
-            return false;
-        }
         if !self.join_cluster(now, big) {
             return false;
         }
@@ -2535,6 +2545,38 @@ mod tests {
         let mut s = Speech::new(&Settings::default());
         s.mode = mode;
         s
+    }
+
+    /// **「搭子闲聊=关」不许关掉判定驱动。**
+    ///
+    /// 2026-11-25 实际踩到：用户设置里 `remarks=off`（那是为了关掉老的
+    /// "缩了吧/这可咋整"），结果判定驱动整局一句没说 —— `ask_judge` 第一行
+    /// 就被闲聊开关挡住了。那个开关拦的是"跟这一手无关的池子短评"，
+    /// 判定句全部从这一手长出来，不该受它管。要全静音用 `T` 或"说话=关"。
+    #[test]
+    fn 闲聊关了判定器照样能说话() {
+        use majiang_talk::cache::Cache;
+        use majiang_talk::net::Fake;
+        let t = table();
+        let mut s = pitched(Mode::Live);
+        s.gate = Gate::Judge;
+        s.remarks_on = false;
+        s.worker = Some(majiang_talk::Talk::spawn(
+            std::sync::Arc::new(Fake::ok("用不上")),
+            Cache::new(None),
+        ));
+        // 判断器还是会被问到（这一条是真正的闸门）
+        assert!(s.may_ask_judge(100.0), "闲聊关着也得问判断器，否则整局哑巴");
+        // 判定句照说
+        s.speak_verdict(&t, 1, "这手牌打得糙", 100.0, false, 100.2);
+        assert_eq!(s.judge_lines, 1, "闲聊关着也不许拦判定句");
+        // 反问之后的答话也照说（否则就是对着空气说话）
+        assert!(
+            s.say_pool(100.0, 2, "ack", 0.0, false),
+            "答话不能被闲聊开关拦"
+        );
+        // 池子里别的还是一句不许冒出来
+        assert!(!s.say_pool(100.0, 2, "tic", 0.0, false));
     }
 
     /// 判定驱动：预录池整条路关掉，只留"接住上一句反问"的答话。
