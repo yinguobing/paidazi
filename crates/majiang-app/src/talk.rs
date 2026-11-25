@@ -1825,6 +1825,25 @@ mod tests {
         assert_eq!(remark_for(&t, Some(Tile::new(0))), None);
     }
 
+    /// "闲聊关了"要能真的关掉 care/tic，但保留结算。
+    #[test]
+    fn 闲聊开关只留结算() {
+        let mut s = pitched(Mode::Templates);
+        s.remarks_on = false;
+        for key in [
+            "care", "tic", "calc", "open", "moan", "ack", "hit", "listen",
+        ] {
+            assert!(!s.say_pool(100.0, 2, key, 0.0, false), "{key} 应该被关掉");
+        }
+        // 结算和一包三留着：它们是牌局信息，不是闲聊
+        assert!(s.say_pool(100.0, 2, "settle", 0.0, true));
+        // 打开之后 care 又能说
+        s.remarks_on = true;
+        s.cluster_used = 0;
+        s.cluster_at = 0.0;
+        assert!(s.say_pool(200.0, 2, "care", 0.0, false));
+    }
+
     /// 两句之间要留"反应时间"，而且不是每句都一模一样。
     ///
     /// 用户 2026-11-24 玩了两局："有点话赶话，中间没有任何停顿——真人听完需要

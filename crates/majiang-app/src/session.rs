@@ -230,17 +230,18 @@ pub fn enter_play(
     // 也就跳过了"要不要继续"这一步。不强制新开的话，磁盘上任何一份旧档都会被
     // **悄悄接着打**：`MJ3D_SEED` / `MJ3D_DICE` 全部失效，截图和录像拍的是上一局的残局，
     // 而且看起来一切正常（日志里只有一行「从存档继续」）。验收要的是可复现的新局。
+    // **进牌局前一律重读设置。**
+    //
+    // 2026-11-25 用户："我闲聊已经关了，它还在讲'喝口水吧'。" 菜单里关掉之后
+    // 点「新开一局」，走的是 `Fresh` 分支 —— 那条路以前直接用启动时的 `Prefs`
+    // 快照，菜单里改的东西一项都没生效。只有「继续对局」那条路会重读。
+    commands.insert_resource(crate::driver::Prefs(crate::settings::load()));
     let want_fresh = fresh.0 || crate::tuning::tuning().autostart;
     match plan_enter(table.is_some(), want_fresh, resume.0.is_some()) {
         // 1）继续：旧局还在（可能是启动时预载的），什么都不用建（镜头由 `enter_play_camera` 摆）
         EnterAction::ResumeInMemory => {
             fresh.0 = false;
-            // **从菜单回到这局**：把菜单里改过的设置接上。
-            //
-            // 以前这条路直接 return —— 菜单里调完音量、难度、牌搭子，回到牌局一点变化都没有，
-            // 得"新开一局"才生效（`Prefs` 是装局时快照的）。`sync_mix` / `sync_settings`
-            // 盯着 `Prefs` 变没变，所以这里换一份就够。
-            commands.insert_resource(crate::driver::Prefs(crate::settings::load()));
+            // 设置已经在 `enter_play` 开头统一重读过了（见上面的注释）。
             if ui.is_empty()
                 && let Some(boot) = boot.as_deref()
             {
