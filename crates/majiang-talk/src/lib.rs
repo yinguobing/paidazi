@@ -31,10 +31,11 @@ pub use persona::Persona;
 pub use prompt::{Facts, Messages, Role, SeatFact, Turn};
 pub use worker::{Ready, Source, Talk, TalkStats};
 
-/// 一句话的硬上限（秒）。用户定的：每次最多说 3 秒。
+/// 一句话的"理想上限"（秒）。用户当初定的：每次最多说 3 秒。
 ///
-/// 实测念白 ≈0.27 秒/字，所以 3 秒 ≈ 11 个字 —— 字数上限和这条是一回事，
-/// 见 [`persona::Persona::chars`]。
+/// 2026-11-25 调试期**不再拿它掐音频**（用户："去除 MAX_SECONDS 的限制"）：
+/// 播放端念完为止，也不再用变速把长句压回来（变速会变调）。
+/// 现在只剩 [`worker::Ready::too_long`] 这一个"参考判断"在读它。
 pub const MAX_SECONDS: f32 = 3.0;
 
 /// 迟到多久就不说了（秒，从**事件发生**算起）。

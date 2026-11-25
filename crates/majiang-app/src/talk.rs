@@ -6,7 +6,8 @@
 //! 1. **不等**。主线程每帧只 `try_recv` 一次；判断、写词、合成都在后台线程里。
 //!    解说的音频**不进 `AudioClock`** —— 那是"下一家什么时候能动手"的唯一依据。
 //! 2. **让路**。念牌音是玩法，解说只是气氛：解说说话时念牌音压到 45%。
-//! 3. **会说也会闭嘴**。判断器说"不值得"就不说；一句 3 秒天花板；`T` 键闭嘴。
+//! 3. **会说也会闭嘴**。判断器说"不值得"就不说；`T` 键闭嘴。
+//!    2026-11-25 调试期去掉了"3 秒天花板"和变速变调：长句就慢慢念完。
 //!
 //! 2026-11-25 的结构（用户定的）：
 //!
@@ -1143,11 +1144,12 @@ pub fn tick(
             speech.recent.pop_front();
         }
         info!(
-            "播 #{id}  「{}」判断 {:.2} + 合成 {:.2} = {:.2}s",
+            "播 #{id}  「{}」{} 字 {:.1}s 音频 · 判断 {:.2} + 合成 {:.2}",
             ready.text,
+            ready.text.chars().count(),
+            ready.seconds(),
             sent_at - event_at,
-            now - sent_at,
-            now - event_at
+            now - sent_at
         );
         if ready.beat.kind == BeatKind::Reply {
             let name = SEAT_NAMES.get(ready.beat.seat).copied().unwrap_or("他");
@@ -1155,19 +1157,18 @@ pub fn tick(
         }
         let pcm = majiang_talk::net::to_wav(&ready.pcm);
         let handle = sources.add(AudioSource { bytes: pcm.into() });
-        let base_speed = Persona::of(ready.beat.seat).map(|p| p.speed).unwrap_or(1.0);
-        let raw = ready.seconds();
-        let need = raw / (majiang_talk::MAX_SECONDS * 0.97);
-        let speed = base_speed.max(need.min(base_speed * 1.35));
-        let secs = raw / speed.max(0.1);
+        // 2026-11-25 用户："我们还在调试，去除变速变调操作，去除 MAX_SECONDS 的限制。"
+        // 所以这里不再按 3 秒压速度（`with_speed` 是重采样，越快越尖），
+        // 也不按长度掐音频：一句多长就念多长。
+        let secs = ready.seconds();
         play(
             &mut commands,
             &mut speech,
             &mut ambience,
             handle,
-            speed,
             mix.talk,
             ready.beat.seat,
+            ready.beat.id,
             ready.beat.kind.priority(),
             now,
             Some(secs),
@@ -1196,7 +1197,7 @@ pub fn tick(
         speech.subtitle = None;
     }
 
-    // 4) 3 秒天花板
+    // 4) 一句话说完就收（长度不再截，见 `play` 里的说明）
     if let Some(p) = &speech.playing
         && now >= p.until
     {
@@ -1257,9 +1258,9 @@ fn play(
     speech: &mut Speech,
     ambience: &mut Option<ResMut<crate::ambience::Ambience>>,
     handle: Handle<AudioSource>,
-    speed: f32,
     volume: f32,
     seat: usize,
+    id: u32,
     prio: u8,
     now: f64,
     seconds: Option<f32>,
@@ -1268,10 +1269,7 @@ fn play(
 ) {
     if let Some(p) = &speech.playing {
         if prio <= p.prio {
-            info!(
-                "（没播）上一句还在说，这一句让了：{}",
-                subtitle.unwrap_or("")
-            );
+            info!("让 #{id}  「{}」上一句还在说", subtitle.unwrap_or(""));
             return;
         }
         kill(commands, p.entity);
@@ -1281,19 +1279,17 @@ fn play(
     let entity = commands
         .spawn((
             AudioPlayer::new(handle),
-            PlaybackSettings::DESPAWN
-                .with_volume(Volume::Linear(volume))
-                .with_speed(speed),
+            PlaybackSettings::DESPAWN.with_volume(Volume::Linear(volume)),
             TalkVoice,
         ))
         .id();
     speech.playing = Some(Playing {
         entity,
         since: now,
-        until: now + secs.min(majiang_talk::MAX_SECONDS) as f64,
+        until: now + secs as f64,
         prio,
     });
-    let end = now + secs.min(majiang_talk::MAX_SECONDS) as f64;
+    let end = now + secs as f64;
     speech.last_line_end = speech.last_line_end.max(end);
     if let Some(l) = lane.as_deref_mut() {
         l.claim(end);
@@ -1306,7 +1302,7 @@ fn play(
         speech.subtitle = Some((format!("{name}：{t}"), end + 0.3));
     }
     if let Some(amb) = ambience.as_deref_mut() {
-        amb.note_voice((now as f32) + secs.min(3.0));
+        amb.note_voice((now as f32) + secs);
     }
 }
 
