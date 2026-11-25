@@ -684,11 +684,20 @@ pub fn adjust(act: MenuAct, dir: i8, settings: &mut MenuSettings, choice: &mut M
         MenuAct::TalkCycle => settings.cycle_talk(dir),
         MenuAct::TalkDensityCycle => settings.cycle_talk_density(dir),
         MenuAct::SubtitleCycle => {
-            // 只有开/关两档，按哪个方向都是切换
-            settings.inner.subtitles = Some(settings.inner.subtitles != Some(false));
+            // 只有开/关两档，按哪个方向都是切换。
+            //
+            // **必须 `saved()`**：回到牌局时 `enter_play` 会从磁盘重新读一份 `Prefs`
+            // （`sync_settings` / `sync_subtitle` 盯着它变没变）。只改内存不写盘，
+            // 菜单里显示"关"了，牌局照旧 —— 2026-11-25 用户实测。
+            // 真正的取反：`Some(x != Some(false))` 会永远得到 `Some(true)`，关不掉。
+            let on = settings.inner.subtitles != Some(false);
+            settings.inner.subtitles = Some(!on);
+            settings.saved();
         }
         MenuAct::RemarkCycle => {
-            settings.inner.remarks = Some(settings.inner.remarks != Some(false));
+            let on = settings.inner.remarks != Some(false);
+            settings.inner.remarks = Some(!on);
+            settings.saved();
         }
         MenuAct::DifficultyCycle => settings.cycle_difficulty(dir),
         MenuAct::FpsCycle => settings.cycle_fps(dir),
@@ -1245,6 +1254,38 @@ mod tests {
                 "{key} 不是合法的预设键"
             );
         }
+    }
+
+    /// 字幕 / 出牌短评 两个开关：拨一下要真的变，读数也要跟着变。
+    ///
+    /// 2026-11-25 用户："菜单设置项不起作用" —— 这两行以前只改内存不写盘
+    /// （少了 `saved()`），回到牌局 `Prefs` 从磁盘重读，等于没改。
+    #[test]
+    fn 字幕和短评开关能拨() {
+        let mut settings = MenuSettings::default();
+        let mut choice = MenuChoice::default();
+        let before = settings.inner.remarks;
+        adjust(MenuAct::RemarkCycle, 1, &mut settings, &mut choice);
+        assert_ne!(settings.inner.remarks, before);
+        assert!(matches!(
+            setting_value(MenuAct::RemarkCycle, &settings, 0).as_str(),
+            "开" | "关"
+        ));
+        // `None` 和 `Some(true)` 都是"开"，比的是语义不是那个 Option
+        adjust(MenuAct::RemarkCycle, 1, &mut settings, &mut choice);
+        assert_eq!(
+            settings.inner.remarks != Some(false),
+            before != Some(false),
+            "再拨一下回到原样"
+        );
+
+        let before = settings.inner.subtitles;
+        adjust(MenuAct::SubtitleCycle, -1, &mut settings, &mut choice);
+        assert_ne!(settings.inner.subtitles, before);
+        assert!(matches!(
+            setting_value(MenuAct::SubtitleCycle, &settings, 0).as_str(),
+            "开" | "关"
+        ));
     }
 
     /// 设置页的「缺门」那一行：三档循环、读数对得上、存盘能读懂。
