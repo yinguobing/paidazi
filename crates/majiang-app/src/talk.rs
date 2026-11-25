@@ -28,6 +28,7 @@ use bevy::audio::{AudioSink, PlaybackSettings, Volume};
 use bevy::prelude::*;
 
 use majiang_core::engine::EventKind;
+use majiang_core::meld::MeldKind;
 use majiang_talk::beat::{Beat, BeatKind};
 use majiang_talk::persona::Persona;
 use majiang_talk::prompt::{Facts, SeatFact};
@@ -47,6 +48,8 @@ struct Verdict {
     /// 大事件（胡牌、荒庄）：可以插队，不受"两句之间要留白"的限制
     big: bool,
     say: Option<String>,
+    /// 它给的理由（≤8 字），只进日志
+    why: String,
     secs: f64,
 }
 
@@ -94,11 +97,11 @@ impl Judge {
                         );
                     }
                     let t = std::time::Instant::now();
-                    let say = match http.chat(&msgs) {
+                    let judged = match http.chat(&msgs) {
                         Ok(raw) => majiang_talk::judge::parse(&raw),
                         Err(e) => {
                             info!("判断失败：{e}");
-                            None
+                            majiang_talk::judge::Judged::default()
                         }
                     };
                     let verdict = Verdict {
@@ -106,7 +109,8 @@ impl Judge {
                         event,
                         at,
                         big,
-                        say,
+                        say: judged.say,
+                        why: judged.why,
                         secs: t.elapsed().as_secs_f64(),
                     };
                     if back.send(verdict).is_err() {
@@ -583,8 +587,20 @@ fn event_line(table: &Table, ev: &majiang_core::engine::Event, seat: usize) -> O
     let who = SEAT_NAMES.get(seat).copied().unwrap_or("那家");
     let other = ev.from.and_then(|s| SEAT_NAMES.get(s).copied());
     let tile = ev.tile.map(|t| t.name()).unwrap_or("");
+    // 出牌要交代"这张生不生"：生张敢打才叫冒险，熟张打出去毫无信息量。
+    // 判断器看不见手牌（故意的），但**河里是公开的** —— 不给它，它只能瞎猜。
+    let seen = ev
+        .tile
+        .map(|t| table.game.seen_by()[t.id()].saturating_sub(1))
+        .unwrap_or(0);
     let line = match ev.kind {
-        K::Discard => format!("{who}打出一张{tile}"),
+        K::Discard => {
+            if seen == 0 {
+                format!("{who}打出一张{tile}（河里此前没见过，生张）")
+            } else {
+                format!("{who}打出一张{tile}（河里此前见过 {seen} 张）")
+            }
+        }
         K::Pong => match other {
             Some(from) => format!("{who}碰了{from}的{tile}"),
             None => format!("{who}碰了{tile}"),
@@ -602,7 +618,6 @@ fn event_line(table: &Table, ev: &majiang_core::engine::Event, seat: usize) -> O
         K::Draw => return None,
         _ => return None,
     };
-    let _ = table;
     Some(line)
 }
 
@@ -618,8 +633,48 @@ fn situation(table: &Table) -> String {
         format!("{} 已报听", declared.join("、"))
     };
     let (_, total) = crate::play::scores(table);
+    // 副露是公开的，而且"谁几副碰、几副杠"直接决定谁在做大牌 ——
+    // 之前只给"碰杠 N 副"的合计，判断器看不出"两家都在碰"这种局面。
+    let melds: Vec<String> = (0..4)
+        .filter_map(|s| {
+            let p = &table.game.players[s];
+            let pongs = p.melds.iter().filter(|m| m.kind == MeldKind::Pong).count();
+            let kongs = p.melds.iter().filter(|m| m.kind != MeldKind::Pong).count();
+            (pongs + kongs > 0).then(|| {
+                let name = SEAT_NAMES.get(s).copied().unwrap_or("那家");
+                match (pongs, kongs) {
+                    (p, 0) => format!("{name} 碰{p}"),
+                    (0, k) => format!("{name} 杠{k}"),
+                    (p, k) => format!("{name} 碰{p} 杠{k}"),
+                }
+            })
+        })
+        .collect();
+    let melds_line = if melds.is_empty() {
+        "四家都没副露".to_string()
+    } else {
+        melds.join(" · ")
+    };
+    // 河里：总数 + 每家最后一张。判断"这张生不生""谁在收什么"都靠它。
+    let river_total: usize = table.game.players.iter().map(|p| p.discards.len()).sum();
+    let last: Vec<String> = (0..4)
+        .filter_map(|s| {
+            let p = &table.game.players[s];
+            p.discards.last().map(|t| {
+                let name = SEAT_NAMES.get(s).copied().unwrap_or("那家");
+                format!("{name} {}", t.name())
+            })
+        })
+        .collect();
+    let river_line = if river_total == 0 {
+        "河里还没有牌".to_string()
+    } else {
+        format!("共 {river_total} 张 · 每家最后一张：{}", last.join(" / "))
+    };
     format!(
-        "牌墙剩 {} 张；{}；分差 {}（按你/老炮/苏苏/陈老师）",
+        "牌墙剩 {} 张；{}；分差 {}（按你/老炮/苏苏/陈老师）\n\
+         【副露】{melds_line}\n\
+         【河里】{river_line}",
         table.game.drawable(),
         listen,
         total
@@ -721,14 +776,20 @@ pub fn tick(
         let who = SEAT_NAMES.get(v.seat).copied().unwrap_or("那家");
         match &v.say {
             Some(t) => {
-                info!("判断[{who}] {} → 说「{t}」（{:.2}s）", v.event, v.secs);
+                info!(
+                    "判断[{who}] {} → 说「{t}」（理由：{}）（{:.2}s）",
+                    v.event, v.why, v.secs
+                );
                 let (seat, text, at, big) = (v.seat, t.clone(), v.at, v.big);
                 speech.speak_verdict(&table, seat, &text, at, big, now);
             }
             None => {
                 // **不说也要打**：用户 2026-11-25 "请在日志中打印 AI 的判断"。
                 // 只打"说了"的话，看不到的那一半就成了黑箱。
-                info!("判断[{who}] {} → 不说（{:.2}s）", v.event, v.secs);
+                info!(
+                    "判断[{who}] {} → 不说（理由：{}）（{:.2}s）",
+                    v.event, v.why, v.secs
+                );
             }
         }
     }

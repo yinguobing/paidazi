@@ -61,20 +61,15 @@ impl Facts {
             .seats
             .iter()
             .map(|s| {
-                let tail = {
-                    let mut tags = Vec::new();
-                    if s.declared {
-                        tags.push("报听".to_string());
-                    }
-                    if s.melds > 0 {
-                        tags.push(format!("碰杠 {} 副", s.melds));
-                    }
-                    tags.join(" · ")
-                };
-                if tail.is_empty() {
-                    s.name.to_string()
+                // 只写"报听 + 分数"。副露明细由调用方单独一行（【副露】）交代 ——
+                // 两边都写会重复占 token，而且格式不一致时模型要对齐两个来源。
+                let _ = s.melds;
+                if s.declared {
+                    format!("{}【报听】{:+}", s.name, s.score)
+                } else if s.score != 0 {
+                    format!("{}{:+}", s.name, s.score)
                 } else {
-                    format!("{}【{}】{:+}", s.name, tail, s.score)
+                    s.name.to_string()
                 }
             })
             .collect();
@@ -186,10 +181,7 @@ mod tests {
         let m = build_reply(&p, "老炮你别碰", &facts(), &["这张我要了".to_string()]);
         assert!(m.user.contains("老炮你别碰"), "玩家的话要进提示词");
         assert!(m.user.contains("领先"), "分差要说人话，不是四个数字");
-        assert!(
-            m.user.contains("老炮【报听 · 碰杠 1 副】"),
-            "报听状态要写进去"
-        );
+        assert!(m.user.contains("老炮【报听】"), "报听状态要写进去");
         assert!(m.user.contains("这张我要了"), "最近说过要防复读");
         assert!(m.system.contains("只说一句"));
     }

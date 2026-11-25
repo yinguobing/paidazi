@@ -1,31 +1,38 @@
-//! "此刻值不值得说一句" 的判断（实验版，只读）。
+//! "此刻要不要开口"的判断 —— 这一桌唯一的说话渠道。
 //!
-//! 背景（2026-11-24 用户）：现在的语音是"事件触发 + 各种节流 + 从池子里抽一句"，
-//! 结果密度可调、**相关性不可调**。要把它翻过来：由看得到局势的那一层判断
-//! "有没有值得说的话"，**沉默是默认**，长度跟内容走。
+//! 2026-11-25 用户："将要不要开口这件事完全交给 LLM。" 所以这里不再有任何
+//! 配额暗示（"一局只说三五次"、"距上次不到 10 秒别说"全部删除），也不在
+//! 外面做频率闸门。提示词负责两件事：
 //!
-//! 这个模块只负责两件事：拼提示词、解析回答。要不要真的发声、怎么和牌桌耦合，
-//! 由调用方决定 —— 第一版只记日志，不播音。
+//! 1. 把**桌上公开的事实**说清楚（这一手生不生、谁报了听、谁几副副露、河里什么情况）
+//! 2. 给一套**判断标准**，不给配额：什么算"非说不可"，什么只是复述
+//!
+//! 输出带一个 `why`：它为什么说 / 为什么不说。这个字段不进牌桌，只进日志 ——
+//! 没有它，调提示词就是盲调。
 
 use crate::persona::Persona;
 use crate::prompt::{Facts, Messages};
 
 /// 一句话最多多少个字。
 ///
-/// 不是"短评那把尺子"（那是 8/11），而是**牌桌上能说完的上限**：合成出来
-/// 超过 3 秒就会被掐断（`MAX_SECONDS`），实测 4.3 字/秒，12 字 ≈ 2.8 秒。
-/// 用户 2026-11-25："晚 2 秒说问题不大，太晚的不对" —— 一样，说一半更糟。
+/// **牌桌上能说完的上限**：合成出来超过 3 秒会被掐断（`MAX_SECONDS`），
+/// 实测 4.3 字/秒，12 字 ≈ 2.8 秒。说一半比不说更糟。
 pub const MAX_CHARS: usize = 12;
+
+/// 模型的回答。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Judged {
+    /// 要说的话（`None` = 不说）
+    pub say: Option<String>,
+    /// 为什么（≤8 字，只进日志）
+    pub why: String,
+}
 
 /// 拼"要不要说、说什么"的提示词。
 ///
-/// `event` 是刚发生的事（"3 号打出一张六筒"），`situation` 是额外态势
-/// （危险张数、谁在追分……），`recent` 是最近说过的话（防复读），
-/// `since` 是"距上一次开口多少秒"（`None` = 还没开过口）。
-///
-/// **节奏要交给它自己**：2026-11-25 实测，同一局里它想说 19 句、桌上只能容 6 句 ——
-/// 差的那 13 句是在外面被间隔挡掉的（挡掉的那几句和播出来的那几句一样无关紧要）。
-/// 与其在门口丢，不如把"你上一句才隔 3 秒"写进提示词，让它自己挑更值得的那一件。
+/// `event` 是刚发生的事（"苏苏打出一张六筒（河里此前 0 张，生张）"），
+/// `situation` 是额外态势（副露、河里、牌墙、报听、分差），
+/// `recent` 是最近真播出去的三句，`since` 是距上次开口多少秒（`None` = 还没开口）。
 pub fn build(
     p: &Persona,
     event: &str,
@@ -36,23 +43,24 @@ pub fn build(
 ) -> Messages {
     let system = format!(
         "{persona}\n\n你在一桌山西扣点子麻将上，和另外三个人打牌。\n\
-         现在给你**刚发生的一件事**和**当前局势**。你要判断：此刻有没有一句\
-         **值得说出口**的话。\n\n\
-         规则：\n\
-         1. **大多数时候没什么可说的**——那就返回空字符串。不要为了说话而说话。\
-            一整局里你大概只会开口三五次。\n\
-         2. 值得说的信号：有人冒险、有人听牌、牌墙见底、场面翻盘、有人做了反常的事、\
-            你想给对方施压/提醒/调侃。\n\
-         3. 不值得说：重复刚才说过的、只是复述规则、跟这张牌没有关系、\
-            或者只是在垫场（\"嗯\"\"啊\"）。**打风牌、打幺九是常规打法，\
-            不算胆量**，别拿它当话题。\n\
-         4. 如果要说：中文口语，像真的在牌桌上说；该长就长、该短就短，\
-            一般 5~10 个字，**最多 {max} 个字**。不许念牌名以外的解释，不许旁白。\n\
-         5. **同一件事只点评一次**：你刚才说过\"报听了\"这类话，就别换个牌名再说一遍；\
-            宁可不说。\n\
-         6. 如果距你上一次开口不到 10 秒，除非这件事**明显**比刚才那件更重要，\
-            否则别说（一场牌局里沉默不扣分）。\n\
-         7. 用 JSON 输出：{{\"say\": \"...\"}}；不说就输出 {{\"say\": \"\"}}。\n",
+         现在桌上刚发生一件事。你要判断：**此刻有没有一句非说不可的话**。\n\n\
+         判断标准 —— 下面三条里至少一条成立，才开口：\n\
+         1. **反常**：有人做了不合常理的决定（明显在冒险、明显在缩、被逼到墙角）。\n\
+         2. **局面变了**：报听、牌墙见底、一炮多响、分差翻盘 —— 这一手改变了谁的局面。\n\
+         3. **你知道一句有用的话**：提醒、施压、拆穿、调侃，而且这话对着**具体的人**说才有意义。\n\n\
+         不必开口的情形：\n\
+         - 只是复述刚发生的事（\"苏苏打了六筒\"不是话）\n\
+         - 跟这一手没关系，或者换谁来打都一样\n\
+         - 同一件事你已经点过一次\n\
+         - 只是为了填个安静\n\n\
+         说不说由你定 —— 觉得值得就说，觉得没话就别说。**没有「一局只能说几句」这回事。**\n\n\
+         落笔要求：\n\
+         - 中文口语，像真的在牌桌上说；一般 5~12 个字，**最多 {max} 个字**。\n\
+         - 只许用【刚发生】【桌上】【河里】里给过的牌名，不许自己编。\n\
+         - 不许念牌名以外的解释，不许旁白，不许括号和表情。\n\
+         - 【态势】里没人报听之前，不许提\"听\"\"等张\"\"点炮\"；报了听就可以聊。\n\n\
+         输出 JSON：{{\"say\": \"要说的话\", \"why\": \"不超过八个字的理由\"}}；\n\
+         不说就输出 {{\"say\": \"\", \"why\": \"为什么不说\"}}。\n",
         persona = p.prompt,
         max = MAX_CHARS,
     );
@@ -72,8 +80,8 @@ pub fn build(
     let user = format!(
         "【这一局】第 {round} 局 · {circle} · 庄家 {dealer} · 牌墙剩 {wall} 张\n\
          【桌上】{table_line}\n\
-         【刚发生】{event}\n\
          【态势】{situation}\n\
+         【刚发生】{event}\n\
          【最近说过】{recent_line}\n\
          【节奏】{since_line}\n\
          【你】{you}",
@@ -82,8 +90,8 @@ pub fn build(
         dealer = f.dealer,
         wall = f.wall,
         table_line = f.table_line(),
-        event = event,
         situation = situation,
+        event = event,
         recent_line = recent_line,
         since_line = since_line,
         you = p.name,
@@ -91,22 +99,41 @@ pub fn build(
     Messages { system, user }
 }
 
-/// 从模型回答里取出 `say`。空字符串/缺失 = 不说。
-pub fn parse(raw: &str) -> Option<String> {
-    let v: serde_json::Value = serde_json::from_str(raw.trim()).ok()?;
-    let say = v.get("say")?.as_str()?.trim().to_string();
+/// 从模型回答里取出 `say` 和 `why`。空字符串/缺失 = 不说。
+pub fn parse(raw: &str) -> Judged {
+    let v: serde_json::Value = match serde_json::from_str(raw.trim()) {
+        Ok(v) => v,
+        Err(_) => return Judged::default(),
+    };
+    let why = v
+        .get("why")
+        .and_then(|w| w.as_str())
+        .unwrap_or("")
+        .trim()
+        .chars()
+        .take(16)
+        .collect::<String>();
+    let say = v
+        .get("say")
+        .and_then(|s| s.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
     if say.is_empty() {
-        return None;
+        return Judged { say: None, why };
     }
     let cut = clamp(&say);
-    (!cut.is_empty()).then_some(cut)
+    Judged {
+        say: (!cut.is_empty()).then_some(cut),
+        why,
+    }
 }
 
 /// 超长的句子**在标点处断开**：宁可少说半句，也不说半截话。
 ///
 /// 2026-11-25 实测的反例：`苏苏听牌还打白板，胆子不` —— 硬截 12 个字，
 /// 最后一个词断在半路。模型偶尔写超，这不是"短一点"的问题：这句本身不成立了。
-/// 断不出一个像样的句子就干脆不说（沉默是默认）。
+/// 断不出一个像样的句子就干脆不说。
 fn clamp(say: &str) -> String {
     let chars: Vec<char> = say.chars().collect();
     if chars.len() <= MAX_CHARS {
@@ -145,17 +172,29 @@ mod tests {
 
     #[test]
     fn 空字符串就是不说话() {
-        assert_eq!(parse(r#"{"say": ""}"#), None);
-        assert_eq!(parse(r#"{"say": "   "}"#), None);
-        assert_eq!(parse("不是 json"), None);
+        assert_eq!(parse(r#"{"say": ""}"#).say, None);
+        assert_eq!(parse(r#"{"say": "   "}"#).say, None);
+        assert_eq!(parse("不是 json").say, None);
     }
 
     #[test]
     fn 说出来就留下() {
         assert_eq!(
-            parse(r#"{"say": "这巡还敢打生张"}"#),
+            parse(r#"{"say": "这巡还敢打生张"}"#).say,
             Some("这巡还敢打生张".into())
         );
+    }
+
+    /// `why` 只进日志，但它必须能读出来 —— 没有它，调提示词就是盲调。
+    #[test]
+    fn 理由也读出来() {
+        let v = parse(r#"{"say": "", "why": "普通一手，没话说"}"#);
+        assert_eq!(v.say, None);
+        assert_eq!(v.why, "普通一手，没话说");
+        let v = parse(r#"{"say": "这张敢打", "why": "生张+刚报听"}"#);
+        assert_eq!(v.why, "生张+刚报听");
+        // 没给理由也不许炸
+        assert_eq!(parse(r#"{"say": "要"}"#).why, "");
     }
 
     #[test]
@@ -163,20 +202,24 @@ mod tests {
         // 断在第一个逗号上：7 个字，一句完整的话
         let long = "这一手打得漂亮，可惜点炮了，你说是不是";
         assert_eq!(
-            parse(&format!(r#"{{"say": "{long}"}}"#)).unwrap(),
+            parse(&format!(r#"{{"say": "{long}"}}"#)).say.unwrap(),
             "这一手打得漂亮"
         );
         // 长句里没有标点可断：不说，而不是说半截
         let wall = "啊".repeat(60);
-        assert_eq!(parse(&format!(r#"{{"say": "{wall}"}}"#)), None);
+        assert_eq!(parse(&format!(r#"{{"say": "{wall}"}}"#)).say, None);
         // 刚好放得下：原样保留
         let fit = "十一个字的一句话啊啊啊啊";
         assert_eq!(fit.chars().count(), MAX_CHARS, "这条用例要正好卡上线");
-        assert_eq!(parse(&format!(r#"{{"say": "{fit}"}}"#)).unwrap(), fit);
+        assert_eq!(parse(&format!(r#"{{"say": "{fit}"}}"#)).say.unwrap(), fit);
     }
 
+    /// 提示词里要有事件、态势、判断框架，且**不许再写配额**。
+    ///
+    /// 用户 2026-11-25："将要不要开口这件事完全交给 LLM。" —— "一局三五次"
+    /// "距上次不到 10 秒别说"这种话就是在替它定频率，必须清掉。
     #[test]
-    fn 提示词里有事件和态势_且要求可以不说() {
+    fn 提示词给了判断框架但不给配额() {
         let p = Persona::of(1).unwrap();
         let m = build(
             &p,
@@ -188,7 +231,12 @@ mod tests {
         );
         assert!(m.user.contains("六筒"));
         assert!(m.user.contains("2 号已报听"));
-        assert!(m.system.contains("空字符串"), "必须把'不说'写成正解");
-        assert!(m.system.contains("大多数时候没什么可说的"));
+        assert!(m.system.contains("非说不可"), "要有判断标准");
+        assert!(m.system.contains("反常"));
+        assert!(m.system.contains("局面变了"));
+        assert!(m.system.contains("\"why\""), "要它给出理由");
+        for banned in ["三五次", "10 秒", "沉默不扣分"] {
+            assert!(!m.system.contains(banned), "配额暗示还在：{banned}");
+        }
     }
 }
