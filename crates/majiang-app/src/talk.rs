@@ -121,7 +121,7 @@ impl Judge {
                                 .join("\n")
                         );
                     }
-                    let t = std::time::Instant::now();
+                    let sent = std::time::Instant::now();
                     let (raw, judged) = match http.chat(&msgs) {
                         Ok(raw) => {
                             let judged = majiang_talk::judge::parse(&raw);
@@ -132,6 +132,13 @@ impl Judge {
                             (String::new(), majiang_talk::judge::Judged::default())
                         }
                     };
+                    // 解析失败/空回答：把原文留下来。不然"答得飞快、理由还是空的"
+                    // 这种行只能猜 —— 是它真没说，还是 JSON 被 max_tokens 切断了。
+                    if judged.say.is_none() && judged.why.is_empty() && !raw.trim().is_empty() {
+                        let peek: String =
+                            raw.trim().replace('\n', " ").chars().take(120).collect();
+                        info!("原文 #{id}  {peek}");
+                    }
                     let verdict = Verdict {
                         id,
                         seat,
@@ -142,7 +149,7 @@ impl Judge {
                         say: judged.say,
                         why: judged.why,
                         chars: judged.chars,
-                        secs: t.elapsed().as_secs_f64(),
+                        secs: sent.elapsed().as_secs_f64(),
                     };
                     if back.send(verdict).is_err() {
                         break;
@@ -977,6 +984,7 @@ pub fn reply_seat(table: &Table) -> usize {
 /// 每帧：判断器的回答 → 合成 → 播；收回来的音频 → 播；3 秒到点 → 掐。
 #[allow(clippy::too_many_arguments)]
 pub fn tick(
+    state: Res<State<crate::AppState>>,
     mut commands: Commands,
     time: Res<Time>,
     mut table: ResMut<Table>,
@@ -1001,8 +1009,14 @@ pub fn tick(
             w.bump();
         }
     }
+    // 只在牌桌上说话：主菜单后面也挂着一张桌子（还有自动开的一局），
+    // 以前一启动就在菜单里自报"本局开始"，人还没坐下来。
+    let at_table = *state.get() == crate::AppState::Play;
     // 一局两条：开始问一次【开局】，打完问一次【结算】。
-    if speech.opening_pending && speech.ask_judge(&table, Stage::Opening, "本局开始", now) {
+    if at_table
+        && speech.opening_pending
+        && speech.ask_judge(&table, Stage::Opening, "本局开始", now)
+    {
         speech.opening_pending = false;
     }
     if crate::tuning::tuning().trace && table.game.log.len() != speech.log_cursor {
@@ -1012,9 +1026,12 @@ pub fn tick(
             speech.log_cursor
         );
     }
-    confirm(&mut speech, &table, now);
+    if at_table {
+        confirm(&mut speech, &table, now);
+    }
     // 结算：问出去才算数 —— 判断器忙（上一手还在飞）就下一帧再来，别把这一条吞了。
-    if table.game.result.is_some()
+    if at_table
+        && table.game.result.is_some()
         && !speech.settled
         && speech.ask_judge(&table, Stage::Settle, "本局结束", now)
     {
@@ -1674,6 +1691,7 @@ mod tests {
 
         let mut world = World::new();
         world.insert_resource(Time::<()>::default());
+        world.insert_resource(State::new(crate::AppState::Play));
         world.insert_resource(table());
         world.insert_resource(Mix::default());
         world.insert_resource(Assets::<AudioSource>::default());
