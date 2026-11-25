@@ -735,7 +735,7 @@ pub fn page_items(page: u8) -> Vec<(&'static str, MenuAct)> {
             ("牌搭子说话", MenuAct::TalkCycle),
             ("说话密度", MenuAct::TalkDensityCycle),
             ("台词字幕", MenuAct::SubtitleCycle),
-            ("出牌短评", MenuAct::RemarkCycle),
+            ("搭子闲聊", MenuAct::RemarkCycle),
             ("听牌提示", MenuAct::HintCycle),
             ("帧率上限", MenuAct::FpsCycle),
             ("显示模式", MenuAct::DisplayCycle),
@@ -1127,7 +1127,7 @@ pub fn setting_explain(act: MenuAct) -> &'static str {
         }
         MenuAct::TalkDensityCycle => "少 = 一局三句，中 = 八句，多 = 十六句",
         MenuAct::SubtitleCycle => "台词配字幕（念牌音不加）",
-        MenuAct::RemarkCycle => "出牌点评（生张/安全牌/见底）——测试时可以关掉",
+        MenuAct::RemarkCycle => "关掉后只报牌和结算：口癖/关心/数墙/点评都不说",
         MenuAct::Volume(4) => "牌搭子说话那一路，跟牌声、念牌分开调",
         MenuAct::ResetAll => "把上面这些恢复成出厂值",
         _ => "↑↓ 选择 · ←→ 调值 · Enter 确认 · Esc 返回",

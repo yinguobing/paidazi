@@ -811,6 +811,16 @@ impl Speech {
         if self.mode == Mode::Off {
             return false;
         }
+        // **闲聊总开关**：关掉之后只留"牌局信息"（结算、一包三）。
+        // 口癖（tic）、关心（care）、数墙（calc）、开局（open）、抱怨（moan）、
+        // 答话（ack）、被碰/报听（hit/listen）、出牌点评（danger/safe/late）全部静音；
+        // 碰/杠/胡/报听这些事件句不走这里（走节拍），不受影响。
+        //
+        // 用户 2026-11-25："我已关闭短评，AI 还在讲'喝口水吧''这可咋整'" ——
+        // 那两句一个来自 care、一个来自 tic，以前不受开关管。
+        if !self.remarks_on && !matches!(key, "settle" | "bao") {
+            return false;
+        }
         if !self.join_cluster(now, big) {
             return false;
         }

@@ -3253,7 +3253,7 @@ dependencies = [
 
 [[package]]
 name = "majiang-ai"
-version = "0.11.9"
+version = "0.11.10"
 dependencies = [
  "majiang-core",
  "serde_json",
@@ -3261,7 +3261,7 @@ dependencies = [
 
 [[package]]
 name = "majiang-app"
-version = "0.11.9"
+version = "0.11.10"
 dependencies = [
  "ab_glyph",
  "bevy",
@@ -3278,7 +3278,7 @@ dependencies = [
 
 [[package]]
 name = "majiang-core"
-version = "0.11.9"
+version = "0.11.10"
 dependencies = [
  "serde",
  "serde_json",
@@ -3287,7 +3287,7 @@ dependencies = [
 
 [[package]]
 name = "majiang-talk"
-version = "0.11.9"
+version = "0.11.10"
 dependencies = [
  "majiang-core",
  "serde_json",
