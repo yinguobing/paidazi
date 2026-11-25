@@ -148,6 +148,13 @@ pub struct Speech {
     playing: Option<Playing>,
     /// 场景代次：换了局就清台（`Table::scene`）
     scene: u32,
+    /// 第一次看到世界了吗。
+    ///
+    /// **开局那一帧不许把历史事件当新闻**：菜单里 `Table` 还留着上一局的
+    /// 日志（或者从存档接着打），而新建的 `Speech` 游标是 0 —— 于是整局
+    /// 29 条旧事件在第一帧一起涌进判断器，日志刷成一片「跳问：…（判断器在忙）」。
+    /// 2026-11-25 用户："一打开游戏就出一堆日志"。
+    primed: bool,
     log_cursor: usize,
     /// `MJ3D_TALK_LOG=1`：每件事打一行（验收用）
     log: bool,
@@ -243,6 +250,7 @@ impl Speech {
             fired: Vec::new(),
             playing: None,
             scene: 0,
+            primed: false,
             log_cursor: 0,
             log: crate::tuning::env_string("MJ3D_TALK_LOG") == "1",
             deadwall_seen: false,
@@ -663,6 +671,12 @@ pub fn tick(
     mut ambience: Option<ResMut<crate::ambience::Ambience>>,
 ) {
     let now = time.elapsed_secs() as f64;
+    // 第一次睁眼：把桌上**已经发生**的事记成"看过了"，不问。
+    if !speech.primed {
+        speech.primed = true;
+        speech.scene = table.scene;
+        speech.log_cursor = table.game.log.len();
+    }
     // 换局清台：上一局的话不许漏到新局
     if table.scene != speech.scene {
         speech.scene = table.scene;
@@ -1075,7 +1089,7 @@ pub fn sync_settings(
         return;
     }
     *last = prefs.0;
-    warn!(
+    info!(
         "设置同步：说话={} 字幕={:?} 密度={:?}",
         prefs.0.talk.map(|m| m.name()).unwrap_or("默认"),
         prefs.0.subtitles,
@@ -1264,6 +1278,44 @@ mod tests {
         s.speak_verdict(&t, 1, "这手牌打得糙", 100.0, false, 100.2);
         assert_eq!(s.judge_lines, 0);
         assert!(s.fired.is_empty());
+    }
+
+    /// **开局那一帧不许把历史事件当新闻**。
+    ///
+    /// 2026-11-25 用户："一打开游戏就出一堆日志" —— 菜单里 `Table` 还留着上一局
+    /// 的日志，新建的 `Speech` 游标是 0，第一帧 29 条旧事件一起涌进判断器。
+    #[test]
+    fn 开局不重放历史事件() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        let mut t = table();
+        // 桌上已有的历史（上一局打过的牌）
+        for seat in 0..4 {
+            t.game.log.push(majiang_core::engine::Event {
+                kind: majiang_core::engine::EventKind::Discard,
+                seat: Some(seat),
+                tile: Some(majiang_core::tile::Tile::new(seat as u8)),
+                self_draw: false,
+                replacement: false,
+                kong_kind: None,
+                from: None,
+                reason: None,
+            });
+        }
+        let n = t.game.log.len();
+
+        let mut world = World::new();
+        world.insert_resource(Time::<()>::default());
+        world.insert_resource(t);
+        world.insert_resource(Mix::default());
+        world.insert_resource(Assets::<AudioSource>::default());
+        world.insert_resource(pitched(Mode::Live));
+        world.run_system_once(tick).unwrap();
+
+        let speech = world.resource::<Speech>();
+        assert_eq!(speech.log_cursor, n, "历史事件要当场记成\"看过了\"");
+        assert_eq!(speech.judge_ask_at, 0.0, "一条都不许问");
+        assert!(speech.fired.is_empty());
     }
 
     /// **说不了的时候不问** —— 日志里「判断 → 说」必须等于「说了」。
