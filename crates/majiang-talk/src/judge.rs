@@ -80,6 +80,11 @@ pub struct Judged {
     pub on: Option<usize>,
     /// 为什么（≤8 字，只进日志）
     pub why: String,
+    /// 模型这一轮写了多少字（**裁剪之前**）。
+    ///
+    /// 2026-11-25 用户："先看看 LLM 倾向输出多少字。" 提示词里已经不写字数上限，
+    /// 那就得把原始长度记进日志 —— 否则只能看到被裁过的结果，量不出倾向。
+    pub chars: usize,
 }
 
 /// 牌桌消息的三个阶段 —— 一条消息只答一个阶段的问题。
@@ -116,16 +121,12 @@ const TABLE: &str = "\
 ///
 /// 「最多 12 个字」不是风格要求，是 TTS 的 3 秒天花板（`MAX_SECONDS`）：
 /// 实测 4.3 字/秒，超了会被掐成半截话，比不说更糟。
-/// 落笔要求：用户原话，只多一条物理上限、一句"摊牌后没有底牌"。
+/// 落笔要求：用户原话，一个字不改。
 ///
-/// - 「最多 12 个字」不是风格要求，是 TTS 的 3 秒天花板（`MAX_SECONDS`）：
-///   实测 4.3 字/秒，超了会被掐成半截话，比不说更糟。
-/// - 结算不让换 system（2026-11-25 用户："system prompt 是统一的。不要在结算时做
-///   system prompt 的替换工作。"），所以"摊牌以后没底牌可藏"这句写在这里一次，
-///   三个阶段共用。
+/// 2026-11-25 用户："按照我写的来，不要擅自修改。"**不加字数限制** —— 正在量
+/// "模型自己想写多长"，裁多少由 `MAX_CHARS` 那一层管（它只负责能不能念完）。
 const WRITE: &str = "\
-当你收到消息后，你可以选择说一句话或者不说。如果要说，记得不要泄露自己的底牌（打完了大家摊牌，那就没底牌可藏了），语言要简短，有幽默感就更好了。
-（一句话最多 12 个字：念不完会被掐掉，成了半截话。）";
+当你收到消息后，你可以选择说一句话或者不说。如果要说，记得不要泄露自己的底牌。当牌局结束后，大家摊牌，此时可以评论自己底牌。语言要简短，有幽默感就更好了。";
 
 /// 收尾：怎么输出。
 const JSON_LINE: &str = "输出JSON：{\"say\": \"要说的话\", \"why\": \"简短的理由\"}；不说就输出 {\"say\": \"\", \"why\": \"为什么不说\"}。\n\n玩得开心！";
@@ -180,13 +181,16 @@ pub fn parse(raw: &str) -> Judged {
             say: None,
             on: None,
             why,
+            chars: 0,
         };
     }
+    let chars = say.chars().count();
     let cut = clamp(&say);
     Judged {
         say: (!cut.is_empty()).then_some(cut),
         on,
         why,
+        chars,
     }
 }
 
@@ -259,6 +263,12 @@ mod tests {
         // 长句里没有标点可断：不说，而不是说半截
         let wall = "啊".repeat(60);
         assert_eq!(parse(&format!(r#"{{"say": "{wall}"}}"#)).say, None);
+        // 原始长度要留下：提示词里已经没有字数限制，全靠这个数量"它想写多长"
+        let v = parse(&format!(r#"{{"say": "{long}"}}"#));
+        assert_eq!(v.chars, long.chars().count(), "裁之前多长就记多长");
+        assert!(v.say.unwrap().chars().count() < v.chars);
+        assert_eq!(parse(r#"{"say":"要"}"#).chars, 1);
+        assert_eq!(parse(r#"{"say":""}"#).chars, 0);
         // 刚好放得下：原样保留
         let fit = "十一个字的一句话啊啊啊啊";
         assert_eq!(fit.chars().count(), MAX_CHARS, "这条用例要正好卡上线");
@@ -316,8 +326,13 @@ mod tests {
         {
             assert!(settle.system.contains(what), "格式说明缺 {what}");
         }
-        // 底牌：行牌时藏着，摊牌后没得藏 —— 一句话说清两件事
-        assert!(settle.system.contains("不要泄露自己的底牌"));
-        assert!(settle.system.contains("摊牌，那就没底牌可藏了"));
+        // 底牌：用户原话，一个字不改
+        assert!(
+            settle
+                .system
+                .contains("记得不要泄露自己的底牌。当牌局结束后，大家摊牌，此时可以评论自己底牌。")
+        );
+        // 提示词里**不许**出现字数限制：正在量模型自己想写多长
+        assert!(!settle.system.contains("12 个字"), "还没到加字数限制的时候");
     }
 }

@@ -53,6 +53,8 @@ struct Verdict {
     raw: String,
     say: Option<String>,
     why: String,
+    /// 模型这一轮写了多少字（裁剪之前；提示词里不写字数上限了，量倾向用）
+    chars: usize,
     secs: f64,
 }
 
@@ -135,6 +137,7 @@ impl Judge {
                         raw,
                         say: judged.say,
                         why: judged.why,
+                        chars: judged.chars,
                         secs: t.elapsed().as_secs_f64(),
                     };
                     if back.send(verdict).is_err() {
@@ -1026,16 +1029,28 @@ pub fn tick(
         match &v.say {
             Some(t) => {
                 info!(
-                    "判断[{who}] {event_line} → 说「{t}」（理由：{}）（{:.2}s）",
-                    v.why, v.secs
+                    "判断[{who}] {event_line} → 说「{t}」（{} 字，裁成 {} 字）（理由：{}）（{:.2}s）",
+                    v.chars,
+                    t.chars().count(),
+                    v.why,
+                    v.secs
                 );
                 speech.speak_verdict(&table, &v, now);
             }
             None => {
-                info!(
-                    "判断[{who}] {event_line} → 不说（理由：{}）（{:.2}s）",
-                    v.why, v.secs
-                );
+                // 写了但被裁没了（超过 12 字、前 12 字里又没标点）—— 这也要记账，
+                // 否则"量它想写多长"这件事就成了瞎子摸象。
+                if v.chars > 0 {
+                    info!(
+                        "判断[{who}] {event_line} → 写了 {} 字，太长没说（理由：{}）（{:.2}s）",
+                        v.chars, v.why, v.secs
+                    );
+                } else {
+                    info!(
+                        "判断[{who}] {event_line} → 不说（理由：{}）（{:.2}s）",
+                        v.why, v.secs
+                    );
+                }
             }
         }
     }
@@ -1669,6 +1684,7 @@ mod tests {
                 raw: String::new(),
                 say: Some("这张我要了".to_string()),
                 why: String::new(),
+                chars: 5,
                 secs: 0.0,
             };
             speech.speak_verdict(&t, &v, 0.0);
