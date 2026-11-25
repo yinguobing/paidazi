@@ -507,12 +507,20 @@ pub fn predict(
     };
     let at = now + delay as f64;
     if !speech.allowed(at) {
+        let (gap, budget) = speech.density.budget();
         if speech.log {
-            info!(
-                "节拍 {kind:?} seat={seat} 被密度压住（已说 {}/{}）",
-                speech.said,
-                speech.density.budget().1
-            );
+            if speech.said >= budget {
+                info!(
+                    "节拍 {kind:?} seat={seat} 被**额度**压住（已说 {}/{}）",
+                    speech.said, budget
+                );
+            } else {
+                info!(
+                    "节拍 {kind:?} seat={seat} 被**间隔**压住（距上一句 {:.2}s < {gap:.1}s，额度 {}/{budget}）",
+                    at - speech.last_at,
+                    speech.said
+                );
+            }
         }
         return;
     }
