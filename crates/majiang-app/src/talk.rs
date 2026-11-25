@@ -25,10 +25,10 @@ use std::collections::VecDeque;
 use bevy::audio::{AudioSink, PlaybackSettings, Volume};
 use bevy::prelude::*;
 
-use majiang_core::engine::EventKind;
 use majiang_core::meld::MeldKind;
 use majiang_core::tile::Tile;
 use majiang_talk::beat::{Beat, BeatKind};
+use majiang_talk::judge::Stage;
 use majiang_talk::persona::Persona;
 use majiang_talk::prompt::{Facts, SeatFact, Turn};
 use majiang_talk::worker::{Job, Talk};
@@ -190,8 +190,16 @@ pub struct Speech {
     log_cursor: usize,
     /// `MJ3D_TALK_LOG=1`
     log: bool,
-    /// 这一局的荒庄问过了吗
-    deadwall_seen: bool,
+    /// 这一局的开局消息发过没有（一局一条，就是历史的第一条）
+    opening_pending: bool,
+    /// 这一局的结算消息问过没有（一局一条，在最后）
+    settled: bool,
+    /// 上一局怎么收的场（下一局【开局】要说给它们听）
+    last_round: String,
+    /// 上一次发出去的副露数（变了才在下一步消息里补一句）
+    seen_melds: [usize; 4],
+    /// 上一次发出去的报听状态（同上）
+    seen_declared: [bool; 4],
     /// 上一句真正播完的时刻
     last_line_end: f64,
     /// 音频回来了、但要等反应间隔：先压着
@@ -293,7 +301,11 @@ impl Speech {
             primed: false,
             log_cursor: 0,
             log: crate::tuning::env_string("MJ3D_TALK_LOG") == "1",
-            deadwall_seen: false,
+            opening_pending: false,
+            settled: false,
+            last_round: "无，本将第一局".to_string(),
+            seen_melds: [0; 4],
+            seen_declared: [false; 4],
             last_line_end: 0.0,
             held: None,
             judge_ask_at: 0.0,
@@ -305,6 +317,25 @@ impl Speech {
                 .ok()
                 .map(|_| ("老炮：三缺一，来啦".to_string(), f64::MAX)),
         }
+    }
+
+    /// 换了一局：把这一局的账全清了。
+    ///
+    /// 2026-11-25 用户："每一局结束后，上一局的 message 要清空。所以给 LLM 的请求
+    /// 有上限，不会无限膨胀。" 所以历史一局一清，新的一局从【开局】重新起步 ——
+    /// 一整局的 60~70 条就是天花板，打得再久也不会撞上下文。
+    fn restart(&mut self) {
+        self.fired.clear();
+        self.playing = None;
+        self.log_cursor = 0;
+        self.opening_pending = true;
+        self.settled = false;
+        self.seen_melds = [0; 4];
+        self.seen_declared = [false; 4];
+        self.judge_lines = 0;
+        self.judge_ask_at = 0.0;
+        self.histories = std::array::from_fn(|_| Vec::new());
+        self.judging = false;
     }
 
     /// 现在不能问判断器的原因（`None` = 可以问）。
@@ -330,40 +361,96 @@ impl Speech {
     }
 
     /// 把一件事交给判断器。
-    fn ask_judge(&mut self, table: &Table, event: &str, at: f64) {
+    ///
+    /// `stage` 决定这一问给什么消息：一局一条的【开局】/【结算】，或者行牌中的一步。
+    fn ask_judge(&mut self, table: &Table, stage: Stage, event: &str, at: f64) -> bool {
         if let Some(why) = self.judge_holdoff(at) {
             if self.mode != Mode::Off {
                 info!("跳问：{event}（{why}）");
             }
-            return;
+            return false;
         }
         let Some(seat) = self.talking else {
-            return;
+            return false;
         };
         let Some(persona) = Persona::of(seat) else {
-            return;
+            return false;
         };
         let Some(j) = &self.judge else {
-            return;
+            return false;
+        };
+        // 增量：这一步之前没发出去的变化（被跳过的碰/杠/报听）在这里补上，
+        // 免得模型对不上账。问不成之前不许记账 —— 否则变化就丢了。
+        let (also, melds, declared) = match stage {
+            Stage::Step => {
+                let (text, m, d) = self.catch_up(table);
+                (text, m, d)
+            }
+            Stage::Opening | Stage::Settle => (String::new(), self.seen_melds, self.seen_declared),
         };
         let rules = majiang_talk::judge::rules_text(&table.game.rules);
-        let snapshot = snapshot(table, seat, event);
-        let msgs =
-            majiang_talk::judge::build(&persona, snapshot.clone(), &rules, &self.histories[seat]);
-        match j.tx.try_send((seat, event.to_string(), snapshot, at, msgs)) {
+        let user = match stage {
+            Stage::Opening => opening(table, seat, &self.last_round),
+            Stage::Step => step(table, seat, event, &also),
+            Stage::Settle => {
+                self.last_round = last_round_text(table);
+                settle(table, seat)
+            }
+        };
+        let msgs = majiang_talk::judge::build(
+            &persona,
+            stage,
+            user.clone(),
+            &rules,
+            &self.histories[seat],
+        );
+        match j.tx.try_send((seat, event.to_string(), user, at, msgs)) {
             Ok(()) => {
                 self.judge_ask_at = at;
                 self.judging = true;
+                self.seen_melds = melds;
+                self.seen_declared = declared;
+                true
             }
             Err(std::sync::mpsc::TrySendError::Full(_)) => {
                 if crate::tuning::tuning().trace {
                     info!("判断器在忙，跳问：{event}");
                 }
+                false
             }
             Err(std::sync::mpsc::TrySendError::Disconnected(_)) => {
                 warn!("判断线程没了：这一局不再判定");
+                false
             }
         }
+    }
+
+    /// 上次发出去之后，桌上多了哪些副露、谁报了听。
+    ///
+    /// 返回 `(要说的话, 新的副露数, 新的报听状态)`。纯函数：不记账，
+    /// 由 `ask_judge` 在真的问出去以后才记。
+    fn catch_up(&self, table: &Table) -> (String, [usize; 4], [bool; 4]) {
+        let mut items: Vec<String> = Vec::new();
+        for s in 0..4 {
+            let p = &table.game.players[s];
+            if p.declared && !self.seen_declared[s] {
+                items.push(format!("{}报听", judge_name(s)));
+            }
+            if p.melds.len() > self.seen_melds[s] {
+                for m in &p.melds[self.seen_melds[s].min(p.melds.len())..] {
+                    let what = match m.kind {
+                        MeldKind::Pong => format!("碰{}", m.tile.name()),
+                        MeldKind::Kong => format!("杠{}", m.tile.name()),
+                        MeldKind::Added => format!("补杠{}", m.tile.name()),
+                        MeldKind::Ankong => format!("暗杠{}", m.tile.name()),
+                    };
+                    items.push(format!("{}{what}", judge_name(s)));
+                }
+            }
+        }
+        let melds: [usize; 4] = std::array::from_fn(|i| table.game.players[i].melds.len());
+        let declared: [bool; 4] = std::array::from_fn(|i| table.game.players[i].declared);
+        (items.join("、"), melds, declared)
     }
 
     /// 判断器说了一句 —— 交给后台合成。
@@ -503,30 +590,32 @@ pub fn toggle_mute(
 // --- 采集 -------------------------------------------------------------
 
 /// 事件落地：每一件事都问一次判断器。
+///
+/// 一局打完以后就不问事件了 —— 那一下由【结算】一次说完（见 `tick`）。
 pub fn confirm(speech: &mut Speech, table: &Table, now: f64) {
     let log = &table.game.log;
     if log.len() < speech.log_cursor {
         // 换局：游标倒退 = 日志从头开始了
-        speech.log_cursor = 0;
-        speech.deadwall_seen = false;
-        speech.judge_lines = 0;
-        speech.judge_ask_at = 0.0;
-        speech.histories = std::array::from_fn(|_| Vec::new());
-        speech.judging = false;
+        speech.restart();
+    }
+    if table.game.result.is_some() {
+        // 结算已经落地：剩下的事件（胡牌 / 荒庄）由【结算】一条说完
+        speech.log_cursor = log.len();
+        return;
     }
     if log.len() <= speech.log_cursor {
         return;
     }
+    if speech.opening_pending {
+        // 【开局】还没发出去：这一刻桌上的东西都会写进【开局】（起手牌、牌河），
+        // 不能再一件件重发一遍。游标跟着走，别攒着。
+        speech.log_cursor = log.len();
+        return;
+    }
     for ev in &log[speech.log_cursor..] {
-        // 荒庄那一条**没有座位**，所以放在 `seat` 判空之前。
-        if ev.kind == EventKind::End && ev.reason == Some("荒庄") && !speech.deadwall_seen {
-            speech.deadwall_seen = true;
-            speech.ask_judge(table, "牌墙摸完了，荒庄", now);
-            continue;
-        }
         let Some(seat) = ev.seat else { continue };
         if let Some(text) = event_line(table, ev, seat) {
-            speech.ask_judge(table, &text, now);
+            speech.ask_judge(table, Stage::Step, &text, now);
         }
     }
     speech.log_cursor = log.len();
@@ -571,72 +660,229 @@ fn event_line(table: &Table, ev: &majiang_core::engine::Event, seat: usize) -> O
     Some(line)
 }
 
-/// 这一手发给 LLM 的牌桌快照（`user` 消息，`name="牌桌"`）。
-fn snapshot(table: &Table, seat: usize, event: &str) -> String {
-    let f = facts(table);
-    format!(
-        "【这一局】第 {} 局 · {} · 庄家 {} · 牌墙剩 {} 张\n\
-         【桌上】{}\n\
-         【态势】{}\n\
-         【副露】{}\n\
-         【河里】{}\n\
-         【我的牌】{}\n\
-         【刚发生】{}",
-        f.round,
-        f.circle,
-        f.seats.get(f.dealer).map(|s| s.name).unwrap_or("?"),
-        f.wall,
-        f.table_line(),
-        listen_line(table),
-        melds_line(table),
-        river_line(table),
-        hand_text(table, seat),
-        event,
-    )
-}
-
-/// 自己的手牌（听口不许说出来，见 prompt 里的落笔要求）。
-fn hand_text(table: &Table, seat: usize) -> String {
-    let hand = &table.game.players[seat].hand;
-    let mut names = Vec::new();
-    for id in 0..34u8 {
-        for _ in 0..hand[id as usize] {
-            names.push(Tile::new(id).name());
+/// 紧凑写法：`万 1559 · 筒 2357 · 条 1279 · 字 西西`，空的花色不写。
+///
+/// 2026-11-25 用户："牌河、手牌我们需要一个精简的表达方式，现在一条一条列出字符冗余。"
+/// 一个字一张牌，同一个数字出现几次就是几张 —— 信息一点不丢，字符少一半以上。
+fn compact(counts: &[u8; 34]) -> String {
+    const HONORS: [char; 7] = ['东', '南', '西', '北', '中', '发', '白'];
+    let mut groups: Vec<String> = Vec::new();
+    for (base, suit) in [(0usize, '万'), (9, '筒'), (18, '条')] {
+        let mut digits = String::new();
+        for (rank, n) in counts[base..base + 9].iter().enumerate() {
+            for _ in 0..*n {
+                digits.push(char::from(b'1' + rank as u8));
+            }
+        }
+        if !digits.is_empty() {
+            groups.push(format!("{suit} {digits}"));
         }
     }
-    format!("{}（{} 张）", names.join(" "), names.len())
+    let mut honors = String::new();
+    for (i, ch) in HONORS.iter().enumerate() {
+        for _ in 0..counts[27 + i] {
+            honors.push(*ch);
+        }
+    }
+    if !honors.is_empty() {
+        groups.push(format!("字 {honors}"));
+    }
+    if groups.is_empty() {
+        "（空）".to_string()
+    } else {
+        groups.join(" · ")
+    }
 }
 
-fn listen_line(table: &Table) -> String {
-    let declared: Vec<String> = (0..4)
-        .filter(|s| table.game.players[*s].declared)
-        .map(|s| judge_name(s).to_string())
-        .collect();
-    let listen = if declared.is_empty() {
-        "没人报听".to_string()
-    } else {
-        format!("{} 已报听", declared.join("、"))
-    };
+/// 一张牌的紧凑写法（听口用）：`4条` / `东`。
+fn compact_tile(t: Tile) -> String {
+    const HONORS: [char; 7] = ['东', '南', '西', '北', '中', '发', '白'];
+    match t.suit() {
+        majiang_core::tile::Suit::Honor => HONORS[t.id() - 27].to_string(),
+        _ => {
+            let suit = ['万', '筒', '条'][t.id() / 9];
+            format!("{}{suit}", t.rank())
+        }
+    }
+}
+
+/// 一堆牌按 34 种数一数。
+fn counts_of(tiles: &[Tile]) -> [u8; 34] {
+    let mut c = [0u8; 34];
+    for t in tiles {
+        c[t.id()] += 1;
+    }
+    c
+}
+
+/// 这一手的牌河：`玩家 万 9 筒 1 条 347 字 东南 · 老炮 …`。
+fn river_compact(table: &Table) -> String {
+    let total: usize = table.game.players.iter().map(|p| p.discards.len()).sum();
+    if total == 0 {
+        return "还没人打过".to_string();
+    }
+    (0..4)
+        .map(|s| {
+            let p = &table.game.players[s];
+            if p.discards.is_empty() {
+                format!("{} 还没打过", judge_name(s))
+            } else {
+                format!("{} {}", judge_name(s), compact(&counts_of(&p.discards)))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+/// 第几巡：本局已经打出去多少张 ÷ 4 + 1。
+fn turns(table: &Table) -> usize {
+    let thrown: usize = table.game.players.iter().map(|p| p.discards.len()).sum();
+    thrown / 4 + 1
+}
+
+/// 积分写法：`玩家 +8 · 老炮 -4 · 苏苏 0`。
+fn score_pairs(round: impl Fn(usize) -> i32) -> String {
+    (0..4)
+        .map(|i| {
+            let n = round(i);
+            if n == 0 {
+                format!("{} 0", judge_name(i))
+            } else {
+                format!("{} {:+}", judge_name(i), n)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+/// 阶段 1：一局开始。
+///
+/// 2026-11-25 用户："第一阶段：牌局刚刚开始，可以携带上一局的信息，本局的固定不变
+/// 信息，例如局数，谁坐庄，各玩家手头积分 —— 这些信息不需要每条 message 都带。"
+fn opening(table: &Table, seat: usize, last_round: &str) -> String {
+    let f = facts(table);
+    let right: Vec<&'static str> = (1..4).map(|k| judge_name((seat + k) % 4)).collect();
     let (_, total) = crate::play::scores(table);
+    let mut out = format!(
+        "【开局】{} · 第 {} 局 · 庄家 {} · 牌墙 {} 张\n\
+         【座次】你（{}）往右：{}\n\
+         【积分】{}\n\
+         【上一局】{}\n\
+         【起手】{}",
+        f.circle,
+        f.round,
+        judge_name(f.dealer),
+        f.wall,
+        judge_name(seat),
+        right.join(" · "),
+        score_pairs(|i| total[i]),
+        last_round,
+        compact(&table.game.players[seat].hand),
+    );
+    // 万一【开局】来晚了（判断器还在写上一局的结算），河里已经有的牌也得给出来，
+    // 否则这几张牌在对话里就凭空消失了。
+    if table.game.players.iter().any(|p| !p.discards.is_empty()) {
+        out.push_str(&format!("\n【河】{}", river_compact(table)));
+    }
+    out
+}
+
+/// 阶段 2：行牌中的一步 —— 墙/巡、事件（加上此前漏发的变化）、我的牌、牌河。
+fn step(table: &Table, seat: usize, event: &str, also: &str) -> String {
+    let head = if also.is_empty() {
+        event.to_string()
+    } else {
+        format!("{event}（另 {also}）")
+    };
     format!(
-        "{}；分差 {}（按玩家/老炮/苏苏/陈老师）",
-        listen,
-        total
-            .iter()
-            .map(|s| s.to_string())
-            .collect::<Vec<_>>()
-            .join("/")
+        "【墙 {} · 第 {} 巡】{head}\n【我】{}\n【河】{}",
+        table.game.drawable(),
+        turns(table),
+        compact(&table.game.players[seat].hand),
+        river_compact(table),
     )
 }
 
-fn melds_line(table: &Table) -> String {
-    let melds: Vec<String> = (0..4)
-        .filter_map(|s| {
-            let p = &table.game.players[s];
-            if p.melds.is_empty() {
-                return None;
-            }
-            let items: Vec<String> = p
+/// 一局怎么收的场：`老炮 自摸五万 · 七对 · 24 点`。
+fn last_round_text(table: &Table) -> String {
+    use majiang_core::engine::RoundResult;
+    match &table.game.result {
+        Some(RoundResult::Win(w)) => {
+            let how = if w.self_draw {
+                "自摸".to_string()
+            } else {
+                match w.from {
+                    Some(f) => format!("胡了{}的{}", judge_name(f), w.tile.name()),
+                    None => "胡了".to_string(),
+                }
+            };
+            let fan = if w.fan.is_empty() {
+                "平胡".to_string()
+            } else {
+                w.fan.iter().map(|f| f.name).collect::<Vec<_>>().join("、")
+            };
+            let bao = if w.bao_three { " · 一包三" } else { "" };
+            format!(
+                "{} {} {} · {} · {} 点{}",
+                judge_name(w.seat),
+                how,
+                w.tile.name(),
+                fan,
+                w.base,
+                bao
+            )
+        }
+        Some(RoundResult::Draw) => "荒庄，牌墙摸完没人胡".to_string(),
+        None => "无，本将第一局".to_string(),
+    }
+}
+
+/// 阶段 3：一局打完 —— 摊牌 + 结算。
+///
+/// 2026-11-25 用户："第三阶段：牌局结束。各家摊牌，手牌透明，积分结算，各玩家可以
+/// 自由发表评论。" 手牌全开是有意的：这时提示词里的听口禁令也解除了，
+/// 说"你等的那张早没了"是复盘。
+fn settle(table: &Table, seat: usize) -> String {
+    use majiang_core::engine::RoundResult;
+    let head = match &table.game.result {
+        Some(RoundResult::Win(w)) => {
+            let how = if w.self_draw {
+                format!("自摸{}", w.tile.name())
+            } else {
+                match w.from {
+                    Some(f) => format!("胡了{}的{}", judge_name(f), w.tile.name()),
+                    None => "胡了".to_string(),
+                }
+            };
+            let fan = if w.fan.is_empty() {
+                "平胡".to_string()
+            } else {
+                w.fan.iter().map(|f| f.name).collect::<Vec<_>>().join("、")
+            };
+            let bao = if w.bao_three { " · 一包三" } else { "" };
+            format!(
+                "【本局结束】{} {} · {} · {} 点{}",
+                judge_name(w.seat),
+                how,
+                fan,
+                w.base,
+                bao
+            )
+        }
+        Some(RoundResult::Draw) => "【本局结束】荒庄，牌墙摸完了，没人胡".to_string(),
+        None => "【本局结束】这一局没打完".to_string(),
+    };
+    let winner = match &table.game.result {
+        Some(RoundResult::Win(w)) => Some(w.seat),
+        _ => None,
+    };
+    let mut cards: Vec<String> = Vec::new();
+    for s in 0..4 {
+        let p = &table.game.players[s];
+        let me = if s == seat { "（你）" } else { "" };
+        let mut line = format!("{}{me} {}", judge_name(s), compact(&p.hand));
+        if !p.melds.is_empty() {
+            let melds: Vec<String> = p
                 .melds
                 .iter()
                 .map(|m| match m.kind {
@@ -646,46 +892,31 @@ fn melds_line(table: &Table) -> String {
                     MeldKind::Ankong => "暗杠".to_string(),
                 })
                 .collect();
-            Some(format!("{} {}", judge_name(s), items.join("、")))
-        })
-        .collect();
-    if melds.is_empty() {
-        "四家都没副露".to_string()
-    } else {
-        melds.join(" · ")
-    }
-}
-
-fn river_line(table: &Table) -> String {
-    let total: usize = table.game.players.iter().map(|p| p.discards.len()).sum();
-    if total == 0 {
-        return "还没人打过牌".to_string();
-    }
-    let river: Vec<String> = (0..4)
-        .map(|s| {
-            let p = &table.game.players[s];
-            if p.discards.is_empty() {
-                return format!("{} 还没打过", judge_name(s));
+            line.push_str(&format!("（{}）", melds.join("、")));
+        }
+        if winner == Some(s) {
+            line.push_str("——胡");
+        } else if p.declared {
+            let waits = crate::hint::waits_of(&table.game, s);
+            if waits.is_empty() {
+                line.push_str("——报听了，等的牌没了");
+            } else {
+                let left: usize = waits.iter().map(|(_, n)| *n).sum();
+                let names: Vec<String> = waits.iter().map(|(t, _)| compact_tile(*t)).collect();
+                line.push_str(&format!("——听 {}（余 {left} 张）", names.join(" ")));
             }
-            let (w, t, s_, z) = suit_counts(&p.discards);
-            let mut suits = String::new();
-            for (n, ch) in [(w, "万"), (t, "筒"), (s_, "条"), (z, "字")] {
-                if n > 0 {
-                    suits.push_str(&format!("{ch}{n}"));
-                }
-            }
-            let last: Vec<&str> = p
-                .discards
-                .iter()
-                .rev()
-                .take(3)
-                .rev()
-                .map(|x| x.name())
-                .collect();
-            format!("{} {suits}｜末 {}", judge_name(s), last.join(" "))
-        })
-        .collect();
-    format!("共 {total} 张 · {}", river.join(" · "))
+        } else {
+            line.push_str("——没报听");
+        }
+        cards.push(line);
+    }
+    let (now, total) = crate::play::scores(table);
+    format!(
+        "{head}\n【摊牌】{}\n【结算】本局 {} · 累计 {}",
+        cards.join("\n　　　　"),
+        score_pairs(|i| now[i]),
+        score_pairs(|i| total[i]),
+    )
 }
 
 /// 对 LLM 说话时怎么称呼某个座位（"你"在提示词里指的是说话人自己）。
@@ -695,20 +926,6 @@ fn judge_name(seat: usize) -> &'static str {
     } else {
         SEAT_NAMES.get(seat).copied().unwrap_or("那家")
     }
-}
-
-/// 一组弃牌按花色数一数（万 / 筒 / 条 / 字）。
-fn suit_counts(tiles: &[Tile]) -> (usize, usize, usize, usize) {
-    let mut c = (0, 0, 0, 0);
-    for t in tiles {
-        match t.id() / 9 {
-            0 => c.0 += 1,
-            1 => c.1 += 1,
-            2 => c.2 += 1,
-            _ => c.3 += 1,
-        }
-    }
-    c
 }
 
 fn facts(table: &Table) -> Facts {
@@ -762,20 +979,18 @@ pub fn tick(
         speech.primed = true;
         speech.scene = table.scene;
         speech.log_cursor = table.game.log.len();
+        speech.opening_pending = true;
     }
     if table.scene != speech.scene {
         speech.scene = table.scene;
-        speech.fired.clear();
-        speech.playing = None;
-        speech.log_cursor = 0;
-        speech.deadwall_seen = false;
-        speech.judge_lines = 0;
-        speech.judge_ask_at = 0.0;
-        speech.histories = std::array::from_fn(|_| Vec::new());
-        speech.judging = false;
+        speech.restart();
         if let Some(w) = &speech.worker {
             w.bump();
         }
+    }
+    // 一局两条：开始问一次【开局】，打完问一次【结算】。
+    if speech.opening_pending && speech.ask_judge(&table, Stage::Opening, "本局开始", now) {
+        speech.opening_pending = false;
     }
     if crate::tuning::tuning().trace && table.game.log.len() != speech.log_cursor {
         info!(
@@ -785,6 +1000,13 @@ pub fn tick(
         );
     }
     confirm(&mut speech, &table, now);
+    // 结算：问出去才算数 —— 判断器忙（上一手还在飞）就下一帧再来，别把这一条吞了。
+    if table.game.result.is_some()
+        && !speech.settled
+        && speech.ask_judge(&table, Stage::Settle, "本局结束", now)
+    {
+        speech.settled = true;
+    }
 
     // 1) 判断器的回答：进历史 + 选要不要说
     let verdicts: Vec<Verdict> = match &speech.judge {
@@ -1257,25 +1479,145 @@ mod tests {
         assert!(s.judge_holdoff(109.0).is_none(), "卡太久要放行");
     }
 
-    /// 手牌要发给 LLM（自己的牌只有自己知道），张数要对得上。
+    /// 紧凑写法：一个字一张牌，重复几次就几张。
+    ///
+    /// 2026-11-25 用户："牌河、手牌我们需要一个精简的表达方式，现在一条一条列出
+    /// 字符冗余。" 原来的十四张牌是「一万 五万 五万 九万 …（14 张）」44 个字，
+    /// 现在是 24 个，一张不多一张不少。
     #[test]
-    fn 手牌会进快照() {
-        let t = table();
-        let hand = hand_text(&t, 2);
-        let n: usize = t.game.players[2].hand.iter().map(|c| *c as usize).sum();
-        assert!(hand.contains('万') || hand.contains('筒') || hand.contains('条'));
-        assert!(hand.contains(&format!("（{n} 张）")), "{hand}");
+    fn 手牌压成数字串() {
+        use majiang_core::tile::Tile;
+        let ids = [0u8, 4, 4, 8, 10, 11, 13, 15, 18, 19, 24, 26, 29, 29];
+        let counts = counts_of(&ids.iter().map(|i| Tile::new(*i)).collect::<Vec<_>>());
+        assert_eq!(compact(&counts), "万 1559 · 筒 2357 · 条 1279 · 字 西西");
+        // 字牌按 东南西北中发白 各一个字
+        let z = counts_of(&[Tile::new(27), Tile::new(31), Tile::new(33)]);
+        assert_eq!(compact(&z), "字 东中白");
+        // 空花色不写
+        let w = counts_of(&[Tile::new(3)]);
+        assert_eq!(compact(&w), "万 4");
+        assert_eq!(compact(&counts_of(&[])), "（空）");
+        assert_eq!(compact_tile(Tile::new(21)), "4条");
+        assert_eq!(compact_tile(Tile::new(29)), "西");
     }
 
-    /// 快照里三样都在：牌河、自己的手牌、触发事件。
+    /// 阶段 1：一局的不变量都在，且**只在这一条里**。
+    ///
+    /// 2026-11-25 用户："第一阶段：牌局刚刚开始……局数，谁坐庄，各玩家手头积分 ——
+    /// 这些信息不需要每条 message 都带。"
     #[test]
-    fn 快照里有牌河手牌和事件() {
+    fn 开局带局数庄家积分和上一局() {
         let t = table();
-        let s = snapshot(&t, 2, "老炮打出一张六筒");
-        assert!(s.contains("【河里】"), "{s}");
-        assert!(s.contains("【我的牌】"), "{s}");
-        assert!(s.contains("【刚发生】老炮打出一张六筒"), "{s}");
-        assert!(s.contains("【副露】"), "{s}");
+        let s = opening(&t, 1, "无，本将第一局");
+        for want in [
+            "【开局】",
+            "东圈",
+            "第 1 局",
+            "庄家",
+            &format!("牌墙 {} 张", t.game.drawable()),
+            "【座次】你（老炮）往右：苏苏 · 陈老师 · 玩家",
+            "【积分】",
+            "【上一局】无，本将第一局",
+            "【起手】",
+        ] {
+            assert!(s.contains(want), "开局缺 {want}：{s}");
+        }
+        // 起手牌是 13 张，压成数字串以后不再是"一张一个词"
+        let hand = compact(&t.game.players[1].hand);
+        assert!(s.contains(&hand), "起手要和自己的手牌一致");
+        assert!(!s.contains("一万"), "别把一张牌写成两个字：{s}");
+    }
+
+    /// 阶段 2：只给变化的东西 —— 墙/巡、事件、我的牌、牌河。
+    ///
+    /// 局数、庄家、积分、副露明细、报听状态都不该再出现：它们要么在【开局】里，
+    /// 要么"变了才说"。
+    #[test]
+    fn 行牌只发变化() {
+        let t = table();
+        let s = step(&t, 1, "玩家打出一张一筒（明面上头一回见，生张）", "");
+        assert!(
+            s.starts_with(&format!("【墙 {} · 第 1 巡】", t.game.drawable())),
+            "{s}"
+        );
+        assert!(s.contains("【我】"), "{s}");
+        assert!(s.contains("【河】还没人打过"), "{s}");
+        for banned in [
+            "【这一局】",
+            "【桌上】",
+            "【态势】",
+            "【副露】",
+            "【我的牌】",
+        ] {
+            assert!(!s.contains(banned), "行牌消息里还有 {banned}：{s}");
+        }
+        // 被跳过的变化要在下一条里补上
+        let s = step(&t, 1, "苏苏打出一张一筒", "老炮碰一筒、玩家报听");
+        assert!(
+            s.contains("苏苏打出一张一筒（另 老炮碰一筒、玩家报听）"),
+            "{s}"
+        );
+    }
+
+    /// 上次发出去之后多了哪些副露、谁报了听 —— 问不成之前不许记账。
+    #[test]
+    fn 补上漏发的副露和报听() {
+        let mut t = table();
+        let mut s = pitched(Mode::Live);
+        t.game.players[1].melds.push(majiang_core::meld::Meld::new(
+            MeldKind::Pong,
+            Tile::new(1),
+            2,
+        ));
+        t.game.players[3].declared = true;
+        let (text, melds, declared) = s.catch_up(&t);
+        assert_eq!(text, "老炮碰二万、陈老师报听");
+        assert_eq!(melds[1], 1);
+        assert!(declared[3]);
+        // 记上账以后就不该再说一遍
+        s.seen_melds = melds;
+        s.seen_declared = declared;
+        assert_eq!(s.catch_up(&t).0, "");
+    }
+
+    /// 阶段 3：摊牌 + 结算，四家手牌全开，报听的人听的牌直接写出来。
+    ///
+    /// 2026-11-25 用户："第三阶段：牌局结束。各家摊牌，手牌透明，积分结算。"
+    /// 这是提示词里听口禁令解除的那一刻，摊牌上就得有听口可看。
+    #[test]
+    fn 结算摊牌四家全开() {
+        use majiang_core::engine::{RoundResult, WinResult};
+        use majiang_core::tile::Tile;
+        let mut t = table();
+        // 老炮（座位 1）听五条：123456789万 + 123筒 + 5条
+        t.game.players[1].hand = [0u8; 34];
+        for id in [0usize, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 22] {
+            t.game.players[1].hand[id] += 1;
+        }
+        t.game.players[1].declared = true;
+        t.game.result = Some(RoundResult::Win(WinResult {
+            seat: 0,
+            self_draw: false,
+            from: Some(3),
+            tile: Tile::new(29),
+            hand: Vec::new(),
+            melds: Vec::new(),
+            after_kong: false,
+            base: 24,
+            fan: Vec::new(),
+            bao_three: true,
+        }));
+        let s = settle(&t, 1);
+        assert!(
+            s.contains("【本局结束】玩家 胡了陈老师的西风 · 平胡 · 24 点 · 一包三"),
+            "{s}"
+        );
+        assert!(s.contains("【摊牌】"), "{s}");
+        assert!(s.contains("老炮（你） 万 123456789 · 筒 123 · 条 5"), "{s}");
+        assert!(s.contains("——胡"), "胡牌那家要标出来：{s}");
+        assert!(s.contains("——听 5条"), "报听那家的听口要直接写：{s}");
+        assert!(s.contains("【结算】本局"), "{s}");
+        assert!(s.contains("累计"), "{s}");
     }
 
     /// 接话的人先挑正在想牌的那家。
