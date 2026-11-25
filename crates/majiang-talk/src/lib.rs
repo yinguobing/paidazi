@@ -28,7 +28,7 @@ pub mod worker;
 pub use beat::{Beat, BeatKind};
 pub use net::{Cloud, Dashscope, Error, Http, Transport};
 pub use persona::Persona;
-pub use prompt::{Facts, Messages, SeatFact};
+pub use prompt::{Facts, Messages, Role, SeatFact, Turn};
 pub use worker::{Ready, Source, Talk, TalkStats};
 
 /// 一句话的硬上限（秒）。用户定的：每次最多说 3 秒。

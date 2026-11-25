@@ -40,11 +40,88 @@ pub struct Facts {
     pub seats: [SeatFact; 4],
 }
 
-/// 拼好的两条消息。
+/// 一条对话消息。2026-11-25 用户："你调用的是 chat completion 接口？"
+///
+/// 是。但以前每次都只发 `[system, user]` 两条 —— **历史是我用文字伪造的**
+/// （"最近说过：……"），模型看不到自己上一轮到底回了什么。现在按接口本来的样子发：
+/// system 一条 + 真正的多轮 user/assistant。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Turn {
+    pub role: Role,
+    pub content: String,
+    /// 谁说的（官方 `messages[].name`：让模型区分同一角色下的不同参与者）。
+    ///
+    /// 2026-11-25 用户："牌桌现状按 user + name 的形式提供。" AI 的话也从这里进来，
+    /// 由 `name` 标出是哪家说的 —— 这样一条对话里能同时容纳四个人的话。
+    pub name: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    User,
+    Assistant,
+}
+
+impl Role {
+    pub fn key(self) -> &'static str {
+        match self {
+            Role::User => "user",
+            Role::Assistant => "assistant",
+        }
+    }
+}
+
+impl Turn {
+    pub fn user(content: impl Into<String>) -> Self {
+        Turn {
+            role: Role::User,
+            content: content.into(),
+            name: None,
+        }
+    }
+
+    /// 带名字的 user 消息（"牌桌"、"玩家"、"老炮"……）。
+    pub fn named(name: impl Into<String>, content: impl Into<String>) -> Self {
+        Turn {
+            role: Role::User,
+            content: content.into(),
+            name: Some(name.into()),
+        }
+    }
+
+    pub fn assistant(content: impl Into<String>) -> Self {
+        Turn {
+            role: Role::Assistant,
+            content: content.into(),
+            name: None,
+        }
+    }
+}
+
+/// 拼好的一整段对话。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Messages {
     pub system: String,
-    pub user: String,
+    pub turns: Vec<Turn>,
+}
+
+impl Messages {
+    pub fn one(system: String, user: String) -> Self {
+        Messages {
+            system,
+            turns: vec![Turn::user(user)],
+        }
+    }
+
+    /// 最后一条 user 消息（测试和日志用）。
+    pub fn user(&self) -> &str {
+        self.turns
+            .iter()
+            .rev()
+            .find(|t| t.role == Role::User)
+            .map(|t| t.content.as_str())
+            .unwrap_or("")
+    }
 }
 
 /// 扣点子的要点，压缩成三行 —— 模型只需要知道"为什么这手值得说"，
@@ -132,7 +209,7 @@ pub fn build_reply(p: &Persona, heard: &str, f: &Facts, recent: &[String]) -> Me
         recent_line,
         p.name,
     );
-    Messages { system, user }
+    Messages::one(system, user)
 }
 
 #[cfg(test)]
@@ -179,10 +256,10 @@ mod tests {
     fn 接话的提示词带上玩家的话和局势() {
         let p = Persona::of(1).unwrap();
         let m = build_reply(&p, "老炮你别碰", &facts(), &["这张我要了".to_string()]);
-        assert!(m.user.contains("老炮你别碰"), "玩家的话要进提示词");
-        assert!(m.user.contains("领先"), "分差要说人话，不是四个数字");
-        assert!(m.user.contains("老炮【报听】"), "报听状态要写进去");
-        assert!(m.user.contains("这张我要了"), "最近说过要防复读");
+        assert!(m.user().contains("老炮你别碰"), "玩家的话要进提示词");
+        assert!(m.user().contains("领先"), "分差要说人话，不是四个数字");
+        assert!(m.user().contains("老炮【报听】"), "报听状态要写进去");
+        assert!(m.user().contains("这张我要了"), "最近说过要防复读");
         assert!(m.system.contains("只说一句"));
     }
 }

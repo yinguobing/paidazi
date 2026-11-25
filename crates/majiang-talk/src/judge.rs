@@ -11,7 +11,7 @@
 //! 没有它，调提示词就是盲调。
 
 use crate::persona::Persona;
-use crate::prompt::{Facts, Messages};
+use crate::prompt::{Messages, Turn};
 
 /// 一句话最多多少个字。
 ///
@@ -82,73 +82,37 @@ pub struct Judged {
     pub why: String,
 }
 
-/// 拼"要不要说、说什么"的提示词。
+/// 拼"要不要说、说什么"的对话。
 ///
-/// `event` 是刚发生的事（"苏苏打出一张六筒（河里此前 0 张，生张）"），
-/// `situation` 是额外态势（副露、河里、牌墙、报听、分差），
-/// `recent` 是最近真播出去的三句，`since` 是距上次开口多少秒（`None` = 还没开口）。
-pub fn build(
-    p: &Persona,
-    event: &str,
-    f: &Facts,
-    situation: &str,
-    recent: &[String],
-    since: Option<f64>,
-    rules: &str,
-) -> Messages {
+/// `user` 是这一手给它的牌桌快照（牌河、手牌、触发事件），`history` 是这个角色
+/// 自己的对话历史（含它选择沉默的那些轮）。`system` = 人设 + 这一桌的规矩。
+///
+/// 2026-11-25 用户定的结构：**每个 AI 一份对话，各自有自己的 system**；
+/// 牌桌现状用 `user + name` 提供。
+pub fn build(p: &Persona, user: String, rules: &str, history: &[Turn]) -> Messages {
     let system = format!(
         "{persona}\n\n{rules}\n\n\
-         你在这桌牌上打牌，不是解说。桌上刚发生一件事（有时是连着几件，编号①②③）。\n\
-         你要判断：**此刻有没有一句非说不可的话**。\n\
-         判断依据就是上面这套规矩和牌理 —— 什么算拼、什么算稳、什么话对谁有用，\
-         你自己看。沉默不丢人，说废话才丢人。\n\n\
+         你在这桌牌上打牌，不是解说。每一条【牌桌】消息是你看一眼桌子看到的：\
+         牌墙、谁报了听、几家副露、河里打出去的牌、**你自己的手牌**，以及刚发生的事。\n\
+         你要判断：**此刻有没有一句非说不可的话**。判断依据就是上面这套规矩和牌理 —— \
+         什么算拼、什么算稳、什么话对谁有用，你自己看。沉默不丢人，说废话才丢人。\n\n\
          落笔要求：\n\
          - 说，就说给**具体的人**听（\"炮叔，这手你是拼了\"），不是自言自语。\n\
          - 别复述刚发生的事（\"苏苏打了六筒\"不是话）。\n\
+         - 你手里有什么只有你知道：**不许说出你在等哪几张牌、也不许暗示**。\
          - 把牌名换成别的牌还成立的话，就别说了。\n\
          - 一句 5~10 个字，**最多 {max} 个字**；中文口语，不加引号括号表情。\n\
-         - 只许用【刚发生】【桌上】【河里】里给过的牌名，不许自己编。\n\
-         - 【态势】里没人报听之前，不许提\"听\"\"等张\"\"点炮\"。\n\
-         - 如果【刚发生】带编号，用 \"on\" 指出你说的是第几件。\n\n\
-         输出 JSON：{{\"say\": \"要说的话\", \"on\": 1, \"why\": \"不超过八个字的理由\"}}；\n\
+         - 只许用牌桌消息里给过的牌名，不许自己编。\n\
+         - 没人在牌桌上报听之前，不许提\"听\"\"等张\"\"点炮\"。\n\n\
+         输出 JSON：{{\"say\": \"要说的话\", \"why\": \"不超过八个字的理由\"}}；\
          不说就输出 {{\"say\": \"\", \"why\": \"为什么不说\"}}。\n",
         persona = p.prompt,
         rules = rules,
         max = MAX_CHARS,
     );
-    let recent_line = if recent.is_empty() {
-        "（还没有）".to_string()
-    } else {
-        recent
-            .iter()
-            .map(|s| format!("「{s}」"))
-            .collect::<Vec<_>>()
-            .join("")
-    };
-    let since_line = match since {
-        Some(secs) => format!("你上一次开口是 {secs:.0} 秒前"),
-        None => "你还没开过口".to_string(),
-    };
-    let user = format!(
-        "【这一局】第 {round} 局 · {circle} · 庄家 {dealer} · 牌墙剩 {wall} 张\n\
-         【桌上】{table_line}\n\
-         【态势】{situation}\n\
-         【刚发生】{event}\n\
-         【最近说过】{recent_line}\n\
-         【节奏】{since_line}\n\
-         【你】{you}",
-        round = f.round,
-        circle = f.circle,
-        dealer = f.dealer,
-        wall = f.wall,
-        table_line = f.table_line(),
-        situation = situation,
-        event = event,
-        recent_line = recent_line,
-        since_line = since_line,
-        you = p.name,
-    );
-    Messages { system, user }
+    let mut turns = history.to_vec();
+    turns.push(Turn::named("牌桌", user));
+    Messages { system, turns }
 }
 
 /// 从模型回答里取出 `say` 和 `why`。空字符串/缺失 = 不说。
@@ -216,21 +180,7 @@ fn clamp(say: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn facts() -> Facts {
-        Facts {
-            round: 2,
-            circle: "东圈",
-            dealer: 1,
-            wall: 24,
-            seats: std::array::from_fn(|i| crate::prompt::SeatFact {
-                name: "x",
-                declared: i == 2,
-                melds: 0,
-                score: 0,
-            }),
-        }
-    }
+    use crate::prompt::Role;
 
     #[test]
     fn 空字符串就是不说话() {
@@ -280,30 +230,39 @@ mod tests {
         assert_eq!(parse(&format!(r#"{{"say": "{fit}"}}"#)).say.unwrap(), fit);
     }
 
-    /// 提示词里要有事件、态势、判断框架，且**不许再写配额**。
+    /// 结构：system = 人设 + 规矩；历史照原样带上；这一轮是带名字的【牌桌】。
     ///
-    /// 用户 2026-11-25："将要不要开口这件事完全交给 LLM。" —— "一局三五次"
-    /// "距上次不到 10 秒别说"这种话就是在替它定频率，必须清掉。
+    /// 2026-11-25 用户："每个 AI 玩家一份对话，各自有各自的 system；牌桌现状按
+    /// user + name 的形式提供。"
     #[test]
-    fn 提示词给了判断框架但不给配额() {
-        let p = Persona::of(1).unwrap();
+    fn 一条对话里有人设_规矩_历史和牌桌() {
+        let p = Persona::of(2).unwrap();
+        let rules = rules_text(&majiang_core::rules::Rules::koudian());
+        let history = vec![
+            Turn::named("牌桌", "【刚发生】test"),
+            Turn::assistant(r#"{"say":"","why":"没事"}"#),
+        ];
         let m = build(
             &p,
-            "3 号打出一张六筒",
-            &facts(),
-            "牌墙 24 张，2 号已报听",
-            &[],
-            None,
-            &rules_text(&majiang_core::rules::Rules::koudian()),
+            "【刚发生】3 号打出一张六筒".to_string(),
+            &rules,
+            &history,
         );
-        assert!(m.user.contains("六筒"));
-        assert!(m.user.contains("2 号已报听"));
-        assert!(m.system.contains("非说不可"), "要有判断要求");
-        assert!(m.system.contains("报听之后手牌锁死"), "规则要发过去");
-        assert!(m.system.contains("一包三"), "点炮规矩要发过去");
-        assert!(m.system.contains("\"why\""), "要它给出理由");
-        for banned in ["三五次", "10 秒", "沉默不扣分", "反常"] {
-            assert!(!m.system.contains(banned), "手写标准还在：{banned}");
+        assert!(m.system.contains("你叫苏苏"), "system 是这个角色的人设");
+        assert!(m.system.contains("报听之后手牌锁死"), "规矩要在 system 里");
+        assert!(
+            m.system.contains("不许说出你在等哪几张牌"),
+            "自己的听口要封住"
+        );
+        assert_eq!(m.turns.len(), 3, "历史两轮 + 这一轮");
+        assert_eq!(m.turns[0].role, Role::User);
+        assert_eq!(m.turns[0].name.as_deref(), Some("牌桌"));
+        assert_eq!(m.turns[1].role, Role::Assistant);
+        assert_eq!(m.turns[2].name.as_deref(), Some("牌桌"));
+        assert!(m.turns[2].content.contains("六筒"));
+        // 不许再写频率配额
+        for banned in ["三五次", "10 秒", "沉默不扣分"] {
+            assert!(!m.system.contains(banned), "配额暗示还在：{banned}");
         }
     }
 }
