@@ -348,7 +348,15 @@ impl Speech {
             queued: Vec::new(),
             quiet_since: 0.0,
             last_line_end: 0.0,
-            remarks_on: std::env::var("MJ3D_REMARKS").as_deref() != Ok("off"),
+            // **先看设置文件，再看环境变量**。
+            //
+            // 以前这里只读 env —— 而 `sync_settings` 只在 `Prefs` *变化*时才 apply；
+            // 每开一局都会新建一个 `Speech`，如果设置没变（`Prefs` 和上一份相等），
+            // 新 Speech 永远等不到 apply，`remarks_on` 就一直是 true。
+            // 用户 2026-11-25：菜单里明明显示「闲聊 关」，进去还是「三缺一，来啦」。
+            remarks_on: prefs
+                .remarks
+                .unwrap_or_else(|| std::env::var("MJ3D_REMARKS").as_deref() != Ok("off")),
             judge: (std::env::var("MJ3D_JUDGE").as_deref() == Ok("1"))
                 .then(key)
                 .flatten()
@@ -1875,6 +1883,21 @@ mod tests {
         // 边张（一/九）也不算中张
         let t = table();
         assert_eq!(remark_for(&t, Some(Tile::new(0))), None);
+    }
+
+    /// 新建的 Speech 必须从设置里继承"闲聊开关"。
+    ///
+    /// `sync_settings` 只在 `Prefs` 变化时 apply，而每局都会新建 `Speech` ——
+    /// 设置没变时新 Speech 等不到 apply，以前就默认成"开"（用户 2026-11-25：
+    /// 菜单显示「闲聊 关」，进去还是「三缺一，来啦」）。
+    #[test]
+    fn 新建语音继承闲聊开关() {
+        let mut prefs = crate::settings::Settings::default();
+        prefs.remarks = Some(false);
+        let s = Speech::new(&prefs);
+        assert!(!s.remarks_on, "设置里关了，新 Speech 也该是关的");
+        prefs.remarks = Some(true);
+        assert!(Speech::new(&prefs).remarks_on);
     }
 
     /// 间隔不够时**往后挪**，不是丢；挪得太离谱才放弃。
