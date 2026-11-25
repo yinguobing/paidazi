@@ -445,6 +445,11 @@ impl Speech {
             self.density = d;
         }
         if let Some(on) = prefs.remarks {
+            warn!(
+                "apply：闲聊 {}({})",
+                if on { "开" } else { "关" },
+                self.remarks_on
+            );
             self.remarks_on = on;
         }
     }
@@ -808,6 +813,12 @@ impl Speech {
         delay: f64,
         big: bool,
     ) -> bool {
+        if self.log && !self.remarks_on && !matches!(key, "settle" | "bao") {
+            // 降噪：只在 TRACE 下逐条打，开关本身有"设置同步"那行日志兜底
+            if crate::tuning::tuning().trace {
+                info!("say_pool({key}) 被闲聊开关拦下");
+            }
+        }
         if self.mode == Mode::Off {
             return false;
         }
@@ -1695,6 +1706,16 @@ pub fn sync_settings(
         return;
     }
     *last = prefs.0;
+    warn!(
+        "设置同步：闲聊={} 字幕={:?} 密度={:?}",
+        if prefs.0.remarks == Some(false) {
+            "关"
+        } else {
+            "开"
+        },
+        prefs.0.subtitles,
+        prefs.0.talk_density
+    );
     speech.apply(&prefs.0);
 }
 
