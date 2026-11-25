@@ -764,16 +764,16 @@ pub fn tick(
         while speech.recent.len() > 3 {
             speech.recent.pop_front();
         }
-        if speech.log {
-            info!(
-                "说了（{}）：{}（判断 {:.2}s + 合成 {:.2}s = {:.2}s）",
-                ready.source.name(),
-                ready.text,
-                sent_at - event_at,
-                now - sent_at,
-                now - event_at
-            );
-        }
+        // **不再挂在 `MJ3D_TALK_LOG` 后面**：判断打了、说没打，日志就断了一半。
+        // 用户 2026-11-25："请在日志中打印 AI 的判断"——那"说出来没有"也是判断的一部分。
+        info!(
+            "说了（{}）：{}（判断 {:.2}s + 合成 {:.2}s = {:.2}s）",
+            ready.source.name(),
+            ready.text,
+            sent_at - event_at,
+            now - sent_at,
+            now - event_at
+        );
         if ready.beat.kind == BeatKind::Reply {
             let name = SEAT_NAMES.get(ready.beat.seat).copied().unwrap_or("他");
             table.toast = Some((format!("{name}：{}", ready.text), 2.6));
