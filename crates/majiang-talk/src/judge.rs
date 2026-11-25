@@ -98,51 +98,37 @@ pub enum Stage {
     Settle,
 }
 
-/// 怎么看牌桌上发来的三种消息。开局、行牌、结算共用（一局里只出现一次的那两种
-/// 也在里面交代清楚，省得模型到结算时不知道【摊牌】是什么）。
-const TABLE: &str = "\
-你在这桌牌上打牌，不是解说，也不是裁判：想说就插一句，不用等轮到你。\
-牌桌只给你三种消息：
-- 【开局】：圈、第几局、庄家、你从哪家往右、各家累计分、上一局谁怎么胡的、你的起手牌。一局来一次。
-- 【墙 N · 第 M 巡】……【我】……【河】：行牌中，桌上一有动静就来一条。墙 = 牌墙还剩几张，巡 = 第几轮。
-- 【本局结束】……【摊牌】……【结算】：一局打完，四家手牌全开，分数落定。
-牌面写法：「万 1559」是一万、五万、五万、九万（同一个数字出现几次就是几张）；「字 东南」是东风、南风；没有的花色不写。
-【河】是各家打出去的牌；【我】是你自己的手牌 —— 只有这个别人看不见。
-
-";
-
-/// 行牌中（含开局）的落笔要求：自己的听口封着。
-fn write_rules_step(max: usize) -> String {
-    format!(
-        "落笔要求：\n\
-         - 说，就说给**具体的人**听（\"炮叔，这手你是拼了\"），不是自言自语。\n\
-         - 别复述刚发生的事（\"苏苏打了六筒\"不是话）。\n\
-         - 你手里有什么只有你知道：**不许说出你在等哪几张牌、也不许暗示**。\n\
-         - 没人在牌桌上报听之前，不许提\"听\"\"等张\"\"点炮\"。\n\
-         - 把牌名换成别的牌还成立的话，就别说了。\n\
-         - 一句 5~10 个字，**最多 {max} 个字**；中文口语，不加引号括号表情。\n\
-         - 只许用牌桌消息里给过的牌名，不许自己编。\n\n\
-         输出 JSON：{{\"say\": \"要说的话\", \"why\": \"不超过八个字的理由\"}}；\
-         不说就输出 {{\"say\": \"\", \"why\": \"为什么不说\"}}。\n"
-    )
-}
-
-/// 结算的落笔要求：摊牌了，听口解禁。
+/// 怎么看牌桌上发来的三种消息。
 ///
-/// 2026-11-25 用户："阶段3 解禁听口。" 一局打完，四家的牌都摆在桌上，
-/// 这时候说"你等的那张早没了"是复盘，不是泄底。
-fn write_rules_settle(max: usize) -> String {
-    format!(
-        "落笔要求：\n\
-         - 已经摊牌了：四家的牌都在桌上，谁在等哪几张、谁差一张，都可以直说。\n\
-         - 这局的事可以翻：谁点的炮、谁一包三、谁该摸没摸、谁手上那副可惜了。\n\
-         - 说，就说给**具体的人**听，不是自言自语。\n\
-         - 一句 5~10 个字，**最多 {max} 个字**；中文口语，不加引号括号表情。\n\
-         - 只许用消息里给过的牌名，不许自己编。\n\n\
-         输出 JSON：{{\"say\": \"要说的话\", \"why\": \"不超过八个字的理由\"}}；\
-         不说就输出 {{\"say\": \"\", \"why\": \"为什么不说\"}}。\n"
-    )
-}
+/// 2026-11-25 用户改写：「开局时，你会收到一条消息……本局结束后……」
+/// 这一段是用户自己写的，除了补上【座次】（开局消息里真有这一行）之外照抄。
+const TABLE: &str = "\
+开局时，你会收到一条消息，内容：
+- 【开局】：圈、第几局、庄家是谁、你从哪家往右、各家累计分、上一局谁怎么胡的、你的起手牌。一局来一次。
+行牌中，桌上一有动静就来一条消息：
+- 【墙N · 第M巡】……【我】……【河】：墙=牌墙还剩几张，巡=第几轮。
+本局结束后：
+- 【本局结束】……【摊牌】……【结算】：一局打完，四家手牌全开，分数落定。
+牌面写法：「万1559」是一万、五万、五万、九万（同一个数字出现几次就是几张）；「字 东南」是东风、南风；没有的花色不写。
+【河】是各家打出去的牌；【我】是你自己的手牌——牌局中别人看不见。牌局结束后大家会摊牌。";
+
+/// 行牌中（含开局）的落笔要求：用户原话，只多了一条物理上限。
+///
+/// 「最多 12 个字」不是风格要求，是 TTS 的 3 秒天花板（`MAX_SECONDS`）：
+/// 实测 4.3 字/秒，超了会被掐成半截话，比不说更糟。
+const WRITE_STEP: &str = "\
+当你收到消息后，你可以选择说一句话或者不说。如果要说，记得不要泄露自己的底牌，语言要简短，有幽默感就更好了。
+（一句话最多 12 个字：念不完会被掐掉，成了半截话。）";
+
+/// 结算的落笔要求：摊牌了，底牌是明摆着的，可以放开点评。
+///
+/// 2026-11-25 用户："阶段3 解禁听口。"
+const WRITE_SETTLE: &str = "\
+这一局已经结束了，四家的牌都摊在桌上，谁在等什么都是明摆着的 —— 现在可以放开点评，不用再捂着底牌。
+语言要简短，有幽默感就更好了。（一句话最多 12 个字。）";
+
+/// 收尾：怎么输出。
+const JSON_LINE: &str = "输出JSON：{\"say\": \"要说的话\", \"why\": \"简短的理由\"}；不说就输出 {\"say\": \"\", \"why\": \"为什么不说\"}。\n\n玩得开心！";
 
 /// 拼"要不要说、说什么"的对话。
 ///
@@ -152,12 +138,12 @@ fn write_rules_settle(max: usize) -> String {
 /// 2026-11-25 用户定的结构：**每个 AI 一份对话，各自有自己的 system**；
 /// 牌桌现状用 `user + name` 提供。
 pub fn build(p: &Persona, stage: Stage, user: String, rules: &str, history: &[Turn]) -> Messages {
-    let tail = match stage {
-        Stage::Settle => write_rules_settle(MAX_CHARS),
-        Stage::Opening | Stage::Step => write_rules_step(MAX_CHARS),
+    let write = match stage {
+        Stage::Settle => WRITE_SETTLE,
+        Stage::Opening | Stage::Step => WRITE_STEP,
     };
     let system = format!(
-        "{persona}\n\n{rules}\n\n{TABLE}{tail}",
+        "{persona}\n\n{rules}\n\n{TABLE}\n\n{write}\n\n{JSON_LINE}",
         persona = p.prompt,
         rules = rules,
     );
@@ -302,10 +288,7 @@ mod tests {
         );
         assert!(m.system.contains("你叫苏苏"), "system 是这个角色的人设");
         assert!(m.system.contains("报听之后手牌锁死"), "规矩要在 system 里");
-        assert!(
-            m.system.contains("不许说出你在等哪几张牌"),
-            "自己的听口要封住"
-        );
+        assert!(m.system.contains("不要泄露自己的底牌"), "自己的底牌要封住");
         assert_eq!(m.turns.len(), 3, "历史两轮 + 这一轮");
         assert_eq!(m.turns[0].role, Role::User);
         assert_eq!(m.turns[0].name.as_deref(), Some("牌桌"));
@@ -327,19 +310,18 @@ mod tests {
         let rules = rules_text(&majiang_core::rules::Rules::koudian());
         let step = build(&p, Stage::Step, "【我】万 15".into(), &rules, &[]);
         let settle = build(&p, Stage::Settle, "【摊牌】…".into(), &rules, &[]);
-        assert!(step.system.contains("不许说出你在等哪几张牌"));
+        assert!(step.system.contains("不要泄露自己的底牌"));
         assert!(
-            !settle.system.contains("不许说出你在等哪几张牌"),
-            "结算已经摊牌了，听口是明摆着的"
+            !settle.system.contains("不要泄露自己的底牌"),
+            "结算已经摊牌了，底牌是明摆着的"
         );
-        assert!(settle.system.contains("都可以直说"), "要明确解禁");
+        assert!(settle.system.contains("可以放开点评"), "要明确解禁");
         // 开局跟行牌同一套（还没摊牌，自己手里的话不能漏）
         let opening = build(&p, Stage::Opening, "【开局】…".into(), &rules, &[]);
         assert_eq!(opening.system, step.system, "开局和行牌只差用户消息");
         // 三种消息的格式说明三份都要有 —— 否则结算时看不懂【摊牌】
         for s in [&step.system, &settle.system] {
-            for what in ["【开局】", "【墙 N · 第 M 巡】", "【摊牌】", "「万 1559」"]
-            {
+            for what in ["【开局】", "【墙N · 第M巡】", "【摊牌】", "「万1559」"] {
                 assert!(s.contains(what), "格式说明缺 {what}");
             }
         }
