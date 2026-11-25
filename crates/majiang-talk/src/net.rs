@@ -151,7 +151,10 @@ impl Transport for Http {
             // 不关的话每句台词先烧几百个 reasoning token，延迟翻几倍。
             "thinking": {"type": "disabled"},
             "response_format": {"type": "json_object"},
-            "max_tokens": 64,
+            // 64 会被"一句台词 + 二十字理由"顶满：2026-11-25 实测结算那一问
+            // 回的是 {"say": "…还得补补。", "why": "摊牌后自嘲…还没成  ← 断在这里，
+            // 整段不是合法 JSON，连已经说完的那句话都一起丢了。256 够写满一屏。
+            "max_tokens": 256,
             "temperature": 1.0,
             "messages": messages,
         });

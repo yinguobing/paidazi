@@ -161,7 +161,22 @@ pub fn build(p: &Persona, user: String, rules: &str, history: &[Turn]) -> Messag
 pub fn parse(raw: &str) -> Judged {
     let v: serde_json::Value = match serde_json::from_str(raw.trim()) {
         Ok(v) => v,
-        Err(_) => return Judged::default(),
+        // JSON 坏了（最常见是 `max_tokens` 把 `why` 写到一半切断）：别把整句
+        // 一起扔掉 —— 已经写完的 `say` 还能用，见 `salvage`。
+        Err(_) => {
+            return match salvage(raw) {
+                Some(say) => {
+                    let chars = say.chars().count();
+                    Judged {
+                        say: Some(say),
+                        on: None,
+                        why: String::new(),
+                        chars,
+                    }
+                }
+                None => Judged::default(),
+            };
+        }
     };
     let on = v
         .get("on")
@@ -200,6 +215,57 @@ pub fn parse(raw: &str) -> Judged {
         why,
         chars,
     }
+}
+
+/// 从坏掉的 JSON 里把 `say` 捞出来。
+///
+/// 2026-11-25 实测（结算那一问）：
+///
+/// ```text
+/// {"say": "我这一手万子一到九，摆着好看，结果全给人家当嫁妆了——算数我擅长，输钱这门功课还得补补。",
+///  "why": "摊牌后自嘲，气氛轻松，顺带点出自己其实牌不差只是没成
+/// ```
+///
+/// `why` 写到一半断了，整段不是合法 JSON —— 于是那句**已经说完整**的话也跟着
+/// 消失，模型在日志里表现为"不说、理由空"。这里把 `say` 的值单独扫出来：
+/// 引号成对出现就是完整的原话；没合上（被从中间切断）就退到最后一个标点，
+/// 还是凑不出一句完整的话就放弃。
+fn salvage(raw: &str) -> Option<String> {
+    let at = raw.find("\"say\"")?;
+    let rest = &raw[at + "\"say\"".len()..];
+    let start = rest.find('"')? + 1;
+    let mut out = String::new();
+    let mut esc = false;
+    let mut closed = false;
+    for c in rest[start..].chars() {
+        if esc {
+            out.push(c);
+            esc = false;
+            continue;
+        }
+        match c {
+            '\\' => esc = true,
+            '"' => {
+                closed = true;
+                break;
+            }
+            _ => out.push(c),
+        }
+    }
+    let out = out.trim().to_string();
+    if out.is_empty() {
+        return None;
+    }
+    if closed {
+        return Some(out);
+    }
+    // 话本身也被切断了：退到最后一个标点，凑不出整句就不说
+    let cut = out
+        .char_indices()
+        .rfind(|(_, c)| matches!(c, '。' | '！' | '？' | '，' | '～' | '…'))?;
+    // 标点留着：念出来那一顿是句子的一部分
+    let head = out[..cut.0 + cut.1.len_utf8()].trim().to_string();
+    (!head.is_empty()).then_some(head)
 }
 
 /// 超长的句子**在标点处断开**：宁可少说半句，也不说半截话。
@@ -275,6 +341,29 @@ mod tests {
         // 空就是空
         assert_eq!(parse(r#"{"say":""}"#).chars, 0);
         assert_eq!(parse(r#"{"say":"要"}"#).chars, 1);
+    }
+
+    /// 被 `max_tokens` 切断的 JSON：已经说完的那一句要救回来。
+    ///
+    /// 2026-11-25 实测的原文（用户日志里那一行），`why` 断在半路 —— 以前整句都丢。
+    #[test]
+    fn json被切断也把那句话救回来() {
+        let raw = r#"{"say": "我这一手万子一到九，摆着好看，结果全给人家当嫁妆了——算数我擅长，输钱这门功课还得补补。", "why": "摊牌后自嘲，气氛轻松，顺带点出自己其实牌不差只是没成"#;
+        let v = parse(raw);
+        assert_eq!(
+            v.say.as_deref(),
+            Some(
+                "我这一手万子一到九，摆着好看，结果全给人家当嫁妆了——算数我擅长，输钱这门功课还得补补。"
+            )
+        );
+        assert_eq!(v.why, "");
+        // 话本身被切断：退到最后一个标点
+        let cut = r#"{"say": "二筒摸进来，手气不错呀～结果后面还有一大截没写完"#;
+        assert_eq!(parse(cut).say.as_deref(), Some("二筒摸进来，手气不错呀～"));
+        // 一个字都没断出来：不说
+        assert_eq!(parse(r#"{"say": "二筒摸进来手气不错结果后面"#).say, None);
+        // 完全不是 JSON：还是不说
+        assert_eq!(parse("抱歉，我不能").say, None);
     }
 
     /// 裁剪这一层还留着（量完长度要接回去），规矩不变：断不出整句就不说。
