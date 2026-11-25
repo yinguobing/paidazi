@@ -584,8 +584,8 @@ pub fn confirm(speech: &mut Speech, table: &Table, now: f64) {
 /// 它反问「谁胡的？」—— 自己不知道还怪别人，得把赢家和点炮的人写进去。
 fn event_line(table: &Table, ev: &majiang_core::engine::Event, seat: usize) -> Option<String> {
     use majiang_core::engine::EventKind as K;
-    let who = SEAT_NAMES.get(seat).copied().unwrap_or("那家");
-    let other = ev.from.and_then(|s| SEAT_NAMES.get(s).copied());
+    let who = judge_name(seat);
+    let other = ev.from.map(judge_name);
     let tile = ev.tile.map(|t| t.name()).unwrap_or("");
     // 出牌要交代"这张生不生"：生张敢打才叫冒险，熟张打出去毫无信息量。
     // 判断器看不见手牌（故意的），但**河里是公开的** —— 不给它，它只能瞎猜。
@@ -596,9 +596,9 @@ fn event_line(table: &Table, ev: &majiang_core::engine::Event, seat: usize) -> O
     let line = match ev.kind {
         K::Discard => {
             if seen == 0 {
-                format!("{who}打出一张{tile}（河里此前没见过，生张）")
+                format!("{who}打出一张{tile}（明面上头一回见，生张）")
             } else {
-                format!("{who}打出一张{tile}（河里此前见过 {seen} 张）")
+                format!("{who}打出一张{tile}（明面上此前见过 {seen} 张）")
             }
         }
         K::Pong => match other {
@@ -623,9 +623,10 @@ fn event_line(table: &Table, ev: &majiang_core::engine::Event, seat: usize) -> O
 
 /// 当前态势，一句话（报听、牌墙、分差）。
 fn situation(table: &Table) -> String {
-    let declared: Vec<String> = (1..4)
+    // 报听是公开信息，**四家都要看**（以前只数 1..4，玩家报了听这里还说"没人报听"）
+    let declared: Vec<String> = (0..4)
         .filter(|s| table.game.players[*s].declared)
-        .map(|s| SEAT_NAMES.get(s).copied().unwrap_or("那家").to_string())
+        .map(|s| judge_name(s).to_string())
         .collect();
     let listen = if declared.is_empty() {
         "没人报听".to_string()
@@ -633,21 +634,28 @@ fn situation(table: &Table) -> String {
         format!("{} 已报听", declared.join("、"))
     };
     let (_, total) = crate::play::scores(table);
-    // 副露是公开的，而且"谁几副碰、几副杠"直接决定谁在做大牌 ——
-    // 之前只给"碰杠 N 副"的合计，判断器看不出"两家都在碰"这种局面。
+
+    // 副露：**具体牌面**，不是数量。谁在收什么花色、碰的是不是我等的牌，
+    // 全在这几个字里；只给"碰1"等于什么都没说。
     let melds: Vec<String> = (0..4)
         .filter_map(|s| {
             let p = &table.game.players[s];
-            let pongs = p.melds.iter().filter(|m| m.kind == MeldKind::Pong).count();
-            let kongs = p.melds.iter().filter(|m| m.kind != MeldKind::Pong).count();
-            (pongs + kongs > 0).then(|| {
-                let name = SEAT_NAMES.get(s).copied().unwrap_or("那家");
-                match (pongs, kongs) {
-                    (p, 0) => format!("{name} 碰{p}"),
-                    (0, k) => format!("{name} 杠{k}"),
-                    (p, k) => format!("{name} 碰{p} 杠{k}"),
-                }
-            })
+            if p.melds.is_empty() {
+                return None;
+            }
+            let name = judge_name(s);
+            let items: Vec<String> = p
+                .melds
+                .iter()
+                .map(|m| match m.kind {
+                    MeldKind::Pong => format!("碰{}", m.tile.name()),
+                    MeldKind::Kong => format!("杠{}", m.tile.name()),
+                    MeldKind::Added => format!("补杠{}", m.tile.name()),
+                    // 暗杠牌面不公开：只说"暗杠"，不给牌名
+                    MeldKind::Ankong => "暗杠".to_string(),
+                })
+                .collect();
+            Some(format!("{name} {}", items.join("、")))
         })
         .collect();
     let melds_line = if melds.is_empty() {
@@ -655,34 +663,75 @@ fn situation(table: &Table) -> String {
     } else {
         melds.join(" · ")
     };
-    // 河里：总数 + 每家最后一张。判断"这张生不生""谁在收什么"都靠它。
+
+    // 河里：总数 + 每家"打了哪些花色几张 + 最近三张"。
+    // 给全部牌名太长（一局能到 50 张），而"花色分布 + 最近三张"已经能看出
+    // 谁在做哪门、谁在收牌 —— 那才是判断"值不值得说"要用的东西。
     let river_total: usize = table.game.players.iter().map(|p| p.discards.len()).sum();
-    let last: Vec<String> = (0..4)
-        .filter_map(|s| {
+    let river: Vec<String> = (0..4)
+        .map(|s| {
             let p = &table.game.players[s];
-            p.discards.last().map(|t| {
-                let name = SEAT_NAMES.get(s).copied().unwrap_or("那家");
-                format!("{name} {}", t.name())
-            })
+            let name = judge_name(s);
+            if p.discards.is_empty() {
+                return format!("{name} 还没打过");
+            }
+            let (w, t, s_, z) = suit_counts(&p.discards);
+            let mut suits = String::new();
+            for (n, ch) in [(w, "万"), (t, "筒"), (s_, "条"), (z, "字")] {
+                if n > 0 {
+                    suits.push_str(&format!("{ch}{n}"));
+                }
+            }
+            let last: Vec<&str> = p
+                .discards
+                .iter()
+                .rev()
+                .take(3)
+                .rev()
+                .map(|x| x.name())
+                .collect();
+            format!("{name} {suits}｜末 {}", last.join(" "))
         })
         .collect();
-    let river_line = if river_total == 0 {
-        "河里还没有牌".to_string()
-    } else {
-        format!("共 {river_total} 张 · 每家最后一张：{}", last.join(" / "))
-    };
+
     format!(
-        "牌墙剩 {} 张；{}；分差 {}（按你/老炮/苏苏/陈老师）\n\
+        "{}；分差 {}（按玩家/老炮/苏苏/陈老师）\n\
          【副露】{melds_line}\n\
-         【河里】{river_line}",
-        table.game.drawable(),
+         【河里】共 {river_total} 张 · {}",
         listen,
         total
             .iter()
             .map(|s| s.to_string())
             .collect::<Vec<_>>()
-            .join("/")
+            .join("/"),
+        river.join(" · ")
     )
+}
+
+/// 对 LLM 说话时怎么称呼某个座位。
+///
+/// 座位 0 在界面上叫"你"（对玩家说的），但在提示词里"你"是**说话的那个人**
+/// （【你】苏苏）—— 沿用界面名会让它把"你打出一张南风"读成自己打的。
+fn judge_name(seat: usize) -> &'static str {
+    if seat == 0 {
+        "玩家"
+    } else {
+        SEAT_NAMES.get(seat).copied().unwrap_or("那家")
+    }
+}
+
+/// 一组弃牌按花色数一数（万 / 筒 / 条 / 字）。
+fn suit_counts(tiles: &[majiang_core::tile::Tile]) -> (usize, usize, usize, usize) {
+    let mut c = (0, 0, 0, 0);
+    for t in tiles {
+        match t.id() / 9 {
+            0 => c.0 += 1,
+            1 => c.1 += 1,
+            2 => c.2 += 1,
+            _ => c.3 += 1,
+        }
+    }
+    c
 }
 
 fn facts(table: &Table) -> Facts {
@@ -694,10 +743,7 @@ fn facts(table: &Table) -> Facts {
         dealer: table.game.dealer,
         wall: table.game.drawable(),
         seats: std::array::from_fn(|i| SeatFact {
-            name: match SEAT_NAMES.get(i) {
-                Some(n) => n,
-                None => "那家",
-            },
+            name: judge_name(i),
             declared: table.game.players[i].declared,
             melds: table.game.players[i].melds.len(),
             score: total[i],
