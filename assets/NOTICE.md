@@ -162,6 +162,16 @@
 **CC BY 3.0**（署名即可商用）——作者与出处如上，就是署名要的那一笔。
 游戏里不出现这些文件名，署名放在「关于 → 素材」那一页。
 
+## 状态图标（ISC）
+
+右上角那两枚状态图标：`assets/textures/status/chat.png`（气泡 = DeepSeek 台词）、
+`assets/textures/status/wave.png`（声波 = 百炼语音），来自 **Lucide**
+（<https://lucide.dev>，**ISC** 许可证），由 `tools/gen-status-icons.py` 转成
+纯白 + alpha 的 PNG（96×96），运行时用 `ImageNode.color` 染色（正常象牙白、失效压暗）。
+
+原 SVG 留在 `tools/icons/`（`chat.svg` = message-square、`wave.svg` = audio-lines），
+重新烘一遍就能改颜色/尺寸。
+
 ## 环境声（ElevenLabs 音效库）
 
 夜里院子那层氛围声（虫鸣、风过草木、远处水声）用的是

@@ -271,6 +271,26 @@ pub struct Speech {
 }
 
 impl Speech {
+    /// 右上角两枚图标的状态：`(台词, 语音)`，true = 亮（正常工作）。
+    ///
+    /// 依据 worker 里那四个序号（谁大谁更新）：失败过、后来又成功，就算好的。
+    /// 没有 worker（没配 key / 静音模式）两枚都暗。
+    ///
+    /// 用户 2026-11-26："用话语气泡代表 DeepSeek API，声波条代表百炼 API"，
+    /// "不要加斜杠，直接用亮暗和悬停文字来表示功能是否正常"。
+    pub fn health(&self) -> (bool, bool) {
+        let Some(worker) = &self.worker else {
+            return (false, false);
+        };
+        let stats = worker.stats();
+        let got = |ok: &std::sync::atomic::AtomicU64, err: &std::sync::atomic::AtomicU64| {
+            majiang_talk::worker::TalkStats::get(ok) >= majiang_talk::worker::TalkStats::get(err)
+        };
+        (
+            got(&stats.llm_ok, &stats.llm_err),
+            got(&stats.tts_ok, &stats.tts_err),
+        )
+    }
     pub fn new(prefs: &Settings) -> Self {
         let mut mode = prefs
             .talk
