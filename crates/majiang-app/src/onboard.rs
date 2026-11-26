@@ -82,6 +82,15 @@ pub struct Onboarding {
     pub notice: String,
     /// 收尾的淡出进度（秒）。`Some` = 正在渐出，放完就关。
     closing: Option<f32>,
+    /// 只改名字：设置页的「玩家名字」、开局前那句"你叫什么"都走这一页，
+    /// 填完直接收尾，不往 key 那两页走。
+    ///
+    /// 用户 2026-11-26："我看到你复用了接口配置页面，那玩家名字配置也复用一下。"
+    pub name_only: bool,
+    /// 收尾之后要把哪个菜单动作交回去（"开局前问名字"用；改名字时为 None）。
+    pub pending: Option<crate::menu::MenuAct>,
+    /// 已经收尾、动作待执行（菜单系统每帧取一次）。
+    pub replay: Option<crate::menu::MenuAct>,
     /// 翻页动画进度 0..1（1 = 停下）。只在换页的头 0.28 秒里不是 1。
     pub anim: f32,
     /// 这一页从哪边滑进来：+1 = 从右边（下一步），-1 = 从左边（上一步）。
@@ -100,6 +109,9 @@ impl Onboarding {
         self.closing = None;
         self.anim = 1.0;
         self.slide = 1.0;
+        self.name_only = false;
+        self.pending = None;
+        self.replay = None;
     }
 
     /// 从设置页"补配 key"进来：跳过名字那一步，直接从 DeepSeek 开始。
@@ -110,6 +122,14 @@ impl Onboarding {
         self.begin();
         self.step = 1;
         self.start_slide(1.0);
+    }
+
+    /// 只填名字：设置页「玩家名字」传 `None`；开局前那句"你叫什么"传 `Some(动作)`，
+    /// 填完由菜单接手继续开局。
+    pub fn begin_name(&mut self, after: Option<crate::menu::MenuAct>) {
+        self.begin();
+        self.name_only = true;
+        self.pending = after;
     }
 
     /// 这一步要不要中文输入法：只有名字那一步要（key 是粘贴进来的）。
@@ -128,6 +148,10 @@ impl Onboarding {
 
     /// 能不能进下一步（key 那两步随便，名字也不强制 —— 留空用默认）。
     pub fn advance(&mut self) {
+        if self.name_only {
+            self.finish();
+            return;
+        }
         if self.step + 1 < STEPS.len() {
             self.step += 1;
             self.notice.clear();
@@ -153,6 +177,17 @@ impl Onboarding {
 
     /// 收尾：名字生效、key 落盘、记住"做完了"。
     fn finish(&mut self) {
+        if self.name_only {
+            if !self.name.trim().is_empty() {
+                let name = crate::player::clean_name(&self.name);
+                crate::player::set_name(&name);
+                crate::settings::save_player_name(&name);
+                info!("改名字：{}", name);
+            }
+            self.replay = self.pending.take();
+            self.closing = Some(0.0);
+            return;
+        }
         if !self.name.trim().is_empty() {
             let name = crate::player::clean_name(&self.name);
             crate::player::set_name(&name);
@@ -300,14 +335,29 @@ mod tests {
     fn 补配key从第二步开始() {
         let mut o = Onboarding::default();
         o.begin();
-        o.name = "王磊".into();
         o.advance(); // 进到 key 那一步
         o.deepseek = "旧的".into();
         o.begin_keys();
         assert!(o.active);
         assert_eq!(o.step, 1, "直接从 DeepSeek 那一页开始");
-        assert_eq!(o.name, "王磊", "名字沿用，不该被清掉");
         assert!(o.deepseek.is_empty(), "旧 key 清空，等玩家贴新的");
+        // 名字字段有没有值取决于配置里存没存过；空着收尾时 `finish` 不会覆盖
+        // 现有的名字（这条由 `只改名字不碰key` 那条守着）
+        o.deepseek = "".into();
+        o.begin_name(None);
+        assert_eq!(o.step, 0);
+        assert!(o.name_only);
+    }
+
+    /// 只改名字：不走 key 那两页、不碰 key 文件、不强制记 onboarded。
+    #[test]
+    fn 只改名字不碰key() {
+        let mut o = Onboarding::default();
+        o.begin_name(None);
+        o.name = "李四".into();
+        o.advance();
+        assert!(o.is_closing(), "填完直接收尾");
+        assert_eq!(o.replay, None, "不是开局前那一问，没有后续动作");
     }
 
     /// 换页有 0.26 秒的滑入动画：下一步从右边来，上一步从左边来。

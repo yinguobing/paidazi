@@ -23,7 +23,6 @@ pub struct MenuCtx<'w> {
     pub leave: ResMut<'w, MenuLeave>,
     pub saved: ResMut<'w, crate::session::PendingResume>,
     pub fresh: ResMut<'w, crate::session::FreshGame>,
-    pub entry: ResMut<'w, crate::menu::name::NameEntry>,
 }
 
 // 参数多不是设计问题：菜单要读键、读鼠标、读光标下的条目，还要改八个资源。
@@ -57,7 +56,6 @@ pub fn menu_input(
         mut leave,
         mut saved,
         mut fresh,
-        mut entry,
     } = ctx;
     // 三步引导挡着的时候，菜单一概不响应（它在 OnEnter(Menu) 里弹出来）
     if let Some(o) = onboarding.as_deref()
@@ -66,7 +64,7 @@ pub fn menu_input(
         return;
     }
     // 名字浮层优先：先看它有没有交回一个菜单动作，再看它是不是正挡着菜单。
-    if let Some(act) = entry.replay.take() {
+    if let Some(act) = onboarding.as_mut().and_then(|o| o.replay.take()) {
         apply(
             act,
             &mut next,
@@ -79,9 +77,6 @@ pub fn menu_input(
             &mut saved,
             &mut fresh,
         );
-        return;
-    }
-    if entry.active {
         return;
     }
     // 桌上有局吗（内存里的，或磁盘上上次的存档）—— Esc 在首页要不要回牌局看它
@@ -234,7 +229,9 @@ pub fn menu_input(
     if let Some(act) = clicked {
         // 设置页那一行「玩家名字」：回车打开输入框，改完留在菜单
         if matches!(act, MenuAct::RenameName) {
-            entry.begin_rename();
+            if let Some(o) = onboarding.as_mut() {
+                o.begin_name(None);
+            }
             return;
         }
         // 「接口 Key」：从第一步（DeepSeek）开始补配，名字那页跳过
@@ -250,7 +247,9 @@ pub fn menu_input(
         let fresh_start =
             matches!(act, MenuAct::NewGame) || (matches!(act, MenuAct::Start) && !has_session);
         if fresh_start && crate::settings::player_name().is_none() {
-            entry.begin(act);
+            if let Some(o) = onboarding.as_mut() {
+                o.begin_name(Some(act));
+            }
             return;
         }
         apply(
@@ -715,11 +714,8 @@ pub fn sync_sideboard(
 /// 用户 2026-11-26："设置里改名字时……似乎和摄像头调整按键冲突了"：
 /// 菜单调机位的键是 `[` `]` `-` `=` `;` `'` `,` `.`，正打字的人一敲标点
 /// 镜头就动了。
-pub fn typing_now(
-    name: Res<crate::menu::name::NameEntry>,
-    onboarding: Res<crate::onboard::Onboarding>,
-) -> bool {
-    name.active || onboarding.active
+pub fn typing_now(onboarding: Res<crate::onboard::Onboarding>) -> bool {
+    onboarding.active
 }
 
 #[allow(clippy::too_many_arguments)]

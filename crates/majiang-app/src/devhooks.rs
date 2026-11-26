@@ -17,7 +17,6 @@ use crate::tuning::tuning;
 pub fn scripted_rename(
     state: Res<State<crate::AppState>>,
     mut frames: Local<u32>,
-    mut entry: ResMut<crate::menu::name::NameEntry>,
     mut onboarding: ResMut<crate::onboard::Onboarding>,
 ) {
     let Ok(name) = std::env::var("MJ3D_RENAME_TEST") else {
@@ -30,9 +29,8 @@ pub fn scripted_rename(
     if *frames != 30 {
         return;
     }
-    onboarding.active = false;
-    entry.begin_rename();
-    entry.text = name;
+    onboarding.begin_name(None);
+    onboarding.name = name;
 }
 
 /// `MJ3D_MENU_BACK=帧号`：进牌局若干帧之后自动回主菜单（验收用）。
