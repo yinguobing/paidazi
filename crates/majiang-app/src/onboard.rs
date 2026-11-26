@@ -20,22 +20,22 @@ const FADE_SECONDS: f32 = 0.5;
 /// 三步的内容。改文案只动这里。
 pub const STEPS: [Step; 3] = [
     Step {
-        title: "你的名字",
-        body: "桌上三个人得知道怎么叫你。",
+        title: "名字",
+        body: "在游戏内如何称呼您？",
         hint: "回车 下一步 · 留空用默认",
         hint_text: "王磊",
         field: Field::Name,
     },
     Step {
-        title: "DeepSeek",
-        body: "让桌上的人开口说话。",
+        title: "DeepSeek API Key",
+        body: "填写后，游戏角色可以感知牌局并与您对话",
         hint: "Ctrl+V 粘贴 · 回车 下一步",
         hint_text: "sk-…",
         field: Field::DeepSeek,
     },
     Step {
-        title: "阿里百炼",
-        body: "把话念出来。",
+        title: "阿里百炼API Key",
+        body: "填写后，游戏角色可以开口讲话",
         hint: "Ctrl+V 粘贴 · 回车 完成",
         hint_text: "sk-…",
         field: Field::Bailian,
