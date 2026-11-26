@@ -93,6 +93,11 @@ impl Onboarding {
         self.notice.clear();
     }
 
+    /// 这一步要不要中文输入法：只有名字那一步要（key 是粘贴进来的）。
+    pub fn wants_ime(&self) -> bool {
+        self.active && matches!(STEPS[self.step.min(2)].field, Field::Name)
+    }
+
     fn field_mut(&mut self) -> &mut String {
         match STEPS[self.step.min(2)].field {
             Field::Name => &mut self.name,
@@ -192,22 +197,12 @@ pub fn typing(
     mut text_ev: MessageReader<KeyboardInput>,
     mut ime: MessageReader<Ime>,
     mut entry: ResMut<Onboarding>,
-    mut windows: Query<&mut Window, With<PrimaryWindow>>,
     mut clipboard: ResMut<Clipboard>,
 ) {
     if !entry.active {
         text_ev.clear();
         ime.clear();
-        if let Ok(mut w) = windows.single_mut()
-            && w.ime_enabled
-        {
-            w.ime_enabled = false;
-        }
         return;
-    }
-    if let Ok(mut w) = windows.single_mut() {
-        // 名字那一步要中文，key 那两步要粘贴
-        w.ime_enabled = matches!(STEPS[entry.step.min(2)].field, Field::Name);
     }
     if entry.just_opened {
         entry.just_opened = false;

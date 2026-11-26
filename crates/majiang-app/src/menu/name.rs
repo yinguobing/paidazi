@@ -80,22 +80,12 @@ pub fn typing(
     mut keys: MessageReader<KeyboardInput>,
     mut ime: MessageReader<Ime>,
     mut entry: ResMut<NameEntry>,
-    mut windows: Query<&mut Window, With<PrimaryWindow>>,
 ) {
     if !entry.active {
         // 不在输入状态就把缓冲吃掉，别让它积到下一次
         keys.clear();
         ime.clear();
-        if let Ok(mut w) = windows.single_mut()
-            && w.ime_enabled
-        {
-            w.ime_enabled = false;
-        }
         return;
-    }
-    // 中文名字必须靠输入法：名字是给人打的，不是英文
-    if let Ok(mut w) = windows.single_mut() {
-        w.ime_enabled = true;
     }
     for ev in ime.read() {
         if let Ime::Commit { value, .. } = ev {
@@ -147,6 +137,25 @@ pub fn typing(
 /// 输入框里那根竖线（会闪）。
 #[derive(Component)]
 pub struct NameEntryCaret;
+
+/// 输入法总开关：**只有一个地方**决定窗口要不要开 IME。
+///
+/// 以前两个输入框各管各的：三步引导那个在"没开"时把 IME 关掉，而它关的是
+/// `Window` 上的同一个开关 —— 于是设置页改名字时，输入法每帧被它关一次，
+/// 中文全变成英文（用户 2026-11-26 实测）。
+pub fn sync_ime(
+    name: Res<NameEntry>,
+    onboarding: Res<crate::onboard::Onboarding>,
+    mut windows: Query<&mut Window, With<PrimaryWindow>>,
+) {
+    let want = name.active || onboarding.wants_ime();
+    let Ok(mut w) = windows.single_mut() else {
+        return;
+    };
+    if w.ime_enabled != want {
+        w.ime_enabled = want;
+    }
+}
 
 /// 画浮层：没开就不存在，开了就建一次，之后只改文字。
 pub fn draw(
