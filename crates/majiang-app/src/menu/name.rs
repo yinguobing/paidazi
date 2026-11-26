@@ -25,6 +25,12 @@ pub struct NameEntry {
     pub pending: Option<MenuAct>,
     /// 输入完成，把动作交回给菜单（下一帧执行）
     pub replay: Option<MenuAct>,
+    /// 输入法正在组字（拼音已经敲了几个字母，还没选字）。
+    ///
+    /// 2026-11-26 用户："输入法明明是中文，按键英文直出，不出拼音候选面板" ——
+    /// winit 即使开着 IME，也会把物理按键照常发过来。组字期间如果照单全收，
+    /// 拼音字母就直出成英文了。所以：**有 preedit 就不收字符**，只等 Commit。
+    pub preedit: String,
     /// 刚打开的这一帧要把缓冲清掉：打开浮层那一下按的回车还在消息里，
     /// 不清就会"一打开就确认"。
     pub just_opened: bool,
@@ -38,6 +44,7 @@ impl NameEntry {
         self.pending = Some(act);
         self.replay = None;
         self.just_opened = true;
+        self.preedit.clear();
     }
 
     /// 确认：写盘 + 生效 + 把动作交回去。
@@ -48,6 +55,7 @@ impl NameEntry {
         self.active = false;
         self.replay = self.pending.take();
         self.text.clear();
+        self.preedit.clear();
     }
 
     /// 从设置页进来改名：不接菜单动作，确认后留在原地。
@@ -57,6 +65,7 @@ impl NameEntry {
         self.pending = None;
         self.replay = None;
         self.just_opened = true;
+        self.preedit.clear();
     }
 
     /// 取消（Esc）：名字不变，动作丢掉。
@@ -64,6 +73,7 @@ impl NameEntry {
         self.active = false;
         self.pending = None;
         self.text.clear();
+        self.preedit.clear();
     }
 }
 
@@ -77,14 +87,17 @@ pub struct NameEntryUi;
 
 /// 打字：字符 / 退格 / 回车 / Esc。
 pub fn typing(
-    mut keys: MessageReader<KeyboardInput>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mut keys_ev: MessageReader<KeyboardInput>,
     mut ime: MessageReader<Ime>,
     mut entry: ResMut<NameEntry>,
+    mut clipboard: ResMut<bevy::clipboard::Clipboard>,
 ) {
     if !entry.active {
         // 不在输入状态就把缓冲吃掉，别让它积到下一次
-        keys.clear();
+        keys_ev.clear();
         ime.clear();
+        entry.preedit.clear();
         return;
     }
     for ev in ime.read() {
@@ -98,11 +111,47 @@ pub fn typing(
     }
     if entry.just_opened {
         entry.just_opened = false;
-        keys.clear();
+        keys_ev.clear();
         return;
     }
-    for ev in keys.read() {
+
+    // 粘贴：中文输入法不一定好使，允许直接粘名字
+    if keys.just_pressed(KeyCode::KeyV)
+        && (keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight))
+    {
+        let mut read = clipboard.fetch_text();
+        if let Some(Ok(pasted)) = read.poll_result() {
+            for c in pasted.chars().filter(|c| !c.is_control()) {
+                if entry.text.chars().count() < 8 {
+                    entry.text.push(c);
+                }
+            }
+        }
+        return;
+    }
+    // 输入法事件：组字中（preedit）只显示，不落字；Commit 才是真选中的字
+    for ev in ime.read() {
+        match ev {
+            Ime::Preedit { value, .. } => entry.preedit = value.clone(),
+            Ime::Commit { value, .. } => {
+                for c in value.chars() {
+                    if entry.text.chars().count() < 8 && !c.is_control() {
+                        entry.text.push(c);
+                    }
+                }
+                entry.preedit.clear();
+            }
+            Ime::Disabled { .. } => entry.preedit.clear(),
+            _ => {}
+        }
+    }
+    let composing = !entry.preedit.is_empty();
+    for ev in keys_ev.read() {
         if !ev.state.is_pressed() {
+            continue;
+        }
+        // 组字期间：拼音字母不能被当成正文（那正是"英文直出"）
+        if composing && !matches!(ev.logical_key, Key::Enter | Key::Escape) {
             continue;
         }
         match &ev.logical_key {

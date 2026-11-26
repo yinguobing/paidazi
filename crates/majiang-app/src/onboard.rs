@@ -79,6 +79,8 @@ pub struct Onboarding {
     drawn: Option<(usize, bool)>,
     /// 上一帧是不是空名字 —— 用来提示"留空会用默认名"
     pub notice: String,
+    /// 输入法组字中的拼音（跟名字输入框同一套处理：有它就不收字符）
+    pub preedit: String,
 }
 
 impl Onboarding {
@@ -91,6 +93,7 @@ impl Onboarding {
         self.bailian.clear();
         self.just_opened = true;
         self.notice.clear();
+        self.preedit.clear();
     }
 
     /// 这一步要不要中文输入法：只有名字那一步要（key 是粘贴进来的）。
@@ -112,6 +115,7 @@ impl Onboarding {
             self.step += 1;
             self.just_opened = true; // 换步时清一次缓冲
             self.notice.clear();
+            self.preedit.clear();
         } else {
             self.finish();
         }
@@ -233,18 +237,29 @@ pub fn typing(
     }
 
     for ev in ime.read() {
-        if let Ime::Commit { value, .. } = ev {
-            let field = entry.field_mut();
-            for c in value.chars() {
-                if field.chars().count() < 64 && !c.is_control() {
-                    field.push(c);
+        match ev {
+            Ime::Preedit { value, .. } => entry.preedit = value.clone(),
+            Ime::Commit { value, .. } => {
+                let field = entry.field_mut();
+                for c in value.chars() {
+                    if field.chars().count() < 64 && !c.is_control() {
+                        field.push(c);
+                    }
                 }
+                entry.preedit.clear();
             }
+            Ime::Disabled { .. } => entry.preedit.clear(),
+            _ => {}
         }
     }
 
+    let composing = !entry.preedit.is_empty();
     for ev in text_ev.read() {
         if !ev.state.is_pressed() {
+            continue;
+        }
+        // 组字期间拼音字母不是正文（否则中文输入法下会"英文直出"）
+        if composing && !matches!(ev.logical_key, Key::Enter | Key::Escape) {
             continue;
         }
         match &ev.logical_key {
@@ -312,7 +327,10 @@ pub fn draw(
     }
     // 更新可变行
     let field = match STEPS[entry.step.min(2)].field {
-        Field::Name => entry.name.clone(),
+        Field::Name => match entry.preedit.as_str() {
+            "" => entry.name.clone(),
+            p => format!("{}{}", entry.name, p),
+        },
         Field::DeepSeek => entry.deepseek.clone(),
         Field::Bailian => entry.bailian.clone(),
     };
