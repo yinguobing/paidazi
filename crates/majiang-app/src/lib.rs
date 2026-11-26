@@ -34,6 +34,7 @@ pub mod loading;
 pub mod mechanism;
 pub mod menu;
 pub mod motion;
+pub mod onboard;
 pub mod pacing;
 mod paths;
 pub mod plate;
@@ -295,6 +296,16 @@ pub fn run() {
             .chain()
             .run_if(in_state(AppState::Menu)),
     )
+    // 三步引导：加载完、进主菜单那一刻弹出来；做完记 `onboarded=1`，以后不再弹
+    .init_resource::<onboard::Onboarding>()
+    .add_systems(OnEnter(AppState::Menu), onboard::maybe_begin)
+    .add_systems(
+        Update,
+        (onboard::typing, onboard::place_ime, onboard::blink)
+            .before(menu::menu_input)
+            .run_if(in_state(AppState::Menu)),
+    )
+    .add_systems(Update, onboard::draw)
     // 名字输入浮层：打字排在菜单读键之前（同一帧里它先吃缓冲，菜单才不会误触）
     .init_resource::<menu::name::NameEntry>()
     .add_systems(Startup, init_player_name)
@@ -659,6 +670,15 @@ impl SceneMode {
             _ => SceneMode::Table,
         }
     }
+}
+
+/// 进主菜单时：没做过三步引导就弹出来。做完的那一下不再弹。
+pub fn maybe_begin_onboarding(entry: Option<ResMut<onboard::Onboarding>>) {
+    let Some(mut e) = entry else { return };
+    if e.active || crate::settings::onboarded() {
+        return;
+    }
+    e.begin();
 }
 
 /// 启动时把上次的名字读进全局（没有就用默认"王磊"）。

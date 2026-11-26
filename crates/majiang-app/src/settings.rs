@@ -224,6 +224,56 @@ pub fn write_name_at(p: &std::path::Path, name: &str) {
     let _ = crate::paths::write_atomic(p, out.as_bytes());
 }
 
+/// 三步引导做完了没有（`onboarded=1`）。
+pub fn onboarded() -> bool {
+    let Some(p) = path() else { return false };
+    std::fs::read_to_string(p)
+        .map(|t| t.lines().any(|l| l.trim() == "onboarded=1"))
+        .unwrap_or(false)
+}
+
+/// 记下"引导做完了"，以后不再弹。
+pub fn mark_onboarded() {
+    let Some(p) = path() else { return };
+    if let Some(dir) = p.parent()
+        && std::fs::create_dir_all(dir).is_err()
+    {
+        return;
+    }
+    let old = std::fs::read_to_string(&p).unwrap_or_default();
+    let keep: Vec<&str> = old
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("onboarded="))
+        .collect();
+    let mut out = keep.join("\n");
+    if !out.is_empty() {
+        out.push('\n');
+    }
+    out.push_str("onboarded=1\n");
+    let _ = crate::paths::write_atomic(p.as_path(), out.as_bytes());
+}
+
+/// 把 key 写到 `~/.config/majiang-3d/<name>.key`，权限 600。
+///
+/// 以前只有"自己放文件"这一条路，对把游戏装给朋友来说等于没有。
+pub fn save_key(file: &str, value: &str) {
+    let Some(dir) = crate::paths::config() else {
+        return;
+    };
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let path = dir.join(file);
+    if std::fs::write(&path, format!("{}\n", value.trim())).is_err() {
+        return;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    }
+}
+
 /// 配置文件路径：`$XDG_CONFIG_HOME/majiang-3d/settings.conf`；Windows 上是
 /// `%APPDATA%\majiang-3d\settings.conf`（见 `paths`：以前只认 `HOME`，Windows 上直接没有路径）。
 pub fn path() -> Option<PathBuf> {

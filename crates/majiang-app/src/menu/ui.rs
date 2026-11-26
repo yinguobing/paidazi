@@ -49,6 +49,7 @@ pub fn menu_input(
     mut lamp: ResMut<LampSway>,
     mut last_focus: Local<(u8, usize)>,
     mut last_logged: Local<Option<LoggedKey>>,
+    onboarding: Option<Res<crate::onboard::Onboarding>>,
 ) {
     let MenuCtx {
         mut choice,
@@ -58,6 +59,12 @@ pub fn menu_input(
         mut fresh,
         mut entry,
     } = ctx;
+    // 三步引导挡着的时候，菜单一概不响应（它在 OnEnter(Menu) 里弹出来）
+    if let Some(o) = onboarding
+        && o.active
+    {
+        return;
+    }
     // 名字浮层优先：先看它有没有交回一个菜单动作，再看它是不是正挡着菜单。
     if let Some(act) = entry.replay.take() {
         apply(
@@ -227,9 +234,10 @@ pub fn menu_input(
     if let Some(act) = clicked {
         // 新开一局先问一句"你叫什么"（用户 2026-11-26）。继续对局不问 ——
         // 名字是建牌局之前的事，局已经在桌上了就不用再问。
+        // 只在"还没名字"时才问：三步引导里已经填过的话，这里直接开。
         let fresh_start =
             matches!(act, MenuAct::NewGame) || (matches!(act, MenuAct::Start) && !has_session);
-        if fresh_start {
+        if fresh_start && crate::settings::player_name().is_none() {
             entry.begin(act);
             return;
         }
