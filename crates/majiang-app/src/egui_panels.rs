@@ -70,8 +70,15 @@ fn card(title: &str) -> egui::Window<'static> {
         .title_bar(false)
 }
 
-/// 三步引导：名字 → DeepSeek key → 百炼 key，一页一项。
+/// 三步引导：全屏、极简、一页一项。
+///
+/// 2026-11-26 用户："重新设计三页内容，采用极简模式，全屏幕，说明文字只说用途，
+/// 不说 Key 的获取方式。填写完成后渐入到游戏界面。"
+///
+/// 版式：左上「←」返回、右上「跳过」，中间一列（小圆点 → 大标题 → 一句用途 →
+/// 输入框），底部一颗主按钮。背景几乎全黑，填写完淡出。
 pub fn onboarding_ui(
+    time: Res<Time>,
     mut contexts: EguiContexts,
     mut entry: ResMut<Onboarding>,
     mut dialog: ResMut<crate::name_dialog::NameDialog>,
@@ -79,102 +86,132 @@ pub fn onboarding_ui(
     if !entry.active {
         return;
     }
+    let alpha = entry.fade();
+    let closing = entry.is_closing();
+    if closing {
+        entry.tick_close(time.delta_secs());
+    }
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
     let step = entry.step.min(STEPS.len() - 1);
     let meta = STEPS[step];
-
-    // 暗背景：铺满整个视口，让底下的菜单退到后面去
-    dim(ctx, "onboarding-dim");
+    let view = ctx.input(|i| i.viewport_rect());
+    let bg = egui::Color32::from_rgba_unmultiplied(10, 9, 7, intensity(252.0, alpha) as u8);
+    let ink = egui::Color32::from_rgba_unmultiplied(240, 234, 216, intensity(255.0, alpha) as u8);
+    let faint = egui::Color32::from_rgba_unmultiplied(170, 163, 148, intensity(210.0, alpha) as u8);
 
     let mut advance = false;
     let mut back = false;
     let mut skip = false;
     let mut want_system = false;
 
-    card("onboarding").show(ctx, |ui| {
-        ui.set_width(520.0);
-        ui.add_space(6.0);
-        ui.heading(
-            egui::RichText::new(meta.title)
-                .size(22.0)
-                .color(egui::Color32::from_rgb(230, 220, 190)),
-        );
-        ui.add_space(4.0);
-        ui.label(
-            egui::RichText::new(meta.body)
-                .size(14.0)
-                .color(egui::Color32::from_gray(190)),
-        );
-        ui.add_space(12.0);
-
-        let field = entry.field_at(step);
-        let te = ui.add(
-            egui::TextEdit::singleline(field)
-                .hint_text(meta.hint_text)
-                .desired_width(f32::INFINITY)
-                .font(egui::TextStyle::Monospace)
-                .margin(egui::Vec2::new(10.0, 10.0)),
-        );
-        if te.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-            advance = true;
-        }
-
-        // 名字那一步多给两条退路：系统输入框 / 粘贴
-        if matches!(meta.field, crate::onboard::Field::Name) {
-            ui.add_space(6.0);
+    egui::Area::new(egui::Id::new("onboarding-root"))
+        .fixed_pos(view.min)
+        .order(egui::Order::Foreground)
+        .show(ctx, |ui| {
+            ui.set_min_size(view.size());
+            ui.painter().rect_filled(ui.max_rect(), 0.0, bg);
+            let pad = 28.0;
+            ui.add_space(pad);
+            // 顶行：左「返回」右「跳过」
             ui.horizontal(|ui| {
-                if ui.button("用系统输入框").clicked() {
-                    want_system = true;
-                }
-                if ui.button("粘贴").clicked()
-                    && let Some(text) = ctx.input(|i| {
-                        i.events.iter().find_map(|e| match e {
-                            egui::Event::Paste(t) => Some(t.clone()),
-                            _ => None,
-                        })
-                    })
+                ui.add_space(pad);
+                if step > 0
+                    && ui
+                        .add(
+                            egui::Button::new(egui::RichText::new("←").size(20.0).color(faint))
+                                .frame(false),
+                        )
+                        .clicked()
                 {
-                    entry.name = text;
+                    back = true;
                 }
-                ui.label(
-                    egui::RichText::new("中文打不进去时，用这两个")
-                        .size(12.0)
-                        .color(egui::Color32::from_gray(150)),
-                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.add_space(pad);
+                    if ui
+                        .add(
+                            egui::Button::new(egui::RichText::new("跳过").size(15.0).color(faint))
+                                .frame(false),
+                        )
+                        .clicked()
+                    {
+                        skip = true;
+                    }
+                });
             });
-        }
 
-        ui.add_space(14.0);
-        ui.horizontal(|ui| {
-            if ui
-                .add_enabled(step > 0, egui::Button::new("上一步"))
-                .clicked()
-            {
-                back = true;
-            }
-            if ui.button("跳过这一步").clicked() {
-                skip = true;
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let label = if step + 1 == STEPS.len() {
-                    "完成"
-                } else {
-                    "下一步"
-                };
-                if ui.button(label).clicked() {
-                    advance = true;
+            ui.add_space(view.height() * 0.17);
+            ui.vertical_centered(|ui| {
+                // 三个小圆点：当前那页亮一些
+                ui.horizontal(|ui| {
+                    let gap = 14.0;
+                    let total = STEPS.len() as f32 * 10.0 + gap * (STEPS.len() as f32 - 1.0);
+                    ui.add_space((ui.available_width() - total) / 2.0);
+                    for i in 0..STEPS.len() {
+                        let on = i == step;
+                        let (rect, _) =
+                            ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
+                        ui.painter().circle_filled(
+                            rect.center(),
+                            if on { 4.5 } else { 3.0 },
+                            if on { ink } else { faint },
+                        );
+                        if i + 1 < STEPS.len() {
+                            ui.add_space(gap);
+                        }
+                    }
+                });
+                ui.add_space(52.0);
+                ui.label(egui::RichText::new(meta.title).size(48.0).color(ink));
+                ui.add_space(12.0);
+                ui.label(egui::RichText::new(meta.body).size(17.0).color(faint));
+                ui.add_space(44.0);
+
+                if !closing {
+                    let width = 520.0_f32.min(view.width() * 0.55);
+                    let te = ui.add_sized(
+                        egui::vec2(width, 48.0),
+                        egui::TextEdit::singleline(entry.field_at(step))
+                            .hint_text(egui::RichText::new(meta.hint_text).color(faint))
+                            .font(egui::TextStyle::Heading)
+                            .horizontal_align(egui::Align::Center)
+                            .margin(egui::Vec2::new(16.0, 10.0)),
+                    );
+                    te.request_focus();
+                    if te.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        advance = true;
+                    }
+                    if matches!(meta.field, crate::onboard::Field::Name) {
+                        ui.add_space(12.0);
+                        ui.horizontal(|ui| {
+                            let text = egui::RichText::new("输入法打不出中文？用系统输入框")
+                                .size(12.0)
+                                .color(faint);
+                            let w = 210.0;
+                            ui.add_space((ui.available_width() - w) / 2.0);
+                            if ui
+                                .add(egui::Button::new(text).frame(false).small())
+                                .clicked()
+                            {
+                                want_system = true;
+                            }
+                        });
+                    }
+                    ui.add_space(34.0);
+                    let label = if step + 1 == STEPS.len() {
+                        "完成"
+                    } else {
+                        "继续"
+                    };
+                    let primary = egui::Button::new(egui::RichText::new(label).size(17.0))
+                        .min_size(egui::vec2(132.0, 42.0));
+                    if ui.add(primary).clicked() {
+                        advance = true;
+                    }
                 }
             });
         });
-        ui.add_space(2.0);
-        ui.label(
-            egui::RichText::new(format!("{} / {}", step + 1, STEPS.len()))
-                .size(12.0)
-                .color(egui::Color32::from_gray(140)),
-        );
-    });
 
     if want_system {
         dialog.open(&entry.name);
@@ -186,6 +223,11 @@ pub fn onboarding_ui(
     } else if advance {
         entry.advance();
     }
+}
+
+/// 把一个 0..=255 的强度按淡出系数缩放成 f32（给 `from_black_alpha` 用）。
+fn intensity(base: f32, alpha: f32) -> f32 {
+    (base * alpha).clamp(0.0, 255.0)
 }
 
 /// 改名字（设置页那一行 / 开局前）。
