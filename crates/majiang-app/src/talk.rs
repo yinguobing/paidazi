@@ -373,9 +373,11 @@ impl Speech {
             talking,
             judging: [false; 4],
             pending: VecDeque::new(),
+            // `MJ3D_SUB_TEST` 的值就是字幕原文（不设 = 不显示）：验排版用
             subtitle: std::env::var("MJ3D_SUB_TEST")
                 .ok()
-                .map(|_| ("老炮：三缺一，来啦".to_string(), f64::MAX)),
+                .filter(|t| !t.is_empty())
+                .map(|t| (t, f64::MAX)),
         }
     }
 

@@ -526,28 +526,38 @@ pub fn spawn_ui(commands: &mut Commands, font: Handle<Font>) {
             },
         ))
         .with_children(|parent| {
-            parent.spawn((
-                SubtitleText,
-                Node {
-                    padding: UiRect::axes(px(16), px(8)),
-                    border_radius: BorderRadius::all(px(6)),
-                    max_width: percent(72),
-                    ..default()
-                },
-                BackgroundColor(INK_PANEL),
-                Text::new(""),
-                TextFont {
-                    font: font_for_overlay.clone().into(),
-                    font_size: FontSize::Px(26.0),
-                    ..default()
-                },
-                TextColor(TEXT_LIGHT),
-                TextLayout::new(Justify::Center, LineBreak::WordBoundary),
-                // 行高默认是 1.2 倍字号，多出来的那截偏下 —— 字幕看起来"上边贴、
-                // 下边空一条"（用户 2026-11-26 报的就是这个）。压成 1.0 倍，
-                // 上下内边距才是对称的。
-                bevy::text::LineHeight::RelativeToFont(1.0),
-            ));
+            // 三层：行（居中）→ 框（底色 + 内边距）→ 文字。
+            //
+            // **padding 不能加在有 Text 的节点上**：那个节点的宽度是按文字量出来的，
+            // 减掉 padding 之后文字又被折一次行 —— "别手抖啊" 的"啊"就这么掉到
+            // 第二行（用户 2026-11-26 的截图）。分开以后，框按"文字 + 内边距"
+            // 量宽，文字不再被二次折行。
+            parent
+                .spawn((
+                    SubtitlePanel,
+                    Node {
+                        padding: UiRect::axes(px(16), px(8)),
+                        border_radius: BorderRadius::all(px(6)),
+                        max_width: Val::Vw(72.0),
+                        ..default()
+                    },
+                    BackgroundColor(INK_PANEL),
+                ))
+                .with_children(|panel| {
+                    panel.spawn((
+                        SubtitleText,
+                        Text::new(""),
+                        TextFont {
+                            font: font_for_overlay.clone().into(),
+                            font_size: FontSize::Px(26.0),
+                            ..default()
+                        },
+                        TextColor(TEXT_LIGHT),
+                        TextLayout::new(Justify::Center, LineBreak::WordBoundary),
+                        // 行高默认 1.2 倍字号，多出来的那截偏下（字幕"上贴下空"）
+                        bevy::text::LineHeight::RelativeToFont(1.0),
+                    ));
+                });
         });
 
     // 底部动作栏：**默认不生成**。动作已经改成桌上的 3D 筹码（`chips.rs`），
@@ -578,8 +588,7 @@ pub fn sync_subtitle(
     speech: Res<crate::talk::Speech>,
     prefs: Option<Res<crate::driver::Prefs>>,
     mut texts: Query<&mut Text, With<SubtitleText>>,
-    mut bars: Query<(&mut Visibility, &Children), (With<SubtitleBar>, Without<SubtitleText>)>,
-    mut child_vis: Query<&mut Visibility, (With<SubtitleText>, Without<SubtitleBar>)>,
+    mut bars: Query<&mut Visibility, (With<SubtitleBar>, Without<SubtitleText>)>,
 ) {
     // 设置页里可以关掉（`字幕 开/关`）
     let on = prefs.is_none_or(|p| p.0.subtitles != Some(false));
@@ -597,23 +606,14 @@ pub fn sync_subtitle(
             text.0 = want.clone();
         }
     }
-    for (mut vis, children) in &mut bars {
-        let show = !want.is_empty();
-        let want_vis = if show {
-            Visibility::Inherited
-        } else {
+    for mut vis in &mut bars {
+        let want_vis = if want.is_empty() {
             Visibility::Hidden
+        } else {
+            Visibility::Inherited
         };
         if *vis != want_vis {
             *vis = want_vis;
-        }
-        // 子节点也一起收/放：父节点 Inherited 时子节点默认可见
-        for child in children.iter() {
-            if let Ok(mut v) = child_vis.get_mut(child)
-                && *v != want_vis
-            {
-                *v = want_vis;
-            }
         }
     }
 }
@@ -636,6 +636,9 @@ pub struct HudText(pub HudKind);
 /// 念牌音（字正腔圆）不加；台词用这一条（谁 + 说了什么）。
 #[derive(Component)]
 pub struct SubtitleBar;
+
+#[derive(Component)]
+pub struct SubtitlePanel;
 
 #[derive(Component)]
 pub struct SubtitleText;
