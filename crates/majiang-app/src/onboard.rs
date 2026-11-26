@@ -79,8 +79,10 @@ pub struct Onboarding {
     drawn: Option<(usize, bool)>,
     /// 上一帧是不是空名字 —— 用来提示"留空会用默认名"
     pub notice: String,
-    /// 输入法组字中的拼音（跟名字输入框同一套处理：有它就不收字符）
+    /// 输入法组字中的拼音（显示用）
     pub preedit: String,
+    /// 组字期间已经漏进正文的字母（选字后抹掉）
+    pub typed_while_composing: String,
 }
 
 impl Onboarding {
@@ -238,8 +240,26 @@ pub fn typing(
 
     for ev in ime.read() {
         match ev {
-            Ime::Preedit { value, .. } => entry.preedit = value.clone(),
+            Ime::Preedit { value, .. } => {
+                if crate::tuning::tuning().trace {
+                    info!("[引导] 输入法组字：{value}");
+                }
+                entry.preedit = value.clone()
+            }
             Ime::Commit { value, .. } => {
+                if crate::tuning::tuning().trace {
+                    info!("[引导] 输入法上屏：{value}");
+                }
+                // 先把组字期间漏进正文的拼音抹掉
+                let leaked = entry.typed_while_composing.clone();
+                if !leaked.is_empty() {
+                    let field = entry.field_mut();
+                    if field.ends_with(&leaked) {
+                        let keep = field.len() - leaked.len();
+                        field.truncate(keep);
+                    }
+                }
+                entry.typed_while_composing.clear();
                 let field = entry.field_mut();
                 for c in value.chars() {
                     if field.chars().count() < 64 && !c.is_control() {
@@ -258,16 +278,19 @@ pub fn typing(
         if !ev.state.is_pressed() {
             continue;
         }
-        // 组字期间拼音字母不是正文（否则中文输入法下会"英文直出"）
-        if composing && !matches!(ev.logical_key, Key::Enter | Key::Escape) {
+        // 组字期间：回车/退格让给输入法；字母照收但记账（Commit 时抹掉）
+        if composing && matches!(ev.logical_key, Key::Enter | Key::Escape | Key::Backspace) {
             continue;
         }
         match &ev.logical_key {
             Key::Character(s) => {
-                let field = entry.field_mut();
                 for c in s.chars() {
+                    let field = entry.field_mut();
                     if field.chars().count() < 64 && !c.is_control() {
                         field.push(c);
+                        if composing {
+                            entry.typed_while_composing.push(c);
+                        }
                     }
                 }
             }

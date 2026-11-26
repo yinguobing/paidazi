@@ -25,6 +25,8 @@ pub struct NameEntry {
     pub pending: Option<MenuAct>,
     /// 输入完成，把动作交回给菜单（下一帧执行）
     pub replay: Option<MenuAct>,
+    /// 组字期间已经漏进正文字段的那些字母（选字后要把它们抹掉）。
+    pub typed_while_composing: String,
     /// 输入法正在组字（拼音已经敲了几个字母，还没选字）。
     ///
     /// 2026-11-26 用户："输入法明明是中文，按键英文直出，不出拼音候选面板" ——
@@ -45,6 +47,7 @@ impl NameEntry {
         self.replay = None;
         self.just_opened = true;
         self.preedit.clear();
+        self.typed_while_composing.clear();
     }
 
     /// 确认：写盘 + 生效 + 把动作交回去。
@@ -56,6 +59,7 @@ impl NameEntry {
         self.replay = self.pending.take();
         self.text.clear();
         self.preedit.clear();
+        self.typed_while_composing.clear();
     }
 
     /// 从设置页进来改名：不接菜单动作，确认后留在原地。
@@ -74,6 +78,7 @@ impl NameEntry {
         self.pending = None;
         self.text.clear();
         self.preedit.clear();
+        self.typed_while_composing.clear();
     }
 }
 
@@ -132,8 +137,23 @@ pub fn typing(
     // 输入法事件：组字中（preedit）只显示，不落字；Commit 才是真选中的字
     for ev in ime.read() {
         match ev {
-            Ime::Preedit { value, .. } => entry.preedit = value.clone(),
+            Ime::Preedit { value, .. } => {
+                if crate::tuning::tuning().trace {
+                    info!("[名字框] 输入法组字：{value}");
+                }
+                entry.preedit = value.clone()
+            }
             Ime::Commit { value, .. } => {
+                if crate::tuning::tuning().trace {
+                    info!("[名字框] 输入法上屏：{value}");
+                }
+                // 组字期间漏进正文字段的拼音，在这里抹掉：不留"yin尹"这种残渣
+                let leaked = entry.typed_while_composing.clone();
+                if !leaked.is_empty() && entry.text.ends_with(&leaked) {
+                    let keep = entry.text.len() - leaked.len();
+                    entry.text.truncate(keep);
+                }
+                entry.typed_while_composing.clear();
                 for c in value.chars() {
                     if entry.text.chars().count() < 8 && !c.is_control() {
                         entry.text.push(c);
@@ -150,8 +170,10 @@ pub fn typing(
         if !ev.state.is_pressed() {
             continue;
         }
-        // 组字期间：拼音字母不能被当成正文（那正是"英文直出"）
-        if composing && !matches!(ev.logical_key, Key::Enter | Key::Escape) {
+        // 组字期间：回车/退格让给输入法（回车是选字，不是确认整段）；
+        // 字母照收但记账，选字后由 Commit 抹掉（这样哪怕 IME 不工作，
+        // 英文名字也照打——两条路都通）。
+        if composing && matches!(ev.logical_key, Key::Enter | Key::Escape | Key::Backspace) {
             continue;
         }
         match &ev.logical_key {
@@ -159,6 +181,9 @@ pub fn typing(
                 for c in s.chars() {
                     if entry.text.chars().count() < 8 && !c.is_control() {
                         entry.text.push(c);
+                        if composing {
+                            entry.typed_while_composing.push(c);
+                        }
                     }
                 }
             }
