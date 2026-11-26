@@ -8,12 +8,13 @@
 - `qwen-audio-3.1-tts-flash` 同输入即同输出（实测同句两次字节完全一致），
   时长范围收窄到 0.72~0.96，而且支持 `language_hints`（太原话）和 `instruction`。
 
-三个人的音色（用户 2026-11-24 定）：
+音色（2026-11-26 按基频重排，相邻至少 43 Hz，见 docs/TALK.md）：
 
-    老炮    xunanchuan_v3.1   + zh-shan（太原话）
-    苏苏    yeqinghe_v3.1
-    陈老师  huozhuoshi_v3.1
-    你      wenhuaiqing_v3.1   （只报牌，不聊天）
+    老炮    xunanchuan_v3.1   + zh-shan（太原话）  84 Hz
+    陈老师  longsanshu_v3.1                      107 Hz
+    你·男   longshu_v3.1                         160 Hz
+    苏苏    yeqinghe_v3.1                        300 Hz
+    你·女   longanli_v3.1                        203 Hz（只烘念牌音，见 EXTRA）
 
 做法：**每条念 3 遍，取中位**。理由跟当年 `gen-voice.py` 一样 —— 短词的基频和
 时长会抖，取三遍里"最像另外两遍"的那条，比只取一遍稳。
@@ -47,15 +48,36 @@ MODEL = "qwen-audio-3.1-tts-flash"
 
 # 座位 → (目录名, voice, language_hints)
 SEATS = {
-    0: ("wenhuaiqing", "wenhuaiqing_v3.1", None),
+    0: ("longshu", "longshu_v3.1", None),
     1: ("xunanchuan", "xunanchuan_v3.1", ["zh-shan"]),
     2: ("yeqinghe", "yeqinghe_v3.1", None),
-    3: ("huozhuoshi", "huozhuoshi_v3.1", None),
+    3: ("longsanshu", "longsanshu_v3.1", None),
+}
+
+# 玩家的备选嗓子：只烘念牌音，不参与聊天（设置里"玩家音色 男/女"用）
+EXTRA = {
+    "longanli": ("longanli_v3.1", None),
 }
 VERBS = {"pong": "碰", "kong": "杠", "hu": "胡了", "zimo": "自摸", "ting": "报听"}
 
 
 def synth(key: str, text: str, voice: str, hints) -> bytes:
+    """合成一条。阿里云这一档的**并发配额是 1**：多线程会 429，必须串行 + 退避。"""
+    import time
+
+    delay = 2.0
+    for attempt in range(6):
+        try:
+            return _synth_once(key, text, voice, hints)
+        except urllib.error.HTTPError as e:
+            if e.code != 429:
+                raise
+            time.sleep(delay)
+            delay *= 2
+    return _synth_once(key, text, voice, hints)
+
+
+def _synth_once(key: str, text: str, voice: str, hints) -> bytes:
     inp = {"text": text, "voice": voice, "format": "wav", "sample_rate": 24000}
     if hints:
         inp["language_hints"] = hints
@@ -143,6 +165,7 @@ def main() -> int:
     ap.add_argument("--takes", type=int, default=3)
     ap.add_argument("--workers", type=int, default=6)
     ap.add_argument("--lines", default="/tmp/talk-lines.json")
+    ap.add_argument("--only", default="", help="只烘这几套念牌音（逗号分隔的目录名），不管台词")
     args = ap.parse_args()
 
     key = os.environ.get("DASHSCOPE_API_KEY")
@@ -161,8 +184,15 @@ def main() -> int:
     for d in (callout_dir, talk_dir, tmp_root):
         d.mkdir(parents=True, exist_ok=True)
 
+    only = {x.strip() for x in args.only.split(",") if x.strip()}
+
+    def want(folder: str) -> bool:
+        return not only or folder in only
+
     jobs = []  # (目标路径, 文本, 座位, 标签)
     for seat, (folder, voice, hints) in SEATS.items():
+        if not want(folder):
+            continue
         out = callout_dir / folder
         out.mkdir(parents=True, exist_ok=True)
         names = [f"t{i:02d}" for i in range(34)]
@@ -171,7 +201,17 @@ def main() -> int:
         for name, text in VERBS.items():
             jobs.append((out / f"{name}.wav", text, seat, f"{folder}/{name}"))
 
-    for s in lines["seats"]:
+    for folder, (voice, hints) in EXTRA.items():
+        if not want(folder):
+            continue
+        out = callout_dir / folder
+        out.mkdir(parents=True, exist_ok=True)
+        for name, text in zip([f"t{i:02d}" for i in range(34)], tiles):
+            jobs.append((out / f"{name}.wav", text, -1, f"{folder}/{name}"))
+        for name, text in VERBS.items():
+            jobs.append((out / f"{name}.wav", text, -1, f"{folder}/{name}"))
+
+    for s in [] if only else lines["seats"]:
         seat = s["seat"]
         for bucket in s["lines"]:
             for i, text in enumerate(bucket["texts"]):
@@ -183,13 +223,16 @@ def main() -> int:
     print(f"共 {len(jobs)} 条 × {args.takes} 遍", flush=True)
 
     def run(job):
-        path, text, seat, label = job
-        folder, voice, hints = SEATS[seat]
-        sub = tmp_root / f"{label.replace('/', '_').replace(' ', '_')}"
+        path, text, seat, _label = job
+        if seat >= 0:
+            voice, hints = SEATS[seat][1], SEATS[seat][2]
+        else:
+            voice, hints = EXTRA[path.parent.name]
+        sub = tmp_root / f"{_label.replace('/', '_').replace(' ', '_')}"
         sub.mkdir(parents=True, exist_ok=True)
         best = best_take(key, text, voice, hints, args.takes, sub)
         path.write_bytes(best.read_bytes())
-        print("  ✓", label, text, flush=True)
+        print("  ✓", _label, text, flush=True)
 
     with cf.ThreadPoolExecutor(max_workers=args.workers) as pool:
         list(pool.map(run, jobs))
