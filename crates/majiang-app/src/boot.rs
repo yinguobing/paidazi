@@ -72,6 +72,11 @@ pub struct BootAssets {
     sounds: SoundBank,
     /// 念牌音（`MJ3D_NO_VOICE` 时没有）
     voice: Option<VoiceBank>,
+    /// 右上角状态区的两枚图标：气泡=DeepSeek（台词）、声波=百炼（语音）。
+    ///
+    /// 用户 2026-11-26："用话语气泡代表 DeepSeek API，声波条代表百炼 API"，
+    /// "不要加斜杠，直接用亮暗和悬停文字来表示功能是否正常"。
+    status: [Handle<Image>; 2],
     /// 主菜单那间屋子用的贴图（壁画/木纹/纸/暗角）。
     ///
     /// 为什么放进"开局前要等"的清单：这些贴图是 `menu::enter` 里 `server.load` 的，
@@ -99,6 +104,11 @@ pub struct BootAssets {
 
 impl BootAssets {
     /// 界面字体
+    /// 状态区两枚图标：[气泡, 声波]。
+    pub fn status(&self) -> [Handle<Image>; 2] {
+        self.status.clone()
+    }
+
     pub fn font(&self) -> Handle<Font> {
         self.font.clone()
     }
@@ -133,6 +143,7 @@ impl BootAssets {
             } else {
                 Some(VoiceBank::load(server))
             },
+            status: ["chat", "wave"].map(|n| server.load(format!("textures/status/{n}.png"))),
             menu_textures: MENU_TEXTURES
                 .iter()
                 .map(|p| server.load((*p).to_string()))
@@ -168,6 +179,12 @@ impl BootAssets {
             .iter()
             .filter(|h| server.is_loaded_with_dependencies(**h))
             .count();
+        done += self
+            .status
+            .iter()
+            .filter(|h| server.is_loaded_with_dependencies(*h))
+            .count();
+        total += self.status.len();
         if let Some(voice) = &self.voice {
             let (d, t) = voice.progress(server);
             done += d;

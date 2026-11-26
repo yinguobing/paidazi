@@ -45,6 +45,8 @@ struct Verdict {
     /// 这一问的编号（问 = 答 = 播，同一个号，日志里能对上）
     id: u32,
     seat: usize,
+    /// 这一问属于哪个阶段（【结算】那一问允许三家都说，见 `settle_queue`）
+    stage: Stage,
     /// 这一问看到的牌桌快照（跟 assistant 那条配对进历史）
     user_text: String,
     /// 事件发生的时刻
@@ -62,7 +64,15 @@ struct Verdict {
 
 /// 判断器：一条线程，一次一问。
 pub struct Judge {
-    tx: std::sync::mpsc::SyncSender<(u32, usize, String, String, f64, majiang_talk::Messages)>,
+    tx: std::sync::mpsc::SyncSender<(
+        u32,
+        usize,
+        Stage,
+        String,
+        String,
+        f64,
+        majiang_talk::Messages,
+    )>,
     /// `mpsc::Receiver` 不是 `Sync`，装在 `Mutex` 里才能放进 Bevy 资源
     rx: std::sync::Mutex<std::sync::mpsc::Receiver<Verdict>>,
 }
@@ -84,12 +94,15 @@ impl Judge {
 }
 
 impl Judge {
-    fn spawn(key: String) -> Self {
+    /// `health`：这条线程把"最近一次请求成没成"写进去（`true` = 成）。
+    /// 判定器不进 `TalkStats`，右上角那枚气泡只能靠这个。
+    fn spawn(key: String, health: std::sync::Arc<std::sync::atomic::AtomicBool>) -> Self {
         // `MJ3D_TALK_DUMP=1`：把真正发出去的对话原样打到 stderr（调试用）。
         let dump = crate::tuning::env_string("MJ3D_TALK_DUMP") == "1";
         let (tx, jobs) = std::sync::mpsc::sync_channel::<(
             u32,
             usize,
+            Stage,
             String,
             String,
             f64,
@@ -101,7 +114,7 @@ impl Judge {
             .spawn(move || {
                 use majiang_talk::Transport as _;
                 let http = majiang_talk::Http::new(key);
-                while let Ok((id, seat, event, user_text, at, msgs)) = jobs.recv() {
+                while let Ok((id, seat, stage, event, user_text, at, msgs)) = jobs.recv() {
                     if dump {
                         use std::io::Write as _;
                         let mut err = std::io::stderr().lock();
@@ -126,11 +139,13 @@ impl Judge {
                     let sent = std::time::Instant::now();
                     let (raw, judged) = match http.chat(&msgs) {
                         Ok(raw) => {
+                            health.store(true, std::sync::atomic::Ordering::Relaxed);
                             let judged = majiang_talk::judge::parse(&raw);
                             (raw, judged)
                         }
                         Err(e) => {
                             info!("答 #{id}  出错了：{e}");
+                            health.store(false, std::sync::atomic::Ordering::Relaxed);
                             (String::new(), majiang_talk::judge::Judged::default())
                         }
                     };
@@ -144,6 +159,7 @@ impl Judge {
                     let verdict = Verdict {
                         id,
                         seat,
+                        stage,
                         user_text,
                         at,
                         asked_at: at,
@@ -183,6 +199,23 @@ struct Fired {
     sent_at: f64,
     /// 判定器现场写的（不是"回玩家的话"）
     judged: bool,
+    /// 这是"整桌一起说"的一句（开局 / 结算）：三家都要轮到，播不下就排队。
+    ///
+    /// 2026-11-26 用户："开头也会丢语音。" 开局和结算是一个性质：三句话同时回来，
+    /// TTS 一次只念一句，后面的必须排队而不是判死。
+    queue: bool,
+}
+
+/// 排队等着播的一句（结算专用）。
+struct Pending {
+    id: u32,
+    handle: Handle<AudioSource>,
+    secs: f32,
+    seat: usize,
+    prio: u8,
+    text: String,
+    /// 进队列的时刻（等太久就作废）
+    queued_at: f64,
 }
 
 /// 说话的整套状态。
@@ -199,6 +232,11 @@ pub struct Speech {
     next_id: u32,
     fired: Vec<Fired>,
     playing: Option<Playing>,
+    /// DeepSeek 那一路最近一次成没成（判定线程写、主线程读）。
+    ///
+    /// 判定器走的是自己那几条线程（`judges`），结果不进 `TalkStats`，
+    /// 所以右上角气泡的亮暗得在这里单独记。
+    llm_ok: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// 场景代次：换了局就清台
     scene: u32,
     /// 第一次看到世界了吗（开局不许把历史事件当新闻）
@@ -235,11 +273,29 @@ pub struct Speech {
     talking: Vec<usize>,
     /// 这个座位有一个问题已经在判断器那里了
     judging: [bool; 4],
+    /// 结算时排队等着播的句子：一句还没说完，下一句先放着
+    pending: VecDeque<Pending>,
     /// 屏幕下方的字幕：`(谁：台词, 到什么时候)`
     pub subtitle: Option<(String, f64)>,
 }
 
 impl Speech {
+    /// 右上角两枚图标的状态：`(台词, 语音)`，true = 亮（正常工作）。
+    ///
+    /// 依据 worker 里那四个序号（谁大谁更新）：失败过、后来又成功，就算好的。
+    /// 没有 worker（没配 key / 静音模式）两枚都暗。
+    ///
+    /// 用户 2026-11-26："用话语气泡代表 DeepSeek API，声波条代表百炼 API"，
+    /// "不要加斜杠，直接用亮暗和悬停文字来表示功能是否正常"。
+    pub fn health(&self) -> (bool, bool) {
+        let Some(worker) = &self.worker else {
+            return (false, false);
+        };
+        let stats = worker.stats();
+        let tts = majiang_talk::worker::TalkStats::get(&stats.tts_ok)
+            >= majiang_talk::worker::TalkStats::get(&stats.tts_err);
+        (self.llm_ok.load(std::sync::atomic::Ordering::Relaxed), tts)
+    }
     pub fn new(prefs: &Settings) -> Self {
         let mut mode = prefs
             .talk
@@ -297,9 +353,11 @@ impl Speech {
             None => vec![1, 2, 3],
         };
         // 每个座位一条判断线程：三家同时问，谁也不排谁的队
+        let llm_ok = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
         let judges: [Option<Judge>; 4] = std::array::from_fn(|seat| {
             if live && talking.contains(&seat) {
-                llm_key.clone().map(Judge::spawn)
+                let health = llm_ok.clone();
+                llm_key.clone().map(|key| Judge::spawn(key, health))
             } else {
                 None
             }
@@ -324,6 +382,7 @@ impl Speech {
             density,
             worker,
             judges,
+            llm_ok,
             recent: VecDeque::new(),
             next_id: 1,
             fired: Vec::new(),
@@ -344,9 +403,12 @@ impl Speech {
             histories: std::array::from_fn(|_| Vec::new()),
             talking,
             judging: [false; 4],
+            pending: VecDeque::new(),
+            // `MJ3D_SUB_TEST` 的值就是字幕原文（不设 = 不显示）：验排版用
             subtitle: std::env::var("MJ3D_SUB_TEST")
                 .ok()
-                .map(|_| ("老炮：三缺一，来啦".to_string(), f64::MAX)),
+                .filter(|t| !t.is_empty())
+                .map(|t| (t, f64::MAX)),
         }
     }
 
@@ -367,6 +429,7 @@ impl Speech {
         self.judge_ask_at = [0.0; 4];
         self.histories = std::array::from_fn(|_| Vec::new());
         self.judging = [false; 4];
+        self.pending.clear();
     }
 
     /// 现在不能问判断器的原因（`None` = 可以问）。
@@ -396,6 +459,11 @@ impl Speech {
     /// `stage` 决定这一问给什么消息：一局一条的【开局】/【结算】，或者行牌中的一步。
     fn ask_one(&mut self, table: &Table, seat: usize, stage: Stage, event: &str, at: f64) -> bool {
         let line = event.replace('\n', " / ");
+        // 有人正在说：桌上只有一张嘴，行牌事件先不问了（结算那一下除外）。
+        // 用户 2026-11-26："LLM 现在倾向每牌必评，需要限制。"
+        if matches!(stage, Stage::Step) && self.playing.as_ref().is_some_and(|p| at < p.until) {
+            return false;
+        }
         if let Some(why) = self.judge_holdoff(seat, at) {
             // 【开局】和【结算】问不出去就下一帧再来，它们不会丢；只有行牌中的事件
             // 是真的"这一句没了"，才值得记一行。否则结算那一秒能刷六十行"跳"。
@@ -432,11 +500,19 @@ impl Speech {
             Stage::Step => step(table, seat, event, &also),
             Stage::Settle => settle(table, seat),
         };
+        let who = majiang_talk::judge::Who::new(
+            crate::player::name(),
+            crate::player::surname(),
+            crate::player::given(),
+        );
         let msgs =
-            majiang_talk::judge::build(&persona, user.clone(), &rules, &self.histories[seat]);
+            majiang_talk::judge::build(&persona, &who, user.clone(), &rules, &self.histories[seat]);
         // 编号：问 = 答 = 播，同一个号。日志里靠它对起来。
         let id = self.next_id;
-        match j.tx.try_send((id, seat, event.to_string(), user, at, msgs)) {
+        match j
+            .tx
+            .try_send((id, seat, stage, event.to_string(), user, at, msgs))
+        {
             Ok(()) => {
                 self.next_id += 1;
                 self.judge_ask_at[seat] = at;
@@ -518,19 +594,29 @@ impl Speech {
             return;
         }
         // 判"判断器花了多久"（网络），语义过期由播之前的 `JUDGE_LATE` 管
-        if now - v.asked_at > VERDICT_FRESH {
+        // 结算那一问不是"抢话"：等 5 秒也值得（用户 2026-11-26：结尾允许都输出）
+        let fresh = if v.stage == Stage::Settle {
+            VERDICT_FRESH_SETTLE
+        } else {
+            VERDICT_FRESH
+        };
+        if now - v.asked_at > fresh {
             info!(
-                "弃 #{id}  「{text}」判断花了 {:.2}s（红线 {VERDICT_FRESH:.1}s）",
+                "弃 #{id}  「{text}」判断花了 {:.2}s（红线 {fresh:.1}s）",
                 now - v.asked_at,
                 id = v.id
             );
             return;
         }
-        if self.synthesizing() >= SYNTH_QUEUE_MAX {
-            info!(
-                "弃 #{id}  「{text}」合成已经排了 {SYNTH_QUEUE_MAX} 句",
-                id = v.id
-            );
+        // 结算那一下三家都要开口：队列上限放宽到三家全进（用户 2026-11-26）
+        let cap = if matches!(v.stage, Stage::Settle | Stage::Opening) {
+            // 三家一人一句：结算那一下物理上等得起
+            3
+        } else {
+            SYNTH_QUEUE_MAX
+        };
+        if self.synthesizing() >= cap {
+            info!("弃 #{id}  「{text}」合成已经排了 {cap} 句", id = v.id);
             return;
         }
         if self.recent.iter().any(|r| similar(r, text)) {
@@ -565,6 +651,7 @@ impl Speech {
                 event_at: v.at,
                 sent_at: now,
                 judged: true,
+                queue: matches!(v.stage, Stage::Settle | Stage::Opening),
             });
             self.judge_lines += 1;
         }
@@ -601,6 +688,7 @@ impl Speech {
                 event_at: now,
                 sent_at: now,
                 judged: false,
+                queue: false,
             });
         }
     }
@@ -984,7 +1072,9 @@ fn settle(table: &Table, seat: usize) -> String {
 /// 对 LLM 说话时怎么称呼某个座位（"你"在提示词里指的是说话人自己）。
 fn judge_name(seat: usize) -> &'static str {
     if seat == 0 {
-        "玩家"
+        // 2026-11-26 起座位 0 叫真名（开局输入，存在 settings.conf）。
+        // 之前一律叫"玩家" —— 提示词里"玩家打出一张六筒"读起来像个占位符。
+        crate::player::name()
     } else {
         SEAT_NAMES.get(seat).copied().unwrap_or("那家")
     }
@@ -1055,7 +1145,8 @@ pub fn tick(
     // 以前一启动就在菜单里自报"本局开始"，人还没坐下来。
     let at_table = *state.get() == crate::AppState::Play;
     // 一局两条：开始问一次【开局】，打完问一次【结算】。
-    if at_table {
+    // 开局这一问等桌子安静了再问：上一局的话还没说完就插进来，两边的音频会打架
+    if at_table && quiet(&speech) {
         speech.ask_all(&table, Stage::Opening, "本局开始", now);
     }
     if crate::tuning::tuning().trace && table.game.log.len() != speech.log_cursor {
@@ -1069,7 +1160,7 @@ pub fn tick(
         confirm(&mut speech, &table, now);
     }
     // 结算：问出去才算数 —— 判断器忙（上一手还在飞）就下一帧再来，别把这一条吞了。
-    if at_table && table.game.result.is_some() {
+    if at_table && table.game.result.is_some() && quiet(&speech) {
         speech.ask_all(&table, Stage::Settle, "本局结束", now);
     }
 
@@ -1136,8 +1227,9 @@ pub fn tick(
         let Some(fired) = speech.fired.iter().find(|f| f.beat.id == id) else {
             continue;
         };
-        let (event_at, sent_at, judged) = (fired.event_at, fired.sent_at, fired.judged);
-        if now - event_at > STALE_SECONDS as f64 {
+        let (event_at, sent_at, judged, queue) =
+            (fired.event_at, fired.sent_at, fired.judged, fired.queue);
+        if now - event_at > stale_limit(queue) {
             info!(
                 "丢 #{id}  「{}」{:.2}s 还没回来",
                 ready.text,
@@ -1146,7 +1238,8 @@ pub fn tick(
             speech.fired.retain(|f| f.beat.id != id);
             continue;
         }
-        if judged && now - event_at > JUDGE_LATE {
+        // 结算那句不看 JUDGE_LATE：它本来就是等整桌说完才轮到的
+        if judged && !queue && now - event_at > JUDGE_LATE {
             info!(
                 "迟 #{id}  「{}」{:.2}s（判断 {:.2} + 合成 {:.2}）超过 {JUDGE_LATE:.1}s",
                 ready.text,
@@ -1155,6 +1248,27 @@ pub fn tick(
                 now - sent_at
             );
             speech.fired.retain(|f| f.beat.id != id);
+            continue;
+        }
+        // 音频先转成资产（结算排队也要用）
+        let pcm = majiang_talk::net::to_wav(&ready.pcm);
+        let handle = sources.add(AudioSource { bytes: pcm.into() });
+        let secs = ready.seconds();
+        // 结算的句子直接进排队：**不占 `held` 那一个位置**。
+        // `held` 只有一个格子，三句结算撞上去就会互相顶掉（用户 2026-11-26 实测：
+        // 老炮一句 9 秒，苏苏和陈老师那两句在 5.5 秒被"等不到音频"丢掉）。
+        if queue {
+            info!("排 #{id}  「{}」进队列", ready.text);
+            speech.fired.retain(|f| f.beat.id != id);
+            speech.pending.push_back(Pending {
+                id: ready.beat.id,
+                handle,
+                secs,
+                seat: ready.beat.seat,
+                prio: ready.beat.kind.priority(),
+                text: ready.text.clone(),
+                queued_at: now,
+            });
             continue;
         }
         // 上一句刚说完、还没到反应时间 → 压住
@@ -1204,12 +1318,8 @@ pub fn tick(
             let name = SEAT_NAMES.get(ready.beat.seat).copied().unwrap_or("他");
             table.toast = Some((format!("{name}：{}", ready.text), 2.6));
         }
-        let pcm = majiang_talk::net::to_wav(&ready.pcm);
-        let handle = sources.add(AudioSource { bytes: pcm.into() });
-        // 2026-11-25 用户："我们还在调试，去除变速变调操作，去除 MAX_SECONDS 的限制。"
-        // 所以这里不再按 3 秒压速度（`with_speed` 是重采样，越快越尖），
-        // 也不按长度掐音频：一句多长就念多长。
-        let secs = ready.seconds();
+        // 结算：三家都想说。一句还没说完，后面的先排队 —— 用户 2026-11-26：
+        // "牌局结尾三家的评论因为队列为2后续的被抛弃了。结尾时允许都输出。"
         play(
             &mut commands,
             &mut speech,
@@ -1229,7 +1339,7 @@ pub fn tick(
     // 3) 确认过、但过了"该来"的窗还没来音频：收掉并记账
     let mut expired: Vec<String> = Vec::new();
     speech.fired.retain(|f| {
-        let keep = now - f.event_at <= STALE_SECONDS as f64 + 0.5;
+        let keep = now - f.event_at <= stale_limit(f.queue) + 0.5;
         if !keep && f.judged {
             expired.push(format!("#{}（{:.1}s）", f.beat.id, now - f.event_at));
         }
@@ -1253,6 +1363,40 @@ pub fn tick(
         kill(&mut commands, p.entity);
         speech.playing = None;
     }
+
+    // 5) 排队的下场（结算时三家都要说完）
+    while speech.playing.is_none() {
+        let Some(next) = speech.pending.pop_front() else {
+            break;
+        };
+        // 排队太久的那句就不说了（牌已经翻过去了）
+        if now - next.queued_at > SETTLE_STALE {
+            info!("丢 #{}  「{}」排太久了", next.id, next.text);
+            continue;
+        }
+        info!("播 #{}  「{}」排队轮到", next.id, next.text);
+        play(
+            &mut commands,
+            &mut speech,
+            &mut ambience,
+            next.handle,
+            mix.talk,
+            next.seat,
+            next.id,
+            next.prio,
+            now,
+            Some(next.secs),
+            &mut lane,
+            Some(&next.text),
+        );
+    }
+}
+
+/// 桌子安静吗：没有正在播的、没有压着的、没有排队等播的。
+///
+/// 【开局】和【结算】都要等它 —— 这两句是"整桌的话"，插在别人半句后面会打架。
+fn quiet(speech: &Speech) -> bool {
+    speech.playing.is_none() && speech.held.is_none() && speech.pending.is_empty()
 }
 
 /// 两句话是不是"同一句"（判重复读用，现在只记账不拦）。
@@ -1297,6 +1441,21 @@ const SYNTH_QUEUE_MAX: usize = 2;
 
 /// 判断器想多久还没回来就作废（秒）：这是网络，不是语义。
 const VERDICT_FRESH: f64 = 2.2;
+
+/// 结算那一问的宽限：三家都要说一句，慢一点没关系。
+const VERDICT_FRESH_SETTLE: f64 = 5.0;
+
+/// 开局 / 结算那几句的寿命：三家排队，前一句可能就有 9 秒，不能按 5 秒判死。
+const SETTLE_STALE: f64 = 60.0;
+
+/// 这一句允许等多久（秒）。行牌 5 秒；开局 / 结算 60 秒（三家排队说话）。
+fn stale_limit(queue: bool) -> f64 {
+    if queue {
+        SETTLE_STALE
+    } else {
+        STALE_SECONDS as f64
+    }
+}
 
 /// 判定句从"事情发生"到"能播"最多允许多久（秒）。
 const JUDGE_LATE: f64 = 4.5;
@@ -1601,7 +1760,11 @@ mod tests {
             "第 1 局",
             "庄家",
             &format!("牌墙 {} 张", t.game.drawable()),
-            "【座次】你（老炮）往右：苏苏 · 陈老师 · 玩家",
+            // 座位 0 的称呼是玩家自己输入的名字（2026-11-26 起不再叫"玩家"）
+            &format!(
+                "【座次】你（老炮）往右：苏苏 · 陈老师 · {}",
+                crate::player::name()
+            ),
             "【积分】",
             "【上一局】无，本将第一局",
             "【起手】",
@@ -1700,7 +1863,10 @@ mod tests {
         }));
         let s = settle(&t, 1);
         assert!(
-            s.contains("【本局结束】玩家 胡了陈老师的西风 · 平胡 · 24 点 · 一包三"),
+            s.contains(&format!(
+                "【本局结束】{} 胡了陈老师的西风 · 平胡 · 24 点 · 一包三",
+                crate::player::name()
+            )),
             "{s}"
         );
         assert!(s.contains("【摊牌】"), "{s}");
@@ -1760,6 +1926,7 @@ mod tests {
             let v = Verdict {
                 id: 7,
                 seat: 2,
+                stage: Stage::Step,
                 user_text: String::new(),
                 at: 0.0,
                 asked_at: 0.0,

@@ -180,8 +180,8 @@ struct SeatVoice {
 /// |---|---|---|---|
 /// | 0 | 你 | `longshu` | 阿里云 3.1（沉稳磁性男，只报牌） |
 /// | 1 | 老炮 | `xunanchuan` | 阿里云 3.1，**太原话 `zh-shan`** |
-/// | 2 | 苏苏 | `yeqinghe` | 阿里云 3.1 |
-/// | 3 | 陈老师 | `huozhuoshi` | 阿里云 3.1 |
+/// | 2 | 苏苏 | `yuxiaoyun` | 阿里云 3.1（有活力·亲切自然，292 Hz） |
+/// | 3 | 陈老师 | `longsanshu` | 阿里云 3.1（沉稳、厚，107 Hz） |
 ///
 /// 为什么三个人换成 DeepSeek：AI 的念牌音和台词必须是**同一个人**。以前念牌是
 /// qwen3 克隆、台词是云端 tide/stella，同一个老炮两副嗓子。现在两边同源。
@@ -191,7 +191,11 @@ struct SeatVoice {
 /// 为什么不再用 DeepSeek TTS：它只有两个音色；用变调/变速捏第三把，怎么调都像
 /// 同一个人的两种情绪。为什么不用 qwen3-tts-flash：它对 1~2 个字每次重新采样，
 /// 同一句「碰」两次请求字节都不同（实测「一万」到「九万」时长 0.56~1.36 s）。
-const VOICE_BY_SEAT: [&str; 4] = ["longshu", "xunanchuan", "yeqinghe", "huozhuoshi"];
+///
+/// 2026-11-26 按**基频**重排（同一句话的中位 F0，`tools/bake-qwen31.py` 可复现）：
+/// 老炮 84 · 陈老师 107 · 你·男 160 · 你·女 203 · 苏苏 250 —— 相邻至少 43 Hz。
+/// 以前陈老师是 `huozhuoshi`（192 Hz，和"你"的 160 Hz 只差 32 Hz，听不出谁是谁）。
+const VOICE_BY_SEAT: [&str; 4] = ["longshu", "xunanchuan", "yuxiaoyun", "longsanshu"];
 
 impl VoiceBank {
     pub fn load(asset_server: &AssetServer) -> Self {
@@ -1031,8 +1035,8 @@ mod tests {
             vec![
                 ("你", "longshu"),
                 ("老炮", "xunanchuan"),
-                ("苏苏", "yeqinghe"),
-                ("陈老师", "huozhuoshi")
+                ("苏苏", "yuxiaoyun"),
+                ("陈老师", "longsanshu")
             ]
         );
     }

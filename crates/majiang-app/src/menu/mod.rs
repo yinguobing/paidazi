@@ -37,7 +37,7 @@ pub use lamp::{
 pub use room::{enter, exit};
 pub use ui::{
     fade_menu_deco, menu_input, sync_difficulty_icon, sync_menu, sync_sideboard, sync_version,
-    tune_keys,
+    tune_keys, typing_now,
 };
 
 use crate::tuning::tuning;
@@ -127,6 +127,10 @@ pub enum MenuAct {
     Author,
     /// 只显示、点了不做事（关于页那几行）
     Noop,
+    /// 改玩家名字（回车打开输入框）
+    RenameName,
+    /// 补配 / 重配 API key（回车打开三步引导的 key 那两页）
+    ConfigKeys,
     Volume(i8),
     Pace(i8),
     HintCycle,
@@ -513,6 +517,18 @@ pub fn credits_page_lines() -> [String; 7] {
 pub fn setting_value(act: MenuAct, settings: &MenuSettings, rule: usize) -> String {
     let pct = |v: Option<f32>| format!("{:.0}%", v.unwrap_or(1.0) * 100.0);
     match act {
+        MenuAct::RenameName => crate::player::name().to_string(),
+        // 两把 key 的配置情况：一眼看出缺哪把（用户 2026-11-26 要的入口）
+        MenuAct::ConfigKeys => {
+            let ds = crate::talk::key().is_some();
+            let bl = crate::talk::dashscope_key().is_some();
+            match (ds, bl) {
+                (true, true) => "已配置".to_string(),
+                (false, false) => "未配置".to_string(),
+                (true, false) => "缺百炼".to_string(),
+                (false, true) => "缺 DeepSeek".to_string(),
+            }
+        }
         MenuAct::Volume(1) => pct(settings.inner.sfx_volume),
         MenuAct::Volume(2) => pct(settings.inner.voice_volume),
         // 环境声的默认不是 100%（`MJ3D_AMB_VOL` 没设时是 62%）：读数要跟滑条
@@ -606,6 +622,10 @@ pub fn setting_fraction(act: MenuAct, settings: &MenuSettings) -> Option<f32> {
 /// 于是「电脑难度」「帧率上限」两行 ←→ **按了没反应**（回车才行），
 /// 而难度行的页脚还写着"←→ 换一档" —— 说明书和现实对不上（2026-11-23 修）。
 pub fn is_adjustable(act: MenuAct) -> bool {
+    // 名字按回车是"打开输入框"，不是循环切换
+    if matches!(act, MenuAct::RenameName | MenuAct::ConfigKeys) {
+        return false;
+    }
     matches!(
         act,
         MenuAct::Volume(_)
@@ -710,6 +730,9 @@ pub fn page_items(page: u8) -> Vec<(&'static str, MenuAct)> {
         // 二级：设置。**一项一行**，值在行内改（←/→ 或 Enter 循环），
         // 不再是一项拆成 "- 牌声" / "+ 牌声" 两行（用户 2026-11-20："设置页像调试列表"）
         1 => vec![
+            // 名字放最前面：它是"我是谁"，比音量更该先看到
+            ("玩家名字", MenuAct::RenameName),
+            ("接口 Key", MenuAct::ConfigKeys),
             ("音效", MenuAct::Volume(1)),
             ("玩家人声", MenuAct::Volume(2)),
             ("环境声", MenuAct::Volume(3)),
@@ -789,6 +812,11 @@ pub fn apply(
     fresh: &mut crate::session::FreshGame,
 ) {
     match act {
+        // 改名字由输入浮层接管（`menu_input` 在调 `apply` 之前就拦下了），
+        // 走到这儿说明是验收脚本直接调用的 —— 什么都不做。
+        MenuAct::RenameName => {}
+        // 补配 key 由输入浮层接管（同「玩家名字」）
+        MenuAct::ConfigKeys => {}
         // 不是立刻切状态：先把镜头推过去（见 `leave_anim`）
         MenuAct::Start => {
             // **内存里没有、磁盘上也没有**，这一下才是"开新的一局"。
@@ -1386,6 +1414,26 @@ mod tests {
         adjust(MenuAct::HintCycle, -1, &mut settings, &mut choice);
         adjust(MenuAct::HintCycle, -1, &mut settings, &mut choice);
         assert_eq!(settings.inner.hint, Some(crate::hint::Hint::Off));
+    }
+
+    /// 设置页第一行是「玩家名字」，回车打开输入框而不是循环切换。
+    ///
+    /// 2026-11-26 用户："加"（改名字的入口）。
+    #[test]
+    fn 设置页有改名字那一行() {
+        let first = page_items(1).first().copied().expect("设置页不能是空的");
+        assert_eq!(first.0, "玩家名字");
+        assert_eq!(first.1, MenuAct::RenameName);
+        let second = page_items(1)[1];
+        assert_eq!(second.1, MenuAct::ConfigKeys, "名字下面就是接口 Key");
+        assert!(!is_adjustable(MenuAct::ConfigKeys), "回车是打开引导");
+        assert!(!is_adjustable(MenuAct::RenameName), "回车是打开输入框");
+        // 值那一栏读的就是当前名字
+        let s = MenuSettings::default();
+        assert_eq!(
+            setting_value(MenuAct::RenameName, &s, 0),
+            crate::player::name()
+        );
     }
 
     /// 每页的条目都能排成一条竖列，且动作不重复（防止手滑写成两个 Start）

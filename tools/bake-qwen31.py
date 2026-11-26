@@ -8,12 +8,13 @@
 - `qwen-audio-3.1-tts-flash` 同输入即同输出（实测同句两次字节完全一致），
   时长范围收窄到 0.72~0.96，而且支持 `language_hints`（太原话）和 `instruction`。
 
-三个人的音色（用户 2026-11-24 定）：
+音色（2026-11-26 按基频重排，相邻至少 43 Hz，见 docs/TALK.md）：
 
-    老炮    xunanchuan_v3.1   + zh-shan（太原话）
-    苏苏    yeqinghe_v3.1
-    陈老师  huozhuoshi_v3.1
-    你      wenhuaiqing_v3.1   （只报牌，不聊天）
+    老炮    xunanchuan_v3.1   + zh-shan（太原话）  84 Hz
+    陈老师  longsanshu_v3.1                      107 Hz
+    你·男   longshu_v3.1                         160 Hz
+    苏苏    yuxiaoyun_v3.1                       292 Hz
+    你·女   longanli_v3.1                        203 Hz（只烘念牌音，见 EXTRA）
 
 做法：**每条念 3 遍，取中位**。理由跟当年 `gen-voice.py` 一样 —— 短词的基频和
 时长会抖，取三遍里"最像另外两遍"的那条，比只取一遍稳。
@@ -47,16 +48,49 @@ MODEL = "qwen-audio-3.1-tts-flash"
 
 # 座位 → (目录名, voice, language_hints)
 SEATS = {
-    0: ("wenhuaiqing", "wenhuaiqing_v3.1", None),
+    0: ("longshu", "longshu_v3.1", None),
     1: ("xunanchuan", "xunanchuan_v3.1", ["zh-shan"]),
-    2: ("yeqinghe", "yeqinghe_v3.1", None),
-    3: ("huozhuoshi", "huozhuoshi_v3.1", None),
+    2: ("yuxiaoyun", "yuxiaoyun_v3.1", None),
+    3: ("longsanshu", "longsanshu_v3.1", None),
+}
+
+# 玩家的备选嗓子：只烘念牌音，不参与聊天（设置里"玩家音色 男/女"用）
+EXTRA = {
+    "longanli": ("longanli_v3.1", None),
 }
 VERBS = {"pong": "碰", "kong": "杠", "hu": "胡了", "zimo": "自摸", "ting": "报听"}
 
+# 念牌音专用指令：报牌是一个字两个字，模型会按"吆喝"处理，音调往上扬。
+# 实测（2026-11-26，longsanshu 同一句「一万」）：不加指令 160 Hz，
+# 加"平稳地说，音调不要抬高" 111 Hz —— 正好落进 91（老炮）/130（玩家）中间。
+# 用户 2026-11-26："A 的念牌声调上扬" —— 这不是漂移，是语气，指令能压住。
+CALLOUT_INSTRUCTION = {
+    # 陈老师：报牌会往上扬（160 Hz → 107 Hz）
+    "longsanshu": "平稳地说，音调不要抬高",
 
-def synth(key: str, text: str, voice: str, hints) -> bytes:
+}
+
+
+def synth(key: str, text: str, voice: str, hints, instruction: str | None = None) -> bytes:
+    """合成一条。阿里云这一档的**并发配额是 1**：多线程会 429，必须串行 + 退避。"""
+    import time
+
+    delay = 2.0
+    for attempt in range(6):
+        try:
+            return _synth_once(key, text, voice, hints, instruction)
+        except urllib.error.HTTPError as e:
+            if e.code != 429:
+                raise
+            time.sleep(delay)
+            delay *= 2
+    return _synth_once(key, text, voice, hints, instruction)
+
+
+def _synth_once(key: str, text: str, voice: str, hints, instruction: str | None = None) -> bytes:
     inp = {"text": text, "voice": voice, "format": "wav", "sample_rate": 24000}
+    if instruction:
+        inp["instruction"] = instruction
     if hints:
         inp["language_hints"] = hints
     body = json.dumps({"model": MODEL, "input": inp}).encode()
@@ -119,11 +153,12 @@ def trim(src: pathlib.Path, dst: pathlib.Path) -> None:
     t2.unlink(missing_ok=True)
 
 
-def best_take(key: str, text: str, voice: str, hints, takes: int, tmp: pathlib.Path) -> pathlib.Path:
+def best_take(key: str, text: str, voice: str, hints, takes: int, tmp: pathlib.Path,
+              instruction: str | None = None) -> pathlib.Path:
     raw = []
     for i in range(takes):
         p = tmp / f"take{i}.wav"
-        p.write_bytes(synth(key, text, voice, hints))
+        p.write_bytes(synth(key, text, voice, hints, instruction))
         raw.append(p)
     stats = []
     for i, p in enumerate(raw):
@@ -133,9 +168,15 @@ def best_take(key: str, text: str, voice: str, hints, takes: int, tmp: pathlib.P
         stats.append((dur, f0, t))
     f0s = sorted(s[1] for s in stats if s[1] > 0)
     med_f0 = f0s[len(f0s) // 2] if f0s else 0.0
-    # 基频最接近中位的那条；接近程度一样就取时长居中的
-    stats.sort(key=lambda s: (abs(s[1] - med_f0), s[0]))
-    return stats[0][2]
+    # 挑法（2026-11-26 改）：先在"基频落在中位 ±8%"的候选里，取**最短**的那条。
+    #
+    # 以前只按"基频最接近中位"挑，于是苏苏那种把「一万」拖着唱的 take 会被选中
+    # （实测 0.97 秒，别人 0.4~0.6）。念牌音是要卡节奏的：**短**比"音高像"重要，
+    # 音高只要在同一条嗓子的分布里就够了。
+    band = med_f0 * 0.08 if med_f0 > 0 else float("inf")
+    close = [s for s in stats if abs(s[1] - med_f0) <= band] or stats
+    close.sort(key=lambda s: s[0])
+    return close[0][2]
 
 
 def main() -> int:
@@ -143,6 +184,7 @@ def main() -> int:
     ap.add_argument("--takes", type=int, default=3)
     ap.add_argument("--workers", type=int, default=6)
     ap.add_argument("--lines", default="/tmp/talk-lines.json")
+    ap.add_argument("--only", default="", help="只烘这几套念牌音（逗号分隔的目录名），不管台词")
     args = ap.parse_args()
 
     key = os.environ.get("DASHSCOPE_API_KEY")
@@ -161,8 +203,15 @@ def main() -> int:
     for d in (callout_dir, talk_dir, tmp_root):
         d.mkdir(parents=True, exist_ok=True)
 
+    only = {x.strip() for x in args.only.split(",") if x.strip()}
+
+    def want(folder: str) -> bool:
+        return not only or folder in only
+
     jobs = []  # (目标路径, 文本, 座位, 标签)
     for seat, (folder, voice, hints) in SEATS.items():
+        if not want(folder):
+            continue
         out = callout_dir / folder
         out.mkdir(parents=True, exist_ok=True)
         names = [f"t{i:02d}" for i in range(34)]
@@ -171,7 +220,17 @@ def main() -> int:
         for name, text in VERBS.items():
             jobs.append((out / f"{name}.wav", text, seat, f"{folder}/{name}"))
 
-    for s in lines["seats"]:
+    for folder, (voice, hints) in EXTRA.items():
+        if not want(folder):
+            continue
+        out = callout_dir / folder
+        out.mkdir(parents=True, exist_ok=True)
+        for name, text in zip([f"t{i:02d}" for i in range(34)], tiles):
+            jobs.append((out / f"{name}.wav", text, -1, f"{folder}/{name}"))
+        for name, text in VERBS.items():
+            jobs.append((out / f"{name}.wav", text, -1, f"{folder}/{name}"))
+
+    for s in [] if only else lines["seats"]:
         seat = s["seat"]
         for bucket in s["lines"]:
             for i, text in enumerate(bucket["texts"]):
@@ -183,13 +242,19 @@ def main() -> int:
     print(f"共 {len(jobs)} 条 × {args.takes} 遍", flush=True)
 
     def run(job):
-        path, text, seat, label = job
-        folder, voice, hints = SEATS[seat]
-        sub = tmp_root / f"{label.replace('/', '_').replace(' ', '_')}"
+        path, text, seat, _label = job
+        if seat >= 0:
+            voice, hints = SEATS[seat][1], SEATS[seat][2]
+        else:
+            voice, hints = EXTRA[path.parent.name]
+        sub = tmp_root / f"{_label.replace('/', '_').replace(' ', '_')}"
         sub.mkdir(parents=True, exist_ok=True)
-        best = best_take(key, text, voice, hints, args.takes, sub)
+        # 只有念牌音吃指令；台词（句子）保持本人原本的语气
+        is_callout = path.parent.parent == callout_dir
+        instr = CALLOUT_INSTRUCTION.get(path.parent.name) if is_callout else None
+        best = best_take(key, text, voice, hints, args.takes, sub, instr)
         path.write_bytes(best.read_bytes())
-        print("  ✓", label, text, flush=True)
+        print("  ✓", _label, text, flush=True)
 
     with cf.ThreadPoolExecutor(max_workers=args.workers) as pool:
         list(pool.map(run, jobs))

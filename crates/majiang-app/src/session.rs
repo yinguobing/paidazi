@@ -128,7 +128,7 @@ pub fn install_game(
 /// 真正进牌局（`enter_play`）时再补。以前预载和进牌局混在一处，结果菜单里
 /// 会浮着「碰/杠/胡/过」。
 pub fn install_ui(commands: &mut Commands, boot: &BootAssets) {
-    crate::ui::spawn_ui(commands, boot.font());
+    crate::ui::spawn_ui(commands, boot.font(), boot.status());
 }
 
 /// 把存档重放成 `Table`（不含资源）。

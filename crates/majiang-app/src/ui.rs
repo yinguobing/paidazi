@@ -38,6 +38,9 @@ const VERMILION: Color = Color::srgb(0.659, 0.196, 0.149);
 const VERMILION_HOVER: Color = Color::srgb(0.745, 0.243, 0.188);
 /// 暗底上的字
 const TEXT_LIGHT: Color = Color::srgb(0.949, 0.929, 0.890);
+/// 状态图标：正常时是象牙白，失效时压到 28%（只靠亮暗，不加斜杠）
+const GLYPH_LIT: Color = Color::srgba(0.93, 0.90, 0.83, 1.0);
+const GLYPH_DIM: Color = Color::srgba(0.93, 0.90, 0.83, 0.26);
 const TEXT_BRASS: Color = Color::srgb(0.812, 0.694, 0.451);
 
 /// 角牌离屏幕边的距离
@@ -414,7 +417,7 @@ pub fn sync_lamp_hud(
     }
 }
 
-pub fn spawn_ui(commands: &mut Commands, font: Handle<Font>) {
+pub fn spawn_ui(commands: &mut Commands, font: Handle<Font>, status: [Handle<Image>; 2]) {
     let font_for_overlay = font.clone();
     commands.insert_resource(UiAssets {
         font: font.clone(),
@@ -505,6 +508,60 @@ pub fn spawn_ui(commands: &mut Commands, font: Handle<Font>) {
             ));
         });
 
+    // 右上角状态区：气泡=DeepSeek（台词）、声波=百炼（语音）。
+    //
+    // 用户 2026-11-26："右上角作为状态显示区，用图标来显示状态"，"不要加斜杠，
+    // 直接用亮暗和悬停文字来表示功能是否正常"。
+    commands
+        .spawn((
+            StatusRow,
+            Node {
+                position_type: PositionType::Absolute,
+                top: px(18),
+                right: px(20),
+                column_gap: px(12),
+                align_items: AlignItems::Center,
+                ..default()
+            },
+        ))
+        .with_children(|row| {
+            for (i, handle) in status.iter().enumerate() {
+                row.spawn((
+                    StatusGlyph(i),
+                    Node {
+                        width: px(22),
+                        height: px(22),
+                        ..default()
+                    },
+                    ImageNode::new(handle.clone()).with_color(GLYPH_DIM),
+                ));
+            }
+        });
+
+    // 悬停说明单独挂在根上：放进图标行里会被那一行（约 56px 宽）挤成"一行一个字"
+    commands.spawn((
+        StatusTip,
+        Visibility::Hidden,
+        Node {
+            position_type: PositionType::Absolute,
+            top: px(52),
+            right: px(20),
+            max_width: px(320),
+            padding: UiRect::axes(px(10), px(6)),
+            border_radius: BorderRadius::all(px(4)),
+            ..default()
+        },
+        BackgroundColor(INK_PANEL),
+        Text::new(""),
+        TextFont {
+            font: font_for_overlay.clone().into(),
+            font_size: FontSize::Px(15.0),
+            ..default()
+        },
+        TextColor(TEXT_LIGHT),
+        bevy::text::LineHeight::RelativeToFont(1.0),
+    ));
+
     // 字幕：底部居中一条。默认隐藏，有人说话才出现。
     //
     // 位置放在牌河上方、手牌之上（bottom 12%），不挡牌桌中心。
@@ -519,28 +576,45 @@ pub fn spawn_ui(commands: &mut Commands, font: Handle<Font>) {
                 left: px(0),
                 width: percent(100),
                 justify_content: JustifyContent::Center,
+                // 不加这句子节点会被"拉伸"到父节点的高度，字幕框就变成一个
+                // 上窄下宽的黑条（用户 2026-11-26："文字上下没有居中"）
+                align_items: AlignItems::Center,
                 ..default()
             },
         ))
         .with_children(|parent| {
-            parent.spawn((
-                SubtitleText,
-                Node {
-                    padding: UiRect::axes(px(16), px(8)),
-                    border_radius: BorderRadius::all(px(6)),
-                    max_width: percent(72),
-                    ..default()
-                },
-                BackgroundColor(INK_PANEL),
-                Text::new(""),
-                TextFont {
-                    font: font_for_overlay.clone().into(),
-                    font_size: FontSize::Px(26.0),
-                    ..default()
-                },
-                TextColor(TEXT_LIGHT),
-                TextLayout::new(Justify::Center, LineBreak::WordBoundary),
-            ));
+            // 三层：行（居中）→ 框（底色 + 内边距）→ 文字。
+            //
+            // **padding 不能加在有 Text 的节点上**：那个节点的宽度是按文字量出来的，
+            // 减掉 padding 之后文字又被折一次行 —— "别手抖啊" 的"啊"就这么掉到
+            // 第二行（用户 2026-11-26 的截图）。分开以后，框按"文字 + 内边距"
+            // 量宽，文字不再被二次折行。
+            parent
+                .spawn((
+                    SubtitlePanel,
+                    Node {
+                        padding: UiRect::axes(px(16), px(8)),
+                        border_radius: BorderRadius::all(px(6)),
+                        max_width: Val::Vw(72.0),
+                        ..default()
+                    },
+                    BackgroundColor(INK_PANEL),
+                ))
+                .with_children(|panel| {
+                    panel.spawn((
+                        SubtitleText,
+                        Text::new(""),
+                        TextFont {
+                            font: font_for_overlay.clone().into(),
+                            font_size: FontSize::Px(26.0),
+                            ..default()
+                        },
+                        TextColor(TEXT_LIGHT),
+                        TextLayout::new(Justify::Center, LineBreak::WordBoundary),
+                        // 行高默认 1.2 倍字号，多出来的那截偏下（字幕"上贴下空"）
+                        bevy::text::LineHeight::RelativeToFont(1.0),
+                    ));
+                });
         });
 
     // 底部动作栏：**默认不生成**。动作已经改成桌上的 3D 筹码（`chips.rs`），
@@ -571,8 +645,7 @@ pub fn sync_subtitle(
     speech: Res<crate::talk::Speech>,
     prefs: Option<Res<crate::driver::Prefs>>,
     mut texts: Query<&mut Text, With<SubtitleText>>,
-    mut bars: Query<(&mut Visibility, &Children), (With<SubtitleBar>, Without<SubtitleText>)>,
-    mut child_vis: Query<&mut Visibility, (With<SubtitleText>, Without<SubtitleBar>)>,
+    mut bars: Query<&mut Visibility, (With<SubtitleBar>, Without<SubtitleText>)>,
 ) {
     // 设置页里可以关掉（`字幕 开/关`）
     let on = prefs.is_none_or(|p| p.0.subtitles != Some(false));
@@ -590,23 +663,85 @@ pub fn sync_subtitle(
             text.0 = want.clone();
         }
     }
-    for (mut vis, children) in &mut bars {
-        let show = !want.is_empty();
-        let want_vis = if show {
+    for mut vis in &mut bars {
+        let want_vis = if want.is_empty() {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        };
+        if *vis != want_vis {
+            *vis = want_vis;
+        }
+    }
+}
+
+/// 右上角状态：只靠亮暗区分，鼠标移上去才有一行字。
+#[allow(clippy::type_complexity)]
+pub fn sync_status(
+    speech: Option<Res<crate::talk::Speech>>,
+    windows: Query<&Window>,
+    mut glyphs: Query<(&StatusGlyph, &mut ImageNode)>,
+    spots: Query<(&StatusGlyph, &ComputedNode, &GlobalTransform)>,
+    mut tips: Query<(&mut Text, &mut Visibility), With<StatusTip>>,
+) {
+    let (llm_ok, tts_ok) = speech.map(|s| s.health()).unwrap_or((false, false));
+    // `MJ3D_STATUS_TEST=on|off`：强制两枚图标亮/暗，验收截图用（正常跑不要设）
+    let forced = std::env::var("MJ3D_STATUS_TEST").unwrap_or_default();
+    let (llm_ok, tts_ok) = match forced.as_str() {
+        "on" | "tip" => (true, true),
+        "off" => (false, false),
+        _ => (llm_ok, tts_ok),
+    };
+    let health = [llm_ok, tts_ok];
+
+    // 鼠标在哪个图标上（UI 位置是物理像素，光标是逻辑像素，先换算）
+    let cursor = windows
+        .single()
+        .ok()
+        .and_then(|w| w.cursor_position())
+        .map(|p| {
+            let scale = windows.single().map(|w| w.scale_factor()).unwrap_or(1.0);
+            p * scale
+        });
+    let mut hovered: Option<usize> = None;
+    if forced == "tip" {
+        hovered = Some(1);
+    }
+    for (glyph, mut image) in &mut glyphs {
+        let lit = health.get(glyph.0).copied().unwrap_or(false);
+        let want = if lit { GLYPH_LIT } else { GLYPH_DIM };
+        if image.color != want {
+            image.color = want;
+        }
+    }
+    if let Some(c) = cursor {
+        for (glyph, node, transform) in &spots {
+            let rect = Rect::from_center_size(transform.translation().truncate(), node.size());
+            if rect.contains(c) {
+                hovered = Some(glyph.0);
+            }
+        }
+    }
+
+    // 悬停说明：鼠标不在图标上就收起来
+    for (mut text, mut vis) in &mut tips {
+        let want = match hovered {
+            Some(0) if health[0] => "DeepSeek：台词正常".to_string(),
+            Some(0) => "DeepSeek 不可用：桌上没人说话".to_string(),
+            Some(1) if health[1] => "百炼：语音正常".to_string(),
+            Some(1) => "百炼不可用：只有字幕，没有声音".to_string(),
+            _ => String::new(),
+        };
+        if text.0 != want {
+            text.0 = want;
+        }
+        let want_vis = if hovered.is_some() {
             Visibility::Inherited
         } else {
             Visibility::Hidden
         };
         if *vis != want_vis {
             *vis = want_vis;
-        }
-        // 子节点也一起收/放：父节点 Inherited 时子节点默认可见
-        for child in children.iter() {
-            if let Ok(mut v) = child_vis.get_mut(child)
-                && *v != want_vis
-            {
-                *v = want_vis;
-            }
         }
     }
 }
@@ -629,6 +764,21 @@ pub struct HudText(pub HudKind);
 /// 念牌音（字正腔圆）不加；台词用这一条（谁 + 说了什么）。
 #[derive(Component)]
 pub struct SubtitleBar;
+
+#[derive(Component)]
+pub struct SubtitlePanel;
+
+/// 右上角状态区那一行（图标 + 悬停说明）。
+#[derive(Component)]
+pub struct StatusRow;
+
+/// 第 0 枚 = 气泡（DeepSeek，台词）；第 1 枚 = 声波（百炼，语音）。
+#[derive(Component)]
+pub struct StatusGlyph(pub usize);
+
+/// 悬停时出现的那行小字。
+#[derive(Component)]
+pub struct StatusTip;
 
 #[derive(Component)]
 pub struct SubtitleText;

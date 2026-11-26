@@ -101,6 +101,14 @@ pub struct TalkStats {
     /// 端到端毫秒数之和 / 计数（用来算平均"想"多久）
     pub ms_sum: AtomicU64,
     pub ms_count: AtomicU64,
+    /// 最近一次"成功 / 失败"的序号：谁大谁更新。
+    ///
+    /// 右上角那两枚状态图标（气泡=DeepSeek、声波=百炼）靠这四个数判断亮暗：
+    /// 光有"失败次数"不够 —— 失败过三次、后来又成功一次，那是好的。
+    pub llm_ok: AtomicU64,
+    pub llm_err: AtomicU64,
+    pub tts_ok: AtomicU64,
+    pub tts_err: AtomicU64,
 }
 
 impl TalkStats {
@@ -191,6 +199,7 @@ impl Talk {
                                 {
                                     Ok(text) => {
                                         TalkStats::inc(&stats.written);
+                                        TalkStats::inc(&stats.llm_ok);
                                         if text_send(&text_tx, job, text, started).is_err() {
                                             break;
                                         }
@@ -206,6 +215,7 @@ impl Talk {
                             }
                             Err(err) => {
                                 TalkStats::inc(&stats.failed);
+                                TalkStats::inc(&stats.llm_err);
                                 eprintln!("[talk] 写字失败：{err}");
                             }
                         }
@@ -246,6 +256,7 @@ impl Talk {
                                 }
                                 Err(err) => {
                                     TalkStats::inc(&stats.failed);
+                                    TalkStats::inc(&stats.tts_err);
                                     eprintln!("[talk] 念不出来：{err}");
                                     continue;
                                 }
@@ -254,6 +265,7 @@ impl Talk {
                         if job.epoch != epoch.load(Ordering::Relaxed) {
                             continue;
                         }
+                        TalkStats::inc(&stats.tts_ok);
                         stats
                             .ms_sum
                             .fetch_add(started.elapsed().as_millis() as u64, Ordering::Relaxed);

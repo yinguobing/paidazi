@@ -24,6 +24,7 @@ pub mod devhooks;
 pub mod dice_scene;
 pub mod display;
 pub mod driver;
+pub mod egui_panels;
 pub mod face_offsets;
 pub mod flow;
 pub mod hint;
@@ -34,10 +35,12 @@ pub mod loading;
 pub mod mechanism;
 pub mod menu;
 pub mod motion;
+pub mod onboard;
 pub mod pacing;
 mod paths;
 pub mod plate;
 pub mod play;
+pub mod player;
 pub mod replay;
 pub mod resume;
 pub mod rounds;
@@ -273,8 +276,8 @@ pub fn run() {
             // 鼠标划过吊灯：灯像被碰了一下（单摆 + 冲向鼠标移动的方向）
             menu::sway_lamp,
             devhooks::scripted_click,
+            devhooks::scripted_rename,
             devhooks::scripted_resume,
-            menu::tune_keys,
             // 鼠标/键盘 → 菜单；然后把焦点和页码画出来
             menu::menu_input,
             menu::leave_anim,
@@ -293,6 +296,26 @@ pub fn run() {
         )
             .chain()
             .run_if(in_state(AppState::Menu)),
+    )
+    // 调机位的快捷键单独一组：打字时得停（`[` `-` `;` `,` 都是标点）
+    .add_systems(
+        Update,
+        menu::tune_keys
+            .run_if(in_state(AppState::Menu))
+            .run_if(not(menu::typing_now)),
+    )
+    // 三步引导 + 改名字：两张"要打字"的界面都交给 egui 画（见 `egui_panels`）。
+    // 自己用 Bevy UI 画的那版在这台机器上收不到 IME 事件，中文名打不进去。
+    .add_plugins(bevy_egui::EguiPlugin::default())
+    .init_resource::<onboard::Onboarding>()
+    .init_resource::<egui_panels::PanelArt>()
+    .add_systems(Startup, init_player_name)
+    .add_systems(OnEnter(AppState::Menu), onboard::maybe_begin)
+    // egui 的界面要挂在它自己的 pass 里（挂在 Update 里那个 schedule 不会被初始化，
+    // 报 "schedule EguiPrimaryContextPass was not found"）
+    .add_systems(
+        bevy_egui::EguiPrimaryContextPass,
+        (egui_panels::setup_fonts, egui_panels::onboarding_ui).chain(),
     )
     // 加载界面：空中翻滚的牌 + 黑场淡入淡出
     .add_systems(Update, (loading::animate_tile, loading::apply_fade))
@@ -392,6 +415,7 @@ pub fn run() {
                 driver::toggle_pause,
                 ui::sync_hud,
                 ui::sync_subtitle,
+                ui::sync_status,
                 play::log_result,
                 scene::animate_fireflies,
                 scene::camera_control,
@@ -646,6 +670,35 @@ impl SceneMode {
             _ => SceneMode::Table,
         }
     }
+}
+
+/// 进主菜单时：没做过三步引导就弹出来。做完的那一下不再弹。
+pub fn maybe_begin_onboarding(entry: Option<ResMut<onboard::Onboarding>>) {
+    let Some(mut e) = entry else { return };
+    if e.active || crate::settings::onboarded() {
+        return;
+    }
+    e.begin();
+}
+
+/// 启动时把上次的名字读进全局（没有就用默认"王磊"）。
+fn init_player_name() {
+    if let Some(name) = crate::settings::player_name() {
+        crate::player::set_name(&name);
+    }
+    info!(
+        "玩家名字：{}（{}）",
+        crate::player::name(),
+        crate::player::surname()
+    );
+    // 输入法在 Wayland（text-input-v3）和 X11（XIM）下行为完全不同。
+    // 排 IME 问题时先看这一行（2026-11-26 加的）。
+    info!(
+        "显示后端线索：WAYLAND_DISPLAY={:?} DISPLAY={:?} WINIT_UNIX_BACKEND={:?}",
+        std::env::var("WAYLAND_DISPLAY").ok(),
+        std::env::var("DISPLAY").ok(),
+        std::env::var("WINIT_UNIX_BACKEND").ok()
+    );
 }
 
 fn is_table(mode: Res<SceneMode>) -> bool {

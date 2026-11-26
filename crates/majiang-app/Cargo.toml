@@ -24,11 +24,12 @@ bevy = { workspace = true }
 winit = "0.30"
 serde_json = { workspace = true }
 # 战绩海报：合成 PNG
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 # 海报右下角的二维码（纯 Rust，不联网）
 qrcode = { version = "0.14", default-features = false }
 # 在海报上写"牌搭子"：直接拿游戏自己的字体光栅化，不引系统字体
 ab_glyph = "0.2"
+bevy_egui = "0.43"
 
 # Windows 的 exe 图标要在编译期嵌进资源段（见 build.rs）
 [target.'cfg(windows)'.build-dependencies]

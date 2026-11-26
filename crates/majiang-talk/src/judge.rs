@@ -139,8 +139,14 @@ const TABLE: &str = "\
 const WRITE: &str = "\
 当你收到消息后，你可以选择说一句话或者不说。如果要说，记得不要泄露自己的底牌。当牌局结束后，大家摊牌，此时可以评论自己底牌。
 
+两条硬规矩：
+- 桌上已经有人替你报牌了：出牌、碰、杠、胡、报听都有现成的念牌音，说得清清楚楚。所以别再说「碰」「一万」「我胡了」这种话——那是重复，桌上的人已经听见了。
+- 「不泄露底牌」是说：不报自己手里的牌名，不说自己在等哪几张，不说「我差一张」，不说自己几对几搭。要提牌，就提已经打出来的、河里的、别人副露的。
+
+牌桌上的分寸：不是每张牌都值得一句。你上一句刚说完，下一张牌就当没看见——除非有人报听、有人点炮、有人杠。一局下来，能让人记住的也就几句。
+
 长短按消息分：
-- 【开局】：可以两句，最多 30 个字 —— 招呼、损人、说手气，都行。
+- 【开局】：只说一句，最多 20 个字 —— 招呼、损人、说手气，都行。
 - 【墙N · 第M巡】：只说一句，5~12 个字，能短就短。桌上一张一张出，你没空长篇大论。
 - 【本局结束】：可以多说两句，最多 30 个字 —— 复盘、甩锅、损人都行。
 
@@ -148,6 +154,35 @@ const WRITE: &str = "\
 
 /// 收尾：怎么输出。
 const JSON_LINE: &str = "输出JSON：{\"say\": \"要说的话\", \"why\": \"简短的理由\"}；不说就输出 {\"say\": \"\", \"why\": \"为什么不说\"}。\n\n玩得开心！";
+
+/// 玩家是谁 —— 人设里要用真名，还得知道怎么称呼（姓、名分开给）。
+///
+/// 2026-11-26 用户："为了提升沉浸感，我们需要把玩家与角色的关系也一起植入提示词内，
+/// 包括玩家名字。" 人设文本里用 `{玩家}` / `{姓}` / `{名}` 三个占位符，
+/// 由 [`build`] 填 —— 这样 `Persona` 还是 `&'static str`，不用为每个玩家造一份。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Who {
+    pub name: String,
+    pub surname: String,
+    pub given: String,
+}
+
+impl Who {
+    pub fn new(name: &str, surname: &str, given: &str) -> Self {
+        Who {
+            name: name.to_string(),
+            surname: surname.to_string(),
+            given: given.to_string(),
+        }
+    }
+
+    /// 把一段人设里的占位符换成真名。
+    pub fn fill(&self, text: &str) -> String {
+        text.replace("{玩家}", &self.name)
+            .replace("{姓}", &self.surname)
+            .replace("{名}", &self.given)
+    }
+}
 
 /// 拼"要不要说、说什么"的对话。
 ///
@@ -158,10 +193,10 @@ const JSON_LINE: &str = "输出JSON：{\"say\": \"要说的话\", \"why\": \"简
 /// 牌桌现状用 `user + name` 提供。**system 一局不换** —— 阶段差异全在 user 那条
 /// 消息里（"system prompt 是统一的。不要在结算时做 system prompt 的替换工作。"）。
 /// 这也正好吃到前缀缓存：同一局里 system 不会被改写。
-pub fn build(p: &Persona, user: String, rules: &str, history: &[Turn]) -> Messages {
+pub fn build(p: &Persona, who: &Who, user: String, rules: &str, history: &[Turn]) -> Messages {
     let system = format!(
         "{persona}\n\n{rules}\n\n{TABLE}\n\n{WRITE}\n\n{JSON_LINE}",
-        persona = p.prompt,
+        persona = who.fill(p.prompt),
         rules = rules,
     );
     let mut turns = history.to_vec();
@@ -309,6 +344,10 @@ mod tests {
     use super::*;
     use crate::prompt::Role;
 
+    fn who() -> Who {
+        Who::new("尹国冰", "尹", "国冰")
+    }
+
     #[test]
     fn 空字符串就是不说话() {
         assert_eq!(parse(r#"{"say": ""}"#).say, None);
@@ -408,6 +447,7 @@ mod tests {
         ];
         let m = build(
             &p,
+            &who(),
             "【墙 40 · 第 3 巡】3 号打出一张六筒".to_string(),
             &rules,
             &history,
@@ -427,6 +467,29 @@ mod tests {
         }
     }
 
+    /// 人设里的 `{玩家}` / `{姓}` / `{名}` 要换成真名。
+    ///
+    /// 2026-11-26 用户："把玩家与角色的关系也一起植入提示词内，包括玩家名字。"
+    #[test]
+    fn 人设里填真名() {
+        let p = Persona::of(2).unwrap();
+        let rules = rules_text(&majiang_core::rules::Rules::koudian());
+        let m = build(&p, &who(), "【开局】…".into(), &rules, &[]);
+        assert!(m.system.contains("尹国冰"), "全名要出现");
+        assert!(m.system.contains("国冰哥"), "苏苏叫他「国冰哥」");
+        assert!(!m.system.contains("{玩家}"), "占位符没填：{}", m.system);
+        assert!(!m.system.contains("{姓}"));
+        // 陈老师叫"小尹"
+        let chen = Persona::of(3).unwrap();
+        let m = build(&chen, &who(), "【开局】…".into(), &rules, &[]);
+        assert!(m.system.contains("「小尹」"), "{}", m.system);
+        // 老炮叫他"国冰"、熟了喊"老尹"
+        let pao = Persona::of(1).unwrap();
+        let m = build(&pao, &who(), "【开局】…".into(), &rules, &[]);
+        assert!(m.system.contains("你叫他国冰"), "{}", m.system);
+        assert!(m.system.contains("老尹"), "{}", m.system);
+    }
+
     /// 一局的三种消息共用同一份 system —— 阶段差异只在 user 那条里。
     ///
     /// 2026-11-25 用户："system prompt 是统一的。不要在结算时做 system prompt
@@ -435,9 +498,9 @@ mod tests {
     fn 三个阶段共用同一份system() {
         let p = Persona::of(2).unwrap();
         let rules = rules_text(&majiang_core::rules::Rules::koudian());
-        let opening = build(&p, "【开局】…".into(), &rules, &[]);
-        let step = build(&p, "【墙 40 · 第 3 巡】…".into(), &rules, &[]);
-        let settle = build(&p, "【本局结束】…".into(), &rules, &[]);
+        let opening = build(&p, &who(), "【开局】…".into(), &rules, &[]);
+        let step = build(&p, &who(), "【墙 40 · 第 3 巡】…".into(), &rules, &[]);
+        let settle = build(&p, &who(), "【本局结束】…".into(), &rules, &[]);
         assert_eq!(opening.system, step.system);
         assert_eq!(step.system, settle.system, "结算不许换 system");
         // 三个阶段都得看得懂三种消息（否则结算时不知道【摊牌】是什么）
@@ -445,6 +508,10 @@ mod tests {
         {
             assert!(settle.system.contains(what), "格式说明缺 {what}");
         }
+        // 两条硬规矩：别重复念牌音、不许报手里的牌
+        assert!(settle.system.contains("已经有人替你报牌了"));
+        assert!(settle.system.contains("不报自己手里的牌名"));
+        assert!(settle.system.contains("不说自己在等哪几张"));
         // 底牌：用户原话，一个字不改
         assert!(
             settle
@@ -453,7 +520,8 @@ mod tests {
         );
         // 长短按消息头分（2026-11-25 用户：开局/结算可以长，行牌中要短）：
         // 一条 system 里把三种情况都写清楚，不换提示词
-        assert!(settle.system.contains("【开局】：可以两句，最多 30 个字"));
+        // 开局一句、20 字以内（2026-11-26 用户："同意，限制到20字"）
+        assert!(settle.system.contains("【开局】：只说一句，最多 20 个字"));
         assert!(settle.system.contains("5~12 个字"), "行牌中要短");
         assert!(
             settle
