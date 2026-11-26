@@ -432,8 +432,13 @@ impl Speech {
             Stage::Step => step(table, seat, event, &also),
             Stage::Settle => settle(table, seat),
         };
+        let who = majiang_talk::judge::Who::new(
+            crate::player::name(),
+            crate::player::surname(),
+            crate::player::given(),
+        );
         let msgs =
-            majiang_talk::judge::build(&persona, user.clone(), &rules, &self.histories[seat]);
+            majiang_talk::judge::build(&persona, &who, user.clone(), &rules, &self.histories[seat]);
         // 编号：问 = 答 = 播，同一个号。日志里靠它对起来。
         let id = self.next_id;
         match j.tx.try_send((id, seat, event.to_string(), user, at, msgs)) {

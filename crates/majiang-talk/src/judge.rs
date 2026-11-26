@@ -149,6 +149,35 @@ const WRITE: &str = "\
 /// 收尾：怎么输出。
 const JSON_LINE: &str = "输出JSON：{\"say\": \"要说的话\", \"why\": \"简短的理由\"}；不说就输出 {\"say\": \"\", \"why\": \"为什么不说\"}。\n\n玩得开心！";
 
+/// 玩家是谁 —— 人设里要用真名，还得知道怎么称呼（姓、名分开给）。
+///
+/// 2026-11-26 用户："为了提升沉浸感，我们需要把玩家与角色的关系也一起植入提示词内，
+/// 包括玩家名字。" 人设文本里用 `{玩家}` / `{姓}` / `{名}` 三个占位符，
+/// 由 [`build`] 填 —— 这样 `Persona` 还是 `&'static str`，不用为每个玩家造一份。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Who {
+    pub name: String,
+    pub surname: String,
+    pub given: String,
+}
+
+impl Who {
+    pub fn new(name: &str, surname: &str, given: &str) -> Self {
+        Who {
+            name: name.to_string(),
+            surname: surname.to_string(),
+            given: given.to_string(),
+        }
+    }
+
+    /// 把一段人设里的占位符换成真名。
+    pub fn fill(&self, text: &str) -> String {
+        text.replace("{玩家}", &self.name)
+            .replace("{姓}", &self.surname)
+            .replace("{名}", &self.given)
+    }
+}
+
 /// 拼"要不要说、说什么"的对话。
 ///
 /// `user` 是这一轮给它的牌桌消息（开局 / 一步 / 结算），`history` 是这个角色
@@ -158,10 +187,10 @@ const JSON_LINE: &str = "输出JSON：{\"say\": \"要说的话\", \"why\": \"简
 /// 牌桌现状用 `user + name` 提供。**system 一局不换** —— 阶段差异全在 user 那条
 /// 消息里（"system prompt 是统一的。不要在结算时做 system prompt 的替换工作。"）。
 /// 这也正好吃到前缀缓存：同一局里 system 不会被改写。
-pub fn build(p: &Persona, user: String, rules: &str, history: &[Turn]) -> Messages {
+pub fn build(p: &Persona, who: &Who, user: String, rules: &str, history: &[Turn]) -> Messages {
     let system = format!(
         "{persona}\n\n{rules}\n\n{TABLE}\n\n{WRITE}\n\n{JSON_LINE}",
-        persona = p.prompt,
+        persona = who.fill(p.prompt),
         rules = rules,
     );
     let mut turns = history.to_vec();
@@ -309,6 +338,10 @@ mod tests {
     use super::*;
     use crate::prompt::Role;
 
+    fn who() -> Who {
+        Who::new("尹国冰", "尹", "国冰")
+    }
+
     #[test]
     fn 空字符串就是不说话() {
         assert_eq!(parse(r#"{"say": ""}"#).say, None);
@@ -408,6 +441,7 @@ mod tests {
         ];
         let m = build(
             &p,
+            &who(),
             "【墙 40 · 第 3 巡】3 号打出一张六筒".to_string(),
             &rules,
             &history,
@@ -427,6 +461,29 @@ mod tests {
         }
     }
 
+    /// 人设里的 `{玩家}` / `{姓}` / `{名}` 要换成真名。
+    ///
+    /// 2026-11-26 用户："把玩家与角色的关系也一起植入提示词内，包括玩家名字。"
+    #[test]
+    fn 人设里填真名() {
+        let p = Persona::of(2).unwrap();
+        let rules = rules_text(&majiang_core::rules::Rules::koudian());
+        let m = build(&p, &who(), "【开局】…".into(), &rules, &[]);
+        assert!(m.system.contains("尹国冰"), "全名要出现");
+        assert!(m.system.contains("国冰哥"), "苏苏叫他「国冰哥」");
+        assert!(!m.system.contains("{玩家}"), "占位符没填：{}", m.system);
+        assert!(!m.system.contains("{姓}"));
+        // 陈老师叫"小尹"
+        let chen = Persona::of(3).unwrap();
+        let m = build(&chen, &who(), "【开局】…".into(), &rules, &[]);
+        assert!(m.system.contains("「小尹」"), "{}", m.system);
+        // 老炮叫他"国冰"、熟了喊"老尹"
+        let pao = Persona::of(1).unwrap();
+        let m = build(&pao, &who(), "【开局】…".into(), &rules, &[]);
+        assert!(m.system.contains("你叫他国冰"), "{}", m.system);
+        assert!(m.system.contains("老尹"), "{}", m.system);
+    }
+
     /// 一局的三种消息共用同一份 system —— 阶段差异只在 user 那条里。
     ///
     /// 2026-11-25 用户："system prompt 是统一的。不要在结算时做 system prompt
@@ -435,9 +492,9 @@ mod tests {
     fn 三个阶段共用同一份system() {
         let p = Persona::of(2).unwrap();
         let rules = rules_text(&majiang_core::rules::Rules::koudian());
-        let opening = build(&p, "【开局】…".into(), &rules, &[]);
-        let step = build(&p, "【墙 40 · 第 3 巡】…".into(), &rules, &[]);
-        let settle = build(&p, "【本局结束】…".into(), &rules, &[]);
+        let opening = build(&p, &who(), "【开局】…".into(), &rules, &[]);
+        let step = build(&p, &who(), "【墙 40 · 第 3 巡】…".into(), &rules, &[]);
+        let settle = build(&p, &who(), "【本局结束】…".into(), &rules, &[]);
         assert_eq!(opening.system, step.system);
         assert_eq!(step.system, settle.system, "结算不许换 system");
         // 三个阶段都得看得懂三种消息（否则结算时不知道【摊牌】是什么）
