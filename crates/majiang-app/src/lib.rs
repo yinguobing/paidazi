@@ -300,7 +300,7 @@ pub fn run() {
     .add_systems(Startup, init_player_name)
     .add_systems(
         Update,
-        menu::name::typing
+        (menu::name::typing, menu::name::place_ime, menu::name::blink)
             .before(menu::menu_input)
             .run_if(in_state(AppState::Menu)),
     )

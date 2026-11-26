@@ -135,6 +135,10 @@ pub fn typing(
     }
 }
 
+/// 输入框里那根竖线（会闪）。
+#[derive(Component)]
+pub struct NameEntryCaret;
+
 /// 画浮层：没开就不存在，开了就建一次，之后只改文字。
 pub fn draw(
     mut commands: Commands,
@@ -157,7 +161,7 @@ pub fn draw(
                     justify_content: JustifyContent::Center,
                     ..default()
                 },
-                BackgroundColor(Color::srgba(0.03, 0.03, 0.04, 0.72)),
+                BackgroundColor(Color::srgba(0.03, 0.03, 0.04, 0.78)),
                 GlobalZIndex(40),
             ))
             .with_children(|root| {
@@ -165,40 +169,69 @@ pub fn draw(
                     Node {
                         flex_direction: FlexDirection::Column,
                         align_items: AlignItems::Center,
-                        row_gap: Val::Px(14.0),
-                        padding: UiRect::all(Val::Px(28.0)),
+                        row_gap: Val::Px(16.0),
+                        width: Val::Px(420.0),
+                        padding: UiRect::axes(Val::Px(32.0), Val::Px(26.0)),
+                        border: UiRect::all(Val::Px(2.0)),
                         ..default()
                     },
-                    BackgroundColor(Color::srgba(0.10, 0.09, 0.08, 0.94)),
+                    BackgroundColor(Color::srgba(0.11, 0.10, 0.09, 0.97)),
+                    BorderColor::all(Color::srgb(0.72, 0.55, 0.28)),
                 ))
                 .with_children(|box_| {
                     box_.spawn((
                         Text::new("你叫什么？"),
                         TextFont {
                             font: font.clone(),
-                            font_size: bevy::text::FontSize::Px(30.0),
+                            font_size: bevy::text::FontSize::Px(22.0),
                             ..default()
                         },
-                        TextColor(Color::srgb(0.92, 0.88, 0.78)),
+                        TextColor(Color::srgba(0.85, 0.78, 0.64, 0.9)),
                     ));
+                    // 输入行：名字 + 光标。光标是**一根会闪的竖线**，不是下划线字符 ——
+                    // 用户 2026-11-26："光标是个固定下划线，误以为名字带下划线。"
                     box_.spawn((
-                        NameEntryText,
-                        Text::new(""),
+                        Node {
+                            flex_direction: FlexDirection::Row,
+                            align_items: AlignItems::Center,
+                            column_gap: Val::Px(4.0),
+                            min_height: Val::Px(52.0),
+                            padding: UiRect::axes(Val::Px(14.0), Val::Px(8.0)),
+                            border: UiRect::all(Val::Px(1.0)),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgba(0.05, 0.05, 0.06, 0.95)),
+                        BorderColor::all(Color::srgba(0.72, 0.55, 0.28, 0.55)),
+                    ))
+                    .with_children(|row| {
+                        row.spawn((
+                            NameEntryText,
+                            Text::new(""),
+                            TextFont {
+                                font: font.clone(),
+                                font_size: bevy::text::FontSize::Px(38.0),
+                                ..default()
+                            },
+                            TextColor(Color::srgb(0.98, 0.95, 0.86)),
+                        ));
+                        row.spawn((
+                            NameEntryCaret,
+                            Node {
+                                width: Val::Px(2.0),
+                                height: Val::Px(38.0),
+                                ..default()
+                            },
+                            BackgroundColor(Color::srgb(0.98, 0.90, 0.70)),
+                        ));
+                    });
+                    box_.spawn((
+                        Text::new("回车确认 · Esc 返回 · 留空用默认「王磊」"),
                         TextFont {
                             font: font.clone(),
-                            font_size: bevy::text::FontSize::Px(40.0),
+                            font_size: bevy::text::FontSize::Px(15.0),
                             ..default()
                         },
-                        TextColor(Color::srgb(0.98, 0.94, 0.84)),
-                    ));
-                    box_.spawn((
-                        Text::new("回车确认 · Esc 返回棋盘"),
-                        TextFont {
-                            font: font.clone(),
-                            font_size: bevy::text::FontSize::Px(16.0),
-                            ..default()
-                        },
-                        TextColor(Color::srgba(0.85, 0.80, 0.70, 0.7)),
+                        TextColor(Color::srgba(0.85, 0.80, 0.70, 0.65)),
                     ));
                 });
             });
@@ -211,16 +244,59 @@ pub fn draw(
     }
     if entry.active
         && let Ok(mut t) = text.single_mut()
+        && t.0 != entry.text
     {
-        let shown = if entry.text.is_empty() {
-            "_".to_string()
+        t.0 = entry.text.clone();
+    }
+}
+
+/// 光标闪烁：0.5 秒一亮一灭。输入框为空时也一直在那闪 —— 那才是"能打字"的样子。
+pub fn blink(
+    time: Res<Time>,
+    entry: Res<NameEntry>,
+    mut caret: Query<&mut Visibility, With<NameEntryCaret>>,
+) {
+    if !entry.active {
+        return;
+    }
+    let on = ((time.elapsed_secs() * 2.0) as u32).is_multiple_of(2);
+    for mut v in &mut caret {
+        let want = if on {
+            Visibility::Visible
         } else {
-            format!("{}_", entry.text)
+            Visibility::Hidden
         };
-        if t.0 != shown {
-            t.0 = shown;
+        if *v != want {
+            *v = want;
         }
     }
+}
+
+/// 把输入法的候选框挪到输入框下面。
+///
+/// 不设 `Window::ime_position` 的话，候选框会钉在屏幕左上角（用户 2026-11-26 实测）。
+/// 坐标是**客户区逻辑像素**，从窗口左上角算。
+pub fn place_ime(
+    entry: Res<NameEntry>,
+    mut windows: Query<&mut Window, With<PrimaryWindow>>,
+    field: Query<(&ComputedNode, &UiGlobalTransform), With<NameEntryText>>,
+) {
+    let Ok(mut w) = windows.single_mut() else {
+        return;
+    };
+    if !entry.active {
+        return;
+    }
+    let Ok((node, xf)) = field.single() else {
+        return;
+    };
+    let scale = w.scale_factor();
+    let center = xf.translation;
+    let size = node.size();
+    w.ime_position = Vec2::new(
+        (center.x - size.x / 2.0) / scale,
+        (center.y + size.y / 2.0) / scale + 6.0,
+    );
 }
 
 #[cfg(test)]
