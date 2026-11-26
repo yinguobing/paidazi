@@ -13,7 +13,7 @@
     老炮    xunanchuan_v3.1   + zh-shan（太原话）  84 Hz
     陈老师  longsanshu_v3.1                      107 Hz
     你·男   longshu_v3.1                         160 Hz
-    苏苏    yeqinghe_v3.1                        300 Hz
+    苏苏    longxing_v3.1                        250 Hz
     你·女   longanli_v3.1                        203 Hz（只烘念牌音，见 EXTRA）
 
 做法：**每条念 3 遍，取中位**。理由跟当年 `gen-voice.py` 一样 —— 短词的基频和
@@ -50,7 +50,7 @@ MODEL = "qwen-audio-3.1-tts-flash"
 SEATS = {
     0: ("longshu", "longshu_v3.1", None),
     1: ("xunanchuan", "xunanchuan_v3.1", ["zh-shan"]),
-    2: ("yeqinghe", "yeqinghe_v3.1", None),
+    2: ("longxing", "longxing_v3.1", None),
     3: ("longsanshu", "longsanshu_v3.1", None),
 }
 
@@ -67,8 +67,7 @@ VERBS = {"pong": "碰", "kong": "杠", "hu": "胡了", "zimo": "自摸", "ting":
 CALLOUT_INSTRUCTION = {
     # 陈老师：报牌会往上扬（160 Hz → 107 Hz）
     "longsanshu": "平稳地说，音调不要抬高",
-    # 苏苏：念牌拖着唱（「一万」0.91 秒，别人 0.4~0.6）→ 0.43 秒，音高不变
-    "yeqinghe": "干净利落地报牌，像牌桌上喊一声",
+
 }
 
 
