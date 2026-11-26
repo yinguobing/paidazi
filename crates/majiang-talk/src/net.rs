@@ -136,18 +136,27 @@ impl Http {
 
 impl Transport for Http {
     fn chat(&self, m: &Messages) -> Result<String, Error> {
+        // 真正的多轮：system 一条 + 逐条 user/assistant（历史由调用方攒）
+        let mut messages = vec![serde_json::json!({"role": "system", "content": m.system})];
+        for t in &m.turns {
+            let mut msg = serde_json::json!({"role": t.role.key(), "content": t.content});
+            if let Some(name) = &t.name {
+                msg["name"] = serde_json::json!(name);
+            }
+            messages.push(msg);
+        }
         let body = serde_json::json!({
             "model": "deepseek-flash",
             // **必须显式关掉**：思考模式默认是开的、effort=high。
             // 不关的话每句台词先烧几百个 reasoning token，延迟翻几倍。
             "thinking": {"type": "disabled"},
             "response_format": {"type": "json_object"},
-            "max_tokens": 64,
+            // 64 会被"一句台词 + 二十字理由"顶满：2026-11-25 实测结算那一问
+            // 回的是 {"say": "…还得补补。", "why": "摊牌后自嘲…还没成  ← 断在这里，
+            // 整段不是合法 JSON，连已经说完的那句话都一起丢了。256 够写满一屏。
+            "max_tokens": 256,
             "temperature": 1.0,
-            "messages": [
-                {"role": "system", "content": m.system},
-                {"role": "user", "content": m.user},
-            ],
+            "messages": messages,
         });
         let raw = self.post_json("/chat/completions", body)?;
         let v: serde_json::Value =
@@ -475,10 +484,7 @@ mod tests {
             vec![Err(Error::Status(401, "Authentication Fails".into()))],
             vec![],
         );
-        let m = Messages {
-            system: String::new(),
-            user: String::new(),
-        };
+        let m = Messages::one(String::new(), String::new());
         assert_eq!(
             f.chat(&m),
             Err(Error::Status(401, "Authentication Fails".into()))
@@ -488,10 +494,7 @@ mod tests {
     #[test]
     fn 假后端正常时给的是_json() {
         let f = Fake::ok("要");
-        let m = Messages {
-            system: String::new(),
-            user: String::new(),
-        };
+        let m = Messages::one(String::new(), String::new());
         assert_eq!(f.chat(&m).unwrap(), r#"{"say":"要"}"#);
         let pcm = f.tts("要", "tide", None).unwrap();
         assert!((pcm.seconds() - 0.5).abs() < 1e-3);

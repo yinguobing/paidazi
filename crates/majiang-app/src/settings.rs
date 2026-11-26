@@ -38,7 +38,6 @@ pub struct Settings {
     /// 台词字幕（`Some(false)` = 关）。`None` = 开。
     pub subtitles: Option<bool>,
     /// 出牌短评（danger/safe/late）。`Some(false)` = 关。`None` = 开。
-    pub remarks: Option<bool>,
     /// 缺门这一项（`off` / `hard` / `bonus`）。`None` = 用预设自己的。
     ///
     /// 扣点子（忻州）默认不限；这里是给"别家亲戚那套必须缺一门"留的入口，
@@ -74,7 +73,6 @@ impl Settings {
                 "talk" => s.talk = majiang_talk::Mode::parse(value),
                 "talk_density" => s.talk_density = majiang_talk::Density::parse(value),
                 "subtitles" => s.subtitles = Some(value != "off"),
-                "remarks" => s.remarks = Some(value != "off"),
                 "talk_volume" => s.talk_volume = Self::number(value).filter(|v| *v >= 0.0),
                 _ => {}
             }
@@ -146,9 +144,6 @@ impl Settings {
         // 默认是开 —— 只有"关"才写进文件，免得老设置文件多出一行没必要的
         if self.subtitles == Some(false) {
             out.push_str("subtitles=off\n");
-        }
-        if self.remarks == Some(false) {
-            out.push_str("remarks=off\n");
         }
         if let Some(d) = self.talk_density {
             out.push_str(&format!("talk_density={}\n", d.key()));
@@ -232,7 +227,6 @@ mod tests {
             talk: Some(majiang_talk::Mode::Live),
             talk_density: Some(majiang_talk::Density::Mid),
             subtitles: None,
-            remarks: None,
             talk_volume: Some(0.75),
         };
         assert_eq!(Settings::parse(&s.to_text()), s);

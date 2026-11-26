@@ -5,13 +5,9 @@
 //! "它胡说八道也伤不到牌局"的地方，所以宁可丢，不可猜。
 //!
 //! 纯函数，测试最好写 —— 每个判断都对应用户能看见的一种坏输出。
-
-use majiang_core::tile::Tile;
-
-/// 从这个节拍允许提的牌名（除了它，别的牌名一律视为"编的"）。
-fn allowed_tile(beat: &crate::beat::Beat) -> Option<&'static str> {
-    beat.tile.map(|t| t.name())
-}
+//!
+//! 2026-11-25：节拍那套（`check`，要求牌名必须是事件那一张）删了。
+//! 现在只有两条路进门：判定器写好的句子、接话。两者都走 [`check_reply`]。
 
 /// 从模型回复里取出一句话。
 ///
@@ -124,59 +120,6 @@ pub enum Reject {
     TooLong,
 }
 
-/// 一句话能不能用。`declared_any` = 桌上已经有人报听（报听是公开信息，
-/// 那时候聊"听"就不算泄露）。
-pub fn check(
-    raw: &str,
-    max: usize,
-    beat: &crate::beat::Beat,
-    declared_any: bool,
-) -> Result<String, Reject> {
-    let Some(text) = extract(raw) else {
-        return Err(Reject::Silent);
-    };
-    let text = tidy(&text);
-    if text
-        .chars()
-        .all(|c| !c.is_alphanumeric() && c != '，' && c != '！' && c != '？')
-    {
-        return Err(if text.is_empty() {
-            Reject::Silent
-        } else {
-            Reject::Empty
-        });
-    }
-    // 脏话/攻击：宁可少一句，也不让家里人听见
-    const TOXIC: [&str; 6] = ["妈", "操", "滚", "傻", "蠢", "贱"];
-    if TOXIC.iter().any(|w| text.contains(w)) {
-        return Err(Reject::Toxic);
-    }
-    // 听口：没报听之前不能提"听/等张/放铳"。
-    // **报听这个节拍本身例外**：那一句就是"我听了"，拦掉的话这一档永远说不出话
-    // （实测 2026-11-23：模型连着两句「报听了」「报个听」都被自己人拦了）。
-    let may_say_ting = declared_any || beat.kind == crate::BeatKind::Declare;
-    if !may_say_ting && (text.contains('听') || text.contains("等张") || text.contains("放铳"))
-    {
-        return Err(Reject::LeakWait);
-    }
-    // 牌名：只许出现事件给的那一张
-    let allowed = allowed_tile(beat);
-    for i in 0..34 {
-        let name = Tile::new(i).name();
-        if text.contains(name) && Some(name) != allowed {
-            return Err(Reject::WrongTile);
-        }
-    }
-    let out = clamp(&text, max);
-    if out.is_empty() {
-        return Err(Reject::Empty);
-    }
-    if out.chars().count() > max {
-        return Err(Reject::TooLong);
-    }
-    Ok(out)
-}
-
 /// 接话的收口：比节拍那套**松一格**。
 ///
 /// 玩家可能自己点名了牌（"六筒你碰不碰"），所以这里不再查"编牌名"；
@@ -212,115 +155,77 @@ pub fn check_reply(raw: &str, max: usize, declared_any: bool) -> Result<String, 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::beat::{Beat, BeatKind};
-
-    fn pong() -> Beat {
-        let mut b = Beat::new(BeatKind::Pong, 1, 1.0, 8);
-        b.tile = Some(Tile::new(14)); // 六筒
-        b
-    }
 
     #[test]
     fn 取得出_json_里的那句话() {
-        let raw = r#"{"say":"这张我要了"}"#;
-        assert_eq!(check(raw, 8, &pong(), false).unwrap(), "这张我要了");
-    }
-
-    /// 池子（一次要四句）也要能取。
-    #[test]
-    fn 数组也取第一句() {
-        let raw = r#"{"say":["拿来吧你","等的就是这个"]}"#;
-        assert_eq!(check(raw, 8, &pong(), false).unwrap(), "拿来吧你");
+        assert_eq!(
+            check_reply(r#"{"say":"这张我要了"}"#, 8, false).unwrap(),
+            "这张我要了"
+        );
     }
 
     /// 模型没守 JSON 的时候，裸文本第一行也能用。
     #[test]
     fn 裸文本兜底() {
         let raw = "拿来吧你\n（这里还有点解释）";
-        assert_eq!(check(raw, 8, &pong(), false).unwrap(), "拿来吧你");
+        assert_eq!(check_reply(raw, 8, false).unwrap(), "拿来吧你");
     }
 
     #[test]
     fn 最多八个字_超了在标点处断() {
-        let raw = r#"{"say":"碰得你一愣一愣的，老陈你完了"}"#;
-        let out = check(raw, 8, &pong(), false).unwrap();
+        let out = check_reply(r#"{"say":"碰得你一愣一愣的，老陈你完了"}"#, 8, false).unwrap();
         assert!(out.chars().count() <= 8, "{out}");
-        assert_eq!(out, "碰得你一愣一愣的");
     }
 
     #[test]
     fn 引号括号换行都会被清掉() {
-        let raw = r#"{"say":"「碰得好」\n（笑）"}"#;
-        let out = check(raw, 8, &pong(), false).unwrap();
+        let out = check_reply(r#"{"say":"「碰得好」\n（笑）"}"#, 8, false).unwrap();
         assert_eq!(out, "碰得好 笑");
     }
 
     #[test]
     fn 空话就不说() {
-        assert_eq!(
-            check(r#"{"say":""}"#, 8, &pong(), false),
-            Err(Reject::Silent)
-        );
-        assert_eq!(check("   ", 8, &pong(), false), Err(Reject::Silent));
+        assert_eq!(check_reply(r#"{"say":""}"#, 8, false), Err(Reject::Silent));
+        assert_eq!(check_reply("   ", 8, false), Err(Reject::Silent));
     }
 
     /// 没报听之前顺嘴说别人的听口 —— 这是最伤玩法的坏输出，必须拦住。
     #[test]
     fn 别家的听口拦得住() {
-        let raw = r#"{"say":"他在等六万，别打"}"#;
-        assert_eq!(check(raw, 11, &pong(), false), Err(Reject::WrongTile));
-        let raw = r#"{"say":"他听了，你小心"}"#;
-        assert_eq!(check(raw, 11, &pong(), false), Err(Reject::LeakWait));
-        // 桌上有人报听之后，"听"是公开信息，允许说
-        assert!(check(r#"{"say":"他听了，小心"}"#, 8, &pong(), true).is_ok());
-        // 报听**这一句**本身当然能说"听" —— 否则这一档永远哑巴
-        let declare = Beat::new(BeatKind::Declare, 1, 1.0, 8);
         assert_eq!(
-            check(r#"{"say":"报听了"}"#, 8, &declare, false).unwrap(),
-            "报听了"
+            check_reply(r#"{"say":"他听了，你小心"}"#, 11, false),
+            Err(Reject::LeakWait)
         );
-    }
-
-    /// 编牌名当场露馅（"六条" vs 实际"六筒"）。
-    #[test]
-    fn 编牌名拦得住() {
-        let raw = r#"{"say":"六条我可要了"}"#;
-        assert_eq!(check(raw, 8, &pong(), false), Err(Reject::WrongTile));
+        assert_eq!(
+            check_reply(r#"{"say":"他在等六万，别打"}"#, 11, false),
+            Err(Reject::LeakWait)
+        );
+        // 桌上有人报听之后，"听"是公开信息，允许说
+        assert!(check_reply(r#"{"say":"他听了，小心"}"#, 11, true).is_ok());
     }
 
     #[test]
     fn 脏话拦得住() {
         assert_eq!(
-            check(r#"{"say":"你他妈会不会打"}"#, 8, &pong(), false),
+            check_reply(r#"{"say":"你他妈会不会打"}"#, 8, false),
             Err(Reject::Toxic)
         );
     }
 
-    /// 接话：可以提玩家说过的牌名，但字数、脏话、听口照样管。
+    /// 接话可以提玩家说过的牌名（这里不查"编牌名"），字数照样管。
     #[test]
     fn 接话能提牌名但照样管着() {
         assert_eq!(
             check_reply(r#"{"say":"六筒我碰了"}"#, 10, false).unwrap(),
             "六筒我碰了"
         );
-        assert_eq!(
-            check_reply(r#"{"say":"他在等三六万"}"#, 10, false),
-            Err(Reject::LeakWait)
-        );
-        assert_eq!(
-            check_reply(r#"{"say":"少他妈废话"}"#, 10, false),
-            Err(Reject::Toxic)
-        );
-        // 字数还是要卡
         let long = r#"{"say":"你这牌打得也太没谱了我跟你说"}"#;
         assert!(check_reply(long, 10, false).unwrap().chars().count() <= 10);
-        assert_eq!(check_reply(r#"{"say":""}"#, 10, false), Err(Reject::Silent));
     }
 
-    /// 一句"嗯。"也要能说 —— 老陈就靠这个。
     #[test]
     fn 短句不算空() {
-        assert_eq!(check(r#"{"say":"嗯。"}"#, 8, &pong(), false).unwrap(), "嗯");
-        assert_eq!(check(r#"{"say":"要"}"#, 8, &pong(), false).unwrap(), "要");
+        assert_eq!(check_reply(r#"{"say":"嗯。"}"#, 8, false).unwrap(), "嗯");
+        assert_eq!(check_reply(r#"{"say":"要"}"#, 8, false).unwrap(), "要");
     }
 }

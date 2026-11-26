@@ -25,13 +25,16 @@ use crate::persona::Persona;
 use crate::prompt::{self, Facts};
 use crate::{MAX_SECONDS, sanitize};
 
-/// 这一句是"牌桌上的事"还是"回玩家的话"。
+/// 这一句从哪来。
+///
+/// 2026-11-25：`Kind::Beat`（"节拍 → LLM 写一句"）已经删了。现在牌搭子只有两种
+/// 话：**判断器看局势现场写的**（`Verdict`，只念不写）、**回玩家的话**（`Reply`）。
 #[derive(Clone, Debug)]
 pub enum Kind {
-    /// 节拍（碰/杠/胡/荒庄…）
-    Beat,
     /// 接话：玩家说了 `heard`，这个座位回一句
     Reply { heard: String },
+    /// 判定器已经写好的一句话：**只念、不再问模型**
+    Verdict { text: String },
 }
 
 /// 一次"要说的话"。
@@ -157,30 +160,35 @@ impl Talk {
                             continue;
                         }
                         let started = std::time::Instant::now();
-                        let msgs = match &job.kind {
-                            Kind::Beat => {
-                                prompt::build(&job.persona, &job.beat, &job.facts, &job.recent)
+                        // 判定器写好的句子：不过模型，直接收口 → 合成
+                        if let Kind::Verdict { text } = &job.kind {
+                            let max = job.beat.chars.max(1);
+                            match sanitize::check_reply(text, max, job.declared_any) {
+                                Ok(t) => {
+                                    TalkStats::inc(&stats.written);
+                                    if text_send(&text_tx, job, t, started).is_err() {
+                                        break;
+                                    }
+                                }
+                                Err(sanitize::Reject::Silent) => {
+                                    TalkStats::inc(&stats.silent);
+                                }
+                                Err(rej) => {
+                                    TalkStats::inc(&stats.rejected);
+                                    eprintln!("[talk] 收口拦下一句判定：{rej:?} {text}");
+                                }
                             }
-                            Kind::Reply { heard } => {
-                                prompt::build_reply(&job.persona, heard, &job.facts, &job.recent)
-                            }
+                            continue;
+                        }
+                        let Kind::Reply { heard } = &job.kind else {
+                            continue;
                         };
+                        let msgs =
+                            prompt::build_reply(&job.persona, heard, &job.facts, &job.recent);
                         match transport.chat(&msgs) {
                             Ok(raw) => {
-                                let checked = match &job.kind {
-                                    Kind::Beat => sanitize::check(
-                                        &raw,
-                                        job.beat.chars,
-                                        &job.beat,
-                                        job.declared_any,
-                                    ),
-                                    Kind::Reply { .. } => sanitize::check_reply(
-                                        &raw,
-                                        job.beat.chars,
-                                        job.declared_any,
-                                    ),
-                                };
-                                match checked {
+                                match sanitize::check_reply(&raw, job.beat.chars, job.declared_any)
+                                {
                                     Ok(text) => {
                                         TalkStats::inc(&stats.written);
                                         if text_send(&text_tx, job, text, started).is_err() {
@@ -190,9 +198,9 @@ impl Talk {
                                     Err(sanitize::Reject::Silent) => {
                                         TalkStats::inc(&stats.silent);
                                     }
-                                    Err(_) => {
+                                    Err(rej) => {
                                         TalkStats::inc(&stats.rejected);
-                                        eprintln!("[talk] 收口拦下一句：{raw}");
+                                        eprintln!("[talk] 收口拦下一句：{rej:?} {raw}");
                                     }
                                 }
                             }
@@ -369,7 +377,6 @@ mod tests {
     use crate::beat::{Beat, BeatKind};
     use crate::net::{Error, Fake};
     use crate::prompt::SeatFact;
-    use majiang_core::tile::Tile;
 
     fn facts() -> Facts {
         Facts {
@@ -388,11 +395,11 @@ mod tests {
 
     fn job(seat: usize) -> Job {
         let p = Persona::of(seat).unwrap();
-        let mut beat = Beat::new(BeatKind::Pong, seat, 0.0, p.chars(BeatKind::Pong));
-        beat.tile = Some(Tile::new(14));
-        beat.chars = 8;
+        let beat = Beat::new(BeatKind::Reply, seat, 0.0, p.chars(BeatKind::Reply));
         Job {
-            kind: Kind::Beat,
+            kind: Kind::Reply {
+                heard: "老炮你别碰".to_string(),
+            },
             beat,
             persona: p,
             facts: facts(),

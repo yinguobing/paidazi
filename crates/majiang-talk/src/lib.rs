@@ -1,10 +1,14 @@
-//! 牌搭子的嘴：节拍 → 一句话 → 一段声音。
+//! 牌搭子的嘴：局势 → 一句话 → 一段声音。
 //!
 //! 这个 crate 只回答三件事：
 //!
-//! 1. **什么时候该说**（[`beat`]：碰/杠/报听/胡/点炮/荒庄，出牌永远不说）
-//! 2. **说什么**（[`persona`] 的角色卡 + [`prompt`] 拼出来的提示词）
+//! 1. **什么时候该说**（[`judge`]：每件事问一次"此刻值不值得说"，沉默是默认）
+//! 2. **跟谁说话、怎么说**（[`persona`] 的角色卡 + [`prompt`] 拼出来的提示词）
 //! 3. **怎么念**（[`net`] 调 DeepSeek 的 chat / tts，[`cache`] 落盘，[`worker`] 两个线程）
+//!
+//! 2026-11-25：**"事件触发 → 从预录池抽一句"那套已经删了**。池子里的句子必须对
+//! 任何局势都成立，所以只能是空话；现在一句话要么是看局势现场写的，要么不说。
+//! 念牌音（碰/杠/胡/报听）不归这里管 —— 它们是规则驱动的，见 `assets/voice`。
 //!
 //! 有一条纪律贯穿全部：**台词是气氛，不是玩法**。所以任何一步失败都可以直接放弃，
 //! 任何一句话都可以晚到、截断、丢掉 —— 牌局不该知道这里出了事。
@@ -24,13 +28,14 @@ pub mod worker;
 pub use beat::{Beat, BeatKind};
 pub use net::{Cloud, Dashscope, Error, Http, Transport};
 pub use persona::Persona;
-pub use prompt::{Facts, Messages, SeatFact};
+pub use prompt::{Facts, Messages, Role, SeatFact, Turn};
 pub use worker::{Ready, Source, Talk, TalkStats};
 
-/// 一句话的硬上限（秒）。用户定的：每次最多说 3 秒。
+/// 一句话的"理想上限"（秒）。用户当初定的：每次最多说 3 秒。
 ///
-/// 实测念白 ≈0.27 秒/字，所以 3 秒 ≈ 11 个字 —— 字数上限和这条是一回事，
-/// 见 [`persona::Persona::chars`]。
+/// 2026-11-25 调试期**不再拿它掐音频**（用户："去除 MAX_SECONDS 的限制"）：
+/// 播放端念完为止，也不再用变速把长句压回来（变速会变调）。
+/// 现在只剩 [`worker::Ready::too_long`] 这一个"参考判断"在读它。
 pub const MAX_SECONDS: f32 = 3.0;
 
 /// 迟到多久就不说了（秒，从**事件发生**算起）。
@@ -107,14 +112,17 @@ impl Density {
 }
 
 /// 说话这一层怎么工作。
+///
+/// 2026-11-25：**预录台词这一档删掉了**。牌搭子的话只有一路 —— 判定器看局势
+/// 现场写、TTS 现场合成；写不出来就不说。预录池子里的句子必须对任何局势都成立，
+/// 所以只能是空话，留着它等于留着一个"永远说不相关的话"的后门。
+/// 念牌音（碰/杠/胡/报听）不走这里，它们是规则驱动的，见 `assets/voice`。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Mode {
     /// 关：一句都不说
     Off,
-    /// 只放随包的预录台词（不需要 key、不联网）
+    /// 联网：判定器写词 + TTS 念
     #[default]
-    Templates,
-    /// 联网：LLM 写词 + TTS 念；失败退回预录
     Live,
 }
 
@@ -122,15 +130,13 @@ impl Mode {
     pub fn name(self) -> &'static str {
         match self {
             Mode::Off => "关",
-            Mode::Templates => "预录",
             Mode::Live => "联网",
         }
     }
 
     pub fn next(self) -> Self {
         match self {
-            Mode::Off => Mode::Templates,
-            Mode::Templates => Mode::Live,
+            Mode::Off => Mode::Live,
             Mode::Live => Mode::Off,
         }
     }
@@ -138,8 +144,8 @@ impl Mode {
     pub fn parse(s: &str) -> Option<Self> {
         match s {
             "off" => Some(Mode::Off),
-            "templates" | "bake" => Some(Mode::Templates),
-            "llm" | "live" | "on" => Some(Mode::Live),
+            // 旧存档里的"预录"已经没有这一档了：当成联网（没 key 会吼一声并静音）
+            "templates" | "bake" | "llm" | "live" | "on" => Some(Mode::Live),
             _ => None,
         }
     }
@@ -147,7 +153,6 @@ impl Mode {
     pub fn key(self) -> &'static str {
         match self {
             Mode::Off => "off",
-            Mode::Templates => "templates",
             Mode::Live => "llm",
         }
     }
