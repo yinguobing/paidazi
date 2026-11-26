@@ -232,6 +232,11 @@ pub fn menu_input(
 
     // ---- 执行 ----
     if let Some(act) = clicked {
+        // 设置页那一行「玩家名字」：回车打开输入框，改完留在菜单
+        if matches!(act, MenuAct::RenameName) {
+            entry.begin_rename();
+            return;
+        }
         // 新开一局先问一句"你叫什么"（用户 2026-11-26）。继续对局不问 ——
         // 名字是建牌局之前的事，局已经在桌上了就不用再问。
         // 只在"还没名字"时才问：三步引导里已经填过的话，这里直接开。

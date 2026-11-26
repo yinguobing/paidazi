@@ -50,6 +50,15 @@ impl NameEntry {
         self.text.clear();
     }
 
+    /// 从设置页进来改名：不接菜单动作，确认后留在原地。
+    pub fn begin_rename(&mut self) {
+        self.active = true;
+        self.text = crate::player::name().to_string();
+        self.pending = None;
+        self.replay = None;
+        self.just_opened = true;
+    }
+
     /// 取消（Esc）：名字不变，动作丢掉。
     pub fn cancel(&mut self) {
         self.active = false;
