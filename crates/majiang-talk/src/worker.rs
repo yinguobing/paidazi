@@ -109,6 +109,11 @@ pub struct TalkStats {
     pub llm_err: AtomicU64,
     pub tts_ok: AtomicU64,
     pub tts_err: AtomicU64,
+    /// 百炼那一路**最近一次**成没成：0 未知 / 1 成 / 2 败。
+    ///
+    /// 2026-11-26 检视 P0-3：以前状态图标读 `tts_ok >= tts_err`（累计次数），
+    /// 成功过 5 次之后失败 1 次仍然是亮的。计数只留下当统计，亮暗看这一位。
+    pub tts_state: std::sync::atomic::AtomicU8,
 }
 
 impl TalkStats {
@@ -257,6 +262,7 @@ impl Talk {
                                 Err(err) => {
                                     TalkStats::inc(&stats.failed);
                                     TalkStats::inc(&stats.tts_err);
+                                    stats.tts_state.store(2, Ordering::Relaxed);
                                     eprintln!("[talk] 念不出来：{err}");
                                     continue;
                                 }
@@ -266,6 +272,7 @@ impl Talk {
                             continue;
                         }
                         TalkStats::inc(&stats.tts_ok);
+                        stats.tts_state.store(1, Ordering::Relaxed);
                         stats
                             .ms_sum
                             .fetch_add(started.elapsed().as_millis() as u64, Ordering::Relaxed);

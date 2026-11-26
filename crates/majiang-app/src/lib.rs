@@ -524,15 +524,22 @@ pub fn run() {
             audio::sync_mix,
             talk::tick,
             talk::duck,
-            talk::toggle_mute,
             talk::sync_settings,
-            talk::push_to_talk,
             talk::poll_heard,
             talk::scripted_say,
         )
             .after(audio::play_event_sounds)
             .run_if(is_table)
             .run_if(resource_exists::<session::Live>),
+    );
+
+    // 说话的两个热键**只在牌局里响应**：引导页/改名字要打字，拼音里的 T/V
+    // 会静音牌搭子、甚至开麦上传（2026-11-26 检视 P1-1）
+    app.add_systems(
+        Update,
+        (talk::toggle_mute, talk::push_to_talk)
+            .run_if(in_state(AppState::Play))
+            .run_if(is_table),
     );
 
     // 牌墙升起那一声单独一组：上面那条链已经是 20 元组上限，再加一个就编译不过

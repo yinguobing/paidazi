@@ -159,32 +159,41 @@ pub fn onboarding_ui(
             ui.set_opacity(ease);
             let pad = 30.0;
             ui.add_space(pad);
-            // 顶行：左上「←」返回、右上「跳过」
-            ui.horizontal(|ui| {
-                ui.add_space(pad);
-                if step > 0
-                    && ui
-                        .add(
-                            egui::Button::new(egui::RichText::new("←").size(22.0).color(faint))
-                                .frame(false),
-                        )
-                        .clicked()
-                {
-                    back = true;
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            // 顶行：左上「←」返回、右上「跳过」。
+            // 淡出中不再画、不再收（2026-11-26 检视 P0-4：那 0.5 秒里误点
+            // 会再执行一次 skip/back，等于把刚填的东西又改一遍）
+            if !closing {
+                ui.horizontal(|ui| {
                     ui.add_space(pad);
-                    if ui
-                        .add(
-                            egui::Button::new(egui::RichText::new("跳过").size(17.0).color(faint))
-                                .frame(false),
-                        )
-                        .clicked()
+                    if step > 0
+                        && ui
+                            .add(
+                                egui::Button::new(egui::RichText::new("←").size(22.0).color(faint))
+                                    .frame(false),
+                            )
+                            .clicked()
                     {
-                        skip = true;
+                        back = true;
                     }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.add_space(pad);
+                        // 只改名字时没有「跳过」：跳过 = 用默认名，等于把玩家
+                        // 存着的名字改成「王磊」（P0-4）。取消请按 Esc。
+                        if !entry.name_only
+                            && ui
+                                .add(
+                                    egui::Button::new(
+                                        egui::RichText::new("跳过").size(17.0).color(faint),
+                                    )
+                                    .frame(false),
+                                )
+                                .clicked()
+                        {
+                            skip = true;
+                        }
+                    });
                 });
-            });
+            }
             ui.add_space(view.height() * 0.22);
             ui.vertical_centered(|ui| {
                 ui.label(egui::RichText::new(meta.title).size(66.0).color(ink));
@@ -233,7 +242,11 @@ pub fn onboarding_ui(
                     if te.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                         advance = true;
                     }
-                    ui.add_space(44.0);
+                    // 操作提示（回车 / Ctrl+V）：key 那两页最要紧的一条，
+                    // 以前定义了 `hint` 却从没画过（2026-11-26 检视 P2-11）
+                    ui.add_space(10.0);
+                    ui.label(egui::RichText::new(meta.hint).size(14.0).color(faint));
+                    ui.add_space(30.0);
                     let label = if entry.name_only || step + 1 == STEPS.len() {
                         "完成"
                     } else {

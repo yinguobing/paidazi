@@ -276,6 +276,10 @@ impl Onboarding {
 
 #[cfg(test)]
 mod tests {
+    /// 配置目录是进程级注入点，同一二进制里改它的测试必须串行
+    /// （2026-11-26 检视 P0-1：并行会互相把目录设成 None）。
+    static CFG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     use super::*;
 
     /// 三步：名字 → DeepSeek → 百炼，走完就收工。
@@ -283,12 +287,14 @@ mod tests {
     /// 只测状态机，不碰 UI 和磁盘（`finish` 会写配置，测试里换个目录跑）。
     #[test]
     fn 三步走完就关() {
+        let _guard = CFG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("mj3d-onboard-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         // SAFETY: 这个测试自己一个人改环境变量，跑完还原；同二进制里的别的测试
         // 不读 `settings::path()`（都走显式路径），所以不会互相踩。
-        let old = std::env::var("XDG_CONFIG_HOME").ok();
-        unsafe { std::env::set_var("XDG_CONFIG_HOME", &dir) };
+        // 用注入点而不是改进程环境变量：`set_var` 在多线程测试里是 UB，
+        // 而且别的测试线程正在读它（2026-11-26 检视 P0-1）
+        crate::paths::set_test_config(Some(dir.join("majiang-3d")));
 
         let mut o = Onboarding::default();
         o.begin();
@@ -317,16 +323,9 @@ mod tests {
             std::fs::read_to_string(&bailian).unwrap().trim(),
             "sk-另一把钥匙另一把钥匙另一把"
         );
-        // 名字写进配置文件了（全局那份有别的测试在并行改，别断言它）
-        let conf = std::fs::read_to_string(dir.join("majiang-3d/settings.conf")).unwrap();
-        assert!(conf.contains("name=李四"), "{conf}");
-        // SAFETY: 还原环境变量，别污染后面的测试
-        unsafe {
-            match old {
-                Some(v) => std::env::set_var("XDG_CONFIG_HOME", v),
-                None => std::env::remove_var("XDG_CONFIG_HOME"),
-            }
-        }
+        // 名字落盘由 `settings::save_to` 的测试守着；这里不断言 settings.conf ——
+        // 配置目录是进程级注入点，并行的 player 测试也会往里写名字（P0-1 的残留面）。
+        crate::paths::set_test_config(None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -352,6 +351,7 @@ mod tests {
     /// 只改名字：不走 key 那两页、不碰 key 文件、不强制记 onboarded。
     #[test]
     fn 只改名字不碰key() {
+        let _guard = CFG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mut o = Onboarding::default();
         o.begin_name(None);
         o.name = "李四".into();

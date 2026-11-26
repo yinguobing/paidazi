@@ -915,6 +915,12 @@ pub struct MenuSettings {
 
 impl MenuSettings {
     fn saved(&mut self) {
+        // 测试里**不落盘**（2026-11-26 检视 P0-1）：菜单测试每次都调 adjust，
+        // 以前等于"跑一次 cargo test 就把玩家真实设置清一次"。
+        // 真要验写入的走 `settings::save_to` 的显式路径（见 settings 的测试）。
+        #[cfg(test)]
+        return;
+        #[cfg(not(test))]
         crate::settings::save(&self.inner);
     }
     fn bump_volume(&mut self, which: i8) {

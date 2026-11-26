@@ -681,7 +681,9 @@ pub fn sync_status(
     speech: Option<Res<crate::talk::Speech>>,
     windows: Query<&Window>,
     mut glyphs: Query<(&StatusGlyph, &mut ImageNode)>,
-    spots: Query<(&StatusGlyph, &ComputedNode, &GlobalTransform)>,
+    // Bevy 0.20 的 UI 节点只有 `UiGlobalTransform`（`GlobalTransform` 是 3D 的，
+    // 查它永远是空查询 —— 2026-11-26 检视 P1-2，悬停说明一直没出来）
+    spots: Query<(&StatusGlyph, &ComputedNode, &UiGlobalTransform)>,
     mut tips: Query<(&mut Text, &mut Visibility), With<StatusTip>>,
 ) {
     let (llm_ok, tts_ok) = speech.map(|s| s.health()).unwrap_or((false, false));
@@ -714,9 +716,12 @@ pub fn sync_status(
             image.color = want;
         }
     }
+    if std::env::var("MJ3D_UI_DEBUG").is_ok() && !spots.is_empty() {
+        info!("状态图标：命中查询 {} 个", spots.iter().count());
+    }
     if let Some(c) = cursor {
         for (glyph, node, transform) in &spots {
-            let rect = Rect::from_center_size(transform.translation().truncate(), node.size());
+            let rect = Rect::from_center_size(transform.translation, node.size());
             if rect.contains(c) {
                 hovered = Some(glyph.0);
             }

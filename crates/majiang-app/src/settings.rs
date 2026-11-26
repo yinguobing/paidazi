@@ -277,7 +277,16 @@ pub fn save_key(file: &str, value: &str) {
 /// 配置文件路径：`$XDG_CONFIG_HOME/majiang-3d/settings.conf`；Windows 上是
 /// `%APPDATA%\majiang-3d\settings.conf`（见 `paths`：以前只认 `HOME`，Windows 上直接没有路径）。
 pub fn path() -> Option<PathBuf> {
-    crate::paths::config().map(|dir| dir.join("settings.conf"))
+    #[cfg(test)]
+    {
+        // 测试进程里**没显式指定配置目录 = 不许碰磁盘**（2026-11-26 检视 P0-1）。
+        // 以前菜单测试每跑一次就把玩家真实设置清一次。
+        crate::paths::test_config().map(|dir| dir.join("settings.conf"))
+    }
+    #[cfg(not(test))]
+    {
+        crate::paths::config().map(|dir| dir.join("settings.conf"))
+    }
 }
 
 /// 读设置。文件不存在/读不动 = 默认值。

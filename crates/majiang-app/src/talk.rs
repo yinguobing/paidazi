@@ -292,8 +292,7 @@ impl Speech {
             return (false, false);
         };
         let stats = worker.stats();
-        let tts = majiang_talk::worker::TalkStats::get(&stats.tts_ok)
-            >= majiang_talk::worker::TalkStats::get(&stats.tts_err);
+        let tts = stats.tts_state.load(std::sync::atomic::Ordering::Relaxed) != 2;
         (self.llm_ok.load(std::sync::atomic::Ordering::Relaxed), tts)
     }
     pub fn new(prefs: &Settings) -> Self {
@@ -430,6 +429,10 @@ impl Speech {
         self.histories = std::array::from_fn(|_| Vec::new());
         self.judging = [false; 4];
         self.pending.clear();
+        // 上一局压着的、播完的记账也清掉：否则新局开头沿用旧局的留白与"刚说过"
+        self.held = None;
+        self.recent.clear();
+        self.last_line_end = 0.0;
     }
 
     /// 现在不能问判断器的原因（`None` = 可以问）。
@@ -595,7 +598,9 @@ impl Speech {
         }
         // 判"判断器花了多久"（网络），语义过期由播之前的 `JUDGE_LATE` 管
         // 结算那一问不是"抢话"：等 5 秒也值得（用户 2026-11-26：结尾允许都输出）
-        let fresh = if v.stage == Stage::Settle {
+        // 开局和结算都是"整桌一起说"，判断器可能排在上一问后面：
+        // 只给 2.2 秒会把开场白误杀（2026-11-26 检视 P1-4）
+        let fresh = if matches!(v.stage, Stage::Settle | Stage::Opening) {
             VERDICT_FRESH_SETTLE
         } else {
             VERDICT_FRESH
@@ -1136,6 +1141,10 @@ pub fn tick(
     }
     if table.scene != speech.scene {
         speech.scene = table.scene;
+        // 上一局最后一句还在响就先掐掉，不然它和新局的开场白叠在一起
+        if let Some(p) = &speech.playing {
+            kill(&mut commands, p.entity);
+        }
         speech.restart();
         if let Some(w) = &speech.worker {
             w.bump();
@@ -1287,25 +1296,7 @@ pub fn tick(
             continue;
         }
         speech.fired.retain(|f| f.beat.id != id);
-        speech.recent.push_back(ready.text.clone());
-        while speech.recent.len() > 5 {
-            speech.recent.pop_front();
-        }
-        // 说出口的话，另外两家听得见 —— 各自的历史里多一条"谁说了什么"。
-        // 没有这一条，三家就是各说各的、互相不接茬，那只是三个独白，不叫热闹。
-        let who = SEAT_NAMES.get(ready.beat.seat).copied().unwrap_or("他");
-        let heard = format!("{who}：{}", ready.text);
-        for other in speech.talking.clone() {
-            if other == ready.beat.seat {
-                continue;
-            }
-            let h = &mut speech.histories[other];
-            h.push(Turn::named(who, heard.clone()));
-            if h.len() > 400 {
-                let cut = h.len() - 400;
-                h.drain(0..cut);
-            }
-        }
+        // 记账（recent + 另外两家的历史）在 `play` 里做，正常路径和排队路径共用
         info!(
             "播 #{id}  「{}」{} 字 {:.1}s 音频 · 判断 {:.2} + 合成 {:.2}",
             ready.text,
@@ -1505,9 +1496,26 @@ fn play(
     if let Some(t) = subtitle
         && !t.is_empty()
     {
-        let name = crate::play::SEAT_NAMES.get(seat).copied().unwrap_or("他");
-
-        speech.subtitle = Some((format!("{name}：{t}"), end + 0.3));
+        let who = crate::play::SEAT_NAMES.get(seat).copied().unwrap_or("他");
+        // 记账放在**这里**：正常路径和排队路径（开局/结算）都要写
+        // （2026-11-26 检视 P1-3：以前排队播的那几句，另外两家"没听见"）
+        speech.recent.push_back(t.to_string());
+        while speech.recent.len() > 5 {
+            speech.recent.pop_front();
+        }
+        let heard = format!("{who}：{t}");
+        for other in speech.talking.clone() {
+            if other == seat {
+                continue;
+            }
+            let h = &mut speech.histories[other];
+            h.push(Turn::named(who, heard.clone()));
+            if h.len() > 400 {
+                let cut = h.len() - 400;
+                h.drain(0..cut);
+            }
+        }
+        speech.subtitle = Some((format!("{who}：{t}"), end + 0.3));
     }
     if let Some(amb) = ambience.as_deref_mut() {
         amb.note_voice((now as f32) + secs);
