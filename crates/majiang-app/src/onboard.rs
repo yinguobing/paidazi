@@ -102,6 +102,16 @@ impl Onboarding {
         self.slide = 1.0;
     }
 
+    /// 从设置页"补配 key"进来：跳过名字那一步，直接从 DeepSeek 开始。
+    ///
+    /// 用户 2026-11-26："假如用户跳过了第一次设置 API，后边想补，需要一个入口，
+    /// 和名字一样。"——名字那一行的入口早就有（`玩家名字`），这里配一个对称的。
+    pub fn begin_keys(&mut self) {
+        self.begin();
+        self.step = 1;
+        self.start_slide(1.0);
+    }
+
     /// 这一步要不要中文输入法：只有名字那一步要（key 是粘贴进来的）。
     pub fn wants_ime(&self) -> bool {
         self.active && matches!(STEPS[self.step.min(2)].field, Field::Name)
@@ -283,6 +293,21 @@ mod tests {
             }
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// "补配 key"入口：跳过名字那一步，从 DeepSeek 开始，名字沿用当前的。
+    #[test]
+    fn 补配key从第二步开始() {
+        let mut o = Onboarding::default();
+        o.begin();
+        o.name = "王磊".into();
+        o.advance(); // 进到 key 那一步
+        o.deepseek = "旧的".into();
+        o.begin_keys();
+        assert!(o.active);
+        assert_eq!(o.step, 1, "直接从 DeepSeek 那一页开始");
+        assert_eq!(o.name, "王磊", "名字沿用，不该被清掉");
+        assert!(o.deepseek.is_empty(), "旧 key 清空，等玩家贴新的");
     }
 
     /// 换页有 0.26 秒的滑入动画：下一步从右边来，上一步从左边来。

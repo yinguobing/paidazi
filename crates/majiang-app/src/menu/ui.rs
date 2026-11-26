@@ -49,7 +49,7 @@ pub fn menu_input(
     mut lamp: ResMut<LampSway>,
     mut last_focus: Local<(u8, usize)>,
     mut last_logged: Local<Option<LoggedKey>>,
-    onboarding: Option<Res<crate::onboard::Onboarding>>,
+    mut onboarding: Option<ResMut<crate::onboard::Onboarding>>,
 ) {
     let MenuCtx {
         mut choice,
@@ -60,7 +60,7 @@ pub fn menu_input(
         mut entry,
     } = ctx;
     // 三步引导挡着的时候，菜单一概不响应（它在 OnEnter(Menu) 里弹出来）
-    if let Some(o) = onboarding
+    if let Some(o) = onboarding.as_deref()
         && o.active
     {
         return;
@@ -235,6 +235,13 @@ pub fn menu_input(
         // 设置页那一行「玩家名字」：回车打开输入框，改完留在菜单
         if matches!(act, MenuAct::RenameName) {
             entry.begin_rename();
+            return;
+        }
+        // 「接口 Key」：从第一步（DeepSeek）开始补配，名字那页跳过
+        if matches!(act, MenuAct::ConfigKeys) {
+            if let Some(o) = onboarding.as_mut() {
+                o.begin_keys();
+            }
             return;
         }
         // 新开一局先问一句"你叫什么"（用户 2026-11-26）。继续对局不问 ——
