@@ -74,12 +74,7 @@ fn card(title: &str) -> egui::Window<'static> {
 ///
 /// 2026-11-26 用户的最终版式：**每页四个元素** —— 大标题、说明文字、输入框、按钮。
 /// 没有进度点、没有角上的按钮；返回用 `Esc`，跳过就是留空回车。
-pub fn onboarding_ui(
-    time: Res<Time>,
-    mut contexts: EguiContexts,
-    mut entry: ResMut<Onboarding>,
-    mut dialog: ResMut<crate::name_dialog::NameDialog>,
-) {
+pub fn onboarding_ui(time: Res<Time>, mut contexts: EguiContexts, mut entry: ResMut<Onboarding>) {
     if !entry.active {
         return;
     }
@@ -102,7 +97,7 @@ pub fn onboarding_ui(
 
     let mut advance = false;
     let mut back = false;
-    let mut want_system = false;
+    let mut skip = false;
 
     // 底色铺在整个视口上（画在 Area 里只能盖住 Area 自己那块）
     ctx.layer_painter(egui::LayerId::new(
@@ -116,7 +111,35 @@ pub fn onboarding_ui(
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
             ui.set_min_size(view.size());
-            ui.add_space(view.height() * 0.3);
+            let pad = 30.0;
+            ui.add_space(pad);
+            // 顶行：左上「←」返回、右上「跳过」
+            ui.horizontal(|ui| {
+                ui.add_space(pad);
+                if step > 0
+                    && ui
+                        .add(
+                            egui::Button::new(egui::RichText::new("←").size(22.0).color(faint))
+                                .frame(false),
+                        )
+                        .clicked()
+                {
+                    back = true;
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.add_space(pad);
+                    if ui
+                        .add(
+                            egui::Button::new(egui::RichText::new("跳过").size(17.0).color(faint))
+                                .frame(false),
+                        )
+                        .clicked()
+                    {
+                        skip = true;
+                    }
+                });
+            });
+            ui.add_space(view.height() * 0.22);
             ui.vertical_centered(|ui| {
                 ui.label(egui::RichText::new(meta.title).size(66.0).color(ink));
                 ui.add_space(20.0);
@@ -136,22 +159,6 @@ pub fn onboarding_ui(
                     te.request_focus();
                     if te.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                         advance = true;
-                    }
-                    if matches!(meta.field, crate::onboard::Field::Name) {
-                        ui.add_space(14.0);
-                        ui.horizontal(|ui| {
-                            let text = egui::RichText::new("输入法打不出中文？用系统输入框")
-                                .size(14.0)
-                                .color(faint);
-                            let w = 250.0;
-                            ui.add_space((ui.available_width() - w) / 2.0);
-                            if ui
-                                .add(egui::Button::new(text).frame(false).small())
-                                .clicked()
-                            {
-                                want_system = true;
-                            }
-                        });
                     }
                     ui.add_space(44.0);
                     let label = if step + 1 == STEPS.len() {
@@ -183,11 +190,10 @@ pub fn onboarding_ui(
     if !closing && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
         back = true;
     }
-    if want_system {
-        dialog.open(&entry.name);
-    }
     if back {
         entry.back();
+    } else if skip {
+        entry.skip_step();
     } else if advance {
         entry.advance();
     }

@@ -35,7 +35,6 @@ pub mod loading;
 pub mod mechanism;
 pub mod menu;
 pub mod motion;
-pub mod name_dialog;
 pub mod onboard;
 pub mod pacing;
 mod paths;
@@ -309,7 +308,6 @@ pub fn run() {
     // 自己用 Bevy UI 画的那版在这台机器上收不到 IME 事件，中文名打不进去。
     .add_plugins(bevy_egui::EguiPlugin::default())
     .init_resource::<onboard::Onboarding>()
-    .init_resource::<name_dialog::NameDialog>()
     .init_resource::<menu::name::NameEntry>()
     .add_systems(Startup, init_player_name)
     .add_systems(OnEnter(AppState::Menu), onboard::maybe_begin)
@@ -324,7 +322,6 @@ pub fn run() {
         )
             .chain(),
     )
-    .add_systems(Update, name_dialog::poll)
     // 加载界面：空中翻滚的牌 + 黑场淡入淡出
     .add_systems(Update, (loading::animate_tile, loading::apply_fade))
     // 按键脚本：验收时替玩家按键。它要**跨状态**跑（菜单里验"方向键会不会偷动镜头"，
