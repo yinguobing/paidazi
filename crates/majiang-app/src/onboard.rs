@@ -17,6 +17,9 @@ use bevy::prelude::*;
 /// 收尾淡出用多久（秒）。
 const FADE_SECONDS: f32 = 0.5;
 
+/// 翻页动画时长（秒）。再长就拖沓了。
+const ANIM_SECONDS: f32 = 0.26;
+
 /// 三步的内容。改文案只动这里。
 pub const STEPS: [Step; 3] = [
     Step {
@@ -79,6 +82,10 @@ pub struct Onboarding {
     pub notice: String,
     /// 收尾的淡出进度（秒）。`Some` = 正在渐出，放完就关。
     closing: Option<f32>,
+    /// 翻页动画进度 0..1（1 = 停下）。只在换页的头 0.28 秒里不是 1。
+    pub anim: f32,
+    /// 这一页从哪边滑进来：+1 = 从右边（下一步），-1 = 从左边（上一步）。
+    pub slide: f32,
 }
 
 impl Onboarding {
@@ -91,6 +98,8 @@ impl Onboarding {
         self.bailian.clear();
         self.notice.clear();
         self.closing = None;
+        self.anim = 1.0;
+        self.slide = 1.0;
     }
 
     /// 这一步要不要中文输入法：只有名字那一步要（key 是粘贴进来的）。
@@ -112,6 +121,7 @@ impl Onboarding {
         if self.step + 1 < STEPS.len() {
             self.step += 1;
             self.notice.clear();
+            self.start_slide(1.0);
         } else {
             self.finish();
         }
@@ -121,6 +131,7 @@ impl Onboarding {
         if self.step > 0 {
             self.step -= 1;
             self.notice.clear();
+            self.start_slide(-1.0);
         } else {
             // 第一步按 Esc = 整个跳过：也记一笔，别每次启动都弹（用户点过一次
             // "以后再说"就该算数）。名字不回填，菜单开局时还会问。
@@ -163,6 +174,19 @@ impl Onboarding {
             },
         );
         self.closing = Some(0.0);
+    }
+
+    /// 换页动画从头开始（`dir`：+1 从右边进来，-1 从左边进来）。
+    fn start_slide(&mut self, dir: f32) {
+        self.anim = 0.0;
+        self.slide = dir;
+    }
+
+    /// 推一帧翻页动画。
+    pub fn tick_anim(&mut self, dt: f32) {
+        if self.anim < 1.0 {
+            self.anim = (self.anim + dt / ANIM_SECONDS).min(1.0);
+        }
     }
 
     /// 渐出进度：1 = 全不透明，0 = 已经看不见了。
@@ -248,8 +272,9 @@ mod tests {
             std::fs::read_to_string(&bailian).unwrap().trim(),
             "sk-另一把钥匙另一把钥匙另一把"
         );
-        // 名字也生效了
-        assert_eq!(crate::player::name(), "李四");
+        // 名字写进配置文件了（全局那份有别的测试在并行改，别断言它）
+        let conf = std::fs::read_to_string(dir.join("majiang-3d/settings.conf")).unwrap();
+        assert!(conf.contains("name=李四"), "{conf}");
         // SAFETY: 还原环境变量，别污染后面的测试
         unsafe {
             match old {
@@ -258,6 +283,26 @@ mod tests {
             }
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 换页有 0.26 秒的滑入动画：下一步从右边来，上一步从左边来。
+    ///
+    /// 2026-11-26 用户："三个页面切换的时候没有动画，直接闪，能不能加个过渡效果？"
+    #[test]
+    fn 换页有滑入动画() {
+        let mut o = Onboarding::default();
+        o.begin();
+        assert_eq!(o.anim, 1.0, "第一页直接到位，不播动画");
+        o.advance();
+        assert_eq!(o.anim, 0.0);
+        assert_eq!(o.slide, 1.0, "下一步从右边来");
+        o.tick_anim(0.13);
+        assert!(o.anim > 0.4 && o.anim < 0.6, "半程：{}", o.anim);
+        o.tick_anim(0.5);
+        assert_eq!(o.anim, 1.0, "到位就停");
+        o.back();
+        assert_eq!(o.slide, -1.0, "上一步从左边来");
+        assert_eq!(o.anim, 0.0);
     }
 
     /// 收尾是"淡出"不是"啪一下关掉"：0.5 秒之内不透明到全透，然后才算关。

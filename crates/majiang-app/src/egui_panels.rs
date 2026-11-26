@@ -138,6 +138,7 @@ pub fn onboarding_ui(
     if closing {
         entry.tick_close(time.delta_secs());
     }
+    entry.tick_anim(time.delta_secs());
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
@@ -171,11 +172,15 @@ pub fn onboarding_ui(
     }
     wall.rect_filled(view, 0.0, bg);
 
+    // 翻页：新内容从一侧滑进来 + 淡入（0.26 秒，ease-out）
+    let ease = 1.0 - (1.0 - entry.anim).powi(3);
+    let dx = (1.0 - ease) * 46.0 * entry.slide;
     egui::Area::new(egui::Id::new("onboarding-root"))
-        .fixed_pos(view.min)
+        .fixed_pos(view.min + egui::vec2(dx, 0.0))
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
             ui.set_min_size(view.size());
+            ui.set_opacity(ease);
             let pad = 30.0;
             ui.add_space(pad);
             // 顶行：左上「←」返回、右上「跳过」
