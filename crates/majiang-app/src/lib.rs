@@ -24,6 +24,7 @@ pub mod devhooks;
 pub mod dice_scene;
 pub mod display;
 pub mod driver;
+pub mod egui_panels;
 pub mod face_offsets;
 pub mod flow;
 pub mod hint;
@@ -276,6 +277,7 @@ pub fn run() {
             // 鼠标划过吊灯：灯像被碰了一下（单摆 + 冲向鼠标移动的方向）
             menu::sway_lamp,
             devhooks::scripted_click,
+            devhooks::scripted_rename,
             devhooks::scripted_resume,
             // 鼠标/键盘 → 菜单；然后把焦点和页码画出来
             menu::menu_input,
@@ -303,30 +305,26 @@ pub fn run() {
             .run_if(in_state(AppState::Menu))
             .run_if(not(menu::typing_now)),
     )
-    // 三步引导：加载完、进主菜单那一刻弹出来；做完记 `onboarded=1`，以后不再弹
+    // 三步引导 + 改名字：两张"要打字"的界面都交给 egui 画（见 `egui_panels`）。
+    // 自己用 Bevy UI 画的那版在这台机器上收不到 IME 事件，中文名打不进去。
+    .add_plugins(bevy_egui::EguiPlugin::default())
     .init_resource::<onboard::Onboarding>()
     .init_resource::<name_dialog::NameDialog>()
-    .add_systems(Update, name_dialog::poll.run_if(in_state(AppState::Menu)))
-    .add_systems(OnEnter(AppState::Menu), onboard::maybe_begin)
-    .add_systems(
-        Update,
-        (onboard::typing, onboard::place_ime, onboard::blink)
-            .before(menu::menu_input)
-            .run_if(in_state(AppState::Menu)),
-    )
-    .add_systems(Update, onboard::draw)
-    // 名字输入浮层：打字排在菜单读键之前（同一帧里它先吃缓冲，菜单才不会误触）
     .init_resource::<menu::name::NameEntry>()
     .add_systems(Startup, init_player_name)
+    .add_systems(OnEnter(AppState::Menu), onboard::maybe_begin)
+    // egui 的界面要挂在它自己的 pass 里（挂在 Update 里那个 schedule 不会被初始化，
+    // 报 "schedule EguiPrimaryContextPass was not found"）
     .add_systems(
-        Update,
-        (menu::name::typing, menu::name::place_ime, menu::name::blink)
-            .before(menu::menu_input)
-            .run_if(in_state(AppState::Menu)),
+        bevy_egui::EguiPrimaryContextPass,
+        (
+            egui_panels::setup_fonts,
+            egui_panels::onboarding_ui,
+            egui_panels::rename_ui,
+        )
+            .chain(),
     )
-    // 画浮层要**跨状态**跑：确认之后马上切去牌局，这一帧还得把它收掉，
-    // 否则那层半透明黑会跟着进牌桌
-    .add_systems(Update, menu::name::draw)
+    .add_systems(Update, name_dialog::poll)
     // 加载界面：空中翻滚的牌 + 黑场淡入淡出
     .add_systems(Update, (loading::animate_tile, loading::apply_fade))
     // 按键脚本：验收时替玩家按键。它要**跨状态**跑（菜单里验"方向键会不会偷动镜头"，

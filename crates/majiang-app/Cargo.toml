@@ -29,6 +29,7 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 qrcode = { version = "0.14", default-features = false }
 # 在海报上写"牌搭子"：直接拿游戏自己的字体光栅化，不引系统字体
 ab_glyph = "0.2"
+bevy_egui = "0.43"
 
 # Windows 的 exe 图标要在编译期嵌进资源段（见 build.rs）
 [target.'cfg(windows)'.build-dependencies]

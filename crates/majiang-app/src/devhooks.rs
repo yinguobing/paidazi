@@ -13,6 +13,28 @@ use bevy::prelude::*;
 use crate::menu::{MenuAct, MenuChoice, MenuLeave, MenuNav, MenuSettings, apply};
 use crate::tuning::tuning;
 
+/// `MJ3D_RENAME_TEST=名字`：进菜单就打开改名框（验收 egui 输入框用）。
+pub fn scripted_rename(
+    state: Res<State<crate::AppState>>,
+    mut frames: Local<u32>,
+    mut entry: ResMut<crate::menu::name::NameEntry>,
+    mut onboarding: ResMut<crate::onboard::Onboarding>,
+) {
+    let Ok(name) = std::env::var("MJ3D_RENAME_TEST") else {
+        return;
+    };
+    if *state.get() != crate::AppState::Menu {
+        return;
+    }
+    *frames += 1;
+    if *frames != 30 {
+        return;
+    }
+    onboarding.active = false;
+    entry.begin_rename();
+    entry.text = name;
+}
+
 /// `MJ3D_MENU_BACK=帧号`：进牌局若干帧之后自动回主菜单（验收用）。
 pub fn auto_back(
     state: Res<State<crate::AppState>>,
