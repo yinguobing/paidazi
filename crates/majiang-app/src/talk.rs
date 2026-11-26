@@ -94,7 +94,9 @@ impl Judge {
 }
 
 impl Judge {
-    fn spawn(key: String) -> Self {
+    /// `health`：这条线程把"最近一次请求成没成"写进去（`true` = 成）。
+    /// 判定器不进 `TalkStats`，右上角那枚气泡只能靠这个。
+    fn spawn(key: String, health: std::sync::Arc<std::sync::atomic::AtomicBool>) -> Self {
         // `MJ3D_TALK_DUMP=1`：把真正发出去的对话原样打到 stderr（调试用）。
         let dump = crate::tuning::env_string("MJ3D_TALK_DUMP") == "1";
         let (tx, jobs) = std::sync::mpsc::sync_channel::<(
@@ -137,11 +139,13 @@ impl Judge {
                     let sent = std::time::Instant::now();
                     let (raw, judged) = match http.chat(&msgs) {
                         Ok(raw) => {
+                            health.store(true, std::sync::atomic::Ordering::Relaxed);
                             let judged = majiang_talk::judge::parse(&raw);
                             (raw, judged)
                         }
                         Err(e) => {
                             info!("答 #{id}  出错了：{e}");
+                            health.store(false, std::sync::atomic::Ordering::Relaxed);
                             (String::new(), majiang_talk::judge::Judged::default())
                         }
                     };
@@ -228,6 +232,11 @@ pub struct Speech {
     next_id: u32,
     fired: Vec<Fired>,
     playing: Option<Playing>,
+    /// DeepSeek 那一路最近一次成没成（判定线程写、主线程读）。
+    ///
+    /// 判定器走的是自己那几条线程（`judges`），结果不进 `TalkStats`，
+    /// 所以右上角气泡的亮暗得在这里单独记。
+    llm_ok: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// 场景代次：换了局就清台
     scene: u32,
     /// 第一次看到世界了吗（开局不许把历史事件当新闻）
@@ -283,13 +292,9 @@ impl Speech {
             return (false, false);
         };
         let stats = worker.stats();
-        let got = |ok: &std::sync::atomic::AtomicU64, err: &std::sync::atomic::AtomicU64| {
-            majiang_talk::worker::TalkStats::get(ok) >= majiang_talk::worker::TalkStats::get(err)
-        };
-        (
-            got(&stats.llm_ok, &stats.llm_err),
-            got(&stats.tts_ok, &stats.tts_err),
-        )
+        let tts = majiang_talk::worker::TalkStats::get(&stats.tts_ok)
+            >= majiang_talk::worker::TalkStats::get(&stats.tts_err);
+        (self.llm_ok.load(std::sync::atomic::Ordering::Relaxed), tts)
     }
     pub fn new(prefs: &Settings) -> Self {
         let mut mode = prefs
@@ -348,9 +353,11 @@ impl Speech {
             None => vec![1, 2, 3],
         };
         // 每个座位一条判断线程：三家同时问，谁也不排谁的队
+        let llm_ok = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
         let judges: [Option<Judge>; 4] = std::array::from_fn(|seat| {
             if live && talking.contains(&seat) {
-                llm_key.clone().map(Judge::spawn)
+                let health = llm_ok.clone();
+                llm_key.clone().map(|key| Judge::spawn(key, health))
             } else {
                 None
             }
@@ -375,6 +382,7 @@ impl Speech {
             density,
             worker,
             judges,
+            llm_ok,
             recent: VecDeque::new(),
             next_id: 1,
             fired: Vec::new(),

@@ -855,3 +855,62 @@ MJ3D_ASR_FILE=/tmp/有人说的一句话.wav MJ3D_TALK=llm ... cargo run --relea
 ```
 
 `MJ3D_TALK_LOG=1` 会打出 `听到：…` / `说了（合成）：…`，取证用。
+
+## 玩家名字、API Key 与引导（2026-11-26）
+
+这三件事共用一套界面：**egui 画的全屏页**（`crates/majiang-app/src/egui_panels.rs`）。
+
+为什么不用 Bevy 自己的 UI：Bevy 没有文本控件，自己画的输入框只能吃
+`KeyboardInput` + winit 的 IME 事件；这台机器（Ubuntu + GNOME + Wayland）
+**一条 `Ime` 事件都收不到**，中文名字打不进去。egui 有完整的文本控件
+（光标、选中、输入法、剪贴板），由 `bevy_egui` 对接 winit —— 换完就通了。
+
+### 三步引导（首次启动）
+
+| 步骤 | 大标题 | 说明 | 填什么 |
+|---|---|---|---|
+| 1 | 名字 | 在游戏内如何称呼您？ | 玩家名字（留空 = 默认「王磊」） |
+| 2 | DeepSeek API Key | 填写后，游戏角色可以感知牌局并与您对话 | `deepseek.key` |
+| 3 | 阿里百炼API Key | 填写后，游戏角色可以开口讲话 | `dashscope.key` |
+
+- 版式：左上「←」返回、右上「跳过」，中间一列四元素（标题 / 说明 / 输入框 / 按钮）；
+- 背景：`assets/textures/mural_soft.jpg`（壁画左下角云纹烘成的虚化图）；
+- 填完 **0.5 秒淡出**进主菜单，翻页有 0.26 秒滑入；
+- 做完记 `onboarded=1`，以后不再弹。
+
+### 两个入口（都是同一页）
+
+| 入口 | 打开方式 |
+|---|---|
+| 设置 →「玩家名字」 | `Onboarding::begin_name(None)`：只填名字，填完就收 |
+| 设置 →「接口 Key」 | `Onboarding::begin_keys()`：从第 2 步开始，补配 key |
+
+「接口 Key」那一行的右栏直接显示缺什么：`已配置` / `未配置` / `缺 DeepSeek` / `缺百炼`。
+
+### 名字怎么进提示词
+
+`majiang_talk::judge::Who{name, surname, given}` 把玩家名字拆成三个占位符，
+三份角色提示词里用 `{玩家}` `{姓}` `{名}`：老炮直呼其名、苏苏叫「某哥」、
+陈老师叫「小某」。默认名字是**王磊**（不能用「老四」——那是老炮自己的口头称呼）。
+
+### 右上角状态区
+
+| 图标 | 代表 | 亮了 = | 暗了 = |
+|---|---|---|---|
+| 话语气泡 | DeepSeek（台词） | 判断器最近一次请求成功 | 401/超时/没配置 |
+| 声波条 | 阿里百炼（语音） | TTS 最近一次合成成功 | 同上 |
+
+- 只靠**亮暗**区分，不加斜杠；鼠标移上去才出一行小字；
+- 判定依据是"最近一次成功 vs 最近一次失败"（`TalkStats` 的四个序号），
+  不是"失败次数 > 0"——失败过后来成功了，还应该亮着；
+- 验收钩子：`MJ3D_STATUS_TEST=on|off|tip`。
+
+### Key 存在哪
+
+```
+~/.config/majiang-3d/deepseek.key     # 0600
+~/.config/majiang-3d/dashscope.key    # 0600
+```
+
+环境变量 `DEEPSEEK_API_KEY` / `DASHSCOPE_API_KEY` 优先于文件。都没有 → 桌上没人说话，
+游戏照常玩。
