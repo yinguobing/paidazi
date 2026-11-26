@@ -163,10 +163,9 @@ pub const SEATS: [Persona; 3] = [
     Persona {
         seat: 2,
         name: "苏苏",
-        // 2026-11-26 换：`yeqinghe` 把牌名拖着唱（「一万」0.93 秒，全场最慢），
-        // 用户听 0.82→0.65 的压缩"没啥明显变化"，干脆换嗓子。`longxing` 邻家女孩，
-        // 一万 0.58 秒。
-        voice: "longxing_v3.1",
+        // 2026-11-26 第二次换：`longxing` 慢半拍（同一句 35 字念 10.7 秒，别人 7~9），
+        // 用户听成"有气无力"。`yuxiaoyun` 有活力、亲切自然（4.2 字/秒，292 Hz）。
+        voice: "yuxiaoyun_v3.1",
         hints: None,
         speed: 1.0,
         prompt: "你叫苏苏，女孩，28岁，山西人，活泼开朗，喜欢小动物，擅长算术。
@@ -314,7 +313,7 @@ mod tests {
         let susu = Persona::of(2).unwrap();
         let laochen = Persona::of(3).unwrap();
         assert_eq!(laopo.voice, "xunanchuan_v3.1");
-        assert_eq!(susu.voice, "longxing_v3.1");
+        assert_eq!(susu.voice, "yuxiaoyun_v3.1");
         assert_eq!(laochen.voice, "longsanshu_v3.1");
         assert_eq!(laopo.hints, Some("zh-shan"), "老炮说太原话");
         assert_eq!(laochen.hints, None);
