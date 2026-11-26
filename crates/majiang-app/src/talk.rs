@@ -984,7 +984,9 @@ fn settle(table: &Table, seat: usize) -> String {
 /// 对 LLM 说话时怎么称呼某个座位（"你"在提示词里指的是说话人自己）。
 fn judge_name(seat: usize) -> &'static str {
     if seat == 0 {
-        "玩家"
+        // 2026-11-26 起座位 0 叫真名（开局输入，存在 settings.conf）。
+        // 之前一律叫"玩家" —— 提示词里"玩家打出一张六筒"读起来像个占位符。
+        crate::player::name()
     } else {
         SEAT_NAMES.get(seat).copied().unwrap_or("那家")
     }
@@ -1601,7 +1603,11 @@ mod tests {
             "第 1 局",
             "庄家",
             &format!("牌墙 {} 张", t.game.drawable()),
-            "【座次】你（老炮）往右：苏苏 · 陈老师 · 玩家",
+            // 座位 0 的称呼是玩家自己输入的名字（2026-11-26 起不再叫"玩家"）
+            &format!(
+                "【座次】你（老炮）往右：苏苏 · 陈老师 · {}",
+                crate::player::name()
+            ),
             "【积分】",
             "【上一局】无，本将第一局",
             "【起手】",
@@ -1700,7 +1706,10 @@ mod tests {
         }));
         let s = settle(&t, 1);
         assert!(
-            s.contains("【本局结束】玩家 胡了陈老师的西风 · 平胡 · 24 点 · 一包三"),
+            s.contains(&format!(
+                "【本局结束】{} 胡了陈老师的西风 · 平胡 · 24 点 · 一包三",
+                crate::player::name()
+            )),
             "{s}"
         );
         assert!(s.contains("【摊牌】"), "{s}");

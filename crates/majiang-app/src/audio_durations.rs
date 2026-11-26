@@ -499,7 +499,11 @@ mod tests {
     /// 最常用的几段必须查得到：牌落桌、摸牌、洗牌、念牌音。
     #[test]
     fn 常用音频查得到() {
-        for asset in ["sfx/tile_01.ogg", "sfx/shuffle.ogg", "voice/xunanchuan/t00.ogg"] {
+        for asset in [
+            "sfx/tile_01.ogg",
+            "sfx/shuffle.ogg",
+            "voice/xunanchuan/t00.ogg",
+        ] {
             assert!(seconds(asset).is_some(), "查不到 {asset} 的时长");
         }
         assert!(seconds("sfx/没有这个.ogg").is_none());

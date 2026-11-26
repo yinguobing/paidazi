@@ -38,6 +38,7 @@ pub mod pacing;
 mod paths;
 pub mod plate;
 pub mod play;
+pub mod player;
 pub mod replay;
 pub mod resume;
 pub mod rounds;
@@ -294,6 +295,18 @@ pub fn run() {
             .chain()
             .run_if(in_state(AppState::Menu)),
     )
+    // 名字输入浮层：打字排在菜单读键之前（同一帧里它先吃缓冲，菜单才不会误触）
+    .init_resource::<menu::name::NameEntry>()
+    .add_systems(Startup, init_player_name)
+    .add_systems(
+        Update,
+        menu::name::typing
+            .before(menu::menu_input)
+            .run_if(in_state(AppState::Menu)),
+    )
+    // 画浮层要**跨状态**跑：确认之后马上切去牌局，这一帧还得把它收掉，
+    // 否则那层半透明黑会跟着进牌桌
+    .add_systems(Update, menu::name::draw)
     // 加载界面：空中翻滚的牌 + 黑场淡入淡出
     .add_systems(Update, (loading::animate_tile, loading::apply_fade))
     // 按键脚本：验收时替玩家按键。它要**跨状态**跑（菜单里验"方向键会不会偷动镜头"，
@@ -646,6 +659,18 @@ impl SceneMode {
             _ => SceneMode::Table,
         }
     }
+}
+
+/// 启动时把上次的名字读进全局（没有就用默认"王磊"）。
+fn init_player_name() {
+    if let Some(name) = crate::settings::player_name() {
+        crate::player::set_name(&name);
+    }
+    info!(
+        "玩家名字：{}（{}）",
+        crate::player::name(),
+        crate::player::surname()
+    );
 }
 
 fn is_table(mode: Res<SceneMode>) -> bool {

@@ -174,6 +174,56 @@ impl Settings {
     }
 }
 
+/// 玩家名字（`name=` 一行）。读不出来就是 `None`，调用方自己回默认值。
+///
+/// 为什么不放进 [`Settings`]：那个结构体是 `Copy` 的，塞一个 `String` 会牵一大圈。
+/// 名字单独一行、单独读写，互不干扰。
+pub fn player_name() -> Option<String> {
+    player_name_at(&path()?)
+}
+
+/// 从指定文件读名字（测试用这个，免得动真的用户配置）。
+pub fn player_name_at(path: &std::path::Path) -> Option<String> {
+    let text = std::fs::read_to_string(path).ok()?;
+    for line in text.lines() {
+        let line = line.trim();
+        if let Some(v) = line.strip_prefix("name=") {
+            let v = v.trim();
+            if !v.is_empty() {
+                return Some(v.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// 记住玩家的名字。其它行原样保留（设置文件的作者是用户，不是我们）。
+pub fn save_player_name(name: &str) {
+    let Some(p) = path() else { return };
+    write_name_at(&p, name);
+}
+
+/// 把名字写进指定文件：其它行原样保留。
+pub fn write_name_at(p: &std::path::Path, name: &str) {
+    if let Some(dir) = p.parent()
+        && std::fs::create_dir_all(dir).is_err()
+    {
+        return;
+    }
+    let old = std::fs::read_to_string(p).unwrap_or_default();
+    let keep: Vec<&str> = old
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("name="))
+        .collect();
+    let mut out = String::new();
+    for l in keep {
+        out.push_str(l);
+        out.push('\n');
+    }
+    out.push_str(&format!("name={name}\n"));
+    let _ = crate::paths::write_atomic(p, out.as_bytes());
+}
+
 /// 配置文件路径：`$XDG_CONFIG_HOME/majiang-3d/settings.conf`；Windows 上是
 /// `%APPDATA%\majiang-3d\settings.conf`（见 `paths`：以前只认 `HOME`，Windows 上直接没有路径）。
 pub fn path() -> Option<PathBuf> {
@@ -202,13 +252,33 @@ pub fn save_to(path: &std::path::Path, settings: &Settings) {
     {
         return;
     }
+    // 名字也是这个文件的一行，但它不在 `Settings` 里（那个结构体是 `Copy` 的）。
+    // 不补这一行，**每次关游戏存设置都会把名字抹掉** —— 实测踩过。
+    let mut text = settings.to_text();
+    text.push_str(&format!("name={}\n", crate::player::name()));
     // 原子写：设置写一半坏掉不该留下半截文件（读侧容错，但能不留就不留）
-    let _ = crate::paths::write_atomic(path, settings.to_text().as_bytes());
+    let _ = crate::paths::write_atomic(path, text.as_bytes());
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 名字单独一行：写的时候不许弄丢别人的设置。
+    #[test]
+    fn 名字写进去不碰其它行() {
+        let dir = std::env::temp_dir().join(format!("mj3d-name-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let p = dir.join("settings.conf");
+        std::fs::write(&p, "# 注释\nvol=0.5\nname=旧的\nhint=off\n").unwrap();
+        write_name_at(&p, "尹国冰");
+        let text = std::fs::read_to_string(&p).unwrap();
+        assert!(text.contains("vol=0.5"), "别的设置要留着：{text}");
+        assert!(text.contains("hint=off"), "别的设置要留着：{text}");
+        assert!(!text.contains("name=旧的"), "旧名字要被替换：{text}");
+        assert_eq!(player_name_at(&p).as_deref(), Some("尹国冰"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn 认得自己写出来的文件() {

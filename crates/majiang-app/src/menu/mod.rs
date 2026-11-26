@@ -25,6 +25,7 @@ use bevy::post_process::dof::DepthOfField;
 
 mod anim;
 mod lamp;
+pub mod name;
 mod room;
 mod ui;
 

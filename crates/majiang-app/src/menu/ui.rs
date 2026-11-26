@@ -11,10 +11,29 @@ type LoggedKey = (u8, usize, usize, i32, i32);
 /// 命中判定不用 picking 插件：拿 UI 的 `ComputedNode`（尺寸）和 `UiGlobalTransform`
 /// （中心）自己算矩形，跟 3D 那套光线打平面的手感一致。
 #[allow(clippy::too_many_arguments)]
+/// 菜单那堆"要读也要写"的资源，捆成一个参数。
+///
+/// Bevy 的函数系统最多 16 个参数；`menu_input` 加上名字浮层正好越过这条线。
+/// 捆成 `SystemParam` 之后，函数体里照旧用 `choice` / `settings` 这些名字
+/// （见函数开头那段解构）。
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct MenuCtx<'w> {
+    pub choice: ResMut<'w, MenuChoice>,
+    pub settings: ResMut<'w, MenuSettings>,
+    pub leave: ResMut<'w, MenuLeave>,
+    pub saved: ResMut<'w, crate::session::PendingResume>,
+    pub fresh: ResMut<'w, crate::session::FreshGame>,
+    pub entry: ResMut<'w, crate::menu::name::NameEntry>,
+}
+
+// 参数多不是设计问题：菜单要读键、读鼠标、读光标下的条目，还要改八个资源。
+// 已经为了 Bevy 的 16 个上限捆过一个 `MenuCtx`，剩下的只能这么摊着。
+#[allow(clippy::too_many_arguments)]
 pub fn menu_input(
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
     windows: Query<&Window, With<PrimaryWindow>>,
+    ctx: MenuCtx,
     mut nav: ResMut<MenuNav>,
     items: Query<(
         Entity,
@@ -25,17 +44,39 @@ pub fn menu_input(
         &Node,
     )>,
     mut next: ResMut<NextState<crate::AppState>>,
-    mut choice: ResMut<MenuChoice>,
     mut exit: MessageWriter<AppExit>,
-    mut settings: ResMut<MenuSettings>,
-    mut leave: ResMut<MenuLeave>,
     session: Option<Res<crate::play::Table>>,
-    mut saved: ResMut<crate::session::PendingResume>,
-    mut fresh: ResMut<crate::session::FreshGame>,
     mut lamp: ResMut<LampSway>,
     mut last_focus: Local<(u8, usize)>,
     mut last_logged: Local<Option<LoggedKey>>,
 ) {
+    let MenuCtx {
+        mut choice,
+        mut settings,
+        mut leave,
+        mut saved,
+        mut fresh,
+        mut entry,
+    } = ctx;
+    // 名字浮层优先：先看它有没有交回一个菜单动作，再看它是不是正挡着菜单。
+    if let Some(act) = entry.replay.take() {
+        apply(
+            act,
+            &mut next,
+            &mut exit,
+            &mut nav,
+            &mut choice,
+            &mut settings,
+            &mut leave,
+            session.as_deref(),
+            &mut saved,
+            &mut fresh,
+        );
+        return;
+    }
+    if entry.active {
+        return;
+    }
     // 桌上有局吗（内存里的，或磁盘上上次的存档）—— Esc 在首页要不要回牌局看它
     let has_session = session.is_some() || saved.0.is_some();
 
@@ -184,6 +225,14 @@ pub fn menu_input(
 
     // ---- 执行 ----
     if let Some(act) = clicked {
+        // 新开一局先问一句"你叫什么"（用户 2026-11-26）。继续对局不问 ——
+        // 名字是建牌局之前的事，局已经在桌上了就不用再问。
+        let fresh_start =
+            matches!(act, MenuAct::NewGame) || (matches!(act, MenuAct::Start) && !has_session);
+        if fresh_start {
+            entry.begin(act);
+            return;
+        }
         apply(
             act,
             &mut next,
