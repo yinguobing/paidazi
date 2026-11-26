@@ -195,8 +195,11 @@ struct Fired {
     sent_at: f64,
     /// 判定器现场写的（不是"回玩家的话"）
     judged: bool,
-    /// 结算那一下说的：三家都要轮到，播不下就先排队（见 `pending`）
-    settle: bool,
+    /// 这是"整桌一起说"的一句（开局 / 结算）：三家都要轮到，播不下就排队。
+    ///
+    /// 2026-11-26 用户："开头也会丢语音。" 开局和结算是一个性质：三句话同时回来，
+    /// TTS 一次只念一句，后面的必须排队而不是判死。
+    queue: bool,
 }
 
 /// 排队等着播的一句（结算专用）。
@@ -578,7 +581,7 @@ impl Speech {
             return;
         }
         // 结算那一下三家都要开口：队列上限放宽到三家全进（用户 2026-11-26）
-        let cap = if v.stage == Stage::Settle {
+        let cap = if matches!(v.stage, Stage::Settle | Stage::Opening) {
             // 三家一人一句：结算那一下物理上等得起
             3
         } else {
@@ -620,7 +623,7 @@ impl Speech {
                 event_at: v.at,
                 sent_at: now,
                 judged: true,
-                settle: v.stage == Stage::Settle,
+                queue: matches!(v.stage, Stage::Settle | Stage::Opening),
             });
             self.judge_lines += 1;
         }
@@ -657,7 +660,7 @@ impl Speech {
                 event_at: now,
                 sent_at: now,
                 judged: false,
-                settle: false,
+                queue: false,
             });
         }
     }
@@ -1196,9 +1199,9 @@ pub fn tick(
         let Some(fired) = speech.fired.iter().find(|f| f.beat.id == id) else {
             continue;
         };
-        let (event_at, sent_at, judged, settle) =
-            (fired.event_at, fired.sent_at, fired.judged, fired.settle);
-        if now - event_at > stale_limit(settle) {
+        let (event_at, sent_at, judged, queue) =
+            (fired.event_at, fired.sent_at, fired.judged, fired.queue);
+        if now - event_at > stale_limit(queue) {
             info!(
                 "丢 #{id}  「{}」{:.2}s 还没回来",
                 ready.text,
@@ -1208,7 +1211,7 @@ pub fn tick(
             continue;
         }
         // 结算那句不看 JUDGE_LATE：它本来就是等整桌说完才轮到的
-        if judged && !settle && now - event_at > JUDGE_LATE {
+        if judged && !queue && now - event_at > JUDGE_LATE {
             info!(
                 "迟 #{id}  「{}」{:.2}s（判断 {:.2} + 合成 {:.2}）超过 {JUDGE_LATE:.1}s",
                 ready.text,
@@ -1226,7 +1229,7 @@ pub fn tick(
         // 结算的句子直接进排队：**不占 `held` 那一个位置**。
         // `held` 只有一个格子，三句结算撞上去就会互相顶掉（用户 2026-11-26 实测：
         // 老炮一句 9 秒，苏苏和陈老师那两句在 5.5 秒被"等不到音频"丢掉）。
-        if settle {
+        if queue {
             info!("排 #{id}  「{}」进队列", ready.text);
             speech.fired.retain(|f| f.beat.id != id);
             speech.pending.push_back(Pending {
@@ -1308,7 +1311,7 @@ pub fn tick(
     // 3) 确认过、但过了"该来"的窗还没来音频：收掉并记账
     let mut expired: Vec<String> = Vec::new();
     speech.fired.retain(|f| {
-        let keep = now - f.event_at <= stale_limit(f.settle) + 0.5;
+        let keep = now - f.event_at <= stale_limit(f.queue) + 0.5;
         if !keep && f.judged {
             expired.push(format!("#{}（{:.1}s）", f.beat.id, now - f.event_at));
         }
@@ -1414,12 +1417,12 @@ const VERDICT_FRESH: f64 = 2.2;
 /// 结算那一问的宽限：三家都要说一句，慢一点没关系。
 const VERDICT_FRESH_SETTLE: f64 = 5.0;
 
-/// 结算那一句的寿命：三家排队，前一句可能就有 9 秒，不能按 5 秒判死。
+/// 开局 / 结算那几句的寿命：三家排队，前一句可能就有 9 秒，不能按 5 秒判死。
 const SETTLE_STALE: f64 = 60.0;
 
-/// 这一句允许等多久（秒）。行牌 5 秒，结算 60 秒。
-fn stale_limit(settle: bool) -> f64 {
-    if settle {
+/// 这一句允许等多久（秒）。行牌 5 秒；开局 / 结算 60 秒（三家排队说话）。
+fn stale_limit(queue: bool) -> f64 {
+    if queue {
         SETTLE_STALE
     } else {
         STALE_SECONDS as f64
