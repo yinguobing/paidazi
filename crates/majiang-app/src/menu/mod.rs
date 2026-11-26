@@ -38,7 +38,7 @@ pub use lamp::{
 pub use room::{enter, exit};
 pub use ui::{
     fade_menu_deco, menu_input, sync_difficulty_icon, sync_menu, sync_sideboard, sync_version,
-    tune_keys,
+    tune_keys, typing_now,
 };
 
 use crate::tuning::tuning;

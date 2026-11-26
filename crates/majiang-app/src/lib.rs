@@ -276,7 +276,6 @@ pub fn run() {
             menu::sway_lamp,
             devhooks::scripted_click,
             devhooks::scripted_resume,
-            menu::tune_keys,
             // 鼠标/键盘 → 菜单；然后把焦点和页码画出来
             menu::menu_input,
             menu::leave_anim,
@@ -295,6 +294,13 @@ pub fn run() {
         )
             .chain()
             .run_if(in_state(AppState::Menu)),
+    )
+    // 调机位的快捷键单独一组：打字时得停（`[` `-` `;` `,` 都是标点）
+    .add_systems(
+        Update,
+        menu::tune_keys
+            .run_if(in_state(AppState::Menu))
+            .run_if(not(menu::typing_now)),
     )
     // 三步引导：加载完、进主菜单那一刻弹出来；做完记 `onboarded=1`，以后不再弹
     .init_resource::<onboard::Onboarding>()

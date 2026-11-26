@@ -703,6 +703,18 @@ pub fn sync_sideboard(
 /// | `I` `K` `J` `L` | 看向哪里（前后 / 左右） |
 /// | `R` | 回到默认 |
 /// | `P` | 把当前值打印到日志 |
+/// 有人在打字吗（名字输入框 / 三步引导）—— 打字的键不能再当快捷键用。
+///
+/// 用户 2026-11-26："设置里改名字时……似乎和摄像头调整按键冲突了"：
+/// 菜单调机位的键是 `[` `]` `-` `=` `;` `'` `,` `.`，正打字的人一敲标点
+/// 镜头就动了。
+pub fn typing_now(
+    name: Res<crate::menu::name::NameEntry>,
+    onboarding: Res<crate::onboard::Onboarding>,
+) -> bool {
+    name.active || onboarding.active
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn tune_keys(
     keys: Res<ButtonInput<KeyCode>>,
