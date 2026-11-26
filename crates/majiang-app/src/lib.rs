@@ -308,6 +308,7 @@ pub fn run() {
     // 自己用 Bevy UI 画的那版在这台机器上收不到 IME 事件，中文名打不进去。
     .add_plugins(bevy_egui::EguiPlugin::default())
     .init_resource::<onboard::Onboarding>()
+    .init_resource::<egui_panels::PanelArt>()
     .init_resource::<menu::name::NameEntry>()
     .add_systems(Startup, init_player_name)
     .add_systems(OnEnter(AppState::Menu), onboard::maybe_begin)
