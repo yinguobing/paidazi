@@ -302,10 +302,26 @@ pub fn save_to(path: &std::path::Path, settings: &Settings) {
     {
         return;
     }
-    // 名字也是这个文件的一行，但它不在 `Settings` 里（那个结构体是 `Copy` 的）。
-    // 不补这一行，**每次关游戏存设置都会把名字抹掉** —— 实测踩过。
+    // 这个名字/引导标记都是这个文件里的行，但它们不在 `Settings` 里
+    // （那个结构体是 `Copy` 的，塞不进 `String`）。整份重写时必须补回来，
+    // 否则**每次关游戏存设置都会把它们抹掉** —— 名字和"引导做完了"都踩过。
+    //
+    // 引导标记从**磁盘上现读**，不从内存里的 `Settings` 拿：向导刚写完这一行，
+    // 内存那份还是旧的，用它就会把刚做的引导又抹掉。
+    let old = std::fs::read_to_string(path).unwrap_or_default();
+    let onboarded = old.lines().any(|l| l.trim() == "onboarded=1");
+    // 文件里已经有名字就以文件为准（全局那份来自启动时的读取；万一没读成，
+    // 这里也不会把玩家填过的名字覆盖成默认值）
+    let name = old
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("name=").map(|v| v.trim().to_string()))
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| crate::player::name().to_string());
     let mut text = settings.to_text();
-    text.push_str(&format!("name={}\n", crate::player::name()));
+    text.push_str(&format!("name={name}\n"));
+    if onboarded {
+        text.push_str("onboarded=1\n");
+    }
     // 原子写：设置写一半坏掉不该留下半截文件（读侧容错，但能不留就不留）
     let _ = crate::paths::write_atomic(path, text.as_bytes());
 }
@@ -327,6 +343,28 @@ mod tests {
         assert!(text.contains("hint=off"), "别的设置要留着：{text}");
         assert!(!text.contains("name=旧的"), "旧名字要被替换：{text}");
         assert_eq!(player_name_at(&p).as_deref(), Some("尹国冰"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 存设置不许把"名字"和"引导做完了"两行抹掉。
+    ///
+    /// 2026-11-26 用户："我已经填写过名字和两个 Key 了，现在打开游戏还会跟我要。"
+    /// 根因就是整份重写时只写了 `Settings` 认识的键。
+    #[test]
+    fn 存设置不碰名字和引导标记() {
+        let dir = std::env::temp_dir().join(format!("mj3d-save-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let p = dir.join("settings.conf");
+        std::fs::write(&p, "name=尹国冰\nonboarded=1\n").unwrap();
+        let s = Settings {
+            sfx_volume: Some(0.5),
+            ..Default::default()
+        };
+        save_to(&p, &s);
+        let text = std::fs::read_to_string(&p).unwrap();
+        assert!(text.contains("sfx_volume=0.50"), "{text}");
+        assert_eq!(player_name_at(&p).as_deref(), Some("尹国冰"), "{text}");
+        assert!(text.contains("onboarded=1"), "引导标记被抹了：{text}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
