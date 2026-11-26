@@ -137,6 +137,11 @@ pub fn typing(
     // 输入法事件：组字中（preedit）只显示，不落字；Commit 才是真选中的字
     for ev in ime.read() {
         match ev {
+            Ime::Enabled { .. } => info!("输入法：系统说已启用"),
+            Ime::Disabled { .. } => {
+                info!("输入法：系统说已停用");
+                entry.preedit.clear();
+            }
             Ime::Preedit { value, .. } => {
                 if crate::tuning::tuning().trace {
                     info!("[名字框] 输入法组字：{value}");
@@ -161,8 +166,6 @@ pub fn typing(
                 }
                 entry.preedit.clear();
             }
-            Ime::Disabled { .. } => entry.preedit.clear(),
-            _ => {}
         }
     }
     let composing = !entry.preedit.is_empty();
@@ -178,6 +181,7 @@ pub fn typing(
         }
         match &ev.logical_key {
             Key::Character(s) => {
+                info!("键入：{s}");
                 for c in s.chars() {
                     if entry.text.chars().count() < 8 && !c.is_control() {
                         entry.text.push(c);
@@ -228,6 +232,8 @@ pub fn sync_ime(
     };
     if w.ime_enabled != want {
         w.ime_enabled = want;
+        // 无条件打一行：输入法开关到底有没有翻过来，这是最关键的证据
+        info!("输入法：{}", if want { "开" } else { "关" });
     }
 }
 

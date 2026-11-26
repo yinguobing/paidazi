@@ -240,6 +240,11 @@ pub fn typing(
 
     for ev in ime.read() {
         match ev {
+            Ime::Enabled { .. } => info!("[引导] 输入法：系统说已启用"),
+            Ime::Disabled { .. } => {
+                info!("[引导] 输入法：系统说已停用");
+                entry.preedit.clear();
+            }
             Ime::Preedit { value, .. } => {
                 if crate::tuning::tuning().trace {
                     info!("[引导] 输入法组字：{value}");
@@ -268,8 +273,6 @@ pub fn typing(
                 }
                 entry.preedit.clear();
             }
-            Ime::Disabled { .. } => entry.preedit.clear(),
-            _ => {}
         }
     }
 
