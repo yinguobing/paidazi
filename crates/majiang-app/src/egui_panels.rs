@@ -59,7 +59,9 @@ pub fn setup_fonts(mut contexts: EguiContexts, mut art: ResMut<PanelArt>, mut do
 /// 2026-11-26 用户："既然做不了模糊，那干脆复用一下永乐宫那张图片如何？"
 /// 跟牌桌用的是同一张，视觉上不打架。
 fn load_mural(ctx: &egui::Context, art: &mut PanelArt) {
-    let path = std::path::PathBuf::from(crate::asset_root()).join("textures/mural_shanxi.jpg");
+    // 用离线虚化过的那张（`mural_soft.jpg`：压暗 + 高斯模糊），
+    // egui 自己不能模糊，就在烘资源的时候糊好 —— 用户要的就是这一层"虚"
+    let path = std::path::PathBuf::from(crate::asset_root()).join("textures/mural_soft.jpg");
     let Ok(bytes) = std::fs::read(&path) else {
         warn!("引导背景：读不到 {}", path.display());
         return;
@@ -168,22 +170,6 @@ pub fn onboarding_ui(
         );
     }
     wall.rect_filled(view, 0.0, bg);
-    // 中间压一块深色板：壁画留着当背景，字坐在板子上才读得清
-    let scrim = egui::Rect::from_center_size(
-        view.center(),
-        egui::vec2(
-            860.0_f32.min(view.width() * 0.7),
-            680.0_f32.min(view.height() * 0.68),
-        ),
-    );
-    // 叠两层：egui 的这层合成看着比给的值淡，一层压不住壁画（实测 0.89 只压到一半）
-    for _ in 0..2 {
-        wall.rect_filled(
-            scrim,
-            10.0,
-            egui::Color32::from_rgba_unmultiplied(7, 6, 5, intensity(226.0, alpha) as u8),
-        );
-    }
 
     egui::Area::new(egui::Id::new("onboarding-root"))
         .fixed_pos(view.min)
