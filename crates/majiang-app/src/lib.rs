@@ -34,6 +34,7 @@ pub mod loading;
 pub mod mechanism;
 pub mod menu;
 pub mod motion;
+pub mod name_dialog;
 pub mod onboard;
 pub mod pacing;
 mod paths;
@@ -304,6 +305,8 @@ pub fn run() {
     )
     // 三步引导：加载完、进主菜单那一刻弹出来；做完记 `onboarded=1`，以后不再弹
     .init_resource::<onboard::Onboarding>()
+    .init_resource::<name_dialog::NameDialog>()
+    .add_systems(Update, name_dialog::poll.run_if(in_state(AppState::Menu)))
     .add_systems(OnEnter(AppState::Menu), onboard::maybe_begin)
     .add_systems(
         Update,

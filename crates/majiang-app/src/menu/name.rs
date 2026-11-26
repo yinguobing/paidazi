@@ -97,6 +97,7 @@ pub fn typing(
     mut ime: MessageReader<Ime>,
     mut entry: ResMut<NameEntry>,
     mut clipboard: ResMut<bevy::clipboard::Clipboard>,
+    mut dialog: ResMut<crate::name_dialog::NameDialog>,
 ) {
     if !entry.active {
         // 不在输入状态就把缓冲吃掉，别让它积到下一次
@@ -117,6 +118,12 @@ pub fn typing(
     if entry.just_opened {
         entry.just_opened = false;
         keys_ev.clear();
+        return;
+    }
+
+    // Tab：把名字交给系统输入框（GTK，能出候选框）——这台机器上 IME 根本不到
+    if keys.just_pressed(KeyCode::Tab) {
+        dialog.open(&entry.text);
         return;
     }
 
@@ -323,7 +330,7 @@ pub fn draw(
                         ));
                     });
                     box_.spawn((
-                        Text::new("回车确认 · Esc 返回 · 留空用默认「王磊」"),
+                        Text::new("回车确认 · Tab 用系统输入法 · Ctrl+V 粘贴 · Esc 返回"),
                         TextFont {
                             font: font.clone(),
                             font_size: bevy::text::FontSize::Px(15.0),

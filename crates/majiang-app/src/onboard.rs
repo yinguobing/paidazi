@@ -25,7 +25,7 @@ const STEPS: [Step; 3] = [
     Step {
         title: "① 你叫什么",
         body: "牌桌上三个人得知道怎么称呼你：老炮直呼其名，苏苏叫你「某哥」，陈老师叫你「小某」。\n留空就用默认名字。",
-        hint: "回车 下一步 · 留空用默认",
+        hint: "回车 下一步 · Tab 用系统输入法 · 留空用默认",
         field: Field::Name,
     },
     Step {
@@ -204,6 +204,7 @@ pub fn typing(
     mut ime: MessageReader<Ime>,
     mut entry: ResMut<Onboarding>,
     mut clipboard: ResMut<Clipboard>,
+    mut dialog: ResMut<crate::name_dialog::NameDialog>,
 ) {
     if !entry.active {
         text_ev.clear();
@@ -214,6 +215,12 @@ pub fn typing(
         entry.just_opened = false;
         text_ev.clear();
         ime.clear();
+        return;
+    }
+
+    // Tab：借系统输入框填名字（这台机器上 winit 拿不到 IME 事件）
+    if entry.wants_ime() && keys.just_pressed(KeyCode::Tab) {
+        dialog.open(&entry.name);
         return;
     }
 
