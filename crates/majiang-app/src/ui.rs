@@ -519,6 +519,9 @@ pub fn spawn_ui(commands: &mut Commands, font: Handle<Font>) {
                 left: px(0),
                 width: percent(100),
                 justify_content: JustifyContent::Center,
+                // 不加这句子节点会被"拉伸"到父节点的高度，字幕框就变成一个
+                // 上窄下宽的黑条（用户 2026-11-26："文字上下没有居中"）
+                align_items: AlignItems::Center,
                 ..default()
             },
         ))
@@ -540,6 +543,10 @@ pub fn spawn_ui(commands: &mut Commands, font: Handle<Font>) {
                 },
                 TextColor(TEXT_LIGHT),
                 TextLayout::new(Justify::Center, LineBreak::WordBoundary),
+                // 行高默认是 1.2 倍字号，多出来的那截偏下 —— 字幕看起来"上边贴、
+                // 下边空一条"（用户 2026-11-26 报的就是这个）。压成 1.0 倍，
+                // 上下内边距才是对称的。
+                bevy::text::LineHeight::RelativeToFont(1.0),
             ));
         });
 
