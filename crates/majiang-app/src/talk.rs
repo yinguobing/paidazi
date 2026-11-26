@@ -1196,7 +1196,7 @@ pub fn tick(
         };
         let (event_at, sent_at, judged, settle) =
             (fired.event_at, fired.sent_at, fired.judged, fired.settle);
-        if now - event_at > STALE_SECONDS as f64 {
+        if now - event_at > stale_limit(settle) {
             info!(
                 "丢 #{id}  「{}」{:.2}s 还没回来",
                 ready.text,
@@ -1205,7 +1205,8 @@ pub fn tick(
             speech.fired.retain(|f| f.beat.id != id);
             continue;
         }
-        if judged && now - event_at > JUDGE_LATE {
+        // 结算那句不看 JUDGE_LATE：它本来就是等整桌说完才轮到的
+        if judged && !settle && now - event_at > JUDGE_LATE {
             info!(
                 "迟 #{id}  「{}」{:.2}s（判断 {:.2} + 合成 {:.2}）超过 {JUDGE_LATE:.1}s",
                 ready.text,
@@ -1214,6 +1215,27 @@ pub fn tick(
                 now - sent_at
             );
             speech.fired.retain(|f| f.beat.id != id);
+            continue;
+        }
+        // 音频先转成资产（结算排队也要用）
+        let pcm = majiang_talk::net::to_wav(&ready.pcm);
+        let handle = sources.add(AudioSource { bytes: pcm.into() });
+        let secs = ready.seconds();
+        // 结算的句子直接进排队：**不占 `held` 那一个位置**。
+        // `held` 只有一个格子，三句结算撞上去就会互相顶掉（用户 2026-11-26 实测：
+        // 老炮一句 9 秒，苏苏和陈老师那两句在 5.5 秒被"等不到音频"丢掉）。
+        if settle {
+            info!("排 #{id}  「{}」进队列", ready.text);
+            speech.fired.retain(|f| f.beat.id != id);
+            speech.pending.push_back(Pending {
+                id: ready.beat.id,
+                handle,
+                secs,
+                seat: ready.beat.seat,
+                prio: ready.beat.kind.priority(),
+                text: ready.text.clone(),
+                queued_at: now,
+            });
             continue;
         }
         // 上一句刚说完、还没到反应时间 → 压住
@@ -1263,30 +1285,8 @@ pub fn tick(
             let name = SEAT_NAMES.get(ready.beat.seat).copied().unwrap_or("他");
             table.toast = Some((format!("{name}：{}", ready.text), 2.6));
         }
-        let pcm = majiang_talk::net::to_wav(&ready.pcm);
-        let handle = sources.add(AudioSource { bytes: pcm.into() });
-        // 2026-11-25 用户："我们还在调试，去除变速变调操作，去除 MAX_SECONDS 的限制。"
-        // 所以这里不再按 3 秒压速度（`with_speed` 是重采样，越快越尖），
-        // 也不按长度掐音频：一句多长就念多长。
-        let secs = ready.seconds();
         // 结算：三家都想说。一句还没说完，后面的先排队 —— 用户 2026-11-26：
         // "牌局结尾三家的评论因为队列为2后续的被抛弃了。结尾时允许都输出。"
-        if settle
-            && let Some(p) = &speech.playing
-            && now < p.until
-        {
-            info!("排 #{id}  「{}」等前面说完", ready.text);
-            speech.pending.push_back(Pending {
-                id: ready.beat.id,
-                handle,
-                secs,
-                seat: ready.beat.seat,
-                prio: ready.beat.kind.priority(),
-                text: ready.text.clone(),
-                queued_at: now,
-            });
-            continue;
-        }
         play(
             &mut commands,
             &mut speech,
@@ -1306,7 +1306,7 @@ pub fn tick(
     // 3) 确认过、但过了"该来"的窗还没来音频：收掉并记账
     let mut expired: Vec<String> = Vec::new();
     speech.fired.retain(|f| {
-        let keep = now - f.event_at <= STALE_SECONDS as f64 + 0.5;
+        let keep = now - f.event_at <= stale_limit(f.settle) + 0.5;
         if !keep && f.judged {
             expired.push(format!("#{}（{:.1}s）", f.beat.id, now - f.event_at));
         }
@@ -1337,7 +1337,7 @@ pub fn tick(
             break;
         };
         // 排队太久的那句就不说了（牌已经翻过去了）
-        if now - next.queued_at > STALE_SECONDS as f64 {
+        if now - next.queued_at > SETTLE_STALE {
             info!("丢 #{}  「{}」排太久了", next.id, next.text);
             continue;
         }
@@ -1411,6 +1411,18 @@ const VERDICT_FRESH: f64 = 2.2;
 
 /// 结算那一问的宽限：三家都要说一句，慢一点没关系。
 const VERDICT_FRESH_SETTLE: f64 = 5.0;
+
+/// 结算那一句的寿命：三家排队，前一句可能就有 9 秒，不能按 5 秒判死。
+const SETTLE_STALE: f64 = 60.0;
+
+/// 这一句允许等多久（秒）。行牌 5 秒，结算 60 秒。
+fn stale_limit(settle: bool) -> f64 {
+    if settle {
+        SETTLE_STALE
+    } else {
+        STALE_SECONDS as f64
+    }
+}
 
 /// 判定句从"事情发生"到"能播"最多允许多久（秒）。
 const JUDGE_LATE: f64 = 4.5;
