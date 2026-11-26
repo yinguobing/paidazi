@@ -64,7 +64,12 @@ VERBS = {"pong": "碰", "kong": "杠", "hu": "胡了", "zimo": "自摸", "ting":
 # 实测（2026-11-26，longsanshu 同一句「一万」）：不加指令 160 Hz，
 # 加"平稳地说，音调不要抬高" 111 Hz —— 正好落进 91（老炮）/130（玩家）中间。
 # 用户 2026-11-26："A 的念牌声调上扬" —— 这不是漂移，是语气，指令能压住。
-CALLOUT_INSTRUCTION = {"longsanshu": "平稳地说，音调不要抬高"}
+CALLOUT_INSTRUCTION = {
+    # 陈老师：报牌会往上扬（160 Hz → 107 Hz）
+    "longsanshu": "平稳地说，音调不要抬高",
+    # 苏苏：念牌拖着唱（「一万」0.91 秒，别人 0.4~0.6）→ 0.43 秒，音高不变
+    "yeqinghe": "干净利落地报牌，像牌桌上喊一声",
+}
 
 
 def synth(key: str, text: str, voice: str, hints, instruction: str | None = None) -> bytes:
@@ -164,9 +169,15 @@ def best_take(key: str, text: str, voice: str, hints, takes: int, tmp: pathlib.P
         stats.append((dur, f0, t))
     f0s = sorted(s[1] for s in stats if s[1] > 0)
     med_f0 = f0s[len(f0s) // 2] if f0s else 0.0
-    # 基频最接近中位的那条；接近程度一样就取时长居中的
-    stats.sort(key=lambda s: (abs(s[1] - med_f0), s[0]))
-    return stats[0][2]
+    # 挑法（2026-11-26 改）：先在"基频落在中位 ±8%"的候选里，取**最短**的那条。
+    #
+    # 以前只按"基频最接近中位"挑，于是苏苏那种把「一万」拖着唱的 take 会被选中
+    # （实测 0.97 秒，别人 0.4~0.6）。念牌音是要卡节奏的：**短**比"音高像"重要，
+    # 音高只要在同一条嗓子的分布里就够了。
+    band = med_f0 * 0.08 if med_f0 > 0 else float("inf")
+    close = [s for s in stats if abs(s[1] - med_f0) <= band] or stats
+    close.sort(key=lambda s: s[0])
+    return close[0][2]
 
 
 def main() -> int:
