@@ -697,6 +697,14 @@ fn init_player_name() {
         crate::player::name(),
         crate::player::surname()
     );
+    // 输入法在 Wayland（text-input-v3）和 X11（XIM）下行为完全不同。
+    // 排 IME 问题时先看这一行（2026-11-26 加的）。
+    info!(
+        "显示后端线索：WAYLAND_DISPLAY={:?} DISPLAY={:?} WINIT_UNIX_BACKEND={:?}",
+        std::env::var("WAYLAND_DISPLAY").ok(),
+        std::env::var("DISPLAY").ok(),
+        std::env::var("WINIT_UNIX_BACKEND").ok()
+    );
 }
 
 fn is_table(mode: Res<SceneMode>) -> bool {
