@@ -301,20 +301,25 @@ mod tests {
     use super::*;
 
     /// 音色只有两把，第三把靠语速 —— 这条测试守着"三个人不是同一个声音"。
+    ///
+    /// 2026-11-26：按**基频**排成五档（老炮 84 / 陈老师 107 / 玩家男 160 /
+    /// 玩家女 203 / 苏苏 300），相邻至少 43 Hz。陈老师从 `huozhuoshi`（192 Hz）
+    /// 换掉，就是因为它跟玩家那档只差 32 Hz，用户听不出谁是谁。
     #[test]
     fn 三个人三种嗓子() {
         let laopo = Persona::of(1).unwrap();
         let susu = Persona::of(2).unwrap();
         let laochen = Persona::of(3).unwrap();
-        // 2026-11-24 起四个人全部用阿里云 3.1，四把真音色（老炮还带太原话）
         assert_eq!(laopo.voice, "xunanchuan_v3.1");
         assert_eq!(susu.voice, "yeqinghe_v3.1");
-        assert_eq!(laochen.voice, "huozhuoshi_v3.1");
+        assert_eq!(laochen.voice, "longsanshu_v3.1");
         assert_eq!(laopo.hints, Some("zh-shan"), "老炮说太原话");
         assert_eq!(laochen.hints, None);
         assert_ne!(laochen.voice, laopo.voice);
-        // 老炮回到原声（用户 2026-11-24：不变调不变速）
-        assert!((laopo.speed - 1.0).abs() < 1e-6);
+        // 播放端不再变速（变速就变调），所有人的 speed 都是 1.0
+        for p in [laopo, susu, laochen] {
+            assert!((p.speed - 1.0).abs() < 1e-6, "{} 还在变速", p.name);
+        }
     }
 
     /// 玩家自己（座位 0）不替他说 —— 他想说什么由他自己按 V 说（ASR）。
@@ -331,8 +336,8 @@ mod tests {
         let laochen = Persona::of(3).unwrap();
         assert_eq!(laopo.chars(BeatKind::Pong), 8, "局中 8 字");
         assert_eq!(laopo.chars(BeatKind::WinSelf), 11, "局末 11 字（≈3 秒）");
-        // 陈老师只慢 5%（不是 10%）：局末 11 字 × 0.95 → 10 字
-        assert_eq!(laochen.chars(BeatKind::WinSelf), 10, "慢 5% 就少说一个字");
+        // 2026-11-26 起不再靠变速捏嗓子，陈老师也是原速 → 和别人一样 11 字
+        assert_eq!(laochen.chars(BeatKind::WinSelf), 11);
         // 3 秒 / 0.27 秒每字 ≈ 11 字：这个上限不能随手调大
         assert!(laopo.chars(BeatKind::WinSelf) <= 11);
     }

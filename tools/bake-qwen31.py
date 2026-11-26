@@ -60,25 +60,33 @@ EXTRA = {
 }
 VERBS = {"pong": "碰", "kong": "杠", "hu": "胡了", "zimo": "自摸", "ting": "报听"}
 
+# 念牌音专用指令：报牌是一个字两个字，模型会按"吆喝"处理，音调往上扬。
+# 实测（2026-11-26，longsanshu 同一句「一万」）：不加指令 160 Hz，
+# 加"平稳地说，音调不要抬高" 111 Hz —— 正好落进 91（老炮）/130（玩家）中间。
+# 用户 2026-11-26："A 的念牌声调上扬" —— 这不是漂移，是语气，指令能压住。
+CALLOUT_INSTRUCTION = {"longsanshu": "平稳地说，音调不要抬高"}
 
-def synth(key: str, text: str, voice: str, hints) -> bytes:
+
+def synth(key: str, text: str, voice: str, hints, instruction: str | None = None) -> bytes:
     """合成一条。阿里云这一档的**并发配额是 1**：多线程会 429，必须串行 + 退避。"""
     import time
 
     delay = 2.0
     for attempt in range(6):
         try:
-            return _synth_once(key, text, voice, hints)
+            return _synth_once(key, text, voice, hints, instruction)
         except urllib.error.HTTPError as e:
             if e.code != 429:
                 raise
             time.sleep(delay)
             delay *= 2
-    return _synth_once(key, text, voice, hints)
+    return _synth_once(key, text, voice, hints, instruction)
 
 
-def _synth_once(key: str, text: str, voice: str, hints) -> bytes:
+def _synth_once(key: str, text: str, voice: str, hints, instruction: str | None = None) -> bytes:
     inp = {"text": text, "voice": voice, "format": "wav", "sample_rate": 24000}
+    if instruction:
+        inp["instruction"] = instruction
     if hints:
         inp["language_hints"] = hints
     body = json.dumps({"model": MODEL, "input": inp}).encode()
@@ -141,11 +149,12 @@ def trim(src: pathlib.Path, dst: pathlib.Path) -> None:
     t2.unlink(missing_ok=True)
 
 
-def best_take(key: str, text: str, voice: str, hints, takes: int, tmp: pathlib.Path) -> pathlib.Path:
+def best_take(key: str, text: str, voice: str, hints, takes: int, tmp: pathlib.Path,
+              instruction: str | None = None) -> pathlib.Path:
     raw = []
     for i in range(takes):
         p = tmp / f"take{i}.wav"
-        p.write_bytes(synth(key, text, voice, hints))
+        p.write_bytes(synth(key, text, voice, hints, instruction))
         raw.append(p)
     stats = []
     for i, p in enumerate(raw):
@@ -230,7 +239,10 @@ def main() -> int:
             voice, hints = EXTRA[path.parent.name]
         sub = tmp_root / f"{_label.replace('/', '_').replace(' ', '_')}"
         sub.mkdir(parents=True, exist_ok=True)
-        best = best_take(key, text, voice, hints, args.takes, sub)
+        # 只有念牌音吃指令；台词（句子）保持本人原本的语气
+        is_callout = path.parent.parent == callout_dir
+        instr = CALLOUT_INSTRUCTION.get(path.parent.name) if is_callout else None
+        best = best_take(key, text, voice, hints, args.takes, sub, instr)
         path.write_bytes(best.read_bytes())
         print("  ✓", _label, text, flush=True)
 
