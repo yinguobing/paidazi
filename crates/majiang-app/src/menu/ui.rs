@@ -474,7 +474,7 @@ pub fn sync_menu(
                 .unwrap_or_else(|| label.clone()),
             _ => label,
         };
-        let (text, value, frac) = if item.page == 1 {
+        let (text, value, frac) = if crate::menu::is_settings_page(item.page) {
             (
                 label,
                 setting_value(item.act, &settings, choice.rule),
@@ -514,7 +514,7 @@ pub fn sync_menu(
     let flashing = now < flash.until;
 
     for (page, row, text, value, frac, focused) in &item_rows {
-        let copper = *page == 1 && flashing && *focused;
+        let copper = crate::menu::is_settings_page(*page) && flashing && *focused;
         for (part, mut t, mut color, mut font) in &mut parts {
             if part.page != *page || part.row != *row {
                 continue;
@@ -655,7 +655,13 @@ pub fn sync_menu(
         2 => ("关于", 40.0),
         3 => ("规则", 40.0),
         4 => ("素材", 40.0),
-        _ => ("作者", 40.0),
+        5 => ("作者", 40.0),
+        // 设置的分组页：标题就是组名（跟 `page_items(1)` 的行名一致）
+        6 => ("我的", 40.0),
+        7 => ("声音", 40.0),
+        8 => ("牌局", 40.0),
+        9 => ("显示", 40.0),
+        _ => ("搭子", 40.0),
     };
     let title_alpha = nav.fade.clamp(0.0, 1.0) * page_fade;
     for (mut text, mut font, mut color) in &mut title {

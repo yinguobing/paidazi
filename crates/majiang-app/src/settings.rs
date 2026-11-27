@@ -316,8 +316,18 @@ pub fn load() -> Settings {
 
 /// 存设置。失败就算了（比如只读目录）—— 游戏照常玩，只是下次记不住。
 pub fn save(settings: &Settings) {
-    if let Some(p) = path() {
-        save_to(&p, settings);
+    // 测试进程里谁调 `save` 都不许碰磁盘：这条路上会顺带写入默认名字
+    // （`save_to` 补 `name=` 那一段），并行测试跑起来会把别人临时目录里的
+    // 文件覆盖掉（2026-11-27 抓到的偶发红）。要验写入的测试走 `save_to`。
+    #[cfg(test)]
+    {
+        let _ = settings;
+    }
+    #[cfg(not(test))]
+    {
+        if let Some(p) = path() {
+            save_to(&p, settings);
+        }
     }
 }
 
