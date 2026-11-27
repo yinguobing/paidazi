@@ -21,6 +21,7 @@ pub struct MenuCtx<'w> {
     pub choice: ResMut<'w, MenuChoice>,
     pub settings: ResMut<'w, MenuSettings>,
     pub leave: ResMut<'w, MenuLeave>,
+    pub enter: ResMut<'w, MenuEnter>,
     pub saved: ResMut<'w, crate::session::PendingResume>,
     pub fresh: ResMut<'w, crate::session::FreshGame>,
 }
@@ -54,9 +55,16 @@ pub fn menu_input(
         mut choice,
         mut settings,
         mut leave,
+        enter,
         mut saved,
         mut fresh,
     } = ctx;
+    // 过渡动画期间菜单不吃键鼠（2026-11-26 检视 P1-12）：
+    // 离场 1.3 s 里还能按 ↓+Enter 钻进二级页、甚至打开引导，随后状态照切 Play，
+    // 引导就盖在牌局上了，而它的 `replay` 只有菜单会取 —— 点"开始"的动作丢失。
+    if leave.active || enter.active {
+        return;
+    }
     // 三步引导挡着的时候，菜单一概不响应（它在 OnEnter(Menu) 里弹出来）
     if let Some(o) = onboarding.as_deref()
         && o.active

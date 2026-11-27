@@ -98,6 +98,21 @@ pub struct Onboarding {
 }
 
 impl Onboarding {
+    /// 被外部掐掉（进牌局了还没收尾）：不写盘、不交动作。
+    ///
+    /// 2026-11-26 检视 P1-12 的兜底：正常路径不该出现（过渡期已经不吃键鼠），
+    /// 但万一引导在离场动画里被打开，切到 Play 时必须把它收掉，否则回菜单时
+    /// 它会一直挡着。
+    pub fn abort(&mut self) {
+        if self.active {
+            warn!("引导没收尾就进了牌局：强制收掉");
+        }
+        self.active = false;
+        self.closing = None;
+        self.pending = None;
+        self.replay = None;
+    }
+
     /// 打开引导（进入菜单时，如果还没做过）。
     pub fn begin(&mut self) {
         self.active = true;
@@ -346,6 +361,18 @@ mod tests {
         o.begin_name(None);
         assert_eq!(o.step, 0);
         assert!(o.name_only);
+    }
+
+    /// 兜底收尾：真进了牌局就把没收尾的引导收掉（P1-12）。
+    #[test]
+    fn 进牌局前没收尾就掐掉() {
+        let mut o = Onboarding::default();
+        o.begin_name(Some(crate::menu::MenuAct::Start));
+        assert!(o.active);
+        o.abort();
+        assert!(!o.active);
+        assert_eq!(o.pending, None, "动作不能留着，否则回菜单会莫名开局");
+        assert_eq!(o.replay, None);
     }
 
     /// 只改名字：不走 key 那两页、不碰 key 文件、不强制记 onboarded。

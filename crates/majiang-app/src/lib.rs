@@ -311,11 +311,18 @@ pub fn run() {
     .init_resource::<egui_panels::PanelArt>()
     .add_systems(Startup, init_player_name)
     .add_systems(OnEnter(AppState::Menu), onboard::maybe_begin)
+    // 兜底：真进了牌局就把没收尾的引导收掉（P1-12）
+    .add_systems(
+        OnEnter(AppState::Play),
+        |mut onboarding: ResMut<onboard::Onboarding>| onboarding.abort(),
+    )
     // egui 的界面要挂在它自己的 pass 里（挂在 Update 里那个 schedule 不会被初始化，
     // 报 "schedule EguiPrimaryContextPass was not found"）
     .add_systems(
         bevy_egui::EguiPrimaryContextPass,
-        (egui_panels::setup_fonts, egui_panels::onboarding_ui).chain(),
+        (egui_panels::setup_fonts, egui_panels::onboarding_ui)
+            .chain()
+            .run_if(in_state(AppState::Menu)),
     )
     // 加载界面：空中翻滚的牌 + 黑场淡入淡出
     .add_systems(Update, (loading::animate_tile, loading::apply_fade))
