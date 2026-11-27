@@ -694,7 +694,24 @@ fn spawn_text(
                         },
                     ))
                     .with_children(|row| {
-                        if crate::menu::is_settings_page(page) {
+                        // 没有"值"的行（分组入口 / 恢复默认 / 返回）：只放一块居中文字。
+                        // 三栏版式给它们留了空的条和空的右栏，字就偏左、右边一大片空
+                        // （用户 2026-11-27："去掉数字后，项目要居中，现在不好看"）。
+                        let plain =
+                            matches!(act, MenuAct::Page(_) | MenuAct::ResetAll | MenuAct::Back);
+                        if crate::menu::is_settings_page(page) && plain {
+                            row.spawn((
+                                MenuRowPart {
+                                    page,
+                                    row: idx,
+                                    kind: RowPart::Label,
+                                },
+                                Text::new(label),
+                                small.clone(),
+                                TextColor(DIM),
+                                TextLayout::new(Justify::Center, LineBreak::WordBoundary),
+                            ));
+                        } else if crate::menu::is_settings_page(page) {
                             // 焦点标记：固定宽度，免得选中时整行文字左右跳
                             row.spawn((
                                 MenuRowPart {
