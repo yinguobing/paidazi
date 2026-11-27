@@ -131,6 +131,11 @@ pub enum MenuAct {
     RenameName,
     /// 补配 / 重配 API key（回车打开三步引导的 key 那两页）
     ConfigKeys,
+    /// 进设置里的某一组（页号由 `page_items` 定）
+    ///
+    /// 2026-11-27 用户："设置菜单项目太多了，堆叠在一起，难找难看。"
+    /// 17 行平铺改成 5 组，每组一页。
+    Page(u8),
     Volume(i8),
     Pace(i8),
     HintCycle,
@@ -517,6 +522,15 @@ pub fn credits_page_lines() -> [String; 7] {
 pub fn setting_value(act: MenuAct, settings: &MenuSettings, rule: usize) -> String {
     let pct = |v: Option<f32>| format!("{:.0}%", v.unwrap_or(1.0) * 100.0);
     match act {
+        // 分组行：右栏写"这一组有几项"，一眼看出里面有多少东西
+        MenuAct::Page(page) => {
+            // 这一组里有多少项（去掉"返回"）
+            let n = page_items(page)
+                .into_iter()
+                .filter(|(_, a)| *a != MenuAct::Back)
+                .count();
+            format!("{n} 项")
+        }
         // 右栏只有 130 px：名字最多 8 个字，直接显示会折行压到下一行（检视 P2-12）
         MenuAct::RenameName => crate::player::display_name(5),
         // 两把 key 的配置情况：一眼看出缺哪把（用户 2026-11-26 要的入口）
@@ -624,7 +638,10 @@ pub fn setting_fraction(act: MenuAct, settings: &MenuSettings) -> Option<f32> {
 /// 而难度行的页脚还写着"←→ 换一档" —— 说明书和现实对不上（2026-11-23 修）。
 pub fn is_adjustable(act: MenuAct) -> bool {
     // 名字按回车是"打开输入框"，不是循环切换
-    if matches!(act, MenuAct::RenameName | MenuAct::ConfigKeys) {
+    if matches!(
+        act,
+        MenuAct::RenameName | MenuAct::ConfigKeys | MenuAct::Page(_)
+    ) {
         return false;
     }
     matches!(
@@ -715,6 +732,14 @@ pub fn adjust(act: MenuAct, dir: i8, settings: &mut MenuSettings, choice: &mut M
 }
 
 /// 各页的条目表：`(字面, 动作)`。顺序就是上下键的顺序。
+/// 一共几页（0 首页、1 设置、2 关于、3 规则、4 素材、5 作者、6..=10 设置分组）。
+pub const PAGE_COUNT: u8 = 11;
+
+/// 是不是"设置那一类"页面（一级设置页和它的分组页）：这些页用三栏行（名 | 条 | 值）。
+pub fn is_settings_page(page: u8) -> bool {
+    page == 1 || page >= 6
+}
+
 pub fn page_items(page: u8) -> Vec<(&'static str, MenuAct)> {
     match page {
         // 一级：只有四件事（用户："首页仅保留开始、设置、关于、退出"）
@@ -731,23 +756,49 @@ pub fn page_items(page: u8) -> Vec<(&'static str, MenuAct)> {
         // 二级：设置。**一项一行**，值在行内改（←/→ 或 Enter 循环），
         // 不再是一项拆成 "- 牌声" / "+ 牌声" 两行（用户 2026-11-20："设置页像调试列表"）
         1 => vec![
-            // 名字放最前面：它是"我是谁"，比音量更该先看到
+            // 17 行平铺太挤（用户 2026-11-27："项目太多了，堆叠在一起，难找难看"），
+            // 改成 5 组，每组一页。右栏写"几项"，一眼知道里面有多少东西。
+            ("我的", MenuAct::Page(6)),
+            ("声音", MenuAct::Page(7)),
+            ("牌局", MenuAct::Page(8)),
+            ("显示", MenuAct::Page(9)),
+            ("搭子", MenuAct::Page(10)),
+            ("恢复默认设置", MenuAct::ResetAll),
+            ("返回", MenuAct::Back),
+        ],
+        // 6：我的（我是谁）
+        6 => vec![
             ("玩家名字", MenuAct::RenameName),
             ("接口 Key", MenuAct::ConfigKeys),
+            ("返回", MenuAct::Back),
+        ],
+        // 7：声音
+        7 => vec![
             ("音效", MenuAct::Volume(1)),
             ("玩家人声", MenuAct::Volume(2)),
             ("环境声", MenuAct::Volume(3)),
             ("搭子音量", MenuAct::Volume(4)),
+            ("返回", MenuAct::Back),
+        ],
+        // 8：牌局
+        8 => vec![
             ("出牌速度", MenuAct::Pace(0)),
             ("电脑难度", MenuAct::DifficultyCycle),
             ("缺门", MenuAct::QuemenCycle),
+            ("听牌提示", MenuAct::HintCycle),
+            ("返回", MenuAct::Back),
+        ],
+        // 9：显示
+        9 => vec![
+            ("帧率上限", MenuAct::FpsCycle),
+            ("显示模式", MenuAct::DisplayCycle),
+            ("返回", MenuAct::Back),
+        ],
+        // 10：牌搭子
+        10 => vec![
             ("牌搭子说话", MenuAct::TalkCycle),
             ("说话密度", MenuAct::TalkDensityCycle),
             ("台词字幕", MenuAct::SubtitleCycle),
-            ("听牌提示", MenuAct::HintCycle),
-            ("帧率上限", MenuAct::FpsCycle),
-            ("显示模式", MenuAct::DisplayCycle),
-            ("恢复默认设置", MenuAct::ResetAll),
             ("返回", MenuAct::Back),
         ],
         // 二级：关于。**只放四件事**：版本、规则、作者、素材 —— 具体内容都收在三级，
@@ -813,8 +864,7 @@ pub fn apply(
     fresh: &mut crate::session::FreshGame,
 ) {
     match act {
-        // 改名字由输入浮层接管（`menu_input` 在调 `apply` 之前就拦下了），
-        // 走到这儿说明是验收脚本直接调用的 —— 什么都不做。
+        // 改名字 / 补配 key 由输入浮层接管（`menu_input` 在调 `apply` 之前就拦下了）
         MenuAct::RenameName => {}
         // 补配 key 由输入浮层接管（同「玩家名字」）
         MenuAct::ConfigKeys => {}
@@ -845,6 +895,11 @@ pub fn apply(
         }
         MenuAct::Quit => {
             exit.write(AppExit::Success);
+        }
+        MenuAct::Page(page) => {
+            nav.history.push((nav.page, nav.focus));
+            nav.page = page;
+            nav.focus = 0;
         }
         MenuAct::Settings => {
             nav.history.push((nav.page, nav.focus));
@@ -1247,10 +1302,11 @@ mod tests {
         assert!(is_adjustable(MenuAct::TalkCycle));
         assert!(is_adjustable(MenuAct::TalkDensityCycle));
         assert!(setting_explain(MenuAct::TalkCycle).contains("deepseek.key"));
-        for label in ["牌搭子说话", "说话密度", "搭子音量"] {
+        // 分组以后：说话那两项在「牌搭子」页，音量在「声音」页
+        for (page, label) in [(10, "牌搭子说话"), (10, "说话密度"), (7, "搭子音量")] {
             assert!(
-                page_items(1).iter().any(|(l, _)| *l == label),
-                "设置页少了「{label}」"
+                page_items(page).iter().any(|(l, _)| *l == label),
+                "第 {page} 页少了「{label}」"
             );
         }
     }
@@ -1316,9 +1372,9 @@ mod tests {
         assert!(is_adjustable(MenuAct::QuemenCycle));
         assert!(setting_explain(MenuAct::QuemenCycle).contains("缺门"));
         assert!(setting_fraction(MenuAct::QuemenCycle, &settings).is_none());
-        // 设置页里有这一行
+        // 「牌局」那一组里有这一行
         assert!(
-            page_items(1)
+            page_items(8)
                 .iter()
                 .any(|(label, act)| *label == "缺门" && *act == MenuAct::QuemenCycle)
         );
@@ -1423,15 +1479,18 @@ mod tests {
         assert_eq!(settings.inner.hint, Some(crate::hint::Hint::Off));
     }
 
-    /// 设置页第一行是「玩家名字」，回车打开输入框而不是循环切换。
+    /// 「我的」页第一行是「玩家名字」，回车打开输入框而不是循环切换。
     ///
-    /// 2026-11-26 用户："加"（改名字的入口）。
+    /// 2026-11-26 用户："加"（改名字的入口）。2026-11-27 收进「我的」分组。
     #[test]
     fn 设置页有改名字那一行() {
-        let first = page_items(1).first().copied().expect("设置页不能是空的");
+        let first = page_items(6)
+            .first()
+            .copied()
+            .expect("「我的」页不能是空的");
         assert_eq!(first.0, "玩家名字");
         assert_eq!(first.1, MenuAct::RenameName);
-        let second = page_items(1)[1];
+        let second = page_items(6)[1];
         assert_eq!(second.1, MenuAct::ConfigKeys, "名字下面就是接口 Key");
         assert!(!is_adjustable(MenuAct::ConfigKeys), "回车是打开引导");
         assert!(!is_adjustable(MenuAct::RenameName), "回车是打开输入框");
@@ -1441,6 +1500,42 @@ mod tests {
             setting_value(MenuAct::RenameName, &s, 0),
             crate::player::name()
         );
+    }
+
+    /// 分组不漏项：原来 17 行平铺，现在拆成 5 组；每一项都得在某组里出现一次。
+    #[test]
+    fn 设置分组不漏项() {
+        let groups: Vec<u8> = page_items(1)
+            .iter()
+            .filter_map(|(_, a)| match a {
+                MenuAct::Page(p) => Some(*p),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(groups, vec![6, 7, 8, 9, 10], "设置页是五组");
+
+        let mut acts: Vec<MenuAct> = Vec::new();
+        for g in &groups {
+            let items = page_items(*g);
+            assert_eq!(
+                items.last().map(|(_, a)| *a),
+                Some(MenuAct::Back),
+                "第 {g} 组末尾要是「返回」"
+            );
+            assert!(items.len() >= 2, "第 {g} 组至少一项 + 返回");
+            acts.extend(
+                items
+                    .into_iter()
+                    .map(|(_, a)| a)
+                    .filter(|a| *a != MenuAct::Back),
+            );
+        }
+        // 原来平铺的 15 项（名字/Key/4 音量/速度/难度/缺门/提示/说话/密度/字幕/帧率/显示）
+        assert_eq!(acts.len(), 15, "分组后一共 15 项：{acts:?}");
+        let mut uniq = acts.clone();
+        uniq.sort_by_key(|a| format!("{a:?}"));
+        uniq.dedup();
+        assert_eq!(uniq.len(), acts.len(), "同一项不能挂在两组里");
     }
 
     /// 每页的条目都能排成一条竖列，且动作不重复（防止手滑写成两个 Start）

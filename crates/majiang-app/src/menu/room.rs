@@ -619,7 +619,7 @@ fn spawn_text(
     });
 
     // 每一页一个子容器；条目都带 `MenuItem{page}`，换页只切显隐
-    for page in 0..6u8 {
+    for page in 0..crate::menu::PAGE_COUNT {
         let list = commands
             .spawn((
                 MenuPageRoot(page),
@@ -682,7 +682,7 @@ fn spawn_text(
                         },
                         Node {
                             width: px(match page {
-                                1 => 600,
+                                _ if crate::menu::is_settings_page(page) => 600,
                                 3 => 760,
                                 _ => 420,
                             }),
@@ -694,7 +694,7 @@ fn spawn_text(
                         },
                     ))
                     .with_children(|row| {
-                        if page == 1 {
+                        if crate::menu::is_settings_page(page) {
                             // 焦点标记：固定宽度，免得选中时整行文字左右跳
                             row.spawn((
                                 MenuRowPart {

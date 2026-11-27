@@ -167,6 +167,19 @@ pub fn scripted_click(
             "back" => MenuAct::Back,
             // 这一版只有一套规矩（忻州），规矩页是只读说明
             "rules" => MenuAct::RuleInfo,
+            // `page7`：直接跳到设置的第 7 组（截图验版式用）
+            other if other.starts_with("page") => {
+                match other[4..].parse::<u8>() {
+                    Ok(n) if n < crate::menu::PAGE_COUNT => {
+                        let from = (nav.page, nav.focus);
+                        nav.history.push(from);
+                        nav.page = n;
+                        nav.focus = 0;
+                    }
+                    _ => info!("菜单脚本：不认识的页号 {other}"),
+                }
+                continue;
+            }
             "volume+" => MenuAct::Volume(1),
             "volume-" => MenuAct::Volume(-1),
             "voice+" => MenuAct::Volume(2),

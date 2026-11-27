@@ -46,27 +46,31 @@ fn tmp_path(path: &Path) -> PathBuf {
     path.with_file_name(name)
 }
 
-/// 测试用的配置根目录覆盖。
-///
-/// 2026-11-26 检视 P0-1：`cargo test` 之前会写到真实的 `~/.config/majiang-3d`
-/// （菜单测试每次 `adjust` 都落盘），等于"跑一次回归清一次玩家设置"。
-/// 现在测试默认不碰磁盘（`MenuSettings::saved` 在 `cfg(test)` 下不写），
-/// 确实要验落盘的测试（见 `onboard`）用这里指到临时目录。
+// 2026-11-26 检视 P0-1：`cargo test` 之前会写到真实的 `~/.config/majiang-3d`
+// （菜单测试每次 `adjust` 都落盘），等于"跑一次回归清一次玩家设置"。
+// 现在测试默认不碰磁盘；确实要验落盘的测试（见 `onboard`）把这里指到临时目录。
 #[cfg(test)]
-static TEST_CONFIG: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+thread_local! {
+    /// 测试用：配置目录指到哪儿。
+    ///
+    /// **按线程存**，不是全局变量：测试默认并行，全局变量会被别的线程的
+    /// 系统调用（`settings::save` 之类）看到、甚至覆盖别人临时目录里的文件 ——
+    /// 这条偶发红查了半天（2026-11-27）。按线程隔离以后，只有测试自己的线程
+    /// 看得见它的临时目录，其它线程一律"不碰磁盘"。
+    static TEST_CONFIG: std::cell::RefCell<Option<PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
 
-/// 测试用：当前指向哪儿（`None` = 不碰磁盘）。
+/// 测试用：当前线程指向哪儿（`None` = 不碰磁盘）。
 #[cfg(test)]
 pub fn test_config() -> Option<PathBuf> {
-    TEST_CONFIG.lock().ok().and_then(|g| g.clone())
+    TEST_CONFIG.with(|slot| slot.borrow().clone())
 }
 
 /// 测试用：把配置目录指到别处（`None` = 还原）。
 #[cfg(test)]
 pub fn set_test_config(dir: Option<PathBuf>) {
-    if let Ok(mut slot) = TEST_CONFIG.lock() {
-        *slot = dir;
-    }
+    TEST_CONFIG.with(|slot| *slot.borrow_mut() = dir);
 }
 
 /// 配置与中途存档的根目录（`settings.conf`、`resume.json` 都在里面）。
@@ -83,7 +87,7 @@ pub fn config() -> Option<PathBuf> {
 #[cfg(not(windows))]
 pub fn config() -> Option<PathBuf> {
     #[cfg(test)]
-    if let Ok(Some(dir)) = TEST_CONFIG.lock().map(|g| g.clone()) {
+    if let Some(dir) = test_config() {
         return Some(dir);
     }
     resolve("XDG_CONFIG_HOME", ".config").map(|d| d.join("majiang-3d"))
