@@ -44,6 +44,14 @@ use crate::settings::Settings;
 struct Verdict {
     /// 这一问的编号（问 = 答 = 播，同一个号，日志里能对上）
     id: u32,
+    /// 这是第几"局"的问。换局时 `Speech.epoch + 1`，回来的旧答案直接丢。
+    ///
+    /// 2026-11-26 检视 P0-2：换局只清了本地队列，**判定线程里正在飞的请求
+    /// 取消不了**。上一局【结算】的回答若在换局后回来，会写进新局历史、
+    /// 占合成位、甚至把新局开场白挤过期 —— 用户听到的是上局的复盘，
+    /// 而新局第一句没了。设计上"接着上一局说"是靠【开局】里的【上一局】字段，
+    /// 不是让旧请求漏进来。
+    epoch: u32,
     seat: usize,
     /// 这一问属于哪个阶段（【结算】那一问允许三家都说，见 `settle_queue`）
     stage: Stage,
@@ -62,17 +70,21 @@ struct Verdict {
     secs: f64,
 }
 
+/// 交给判断线程的一问：（编号、代次、座位、阶段、事件、给模型看的牌桌、时刻、对话）。
+type JudgeJob = (
+    u32,
+    u32,
+    usize,
+    Stage,
+    String,
+    String,
+    f64,
+    majiang_talk::Messages,
+);
+
 /// 判断器：一条线程，一次一问。
 pub struct Judge {
-    tx: std::sync::mpsc::SyncSender<(
-        u32,
-        usize,
-        Stage,
-        String,
-        String,
-        f64,
-        majiang_talk::Messages,
-    )>,
+    tx: std::sync::mpsc::SyncSender<JudgeJob>,
     /// `mpsc::Receiver` 不是 `Sync`，装在 `Mutex` 里才能放进 Bevy 资源
     rx: std::sync::Mutex<std::sync::mpsc::Receiver<Verdict>>,
 }
@@ -99,22 +111,14 @@ impl Judge {
     fn spawn(key: String, health: std::sync::Arc<std::sync::atomic::AtomicBool>) -> Self {
         // `MJ3D_TALK_DUMP=1`：把真正发出去的对话原样打到 stderr（调试用）。
         let dump = crate::tuning::env_string("MJ3D_TALK_DUMP") == "1";
-        let (tx, jobs) = std::sync::mpsc::sync_channel::<(
-            u32,
-            usize,
-            Stage,
-            String,
-            String,
-            f64,
-            majiang_talk::Messages,
-        )>(JUDGE_DEPTH);
+        let (tx, jobs) = std::sync::mpsc::sync_channel::<JudgeJob>(JUDGE_DEPTH);
         let (back, rx) = std::sync::mpsc::channel();
         std::thread::Builder::new()
             .name("talk-judge".into())
             .spawn(move || {
                 use majiang_talk::Transport as _;
                 let http = majiang_talk::Http::new(key);
-                while let Ok((id, seat, stage, event, user_text, at, msgs)) = jobs.recv() {
+                while let Ok((id, epoch, seat, stage, event, user_text, at, msgs)) = jobs.recv() {
                     if dump {
                         use std::io::Write as _;
                         let mut err = std::io::stderr().lock();
@@ -158,6 +162,7 @@ impl Judge {
                     }
                     let verdict = Verdict {
                         id,
+                        epoch,
                         seat,
                         stage,
                         user_text,
@@ -232,6 +237,8 @@ pub struct Speech {
     next_id: u32,
     fired: Vec<Fired>,
     playing: Option<Playing>,
+    /// 局的代次：换局 +1。判定请求带着它出去，回来时对不上就丢。
+    epoch: u32,
     /// DeepSeek 那一路最近一次成没成（判定线程写、主线程读）。
     ///
     /// 判定器走的是自己那几条线程（`judges`），结果不进 `TalkStats`，
@@ -381,6 +388,7 @@ impl Speech {
             density,
             worker,
             judges,
+            epoch: 0,
             llm_ok,
             recent: VecDeque::new(),
             next_id: 1,
@@ -417,6 +425,7 @@ impl Speech {
     /// 有上限，不会无限膨胀。" 所以历史一局一清，新的一局从【开局】重新起步 ——
     /// 一整局的 60~70 条就是天花板，打得再久也不会撞上下文。
     fn restart(&mut self) {
+        self.epoch += 1;
         self.fired.clear();
         self.playing = None;
         self.log_cursor = 0;
@@ -433,6 +442,14 @@ impl Speech {
         self.held = None;
         self.recent.clear();
         self.last_line_end = 0.0;
+    }
+
+    /// 这条回答还算不算这一局的。
+    ///
+    /// 换局时 `epoch + 1`；判定线程里正在飞的那一问带的是旧代次，
+    /// 回来必须丢掉（2026-11-26 检视 P0-2）。
+    fn accepts(&self, v: &Verdict) -> bool {
+        v.epoch == self.epoch
     }
 
     /// 现在不能问判断器的原因（`None` = 可以问）。
@@ -512,10 +529,16 @@ impl Speech {
             majiang_talk::judge::build(&persona, &who, user.clone(), &rules, &self.histories[seat]);
         // 编号：问 = 答 = 播，同一个号。日志里靠它对起来。
         let id = self.next_id;
-        match j
-            .tx
-            .try_send((id, seat, stage, event.to_string(), user, at, msgs))
-        {
+        match j.tx.try_send((
+            id,
+            self.epoch,
+            seat,
+            stage,
+            event.to_string(),
+            user,
+            at,
+            msgs,
+        )) {
             Ok(()) => {
                 self.next_id += 1;
                 self.judge_ask_at[seat] = at;
@@ -1180,6 +1203,22 @@ pub fn tick(
     }
     for v in verdicts {
         speech.judging[v.seat] = false;
+        // 上一局的回答：整条丢掉（2026-11-26 检视 P0-2）。
+        //
+        // 换局清得掉本地队列，清不掉判定线程里正在飞的请求：上一局【结算】
+        // 的回答若在新局开始后回来，会写进新局历史（顺序还排在本局开局之后）、
+        // 占合成位，甚至把新局的开场白挤过期。"接着上一局说"靠的是【开局】
+        // 消息里的【上一局】字段，不是让旧回答漏进来。
+        if !speech.accepts(&v) {
+            info!(
+                "跳 #{id}  「{say}」上局的回答（代次 {from} ≠ {to}）",
+                id = v.id,
+                say = v.say.as_deref().unwrap_or(""),
+                from = v.epoch,
+                to = speech.epoch
+            );
+            continue;
+        }
         // 历史成对进：这一问看到的牌桌 + 它当时的回答（含沉默和理由）
         if !v.user_text.is_empty() && !v.raw.is_empty() {
             let h = &mut speech.histories[v.seat];
@@ -1705,6 +1744,30 @@ mod tests {
         s
     }
 
+    /// 换局之后，上一局的回答必须丢掉（2026-11-26 检视 P0-2）。
+    #[test]
+    fn 换局丢掉上局的回答() {
+        let mut s = pitched(Mode::Live);
+        let stale = Verdict {
+            id: 1,
+            epoch: s.epoch,
+            seat: 2,
+            stage: Stage::Settle,
+            user_text: "【本局结束】".into(),
+            at: 0.0,
+            asked_at: 0.0,
+            raw: r#"{"say":"上局我手气差"}"#.into(),
+            say: Some("上局我手气差".into()),
+            why: String::new(),
+            chars: 9,
+            secs: 0.5,
+        };
+        assert!(s.accepts(&stale), "同一局：认");
+        s.restart();
+        assert_eq!(s.epoch, 1, "换局代次 +1");
+        assert!(!s.accepts(&stale), "上一局的回答：丢");
+    }
+
     /// 说话=关：不问判断器，也不播。
     #[test]
     fn 关了就一句不说() {
@@ -1933,6 +1996,7 @@ mod tests {
             let t = table();
             let v = Verdict {
                 id: 7,
+                epoch: speech.epoch,
                 seat: 2,
                 stage: Stage::Step,
                 user_text: String::new(),
