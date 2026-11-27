@@ -142,6 +142,12 @@ pub struct Talk {
     /// `mpsc::Receiver` 不是 `Sync`，而 Bevy 的资源必须 `Send + Sync`。
     /// 这里加一把锁不是为了并发 —— 只有一个读者（主线程），只是满足类型要求。
     rx: std::sync::Mutex<Receiver<Ready>>,
+    /// 被丢掉的那些问：收口拦下、写字失败、念不出来。
+    ///
+    /// 2026-11-26 检视 P1-6：以前丢一句是"静默的"，主线程的 `Fired` 要等到
+    /// 寿命（开局/结算 60 秒）才清，期间合成队列被占满，新句子全被
+    /// `弃 合成已经排了 N 句` 挡掉 —— 一句被拦能堵住一局的开头。
+    dropped_rx: std::sync::Mutex<Receiver<u32>>,
     /// "听成了什么" 单独一条通道：它比音频先回来（ASR 不合成）
     heard_rx: std::sync::Mutex<Receiver<String>>,
     heard_tx: Sender<String>,
@@ -157,11 +163,13 @@ impl Talk {
         let (text_tx, text_rx) = std::sync::mpsc::channel::<(Job, String, std::time::Instant)>();
         let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Ready>();
         let (heard_tx, heard_rx) = std::sync::mpsc::channel::<String>();
+        let (dropped_tx, dropped_rx) = std::sync::mpsc::channel::<u32>();
         let epoch = Arc::new(AtomicU32::new(0));
         let stats = Arc::new(TalkStats::default());
 
         // W1：写字
         {
+            let dropped_tx = dropped_tx.clone();
             let epoch = epoch.clone();
             let stats = stats.clone();
             let transport = transport.clone();
@@ -170,6 +178,7 @@ impl Talk {
                 .spawn(move || {
                     while let Ok(job) = job_rx.recv() {
                         if job.epoch != epoch.load(Ordering::Relaxed) {
+                            let _ = dropped_tx.send(job.beat.id);
                             continue;
                         }
                         let started = std::time::Instant::now();
@@ -185,10 +194,12 @@ impl Talk {
                                 }
                                 Err(sanitize::Reject::Silent) => {
                                     TalkStats::inc(&stats.silent);
+                                    let _ = dropped_tx.send(job.beat.id);
                                 }
                                 Err(rej) => {
                                     TalkStats::inc(&stats.rejected);
                                     eprintln!("[talk] 收口拦下一句判定：{rej:?} {text}");
+                                    let _ = dropped_tx.send(job.beat.id);
                                 }
                             }
                             continue;
@@ -211,10 +222,12 @@ impl Talk {
                                     }
                                     Err(sanitize::Reject::Silent) => {
                                         TalkStats::inc(&stats.silent);
+                                        let _ = dropped_tx.send(job.beat.id);
                                     }
                                     Err(rej) => {
                                         TalkStats::inc(&stats.rejected);
                                         eprintln!("[talk] 收口拦下一句：{rej:?} {raw}");
+                                        let _ = dropped_tx.send(job.beat.id);
                                     }
                                 }
                             }
@@ -222,6 +235,7 @@ impl Talk {
                                 TalkStats::inc(&stats.failed);
                                 TalkStats::inc(&stats.llm_err);
                                 eprintln!("[talk] 写字失败：{err}");
+                                let _ = dropped_tx.send(job.beat.id);
                             }
                         }
                     }
@@ -231,6 +245,7 @@ impl Talk {
 
         // W2：念
         {
+            let dropped_tx = dropped_tx.clone();
             let epoch = epoch.clone();
             let stats = stats.clone();
             let transport = transport.clone();
@@ -239,6 +254,7 @@ impl Talk {
                 .spawn(move || {
                     while let Ok((job, text, started)) = text_rx.recv() {
                         if job.epoch != epoch.load(Ordering::Relaxed) {
+                            let _ = dropped_tx.send(job.beat.id);
                             continue;
                         }
                         let voice = job.persona.voice;
@@ -264,6 +280,7 @@ impl Talk {
                                     TalkStats::inc(&stats.tts_err);
                                     stats.tts_state.store(2, Ordering::Relaxed);
                                     eprintln!("[talk] 念不出来：{err}");
+                                    let _ = dropped_tx.send(job.beat.id);
                                     continue;
                                 }
                             },
@@ -294,6 +311,7 @@ impl Talk {
         Talk {
             tx: Some(job_tx),
             rx: std::sync::Mutex::new(ready_rx),
+            dropped_rx: std::sync::Mutex::new(dropped_rx),
             heard_rx: std::sync::Mutex::new(heard_rx),
             heard_tx,
             transport,
@@ -320,6 +338,14 @@ impl Talk {
     /// 换局/换将/回主菜单：把正在写、正在念的通通作废。
     pub fn bump(&self) {
         self.epoch.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// 主线程每帧调一次：这一帧有哪些问被丢掉了（收口拦下 / 写字失败 / 念不出来）。
+    pub fn poll_dropped(&self) -> Vec<u32> {
+        self.dropped_rx
+            .lock()
+            .map(|rx| rx.try_iter().collect())
+            .unwrap_or_default()
     }
 
     pub fn stats(&self) -> &TalkStats {
@@ -439,7 +465,28 @@ mod tests {
         assert_eq!(TalkStats::get(&talk.stats().written), 1);
     }
 
-    /// 内容审核没过：不发音频，记一次 failed —— 但牌局照常。
+    /// 一句被丢掉时主线程要**立刻知道**（2026-11-26 检视 P1-6）：
+    /// 以前收口拦下 / 念不出来都是静默的，`Fired` 要等到寿命（整桌一起说的
+    /// 句子是 60 秒）才清，期间合成队列被占满，新句子全被 `弃`。
+    #[test]
+    fn 被丢掉的句子会回报() {
+        // 「傻眼了吧」里的"傻"会命中收口（`Reject::Toxic`），走丢弃路径
+        let talk = Talk::spawn(Arc::new(Fake::ok("傻眼了吧")), Cache::new(None));
+        let mut j = job(1);
+        j.beat.id = 42;
+        assert!(talk.say(j));
+        let mut ids = Vec::new();
+        for _ in 0..200 {
+            ids.extend(talk.poll_dropped());
+            if ids.contains(&42) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(ids.contains(&42), "被收口拦下的句子要回报 id，实际 {ids:?}");
+    }
+
+    /// 内容审核没过：不发音频，记一次 fail —— 但牌局照常。
     #[test]
     fn 审核拒绝就不出声() {
         let talk = Talk::spawn(

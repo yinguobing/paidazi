@@ -821,6 +821,20 @@ pub fn tick(
         speech.ask_all(&table, Stage::Settle, "本局结束", now);
     }
 
+    // 0) 被丢掉的问：收口拦下 / 写字失败 / 念不出来 —— 立刻从 `fired` 里清掉。
+    //
+    // 以前这里不清，`synthesizing()` 会把已经死掉的句子算到寿命（整桌一起说的
+    // 句子是 60 秒），于是合成队列被占满、新句子全被 `弃` 掉 —— 一句被拦能
+    // 堵住一局的开头（2026-11-26 检视 P1-6）。
+    if let Some(worker) = &speech.worker {
+        for id in worker.poll_dropped() {
+            if let Some(i) = speech.fired.iter().position(|f| f.beat.id == id) {
+                let f = speech.fired.remove(i);
+                info!("弃 #{id}  「{}」收口/合成没成", f.beat.id);
+            }
+        }
+    }
+
     // 1) 判断器的回答：进历史 + 选要不要说
     let mut verdicts: Vec<Verdict> = Vec::new();
     for j in speech.judges.iter().flatten() {
