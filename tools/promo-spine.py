@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """宣传片的声音脊柱：先定声音，画面再贴上去。
 
-    python3 tools/promo-spine.py            # 出 footage/promo/{spine.wav,spine.srt,spine.md,spine-wave.png}
+    python3 tools/promo-spine.py      # A 片：38 秒一镜到底
+    python3 tools/promo-spine.py b    # B 片：20 秒拼剪（一局牌的缩影）
 
 为什么声音先做
 --------------
@@ -21,16 +22,40 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-OUT = ROOT / "footage" / "promo"
-TOTAL = 38.0
+OUT = ROOT / "footage" / "promo"  # build() 里按片号改
 SR = 48000
 
 # 三个人：座位号 1/2/3 → assets/talk/<seat>-<bucket>-<i>.ogg
 WHO = {1: ("老炮", "45 · 开出租的"), 2: ("苏苏", "28 · 会计"), 3: ("陈老师", "52 · 语文老师")}
 
 # (秒, 来源, 增益, 台词字幕 / 音效说明)
-# 来源写 "talk:1-open-0" 或 "sfx:shuffle"；秒 = 起点，重叠由下面的 overlap 检查兜住
-BEATS = [
+# 来源写 "talk:1-open-0" 或 "sfx:shuffle"；秒 = 起点，重叠由下面的 overlap 检查兜住。
+
+# —— B 片（20 秒，拼剪版）：一局牌的缩影，不绕桌
+# 台词从 12 句压到 6 句：20 秒里塞不下更多，塞进去就是抢。
+BEATS_B = [
+    # 1 发牌：一句招呼押在洗牌声上，前三秒先让人听见人
+    (0.00, "sfx:shuffle", 0.75, None),
+    (1.40, "talk:1-open-0", 0.95, "三缺一，来啦"),
+    (3.30, "sfx:wall_rise", 0.55, None),
+    # 2 摸牌（微距，不出台词——留一秒让画面自己说话）
+    (3.80, "sfx:draw_01", 0.55, None),
+    # 3 打出去：牌先落桌，别人才有得说
+    (4.60, "sfx:tile_03", 0.75, None),
+    (4.90, "talk:2-danger-0", 0.95, "这张不保险吧"),
+    (6.60, "talk:3-danger-0", 0.95, "生张"),
+    # 4 杠：这一拍的台词必须是"杠"的话，不能是点评
+    (7.60, "sfx:kong", 0.7, None),
+    (8.00, "talk:1-kong-0", 0.9, "接着杠"),
+    # 5 长镜头：唯一一段连续飞行，只垫一句预告
+    (12.00, "talk:1-kong-2", 0.9, "杠上开花咯"),
+    # 6 胡 + 落版
+    (14.60, "sfx:win", 0.7, None),
+    (15.80, "talk:1-lose-1", 0.95, "你手气好"),
+    (17.00, "talk:2-lose-0", 0.9, "算错了"),
+]
+
+BEATS_A = [
     # 冷开场：一句招呼盖在洗牌声上 —— 前三秒先让人听见"有人"，再让他看见桌子
     (0.00, "sfx:shuffle", 0.7, None),
     (1.50, "talk:1-open-0", 0.95, "三缺一，来啦"),
@@ -68,6 +93,12 @@ BEATS = [
     (34.00, "sfx:shuffle", 0.35, None),
 ]
 
+# 两条片：`a` 是一镜到底（38 秒，路线见 tools/cam/fly.json），`b` 是拼剪（20 秒）
+FILMS = {
+    "a": (38.0, BEATS_A),
+    "b": (20.0, BEATS_B),
+}
+
 # 底噪：环境声循环铺满全片，压得很低
 BED = ("sfx:ambience/insects", 0.30, 1.5, 2.5)   # 文件, 增益, 淡入秒, 淡出秒
 
@@ -101,7 +132,10 @@ def measure_lufs(p: Path) -> float:
     return float(vals[-1])
 
 
-def build():
+def build(film: str = "a"):
+    global TOTAL, BEATS, OUT
+    TOTAL, BEATS = FILMS[film]
+    OUT = ROOT / "footage" / ("promo" if film == "a" else f"promo-{film}")
     OUT.mkdir(parents=True, exist_ok=True)
     rows = []
     for start, src, gain, line in BEATS:
@@ -249,4 +283,5 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
 
 if __name__ == "__main__":
-    build()
+    # 用法：python3 tools/promo-spine.py [a|b]
+    build(sys.argv[1] if len(sys.argv) > 1 else "a")
