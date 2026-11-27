@@ -45,6 +45,17 @@ pub fn felt_uv_scale() -> f32 {
     env_f32("MJ3D_FELT_UV", FELT_UV_SCALE)
 }
 
+/// 从环境变量读一个 bool：认 `1` / `true` / `on` / `yes`（大小写不论）。
+pub(crate) fn env_bool(key: &str, default: bool) -> bool {
+    match std::env::var(key) {
+        Ok(v) => matches!(
+            v.trim().to_ascii_lowercase().as_str(),
+            "1" | "true" | "on" | "yes"
+        ),
+        Err(_) => default,
+    }
+}
+
 /// 从环境变量读一个 f32，读不到就用默认值。
 pub(crate) fn env_f32(key: &str, default: f32) -> f32 {
     std::env::var(key)

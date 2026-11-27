@@ -22,6 +22,8 @@ bevy = { workspace = true }
 # 窗口图标：Bevy 0.20 的 `Window` 没有 icon 字段，得自己去 winit 的窗口上设。
 # 版本跟 bevy_winit 依赖的一致（Cargo 会合并成同一份）。
 winit = "0.30"
+# 脚本镜头（`cine.rs`）的关键帧文件要 derive，所以连 serde 一起挂上
+serde = { workspace = true }
 serde_json = { workspace = true }
 # 战绩海报：合成 PNG
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }

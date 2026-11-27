@@ -1,0 +1,407 @@
+//! 脚本镜头：按关键帧在牌桌空间里连续移动。
+//!
+//! 为什么要有这个
+//! --------------
+//! 宣传片最想证明的是"这是一张立体的桌子"，而坐姿机位只有一个
+//! （eye 1.2 m、距近边 0.38 m、俯角 35°，见 `scene/camera.rs`），顶视也是钉死的
+//! （1.72 m 垂直向下）。想拍"沿牌墙掠过去、压在弃牌上方三厘米、再拉起来看到整张桌子"，
+//! 只能自己给一条路线 —— 这就是本模块。
+//!
+//! 约定
+//! ----
+//! - 关键帧是**绝对世界坐标**：桌心 x=z=0，桌面 y=0，桌子 0.9 m；地板 y=-0.72；
+//! - `fov` 按**水平**视野写，跟 `MJ3D_HFOV` 一个口径。Bevy 的 `fov` 是垂直的，
+//!   换算按 **16:9 设计基准**（理由同 `scene/camera.rs`：竖直取景是按 16:9 调好的，
+//!   不能跟着窗口比例走）；
+//! - 位置和看点都用 Catmull-Rom 插值 → 速度 C1 连续，镜头不会在关键帧上"折一下"；
+//! - 时间按真实时间推进；`MJ3D_CAM_AT` 把时间钉死，出定帧用（不用等录完整条片）。
+//!
+//! 用法
+//! ----
+//! ```bash
+//! MJ3D_AUTOSTART=1 MJ3D_HAND_LAYER=0 MJ3D_CINE=1 \
+//! MJ3D_CAM_PATH=tools/cam/fly.json MJ3D_CAM_AT=11.5 \
+//! MJ3D_SHOT=/tmp/f.png MJ3D_SHOT_FRAMES=180 ./target/release/paidazi
+//! ```
+
+use std::path::Path;
+
+use bevy::post_process::dof::DepthOfField;
+use bevy::prelude::*;
+use serde::Deserialize;
+
+use crate::scene::MainCamera;
+
+/// 一个关键帧。`t` 是秒，必须从小到大。
+#[derive(Deserialize, Clone, Copy, Debug)]
+pub struct Key {
+    pub t: f32,
+    pub eye: [f32; 3],
+    pub look: [f32; 3],
+    #[serde(default = "default_hfov")]
+    pub fov: f32,
+}
+
+fn default_hfov() -> f32 {
+    58.0
+}
+
+/// 整份关键帧文件。
+#[derive(Deserialize, Debug)]
+struct PathFile {
+    keys: Vec<Key>,
+}
+
+/// 采样结果：眼位、看点、水平视野（度）。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sample {
+    pub eye: Vec3,
+    pub look: Vec3,
+    pub hfov: f32,
+}
+
+/// 脚本镜头的状态。
+#[derive(Resource, Default)]
+pub struct CinePath {
+    /// 关键帧，按 `t` 升序
+    pub keys: Vec<Key>,
+    /// 播到第几秒
+    pub t: f32,
+    /// 在不在演。`OnEnter(Play)` 之后才开 —— 主菜单里不该被镜头带着跑
+    pub active: bool,
+    /// 钉死时间（`MJ3D_CAM_AT`），出定帧用
+    pub at: Option<f32>,
+    /// 开了以后先站住多少秒（`MJ3D_CAM_WAIT`）：让发牌演完再起飞
+    pub wait: f32,
+}
+
+impl CinePath {
+    /// 从环境变量 + 文件建一份。没配 `MJ3D_CAM_PATH` 就是空（功能整体关掉）。
+    pub fn from_env() -> Self {
+        let Some(path) = std::env::var("MJ3D_CAM_PATH")
+            .ok()
+            .filter(|s| !s.is_empty())
+        else {
+            return Self::default();
+        };
+        let f32_env = |key: &str| {
+            std::env::var(key)
+                .ok()
+                .and_then(|s| s.trim().parse::<f32>().ok())
+        };
+        let mut me = Self {
+            at: f32_env("MJ3D_CAM_AT"),
+            wait: f32_env("MJ3D_CAM_WAIT").unwrap_or(0.0),
+            ..Self::default()
+        };
+        match load(Path::new(&path)) {
+            Ok(keys) => {
+                info!(
+                    "脚本镜头：{} 个关键帧，总长 {:.1}s（{}）",
+                    keys.len(),
+                    keys.last().map(|k| k.t).unwrap_or(0.0),
+                    path
+                );
+                me.keys = keys;
+            }
+            Err(e) => error!("脚本镜头读不进来（{path}）：{e}"),
+        }
+        me
+    }
+
+    pub fn loaded(&self) -> bool {
+        !self.keys.is_empty()
+    }
+
+    /// 片长（秒）
+    pub fn duration(&self) -> f32 {
+        self.keys.last().map(|k| k.t).unwrap_or(0.0)
+    }
+}
+
+/// 读关键帧文件。顺序不对、时间重复、关键帧太少，都在这里挡掉 ——
+/// 镜头的错在成片里是"镜头抽了一下"，事后很难定位到是哪一帧。
+pub fn load(path: &Path) -> Result<Vec<Key>, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let file: PathFile = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    let keys = file.keys;
+    if keys.len() < 2 {
+        return Err(format!("至少要两个关键帧，现在 {} 个", keys.len()));
+    }
+    for (i, k) in keys.iter().enumerate() {
+        if !k.eye.iter().all(|v| v.is_finite()) || !k.look.iter().all(|v| v.is_finite()) {
+            return Err(format!("第 {i} 个关键帧有非有限数"));
+        }
+        if i > 0 && k.t <= keys[i - 1].t {
+            return Err(format!(
+                "第 {i} 个关键帧的时间 {} 不大于前一个 {}（必须严格递增）",
+                k.t,
+                keys[i - 1].t
+            ));
+        }
+    }
+    Ok(keys)
+}
+
+/// Catmull-Rom（4 点，u∈[0,1] 在 p1→p2 之间）。
+fn cr(a: f32, b: f32, c: f32, d: f32, u: f32) -> f32 {
+    let u2 = u * u;
+    let u3 = u2 * u;
+    0.5 * ((2.0 * b)
+        + (-a + c) * u
+        + (2.0 * a - 5.0 * b + 4.0 * c - d) * u2
+        + (-a + 3.0 * b - 3.0 * c + d) * u3)
+}
+
+fn cr3(a: Vec3, b: Vec3, c: Vec3, d: Vec3, u: f32) -> Vec3 {
+    Vec3::new(
+        cr(a.x, b.x, c.x, d.x, u),
+        cr(a.y, b.y, c.y, d.y, u),
+        cr(a.z, b.z, c.z, d.z, u),
+    )
+}
+
+/// 按时间采样。两头夹住：开头站在第一帧，结尾停在最后一帧。
+pub fn sample(keys: &[Key], t: f32) -> Option<Sample> {
+    if keys.len() < 2 {
+        return None;
+    }
+    let last = keys.len() - 1;
+    if t <= keys[0].t {
+        return Some(sample_of(&keys[0]));
+    }
+    if t >= keys[last].t {
+        return Some(sample_of(&keys[last]));
+    }
+    // 找到 t 落在哪一段
+    let mut i = 0;
+    while i + 1 < keys.len() && keys[i + 1].t <= t {
+        i += 1;
+    }
+    let p1 = &keys[i];
+    let p2 = &keys[i + 1];
+    let p0 = if i == 0 { p1 } else { &keys[i - 1] };
+    let p3 = if i + 2 <= last { &keys[i + 2] } else { p2 };
+    let span = (p2.t - p1.t).max(1e-6);
+    let u = ((t - p1.t) / span).clamp(0.0, 1.0);
+
+    Some(Sample {
+        eye: cr3(
+            p0.eye.into(),
+            p1.eye.into(),
+            p2.eye.into(),
+            p3.eye.into(),
+            u,
+        ),
+        look: cr3(
+            p0.look.into(),
+            p1.look.into(),
+            p2.look.into(),
+            p3.look.into(),
+            u,
+        ),
+        hfov: cr(p0.fov, p1.fov, p2.fov, p3.fov, u),
+    })
+}
+
+fn sample_of(k: &Key) -> Sample {
+    Sample {
+        eye: k.eye.into(),
+        look: k.look.into(),
+        hfov: k.fov,
+    }
+}
+
+/// 水平视野（度）→ Bevy 的垂直 fov（弧度），按 16:9 设计基准换算。
+pub fn vfov_of(hfov_deg: f32) -> f32 {
+    let design_aspect = 16.0 / 9.0;
+    let h = hfov_deg.to_radians();
+    2.0 * (h / 2.0).tan().atan2(design_aspect)
+}
+
+/// 眼位 + 看点 → 一个相机变换。
+///
+/// `looking_at` 在视线接近垂直时会退化（up 和视线平行），顶视那几帧必须换 up。
+pub fn transform_of(s: Sample) -> Transform {
+    let forward = (s.look - s.eye).normalize_or_zero();
+    let up = if forward.y.abs() > 0.999 {
+        Vec3::NEG_Z
+    } else {
+        Vec3::Y
+    };
+    Transform::from_translation(s.eye).looking_at(s.look, up)
+}
+
+/// 离开牌局：收手。回菜单不再演，也别把近景系统一直关着。
+pub fn stop(mut path: ResMut<CinePath>) {
+    if path.active {
+        path.active = false;
+        info!("脚本镜头收手（停在 {:.2}s）", path.t);
+    }
+}
+
+/// 脚本镜头没在演的时候，才让近景系统动镜头。
+pub fn idle(path: Option<Res<CinePath>>) -> bool {
+    path.is_none_or(|p| !p.active)
+}
+
+/// 牌局开始才启动；`MJ3D_CAM_AT` 一出定帧就是"已经在演"。
+pub fn start(mut path: ResMut<CinePath>) {
+    if !path.loaded() {
+        return;
+    }
+    path.active = true;
+    path.t = -path.wait;
+    info!(
+        "脚本镜头开演：{:.1}s{}",
+        path.duration(),
+        match path.at {
+            Some(at) => format!("（钉在 {at:.2}s，出定帧）"),
+            None => String::new(),
+        }
+    );
+}
+
+/// 每帧写镜头。排在 `camera_control` / `drive_closeup` 之后，把坐姿机位整个接管。
+pub fn drive_cine(
+    time: Res<Time>,
+    mut path: ResMut<CinePath>,
+    mut cam: Query<(&mut Transform, &mut Projection, Option<&mut DepthOfField>), With<MainCamera>>,
+) {
+    if !path.active || !path.loaded() {
+        return;
+    }
+    match path.at {
+        Some(at) => path.t = at,
+        None => path.t += time.delta_secs(),
+    }
+    let Some(s) = sample(&path.keys, path.t) else {
+        return;
+    };
+    let Ok((mut tf, mut proj, dof)) = cam.single_mut() else {
+        return;
+    };
+    *tf = transform_of(s);
+    if let Projection::Perspective(p) = &mut *proj {
+        p.fov = vfov_of(s.hfov);
+        // **近裁剪面必须压下来**：Bevy 默认 near = 0.1 m，而这条路线要贴到桌面
+        // 上方 3 厘米、要贴着牌面掠过 —— 0.1 m 的 near 会把眼前的一切直接切掉
+        // （2026-11-27 实测：5 cm 高度那一帧只剩一块被切开的黑面）。
+        // 远面跟着收到 200 m：房间连雾在内 16 m 就到头了，这么配深度精度够用。
+        p.near = 0.01;
+        p.far = 200.0;
+    }
+    // 对焦跟着看点走：飞到哪儿，哪儿是清楚的。定死对焦距离的话，
+    // 镜头一靠近，主体反而进了虚焦 —— 那是最容易露馅的一种错。
+    if let Some(mut d) = dof {
+        d.focal_distance = (s.look - s.eye).length().max(0.02);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn keys() -> Vec<Key> {
+        vec![
+            Key {
+                t: 0.0,
+                eye: [0.0, 0.02, 0.62],
+                look: [0.0, 0.02, 0.0],
+                fov: 40.0,
+            },
+            Key {
+                t: 5.0,
+                eye: [0.0, 0.30, 0.30],
+                look: [0.0, 0.0, 0.0],
+                fov: 50.0,
+            },
+            Key {
+                t: 10.0,
+                eye: [0.0, 1.72, 0.0],
+                look: [0.0, 0.0, 0.001],
+                fov: 58.0,
+            },
+        ]
+    }
+
+    /// 关键帧上采样必须**正好**落在关键帧上：差一点点，镜头在那里就会"咔"一下。
+    #[test]
+    fn 关键帧处采样等于关键帧() {
+        let ks = keys();
+        for k in &ks {
+            let s = sample(&ks, k.t).unwrap();
+            assert!(
+                (s.eye - Vec3::from(k.eye)).length() < 1e-4,
+                "t={} 眼位偏了",
+                k.t
+            );
+            assert!(
+                (s.look - Vec3::from(k.look)).length() < 1e-4,
+                "t={} 看点偏了",
+                k.t
+            );
+            assert!((s.hfov - k.fov).abs() < 1e-3, "t={} 视野偏了", k.t);
+        }
+    }
+
+    /// 两头要夹住：片头停在第一帧，片尾停在最后一帧，不能外推飞出去。
+    #[test]
+    fn 两头夹住() {
+        let ks = keys();
+        let head = sample(&ks, -3.0).unwrap();
+        assert!((head.eye - Vec3::from(ks[0].eye)).length() < 1e-4);
+        let tail = sample(&ks, 99.0).unwrap();
+        assert!((tail.eye - Vec3::from(ks[2].eye)).length() < 1e-4);
+    }
+
+    /// 逐帧走一遍，位置不能有跳变（一秒内位移超过 1.5 m 就是"抽了一下"）。
+    #[test]
+    fn 逐帧不跳变() {
+        let ks = keys();
+        let mut prev = sample(&ks, 0.0).unwrap().eye;
+        let mut t = 0.0;
+        while t <= 10.0 {
+            t += 1.0 / 60.0;
+            let eye = sample(&ks, t).unwrap().eye;
+            let step = (eye - prev).length();
+            assert!(step < 0.025, "t={t:.3} 处一步走了 {step:.4} m");
+            prev = eye;
+        }
+    }
+
+    /// 水平视野按 16:9 换算：58° 水平 → 34.6° 垂直（跟坐姿机位那套一致）。
+    #[test]
+    fn 水平视野换算垂直() {
+        let v = vfov_of(58.0).to_degrees();
+        assert!((v - 34.6).abs() < 0.2, "算出来 {v:.2}°");
+    }
+
+    /// 写坏的关键帧文件要当场报错，别等到成片里镜头抽了才发现。
+    #[test]
+    fn 时间不递增要报错() {
+        let dir = std::env::temp_dir().join(format!("mj3d-cam-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("bad.json");
+        std::fs::write(
+            &p,
+            r#"{"keys":[{"t":5,"eye":[0,0,0],"look":[0,0,1]},{"t":5,"eye":[0,1,0],"look":[0,0,1]}]}"#,
+        )
+        .unwrap();
+        let err = load(&p).unwrap_err();
+        assert!(err.contains("严格递增"), "报错文案是「{err}」");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 只有一个关键帧等于没路线，要报错（不然镜头定死在那里、什么也看不出来）。
+    #[test]
+    fn 只有一个关键帧要报错() {
+        let dir = std::env::temp_dir().join(format!("mj3d-cam1-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("one.json");
+        std::fs::write(&p, r#"{"keys":[{"t":0,"eye":[0,0,0],"look":[0,0,1]}]}"#).unwrap();
+        let err = load(&p).unwrap_err();
+        assert!(err.contains("至少要两个关键帧"), "报错文案是「{err}」");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

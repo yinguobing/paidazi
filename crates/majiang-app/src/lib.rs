@@ -17,6 +17,7 @@ pub mod audio;
 pub mod audio_durations;
 pub mod boot;
 pub mod chips;
+pub mod cine;
 pub mod closeup;
 pub mod deal;
 pub mod debug_layout;
@@ -213,6 +214,8 @@ pub fn run() {
     .add_plugins(share_ui::plugin)
     .init_resource::<chips::ChipFocus>()
     .init_resource::<closeup::CloseUp>()
+    // 脚本镜头：`MJ3D_CAM_PATH` 没配就是空资源，整套功能自动关掉
+    .insert_resource(cine::CinePath::from_env())
     .init_resource::<dice_scene::DiceRoll>()
     .init_resource::<settle::SettleView>()
     .init_resource::<flow::Flow>()
@@ -260,6 +263,9 @@ pub fn run() {
         OnEnter(AppState::Play),
         (session::enter_play, scene::enter_play_camera),
     )
+    // 脚本镜头：进牌局才开演（主菜单里不该被镜头带着跑）
+    .add_systems(OnEnter(AppState::Play), cine::start)
+    .add_systems(OnExit(AppState::Play), cine::stop)
     // 离场**不再拆局**：桌面、牌、账都留着，回菜单再点「继续对局」还是这一局
     .add_systems(
         OnExit(AppState::Play),
@@ -428,8 +434,10 @@ pub fn run() {
                 scene::camera_control,
                 // 近景：跟着 `camera_control` 之后写镜头，它写的是"基础机位"，
                 // 我们在它上面叠推入的权重
-                closeup::drive_closeup,
-                closeup::trigger_closeups,
+                // 近景：跟 `camera_control` 抢镜头的还有脚本镜头，它排在最后，
+                // 演着的时候近景系统整个停手（不然杠一下就把路线打断）
+                (closeup::drive_closeup, closeup::trigger_closeups).run_if(cine::idle),
+                cine::drive_cine,
                 scene::pano_control,
                 scene::sync_hand_camera,
             )

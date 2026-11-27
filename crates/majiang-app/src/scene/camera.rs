@@ -98,6 +98,36 @@ pub(crate) fn spawn_cameras(
     {
         camera_entity.insert(bevy::anti_alias::fxaa::Fxaa::default());
     }
+    // 电影镜头模式（`MJ3D_CINE=1`）：HDR + 景深 + 运动模糊，三样一起开。
+    //
+    // 为什么要绑在一起：
+    //   - 没有运动模糊，60fps 横移是一顿一顿的（观众第一反应是"掉帧"）；
+    //   - 没有景深，远近一样清楚，一眼就是"游戏录像"而不是"镜头"；
+    //   - HDR 是景深那条后处理链路的输入。
+    //
+    // **必须配 `MJ3D_HAND_LAYER=0`**：手牌层是贴在屏幕下方的一块拟真 UI，
+    // 自由镜头飞起来它挡在最前面；而且主相机带 HDR 时手牌层会画两遍（见上）。
+    //
+    // 对焦距离由 `cine::drive_cine` 每帧写（跟着看点走），这里只给起点和光圈。
+    if super::mesh::env_bool("MJ3D_CINE", false) {
+        camera_entity.insert((
+            bevy::camera::Hdr,
+            bevy::post_process::dof::DepthOfField {
+                mode: bevy::post_process::dof::DepthOfFieldMode::Bokeh,
+                focal_distance: 0.6,
+                aperture_f_stops: env_f32("MJ3D_DOF_STOP", 5.6),
+                max_circle_of_confusion_diameter: 40.0,
+                max_depth: 24.0,
+                ..default()
+            },
+            bevy::post_process::motion_blur::MotionBlur {
+                // 60fps 下想接近胶片的 180° 快门，等效值是 1.25；但那会让运动
+                // 拖得比实际位移更长。0.8 是折中，`MJ3D_MBLUR` 可以现场改。
+                shutter_angle: env_f32("MJ3D_MBLUR", 0.8),
+                samples: 2,
+            },
+        ));
+    }
     let camera_entity = camera_entity.id();
     commands.insert_resource(MainCameraEntity(camera_entity));
 
