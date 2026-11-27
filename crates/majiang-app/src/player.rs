@@ -83,6 +83,20 @@ pub fn clean_name(raw: &str) -> String {
     }
 }
 
+/// 界面上显示用的名字：超过 `max` 个字就截断加省略号。
+///
+/// 设置页右栏固定 130 px（22 px 字），6 个汉字就开始折行、8 个字会压到下一行
+/// （2026-11-26 检视 P2-12）。真实名字不改，只是显示时收一收。
+pub fn display_name(max: usize) -> String {
+    let full = name();
+    let n = full.chars().count();
+    if n <= max {
+        return full.to_string();
+    }
+    let head: String = full.chars().take(max.saturating_sub(1)).collect();
+    format!("{head}…")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -110,6 +124,14 @@ mod tests {
         set_name("磊");
         assert_eq!(surname(), "磊");
         assert_eq!(given(), "磊");
+    }
+
+    #[test]
+    fn 显示名超长要截断() {
+        let _g = LOCK.lock().unwrap();
+        set_name("欧阳司马诸葛");
+        assert_eq!(display_name(9), "欧阳司马诸葛", "够短就原样");
+        assert_eq!(display_name(5), "欧阳司马…", "超过就截断加省略号");
     }
 
     #[test]

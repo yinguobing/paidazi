@@ -517,7 +517,8 @@ pub fn credits_page_lines() -> [String; 7] {
 pub fn setting_value(act: MenuAct, settings: &MenuSettings, rule: usize) -> String {
     let pct = |v: Option<f32>| format!("{:.0}%", v.unwrap_or(1.0) * 100.0);
     match act {
-        MenuAct::RenameName => crate::player::name().to_string(),
+        // 右栏只有 130 px：名字最多 8 个字，直接显示会折行压到下一行（检视 P2-12）
+        MenuAct::RenameName => crate::player::display_name(5),
         // 两把 key 的配置情况：一眼看出缺哪把（用户 2026-11-26 要的入口）
         MenuAct::ConfigKeys => {
             let ds = crate::talk::key().is_some();

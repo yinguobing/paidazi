@@ -503,7 +503,9 @@ impl Speech {
             majiang_talk::judge::build(&persona, &who, user.clone(), &rules, &self.histories[seat]);
         // 编号：问 = 答 = 播，同一个号。日志里靠它对起来。
         let id = self.next_id;
-        match j.tx.try_send((
+        // 先把结果算出来：`j` 是从 `self.judges` 借的，处理 Disconnected 时要
+        // 改 `self.judges[seat]`（2026-11-26 检视 P1-5）
+        let sent = j.tx.try_send((
             id,
             self.epoch,
             seat,
@@ -512,7 +514,8 @@ impl Speech {
             user,
             at,
             msgs,
-        )) {
+        ));
+        match sent {
             Ok(()) => {
                 self.next_id += 1;
                 self.judge_ask_at[seat] = at;
@@ -529,7 +532,15 @@ impl Speech {
                 false
             }
             Err(std::sync::mpsc::TrySendError::Disconnected(_)) => {
-                warn!("判断线程没了：{} 这一局不再判定", judge_name(seat));
+                // 线程死了就**彻底降级**：把这条渠道摘掉，`judge_holdoff` 之后
+                // 会按"没渠道"直接短路，不再每帧 warn 一遍；气泡也变暗。
+                // 以前只 warn，`judging` 不清、渠道还在，结果是整局每帧刷日志、
+                // 这个座位的行牌句永久问不出去（2026-11-26 检视 P1-5）。
+                self.judges[seat] = None;
+                self.judging[seat] = false;
+                self.llm_ok
+                    .store(false, std::sync::atomic::Ordering::Relaxed);
+                warn!("判断线程没了：{} 这一局不再说话", judge_name(seat));
                 false
             }
         }

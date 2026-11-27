@@ -6,6 +6,7 @@
 //!
 //! 格式故意用最土的 `key=value`：不引 serde，文件坏了也不会崩（认不出就忽略）。
 
+use bevy::log::warn;
 use std::path::PathBuf;
 
 /// 玩家自己调过的几项。都是 `Option`：`None` = 没调过、用环境变量/默认值。
@@ -258,19 +259,35 @@ pub fn mark_onboarded() {
 /// 以前只有"自己放文件"这一条路，对把游戏装给朋友来说等于没有。
 pub fn save_key(file: &str, value: &str) {
     let Some(dir) = crate::paths::config() else {
+        warn!("没有配置目录，{file} 没存成");
         return;
     };
-    if std::fs::create_dir_all(&dir).is_err() {
+    if let Err(err) = std::fs::create_dir_all(&dir) {
+        warn!("建不了配置目录 {}：{err}", dir.display());
         return;
     }
     let path = dir.join(file);
-    if std::fs::write(&path, format!("{}\n", value.trim())).is_err() {
-        return;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    // **创建的时候就 0600**：`fs::write` 先按 umask 建文件再 chmod，
+    // 中间崩掉就会留一个 644 的 key（2026-11-26 检视 P2-10）。用临时文件 + rename，
+    // 顺便避免写到一半留下半截 key。
+    let tmp = dir.join(format!("{file}.tmp"));
+    let result = (|| -> std::io::Result<()> {
+        use std::io::Write;
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut f = opts.open(&tmp)?;
+        f.write_all(format!("{}\n", value.trim()).as_bytes())?;
+        f.sync_all()?;
+        std::fs::rename(&tmp, &path)
+    })();
+    if let Err(err) = result {
+        warn!("存不了 {file}：{err}");
+        let _ = std::fs::remove_file(&tmp);
     }
 }
 
