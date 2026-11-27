@@ -20,6 +20,22 @@ fn pitched(mode: Mode) -> Speech {
     s
 }
 
+/// 字幕开着时不再往左上角那块状态牌上打同一句（用户 2026-11-27 报的重复）。
+#[test]
+fn 字幕开着就不重复打toast() {
+    let mut s = pitched(Mode::Live);
+    assert!(s.subtitles, "默认开");
+    let mut prefs = Settings {
+        subtitles: Some(false),
+        ..Settings::default()
+    };
+    s.apply(&prefs);
+    assert!(!s.subtitles, "关掉字幕 → 左上角接替");
+    prefs.subtitles = None;
+    s.apply(&prefs);
+    assert!(s.subtitles, "没调过 = 默认开");
+}
+
 /// 换局要把队列和记账清干净：上一局排队等播的、刚说过的都不带进新局
 /// （2026-11-26 检视 P2-6）。
 #[test]

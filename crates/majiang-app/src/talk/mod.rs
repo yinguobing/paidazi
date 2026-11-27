@@ -258,6 +258,11 @@ pub struct Speech {
     pending: VecDeque<Pending>,
     /// 屏幕下方的字幕：`(谁：台词, 到什么时候)`
     pub subtitle: Option<(String, f64)>,
+    /// 字幕开着吗（设置页可关）。开着时不再往左上角的状态牌上打同一句。
+    ///
+    /// 用户 2026-11-27："有时候字幕会同时在画面左上角出现。"
+    /// 原因是台词除了字幕条，还顺手写进了 `table.toast`（左上角那块临时状态牌）。
+    pub subtitles: bool,
 }
 
 impl Speech {
@@ -386,6 +391,7 @@ impl Speech {
             judging: [false; 4],
             pending: VecDeque::new(),
             // `MJ3D_SUB_TEST` 的值就是字幕原文（不设 = 不显示）：验排版用
+            subtitles: true,
             subtitle: std::env::var("MJ3D_SUB_TEST")
                 .ok()
                 .filter(|t| !t.is_empty())
@@ -714,6 +720,8 @@ impl Speech {
         if let Some(d) = prefs.talk_density {
             self.density = d;
         }
+        // `None` = 没调过 = 默认开
+        self.subtitles = prefs.subtitles != Some(false);
     }
 }
 
@@ -994,7 +1002,8 @@ pub fn tick(
             sent_at - event_at,
             now - sent_at
         );
-        if ready.beat.kind == BeatKind::Reply {
+        // 字幕开着就别再往左上角打同一句了（那是"没字幕时的替代品"）
+        if !speech.subtitles && ready.beat.kind == BeatKind::Reply {
             let name = SEAT_NAMES.get(ready.beat.seat).copied().unwrap_or("他");
             table.toast = Some((format!("{name}：{}", ready.text), 2.6));
         }
