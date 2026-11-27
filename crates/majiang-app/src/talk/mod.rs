@@ -358,7 +358,7 @@ impl Speech {
             .collect::<Vec<_>>()
             .join("、");
         info!(
-            "牌搭子    说话：{} · {how} · 密度 {}（现在不起作用）",
+            "牌搭子    说话：{} · {how} · 密度 {}",
             if who.is_empty() { "谁都不说" } else { &who },
             density.name(),
         );
@@ -494,7 +494,11 @@ impl Speech {
                 self.seen_declared[seat],
             ),
         };
-        let rules = majiang_talk::judge::rules_text(&table.game.rules);
+        let rules = format!(
+            "{}\n{}",
+            majiang_talk::judge::rules_text(&table.game.rules),
+            majiang_talk::judge::density_text(self.density)
+        );
         let user = match stage {
             Stage::Opening => opening(table, seat, &self.last_round),
             Stage::Step => step(table, seat, event, &also),

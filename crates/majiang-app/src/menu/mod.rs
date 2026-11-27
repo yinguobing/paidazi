@@ -522,15 +522,8 @@ pub fn credits_page_lines() -> [String; 7] {
 pub fn setting_value(act: MenuAct, settings: &MenuSettings, rule: usize) -> String {
     let pct = |v: Option<f32>| format!("{:.0}%", v.unwrap_or(1.0) * 100.0);
     match act {
-        // 分组行：右栏写"这一组有几项"，一眼看出里面有多少东西
-        MenuAct::Page(page) => {
-            // 这一组里有多少项（去掉"返回"）
-            let n = page_items(page)
-                .into_iter()
-                .filter(|(_, a)| *a != MenuAct::Back)
-                .count();
-            format!("{n} 项")
-        }
+        // 分组行右栏留空（用户 2026-11-27："设置页面的右侧不需要显示项目数"）
+        MenuAct::Page(_) => String::new(),
         // 右栏只有 130 px：名字最多 8 个字，直接显示会折行压到下一行（检视 P2-12）
         MenuAct::RenameName => crate::player::display_name(5),
         // 两把 key 的配置情况：一眼看出缺哪把（用户 2026-11-26 要的入口）

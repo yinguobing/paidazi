@@ -31,6 +31,21 @@ const WHY_CHARS: usize = 24;
 /// 与其我手写"生张算不算冒险"这种猜测，不如把**真实规则**给它：
 /// 报听之后手牌锁死、点炮要满六点、一包三赔三家 —— 这些约束本身就在告诉它
 /// "什么算拼/算稳"。
+/// "说话密度"落到提示词里的一句话。
+///
+/// 2026-11-27 用户问"说话密度还有实际用处吗"——查出它只剩一个字段：
+/// 存了、显示"少/中/多"、日志里还写着"（现在不起作用）"。既然开口与否交给模型，
+/// 就把密度写成模型能听懂的倾向，而不是在代码里配额。
+pub fn density_text(d: crate::Density) -> &'static str {
+    match d {
+        crate::Density::Low => {
+            "- 【密度·少】只在真正值得开口的地方说（胡、杠、点炮、有人报听）；其余行牌多数时候沉默。"
+        }
+        crate::Density::Mid => "- 【密度·中】关键时刻说，普通的摸打可以说一两句。",
+        crate::Density::High => "- 【密度·多】可以多点评几手，但同一件事别重复，也别每张牌都说。",
+    }
+}
+
 pub fn rules_text(r: &majiang_core::rules::Rules) -> String {
     let mut out = vec![format!("这一桌的规矩（{}）：", r.name)];
     out.push(match (r.allow_chow, r.allow_pong, r.allow_kong) {
@@ -346,6 +361,23 @@ mod tests {
 
     fn who() -> Who {
         Who::new("尹国冰", "尹", "国冰")
+    }
+
+    /// 说话密度要真的进提示词（2026-11-27：以前它只是个没用的字段）。
+    #[test]
+    fn 密度写进提示词() {
+        use crate::Density;
+        let texts = [
+            (Density::Low, density_text(Density::Low)),
+            (Density::Mid, density_text(Density::Mid)),
+            (Density::High, density_text(Density::High)),
+        ];
+        for (d, t) in texts {
+            assert!(t.contains("【密度"), "{d:?} 缺标记：{t}");
+        }
+        assert_ne!(texts[0].1, texts[1].1);
+        assert_ne!(texts[1].1, texts[2].1);
+        assert_ne!(texts[0].1, texts[2].1);
     }
 
     #[test]
