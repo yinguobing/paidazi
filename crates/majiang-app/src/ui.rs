@@ -680,12 +680,25 @@ pub fn sync_subtitle(
 pub fn sync_status(
     speech: Option<Res<crate::talk::Speech>>,
     windows: Query<&Window>,
-    mut glyphs: Query<(&StatusGlyph, &mut ImageNode)>,
+    // 两条查询都要写 `Visibility`，必须有互斥过滤（B0001）
+    mut glyphs: Query<(&StatusGlyph, &mut ImageNode, &mut Visibility), Without<StatusTip>>,
     // Bevy 0.20 的 UI 节点只有 `UiGlobalTransform`（`GlobalTransform` 是 3D 的，
     // 查它永远是空查询 —— 2026-11-26 检视 P1-2，悬停说明一直没出来）
     spots: Query<(&StatusGlyph, &ComputedNode, &UiGlobalTransform)>,
-    mut tips: Query<(&mut Text, &mut Visibility), With<StatusTip>>,
+    mut tips: Query<(&mut Text, &mut Visibility), (With<StatusTip>, Without<StatusGlyph>)>,
 ) {
+    // `MJ3D_REC=1` 的约定是"画面里只留牌桌本身"（见 tuning.rs 的注释）。
+    // 右上角这两枚小图标也是"画面上的东西"，录制时收掉 —— 宣传片里它们会一直
+    // 挂在画面角上，后期还得一格一格擦。
+    if crate::tuning::tuning().rec {
+        for (_, _, mut vis) in &mut glyphs {
+            *vis = Visibility::Hidden;
+        }
+        for (_, mut vis) in &mut tips {
+            *vis = Visibility::Hidden;
+        }
+        return;
+    }
     let (llm_ok, tts_ok) = speech.map(|s| s.health()).unwrap_or((false, false));
     // `MJ3D_STATUS_TEST=on|off`：强制两枚图标亮/暗，验收截图用（正常跑不要设）
     let forced = std::env::var("MJ3D_STATUS_TEST").unwrap_or_default();
@@ -709,7 +722,8 @@ pub fn sync_status(
     if forced == "tip" {
         hovered = Some(1);
     }
-    for (glyph, mut image) in &mut glyphs {
+    for (glyph, mut image, mut vis) in &mut glyphs {
+        *vis = Visibility::Visible;
         let lit = health.get(glyph.0).copied().unwrap_or(false);
         let want = if lit { GLYPH_LIT } else { GLYPH_DIM };
         if image.color != want {

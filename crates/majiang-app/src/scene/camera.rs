@@ -123,7 +123,9 @@ pub(crate) fn spawn_cameras(
             bevy::post_process::motion_blur::MotionBlur {
                 // 60fps 下想接近胶片的 180° 快门，等效值是 1.25；但那会让运动
                 // 拖得比实际位移更长。0.8 是折中，`MJ3D_MBLUR` 可以现场改。
-                shutter_angle: env_f32("MJ3D_MBLUR", 0.8),
+                // 实测：0.8 在这条路线的移动速度下几乎看不出来，8.0 糊成一片，
+                // 3.0 是中间档。真拍的时候按画面再调。
+                shutter_angle: env_f32("MJ3D_MBLUR", 3.0),
                 samples: 2,
             },
         ));

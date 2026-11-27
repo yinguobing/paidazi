@@ -3496,6 +3496,7 @@ dependencies = [
  "majiang-core",
  "majiang-talk",
  "qrcode",
+ "serde",
  "serde_json",
  "winit",
  "winresource",
