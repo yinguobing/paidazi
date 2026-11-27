@@ -808,7 +808,13 @@ pub fn tick(
         speech.primed = true;
         speech.scene = table.scene;
         speech.log_cursor = table.game.log.len();
-        speech.opening_pending = [true; 4];
+        // 第一次睁眼时这局已经开始了吗？
+        //
+        // 新开一局：什么都没有 → 开场白要问。
+        // **接着打存档**：牌河里已经有牌、或者有人副露/报听 → 这局的"开始"
+        // 早就过去了，再补一句"本局开始"就是错的
+        // （用户 2026-11-27："恢复中断牌局时，会播放开局 AI 台词"）。
+        speech.opening_pending = [!mid_hand(&table); 4];
     }
     if table.scene != speech.scene {
         speech.scene = table.scene;
@@ -817,6 +823,10 @@ pub fn tick(
             kill(&mut commands, p.entity);
         }
         speech.restart();
+        // 换到的那一局可能已经在半路（读档恢复）：那就别再补"本局开始"了
+        if mid_hand(&table) {
+            speech.opening_pending = [false; 4];
+        }
         if let Some(w) = &speech.worker {
             w.bump();
         }
@@ -1083,6 +1093,18 @@ pub fn tick(
             Some(&next.text),
         );
     }
+}
+
+/// 这一局是不是已经打到一半了（读档恢复时用来判断"还要不要开场白"）。
+fn mid_hand(table: &Table) -> bool {
+    // `turn > 0` 是主要判据：读档恢复的牌局已经走了几十手；新开一局是 0。
+    // 牌河/副露/报听作为补充（`turn` 在极早期可能还是 0）。
+    table.game.turn > 0
+        || table
+            .game
+            .players
+            .iter()
+            .any(|p| !p.discards.is_empty() || !p.melds.is_empty() || p.declared)
 }
 
 /// 桌子安静吗：没有正在播的、没有压着的、没有排队等播的。

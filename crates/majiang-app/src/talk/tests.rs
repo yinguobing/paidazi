@@ -20,6 +20,20 @@ fn pitched(mode: Mode) -> Speech {
     s
 }
 
+/// 读档恢复：这一局牌河已经有牌了，就不该再补一句"本局开始"
+/// （用户 2026-11-27："恢复中断牌局时，会播放开局 AI 台词"）。
+#[test]
+fn 恢复的牌局不补开场白() {
+    let mut t = table();
+    // 新开的一局：还没人打牌
+    assert!(!mid_hand(&t));
+    // 打到一半：有人打了一张
+    t.game.players[0]
+        .discards
+        .push(majiang_core::tile::Tile::new(0));
+    assert!(mid_hand(&t), "牌河有牌 = 已经在打");
+}
+
 /// 字幕开着时不再往左上角那块状态牌上打同一句（用户 2026-11-27 报的重复）。
 #[test]
 fn 字幕开着就不重复打toast() {
