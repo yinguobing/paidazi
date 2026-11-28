@@ -7,8 +7,10 @@ name: CI
 on:
   push:
     branches: [main]
-  # 不挂 pull_request：这个项目是单人开发，PR 走不到这条闸门，挂了只会白烧
-  # private 仓库的额度。手动跑用 workflow_dispatch。
+  # 不挂 pull_request：单人开发，PR 本来就走不到这条闸门。
+  # （原来还写着"挂了只会白烧 private 仓库的额度"—— 仓库 2026-11-28 转公开之后，
+  #   公开仓库的标准 runner 不计分钟数，这条理由不成立了。真开始收 PR 时再挂。）
+  # 手动跑用 workflow_dispatch。
   workflow_dispatch:
 
 # 同一个分支上后一次推送取消前一次：Bevy 一次构建好几分钟，旧的那次没意义
