@@ -49,6 +49,7 @@ mkdir -p "$OUT/assets"
 # 整份 assets 拷过去，再剔掉只在仓库里留档的 SVG 原图和原字库（它们不参与运行）
 cp -r "$ROOT/assets/." "$OUT/assets/"
 rm -rf "$OUT/assets/faces/svg" "$OUT/assets/fonts/src"
+rm -rf "$OUT/assets/faces/png/.tmp-"*
 cp "$ROOT/target/dist/paidazi" "$OUT/"
 
 # 素材许可要跟着二进制一起走（ElevenLabs 免费方案要求署名，见 assets/NOTICE.md）
