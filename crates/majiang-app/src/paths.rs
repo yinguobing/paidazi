@@ -187,7 +187,11 @@ mod tests {
     /// 老目录（`majiang-3d`）会被整体搬过来，设置和存档不能因为改名丢掉。
     #[test]
     fn 老目录会搬过来() {
-        let base = std::env::temp_dir().join(format!("paidazi-migrate-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let base = std::env::temp_dir().join(format!(
+            "paidazi-migrate-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(base.join(LEGACY_DIR)).unwrap();
         std::fs::write(base.join(LEGACY_DIR).join("settings.conf"), b"volume=0.5").unwrap();
@@ -195,7 +199,10 @@ mod tests {
         let dir = app_dir(base.clone());
 
         assert!(dir.ends_with(DIR), "搬到 {}", dir.display());
-        assert_eq!(std::fs::read_to_string(dir.join("settings.conf")).unwrap(), "volume=0.5");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("settings.conf")).unwrap(),
+            "volume=0.5"
+        );
         assert!(!base.join(LEGACY_DIR).exists(), "老目录应该已经不存在");
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -203,7 +210,11 @@ mod tests {
     /// 新目录已经在了就别动它（搬过一次之后不会再搬第二次）。
     #[test]
     fn 新目录在就不搬() {
-        let base = std::env::temp_dir().join(format!("paidazi-keep-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let base = std::env::temp_dir().join(format!(
+            "paidazi-keep-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(base.join(DIR)).unwrap();
         std::fs::write(base.join(DIR).join("settings.conf"), b"new").unwrap();
@@ -211,7 +222,10 @@ mod tests {
 
         let dir = app_dir(base.clone());
 
-        assert_eq!(std::fs::read_to_string(dir.join("settings.conf")).unwrap(), "new");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("settings.conf")).unwrap(),
+            "new"
+        );
         assert!(base.join(LEGACY_DIR).exists(), "老目录不该被动");
         let _ = std::fs::remove_dir_all(&base);
     }

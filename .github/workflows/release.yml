@@ -6,8 +6,12 @@
 #
 # 手动触发：Actions → release → Run workflow（platforms 留默认 macos）。
 #
-# 额外说明：打出来的包是 **Actions artifact** 而不是 Release —— 项目只做私有试玩
-# （国内公开发行需要版号，见 docs/PLAN.md），私有仓库的 artifact 只有成员能下。
+# 额外说明：打出来的包是 **Actions artifact** 而不是 Release。
+#
+# 这里原来写着"项目只做私有试玩（国内公开发行需要版号，见 docs/PLAN.md），私有仓库的
+# artifact 只有成员能下"。**仓库公开之后这条前提不再成立** —— artifact 和 Release 谁都能下，
+# 2026-11-28 的 0.15.0 就是第一个公开版。发行性质的判断留给维护者，这里只记事实：
+# 这个 workflow 只是"编 macOS 包"的工具，不代表发行渠道的定性。
 #
 name: release
 
