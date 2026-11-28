@@ -221,7 +221,7 @@ pub struct Tuning {
     pub draw_pause_ms: Option<f32>,
     /// AI 的出牌基准思考时长（毫秒）；`None` = 1000。
     /// 实际每一手会按动作类型/性格/抖动变化，见 `pacing::delay`；
-    /// 游戏里按 `[` `]` 能现场调，调完记在 `~/.config/majiang-3d/settings.conf`。
+    /// 游戏里按 `[` `]` 能现场调，调完记在 `~/.config/paidazi/settings.conf`。
     pub ai_delay_ms: Option<f32>,
 }
 
