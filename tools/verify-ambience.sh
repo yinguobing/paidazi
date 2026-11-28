@@ -8,7 +8,9 @@
 # 认流靠 `application.process.id`，不靠名字（同名进程可能有俩）。
 set -euo pipefail
 
-ROOT=/home/robin/developer/majiang-3d
+# 仓库根目录：跟着脚本自己的位置走，别写死某个人的家目录
+# （2026-11-28 仓库公开，写死 /home/robin 的脚本别人跑不了）
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BIN=${BIN:-$ROOT/target/debug/paidazi}
 OUT=${1:-/tmp/amb}
 # 发牌要演 2~3 s、环境声还要 3.2 s 淡入：等够再去录，录到的才是"空场"

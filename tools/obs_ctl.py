@@ -10,6 +10,8 @@ from __future__ import annotations
 import asyncio
 import glob
 import json
+import os
+import pathlib
 import sys
 import time
 import urllib.request
@@ -46,7 +48,15 @@ async def rpc(requests):
 
 def profile_value(category: str, key: str) -> str | None:
     """从 OBS 的 basic.ini 读一个值（比 websocket 的 profile 接口省事）。"""
-    path = "/home/robin/.config/obs-studio/basic/profiles/Untitled/basic.ini"
+    # OBS 的配置目录：优先看 `OBS_CONFIG`，否则按平台默认位置拼
+    # （2026-11-28 仓库公开；原来这里写死了一个人的家目录，别人跑不了）
+    path = os.environ.get("OBS_CONFIG") or str(
+        pathlib.Path(
+            os.environ.get("XDG_CONFIG_HOME")
+            or (pathlib.Path.home() / ".config")
+        )
+        / "obs-studio/basic/profiles/Untitled/basic.ini"
+    )
     section = None
     for line in open(path, encoding="utf-8", errors="ignore"):
         line = line.strip()
