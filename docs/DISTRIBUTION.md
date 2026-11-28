@@ -1,6 +1,24 @@
-# 分发：本地构建 → OSS（可选 CDN）
+# 分发：GitHub Release（云端）／ OSS（本地，可选）
 
-**2026-11-22 定的分工**（GitHub Actions 额度快用完了）：
+**2026-11-28 起主路是云端**：仓库转公开之后，公开仓库的标准 runner 不计分钟数，
+所以三平台全在 Actions 里编、直接挂到 GitHub Release —— 一条 tag 推送就发完版，
+不需要在本地占着机器。本地 `tools/publish.sh` 走 OSS 那套仍然留着，当备用/自测用
+（也适合发给"没有 GitHub 账号"的人）。
+
+```bash
+git tag -a v0.15.1 -m "牌搭子 0.15.1" && git push origin v0.15.1
+# → .github/workflows/release.yml：Linux / Windows / macOS 三路并行编包，
+#   完了建 Release 并把 tar.gz / zip / setup.exe / SHA256SUMS.txt 挂上去
+```
+
+两个要点：**Linux 钉在 ubuntu-22.04**（runner 的 glibc 就是产物下限，用 24.04 编的
+包在 Ubuntu 22.04 上直接 "GLIBC_2.39 not found"），**tag 必须和 `Cargo.toml` 的
+版本号对上**（publish 那步会核，对不上就停）。
+
+---
+## 旧的分工：本地构建 → OSS
+
+**2026-11-22 定的**（当时 GitHub Actions 额度快用完了；现在不再是限制）：
 
 | 平台 | 在哪打 | 命令 | 产物 |
 |---|---|---|---|

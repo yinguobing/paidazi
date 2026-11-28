@@ -1,32 +1,43 @@
-# ⚠️ 这个 workflow **只用来编 macOS**（2026-11-22 定的）：
-#   * Linux：`tools/package-linux.sh` 本地出 tar.gz + .deb（两分钟，还带安装包）
-#   * Windows：`tools/package-windows.ps1` 在 Windows 机器上出安装器 + 便携 zip
-#   * macOS：Linux 上交叉编不了（要 Apple SDK），只能借 runner —— 所以 GitHub Actions
-#     的额度只花在这两台上（arm64 + x86_64）。
+# 发版：打一个 tag（`v*`）就出三平台的包，并挂到 GitHub Release 上让玩家直接下。
+# 也可以手动跑 Actions → release → Run workflow。
 #
-# 手动触发：Actions → release → Run workflow（platforms 留默认 macos）。
+#   Linux   ubuntu-22.04 → tar.gz（+ sha256）
+#   Windows windows-latest → Inno Setup 的 setup.exe + 便携 zip（+ sha256）
+#   macOS   macos-latest → 牌搭子.app（arm64）+ 一个 x86_64 的交叉编译版本，各自 zip
 #
-# 额外说明：打出来的包是 **Actions artifact** 而不是 Release。
+# **Linux 特意钉在 ubuntu-22.04**：runner 的 glibc 就是产物的下限。用 latest（24.04，
+# glibc 2.39）编出来的二进制，在 Ubuntu 22.04（2.35）和 Debian 12（2.36）上直接
+# "GLIBC_2.39 not found"。22.04 是 2.35，能多覆盖一整代发行版。
+# （本机打包走的是 `tools/package-linux.sh`，那边是 Ubuntu 26.04 / glibc 2.43 ——
+#  所以本机出的包只适合自己测，发给玩家的用这里出来的。）
 #
-# 仓库 2026-11-28 起是**公开**的：artifact（以及将来挂到 Release 的包）谁都能下。
-# 原来这里写着"项目只做私有试玩（国内公开发行需要版号，见 docs/PLAN.md），私有仓库的
-# artifact 只有成员能下" —— 那是把"仓库私有"和"只做试玩"绑在了一起。现在前者不成立了。
-#
-# 后者（发行定性）**没有跟着变**：源码公开 ≠ 发行一款游戏。国内公开下载仍然按
-# `docs/DISTRIBUTION.md` 那节走（版号问题），这个 workflow 只负责"编 macOS 包"。
+# 仓库 2026-11-28 起是公开的：公开仓库的标准 runner 不计分钟数，三平台全跑也不花钱。
+# 发行定性（版号那件事）按 `docs/DISTRIBUTION.md`，跟这个 workflow 无关。
 #
 name: release
 
 on:
+  # 推 tag 就发版。tag 名必须和 Cargo.toml 的版本对上（下面 publish 那步会核）。
+  push:
+    tags: ["v*"]
   workflow_dispatch:
     inputs:
       version:
         description: "版本号（留空就用 Cargo.toml 里的）"
         required: false
       platforms:
-        description: "只打某些平台：macos（默认）/ linux / windows，可逗号分隔。Linux 和 Windows 正常走本地打包，这里的选项只留作应急"
+        description: "只打某些平台：留空 / all = 三平台全打；也可写 linux,windows,macos"
         required: false
-        default: macos
+        default: all
+      no_release:
+        description: "只编包、不建 Release（勾上就只出 Actions artifact）"
+        type: boolean
+        required: false
+        default: false
+
+# `gh release create/upload` 要写权限
+permissions:
+  contents: write
 
 env:
   CARGO_TERM_COLOR: always
@@ -45,15 +56,15 @@ jobs:
         shell: bash
         run: |
           all='[
-            {"os":"ubuntu-latest","name":"linux-x86_64","short":"linux","bin":"target/dist/paidazi","target":""},
+            {"os":"ubuntu-22.04","name":"linux-x86_64","short":"linux","bin":"target/dist/paidazi","target":""},
             {"os":"windows-latest","name":"windows-x86_64","short":"windows","bin":"target/dist/paidazi.exe","target":""},
             {"os":"macos-latest","name":"macos-arm64","short":"macos","bin":"target/dist/paidazi","target":""},
             {"os":"macos-latest","name":"macos-x86_64","short":"macos","bin":"target/x86_64-apple-darwin/dist/paidazi","target":"x86_64-apple-darwin"}
           ]'
+          # tag 触发时 `inputs.*` 是空的 —— 默认就是三平台全打
           want='${{ inputs.platforms }}'
           if [ -z "$want" ] || [ "$want" = "all" ]; then
-            # `all` 也只挑 macOS —— Linux/Windows 走本地打包，这里不该再烧额度
-            picked=$(echo "$all" | jq -c '[.[] | select(.short == "macos")]')
+            picked=$(echo "$all" | jq -c '.')
             echo "matrix=$picked" >> "$GITHUB_OUTPUT"
           else
             # jq 里 `.short` 在 select 内会被数组覆盖，先绑成 $s 再比
@@ -74,7 +85,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: 装 Bevy 的 Linux 依赖
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.short == 'linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
@@ -232,3 +243,80 @@ jobs:
             dist/*.sha256
           if-no-files-found: error
           retention-days: 30
+
+  # 把三平台的包挂到 Release 上。artifact 只留给自己排查，玩家看的是 Release 页。
+  publish:
+    needs: [plan, build]
+    if: ${{ !inputs.no_release }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 取版本号（并核对 tag）
+        id: ver
+        shell: bash
+        run: |
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          echo "v=$v" >> "$GITHUB_OUTPUT"
+          echo "tag=v$v" >> "$GITHUB_OUTPUT"
+          # 推 tag 触发时：tag 必须跟 Cargo.toml 对上。对不上就停 ——
+          # 发出去的包名里带版本号，版本号错了玩家看到的就是假信息。
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$GITHUB_REF_NAME" != "v$v" ]; then
+            echo "::error::tag 是 $GITHUB_REF_NAME，Cargo.toml 是 v$v —— 先改 Cargo.toml 再打 tag"
+            exit 1
+          fi
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dl
+
+      - name: 摊平 + 汇总校验和
+        shell: bash
+        run: |
+          mkdir -p rel
+          find dl -type f \( -name '*.tar.gz' -o -name '*.zip' -o -name '*.exe' \) \
+            -exec cp {} rel/ \;
+          cd rel
+          : > SHA256SUMS.txt
+          for f in *.tar.gz *.zip *.exe; do
+            [ -e "$f" ] && sha256sum "$f" >> SHA256SUMS.txt
+          done
+          # 媒体上的 check 步：三个平台都得有东西，少一个就别往下走
+          ls -lh
+          for pat in '*.tar.gz' '*.zip' '*.exe'; do
+            ls $pat >/dev/null 2>&1 || { echo "::error::缺少 $pat"; exit 1; }
+          done
+
+      - name: 从 CHANGELOG 取这一版的说明
+        shell: bash
+        run: |
+          v="${{ steps.ver.outputs.v }}"
+          awk -v v="$v" '
+            $0 ~ "^## " v " " {on=1; next}
+            on && /^## / {exit}
+            on {print}
+          ' CHANGELOG.md > notes.md
+          if [ ! -s notes.md ]; then
+            echo "CHANGELOG 里没有 $v 这一节，说明用自动生成的。" > notes.md
+          fi
+          wc -l notes.md
+
+      - name: 建 Release 并上传
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          TAG="${{ steps.ver.outputs.tag }}"
+          TITLE="牌搭子 ${TAG#v}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "==> Release $TAG 已存在，更新说明并覆盖上传"
+            gh release edit "$TAG" --title "$TITLE" --notes-file notes.md
+          elif [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            gh release create "$TAG" --title "$TITLE" --notes-file notes.md --verify-tag
+          else
+            # 手动触发、tag 还没打：在当前提交上打 tag 并建 Release
+            gh release create "$TAG" --title "$TITLE" --notes-file notes.md --target "$GITHUB_SHA"
+          fi
+          gh release upload "$TAG" rel/* --clobber
+          gh release view "$TAG" --json assets --jq '.assets[] | "\(.name)  \(.size)"'
