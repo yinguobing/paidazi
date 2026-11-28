@@ -292,7 +292,7 @@ pub fn save_key(file: &str, value: &str) {
 }
 
 /// 配置文件路径：`$XDG_CONFIG_HOME/paidazi/settings.conf`；Windows 上是
-/// `%APPDATA%\majiang-3d\settings.conf`（见 `paths`：以前只认 `HOME`，Windows 上直接没有路径）。
+/// `%APPDATA%\paidazi\settings.conf`（见 `paths`：以前只认 `HOME`，Windows 上直接没有路径）。
 pub fn path() -> Option<PathBuf> {
     #[cfg(test)]
     {

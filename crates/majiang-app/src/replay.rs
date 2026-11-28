@@ -219,7 +219,7 @@ fn seat_from_json(v: &Value) -> Option<usize> {
     (seat < 4).then_some(seat)
 }
 
-/// 牌谱存放目录：`$XDG_DATA_HOME/majiang-3d`（Windows：`%LOCALAPPDATA%\majiang-3d`）。
+/// 牌谱存放目录：`$XDG_DATA_HOME/paidazi`（Windows：`%LOCALAPPDATA%\paidazi`）。
 pub fn data_dir() -> Option<std::path::PathBuf> {
     crate::paths::data()
 }

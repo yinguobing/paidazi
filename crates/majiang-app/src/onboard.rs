@@ -309,7 +309,8 @@ mod tests {
         // 不读 `settings::path()`（都走显式路径），所以不会互相踩。
         // 用注入点而不是改进程环境变量：`set_var` 在多线程测试里是 UB，
         // 而且别的测试线程正在读它（2026-11-26 检视 P0-1）
-        crate::paths::set_test_config(Some(dir.join(crate::paths::DIR)));
+        let cfg = dir.join(crate::paths::DIR);
+        crate::paths::set_test_config(Some(cfg.clone()));
 
         let mut o = Onboarding::default();
         o.begin();
@@ -328,8 +329,8 @@ mod tests {
         assert!(!o.active, "淡出完就关");
         assert!(crate::settings::onboarded(), "做完要记一笔");
         // 两把 key 要落盘（内容原样、结尾一个换行）
-        let deepseek = dir.join("majiang-3d/deepseek.key");
-        let bailian = dir.join("majiang-3d/dashscope.key");
+        let deepseek = cfg.join("deepseek.key");
+        let bailian = cfg.join("dashscope.key");
         assert_eq!(
             std::fs::read_to_string(&deepseek).unwrap().trim(),
             "sk-test-test-test-test-test"

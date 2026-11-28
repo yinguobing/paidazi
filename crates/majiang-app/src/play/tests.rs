@@ -1029,7 +1029,7 @@ fn 按键调节奏会写进存档() {
     let mut keys = ButtonInput::<KeyCode>::default();
     keys.press(KeyCode::BracketRight);
     world.insert_resource(keys);
-    let tmp = std::env::temp_dir().join("majiang-3d-test-settings.conf");
+    let tmp = std::env::temp_dir().join("paidazi-test-settings.conf");
     world.insert_resource(SettingsFile(Some(tmp.clone())));
     world.insert_resource(crate::driver::Prefs(crate::settings::Settings::default()));
     let seats = seats();

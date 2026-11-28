@@ -20,7 +20,7 @@ pub struct Saved {
     pub match_over: bool,
 }
 
-/// 文件放哪：跟 `settings.conf` 同一个目录（Windows 上是 `%APPDATA%\majiang-3d`）。
+/// 文件放哪：跟 `settings.conf` 同一个目录（Windows 上是 `%APPDATA%\paidazi`）。
 pub fn path() -> Option<std::path::PathBuf> {
     crate::paths::config().map(|dir| dir.join("resume.json"))
 }
