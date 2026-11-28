@@ -113,6 +113,7 @@ jobs:
           mkdir -p "$OUT/assets"
           cp -r assets/. "$OUT/assets/"
           rm -rf "$OUT/assets/faces/svg" "$OUT/assets/fonts/src"
+          rm -rf "$OUT/assets/faces/png/.tmp-"*
           cp "${{ matrix.bin }}" "$OUT/paidazi"
           cp assets/NOTICE.md "$OUT/NOTICE.md"
           # 玩家先看到的两个文件：授权声明 + 对应平台的安装说明
