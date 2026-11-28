@@ -135,9 +135,11 @@ jobs:
           cp assets/NOTICE.md "$OUT/NOTICE.md"
           # 玩家先看到的两个文件：授权声明 + 对应平台的安装说明
           cp "packaging/user/先看这个.txt" "$OUT/先看这个.txt"
+          # 安装说明图只给"需要点下一步"的平台：Linux 解压即用，不塞图
+          # （原来 else 分支把 安装-Windows.png 也拷进了 Linux 包）
           if [ "${{ matrix.short }}" = "macos" ]; then
             cp "packaging/user/安装-Mac.png" "$OUT/安装-Mac.png"
-          else
+          elif [ "${{ matrix.short }}" = "windows" ]; then
             cp "packaging/user/安装-Windows.png" "$OUT/安装-Windows.png"
           fi
           chmod +x "$OUT/paidazi"
