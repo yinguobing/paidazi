@@ -47,7 +47,7 @@
 
 ### 直接玩
 
-去 [Releases](https://github.com/yinguobing/majiang-3d/releases) 下对应平台的包：
+去 [Releases](https://github.com/yinguobing/paidazi/releases) 下对应平台的包：
 
 - **Windows** —— `setup.exe`，一路「下一步」。会跳一次「Windows 已保护你的电脑」，
   点「更多信息」→「仍要运行」。没买代码签名证书，这是正常提示。
