@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// API key：`DEEPSEEK_API_KEY` 优先，其次 `~/.config/majiang-3d/deepseek.key`。
+/// API key：`DEEPSEEK_API_KEY` 优先，其次 `~/.config/paidazi/deepseek.key`。
 pub(crate) fn key() -> Option<String> {
     if let Ok(k) = std::env::var("DEEPSEEK_API_KEY") {
         let k = k.trim().to_string();

@@ -42,7 +42,7 @@ pub fn nudge_pace(table: &mut Table, slower: bool, faster: bool) -> bool {
 /// 游戏里调 AI 思考时长：`[` 慢一档、`]` 快一档（100 ms），按住会连发。
 ///
 /// 为什么挂在游戏里而不是只留环境变量：环境变量对"给家里人玩"是不存在的。
-/// 调完写进 `~/.config/majiang-3d/settings.conf`，下次启动还是这个数。
+/// 调完写进 `~/.config/paidazi/settings.conf`，下次启动还是这个数。
 pub fn adjust_pace(
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,

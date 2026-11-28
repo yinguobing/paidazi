@@ -1188,7 +1188,7 @@ pub fn setting_explain(act: MenuAct) -> &'static str {
         MenuAct::DisplayCycle => "全屏铺满整屏；F11 或 Alt+Enter 随时切",
         MenuAct::QuemenCycle => "三门里只用两门：不挑门 / 必须缺 / 缺门加分。下一局生效",
         MenuAct::TalkCycle => {
-            "关 / 联网。说话不耽误牌局，最多三秒；联网要把 key 放在 ~/.config/majiang-3d/deepseek.key"
+            "关 / 联网。说话不耽误牌局，最多三秒；联网要把 key 放在 ~/.config/paidazi/deepseek.key"
         }
         MenuAct::TalkDensityCycle => "少 = 隔 16 秒才一句，中 = 10 秒，多 = 6 秒",
         MenuAct::SubtitleCycle => "台词配字幕（念牌音不加）",

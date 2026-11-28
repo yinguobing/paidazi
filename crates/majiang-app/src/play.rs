@@ -141,7 +141,7 @@ pub struct Table {
     /// 决策序号，用来给"手速抖动"当种子（确定性）
     pub pace_seq: u32,
     /// AI 出牌的基准思考时长（毫秒）。启动时取 `MJ3D_AI_DELAY_MS` 或存档，
-    /// 游戏里按 `[` `]` 调，调完写回 `~/.config/majiang-3d/settings.conf`
+    /// 游戏里按 `[` `]` 调，调完写回 `~/.config/paidazi/settings.conf`
     pub ai_base_ms: f32,
     /// 屏幕上短暂提示一行字（调设置时用），`(文字, 剩余秒数)`
     pub toast: Option<(String, f32)>,
@@ -442,7 +442,7 @@ pub fn apply_action(table: &mut Table, seat: usize, action: Action) -> Result<()
     Ok(())
 }
 
-/// `F2`：把这一局的牌谱存到 `~/.local/share/majiang-3d/`。
+/// `F2`：把这一局的牌谱存到 `~/.local/share/paidazi/`。
 ///
 /// 顺手把当前局面指纹写进去：重放对不上，就说明牌局已经跟记录不是一回事了。
 pub fn dump_replay(keys: Res<ButtonInput<KeyCode>>, mut table: ResMut<Table>) {

@@ -72,7 +72,7 @@ fn asset_root() -> String {
     if let Some(p) = &tuning::tuning().assets {
         return p.clone();
     }
-    // 1) 可执行文件旁边（打包后的样子：dist/majiang-3d/{majiang-app, assets/}）
+    // 1) 可执行文件旁边（打包后的样子：dist/paidazi/{majiang-app, assets/}）
     if let Some(beside) = std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(|d| d.join("assets")))

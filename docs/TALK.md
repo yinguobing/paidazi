@@ -409,7 +409,7 @@ play.rs   ──落地──► talk::note_event(log_idx)                       
   换来"播放器不用写流式解码"。留 `format=pcm` + 自写 `Decodable` 给 v2（§13）。
 - **代次（generation）**：换局/新一将/回主菜单都 `bump()`，worker 推结果前查一次，
   过代的结果直接扔 —— 不然上一局的"碰"会漏到下一局开头。
-- **Key**：`DEEPSEEK_API_KEY` 环境变量优先，其次 `~/.config/majiang-3d/deepseek.key`
+- **Key**：`DEEPSEEK_API_KEY` 环境变量优先，其次 `~/.config/paidazi/deepseek.key`
   （0600，不写进 settings.conf，不进 git，日志里只打 `sk-…abcd`）。
 - **失败一律降级，不重试多于一次**：`429/503` 退避 300 ms 重试一次，还失败就用层 1；
   `401` 直接关掉联网层并在设置页标「API Key 无效」；TTS `400 Content Exists Risk`
@@ -418,7 +418,7 @@ play.rs   ──落地──► talk::note_event(log_idx)                       
 ### 7.4 内存与磁盘
 
 - 单条 wav：24 kHz/16 bit/单声道 × 3 秒 = 144 KB。
-- 变体池上限 40 MB（约 280 条），LRU 淘汰；目录 `~/.local/share/majiang-3d/talk/`。
+- 变体池上限 40 MB（约 280 条），LRU 淘汰；目录 `~/.local/share/paidazi/talk/`。
 - 常驻内存只有"正在播的那一条"，其余在盘上按需读。
 
 ---
@@ -534,8 +534,8 @@ MJ3D_TALK=off|llm                    # 默认 llm（旧档里的 templates 也�
 MJ3D_TALK_DENSITY=low|mid|high
 MJ3D_TALK_VOL=0.9
 MJ3D_TALK_LOG=1                      # 每件事打一行：判断说了什么 / 几秒就绪
-DEEPSEEK_API_KEY=...                 # 或者 ~/.config/majiang-3d/deepseek.key
-DASHSCOPE_API_KEY=...                # 或者 ~/.config/majiang-3d/dashscope.key
+DEEPSEEK_API_KEY=...                 # 或者 ~/.config/paidazi/deepseek.key
+DASHSCOPE_API_KEY=...                # 或者 ~/.config/paidazi/dashscope.key
 ```
 
 `MJ3D_TALK_LOG=1` 的输出要能直接当验收记录：
@@ -708,7 +708,7 @@ M1 单独就有交付价值（有声音、零成本、零联网），建议**先
 # 预录（默认）：有声音、不联网、不花钱
 cargo run --release -p majiang-app
 
-# 联网：key 放环境变量或 ~/.config/majiang-3d/deepseek.key
+# 联网：key 放环境变量或 ~/.config/paidazi/deepseek.key
 DEEPSEEK_API_KEY=sk-... MJ3D_TALK=llm cargo run --release -p majiang-app
 
 # 听一局并看每个节拍的账
@@ -908,8 +908,8 @@ MJ3D_ASR_FILE=/tmp/有人说的一句话.wav MJ3D_TALK=llm ... cargo run --relea
 ### Key 存在哪
 
 ```
-~/.config/majiang-3d/deepseek.key     # 0600
-~/.config/majiang-3d/dashscope.key    # 0600
+~/.config/paidazi/deepseek.key     # 0600
+~/.config/paidazi/dashscope.key    # 0600
 ```
 
 环境变量 `DEEPSEEK_API_KEY` / `DASHSCOPE_API_KEY` 优先于文件。都没有 → 桌上没人说话，

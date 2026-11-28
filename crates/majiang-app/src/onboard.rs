@@ -3,7 +3,7 @@
 //! 用户 2026-11-26："我们需要一个三步教程卡在加载完成后，游戏主菜单开始前，
 //! 引导用户填入自己的姓名，DeepSeek API key 和阿里百炼的 Key。"
 //!
-//! 为什么要有它：之前 key 只能"自己往 `~/.config/majiang-3d/` 放两个文件" ——
+//! 为什么要有它：之前 key 只能"自己往 `~/.config/paidazi/` 放两个文件" ——
 //! 对把游戏装给朋友的人来说，等于没有。名字也一样，得先知道叫他什么，
 //! 三个人设才知道怎么称呼他。
 //!
@@ -309,7 +309,7 @@ mod tests {
         // 不读 `settings::path()`（都走显式路径），所以不会互相踩。
         // 用注入点而不是改进程环境变量：`set_var` 在多线程测试里是 UB，
         // 而且别的测试线程正在读它（2026-11-26 检视 P0-1）
-        crate::paths::set_test_config(Some(dir.join("majiang-3d")));
+        crate::paths::set_test_config(Some(dir.join(crate::paths::DIR)));
 
         let mut o = Onboarding::default();
         o.begin();

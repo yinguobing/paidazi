@@ -296,11 +296,11 @@ impl Speech {
             let missing = [
                 (
                     llm_key.is_none(),
-                    "DeepSeek → ~/.config/majiang-3d/deepseek.key",
+                    "DeepSeek → ~/.config/paidazi/deepseek.key",
                 ),
                 (
                     tts_key.is_none(),
-                    "阿里云 → ~/.config/majiang-3d/dashscope.key",
+                    "阿里云 → ~/.config/paidazi/dashscope.key",
                 ),
             ]
             .into_iter()

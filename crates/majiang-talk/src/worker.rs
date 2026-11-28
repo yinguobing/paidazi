@@ -385,6 +385,12 @@ fn text_send(
     tx.send((job, text, started)).map_err(|_| ())
 }
 
+/// 应用目录名。和 `majiang-app::paths::DIR` 保持一致 —— 这个 crate 不依赖 App
+/// （要能在没 Bevy 的环境里测），只能各写一份，改的时候两边一起改。
+const DIR: &str = "paidazi";
+/// 改名前的目录名。只用来搬家。
+const LEGACY_DIR: &str = "majiang-3d";
+
 /// 数据目录（和 App 的 `paths::data` 同一个位置）。
 ///
 /// 这里自己实现一遍而不是依赖 `majiang-app`：这个 crate 要能在没 Bevy 的环境里测。
@@ -392,16 +398,28 @@ pub fn data_dir() -> Option<std::path::PathBuf> {
     #[cfg(windows)]
     {
         let v = std::env::var_os("LOCALAPPDATA")?;
-        return Some(std::path::PathBuf::from(v).join("majiang-3d"));
+        return Some(app_dir(std::path::PathBuf::from(v)));
     }
     #[cfg(not(windows))]
     {
         if let Some(v) = std::env::var_os("XDG_DATA_HOME") {
-            return Some(std::path::PathBuf::from(v).join("majiang-3d"));
+            return Some(app_dir(std::path::PathBuf::from(v)));
         }
         let home = std::env::var_os("HOME")?;
-        Some(std::path::PathBuf::from(home).join(".local/share/majiang-3d"))
+        Some(app_dir(std::path::PathBuf::from(home).join(".local/share")))
     }
+}
+
+/// 在 `base` 下取应用目录，顺手把老名字的目录搬过来（逻辑同 `paths::app_dir`）。
+///
+/// `rename` 失败就退回老目录：宁可名字没改干净，也不能让玩家丢缓存和设置。
+fn app_dir(base: std::path::PathBuf) -> std::path::PathBuf {
+    let new = base.join(DIR);
+    let old = base.join(LEGACY_DIR);
+    if !new.exists() && old.is_dir() && std::fs::rename(&old, &new).is_err() {
+        return old;
+    }
+    new
 }
 
 /// 等一句话出来（只给测试和 `talk-bench` 用 —— 游戏主循环里绝不许这样等）。

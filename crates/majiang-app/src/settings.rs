@@ -254,7 +254,7 @@ pub fn mark_onboarded() {
     let _ = crate::paths::write_atomic(p.as_path(), out.as_bytes());
 }
 
-/// 把 key 写到 `~/.config/majiang-3d/<name>.key`，权限 600。
+/// 把 key 写到 `~/.config/paidazi/<name>.key`，权限 600。
 ///
 /// 以前只有"自己放文件"这一条路，对把游戏装给朋友来说等于没有。
 pub fn save_key(file: &str, value: &str) {
@@ -291,7 +291,7 @@ pub fn save_key(file: &str, value: &str) {
     }
 }
 
-/// 配置文件路径：`$XDG_CONFIG_HOME/majiang-3d/settings.conf`；Windows 上是
+/// 配置文件路径：`$XDG_CONFIG_HOME/paidazi/settings.conf`；Windows 上是
 /// `%APPDATA%\majiang-3d\settings.conf`（见 `paths`：以前只认 `HOME`，Windows 上直接没有路径）。
 pub fn path() -> Option<PathBuf> {
     #[cfg(test)]

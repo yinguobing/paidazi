@@ -84,7 +84,7 @@ cargo test --workspace      # 503 个测试，约 12 秒
 ## 让搭子说话
 
 需要两个 Key，都只是读权限的普通 Key，填在首次启动的引导里，或者
-`~/.config/majiang-3d/{deepseek,dashscope}.key`：
+`~/.config/paidazi/{deepseek,dashscope}.key`：
 
 - **DeepSeek** —— 写那一句话。<https://platform.deepseek.com>
 - **阿里百炼** —— 把话念出来。<https://bailian.console.aliyun.com>

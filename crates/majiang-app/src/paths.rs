@@ -9,10 +9,33 @@
 //! - `replay::data_dir()` 直接报「找不到数据目录（HOME 没设？）」。
 //!
 //! 现在统一从这里拿：Windows 走 `%APPDATA%` / `%LOCALAPPDATA%`，其它平台照旧走 XDG ——
-//! Linux/macOS 老玩家的存档位置一个字符都不能变。
+//! 目录名从 `majiang-3d` 改成 `paidazi` 时，老目录会被整体搬过来（见 `app_dir`）。
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+
+/// 应用目录名。改名（`majiang-3d` → `paidazi`）靠 `app_dir` 搬家，不是靠再挑个地方。
+pub const DIR: &str = "paidazi";
+
+/// 改名前的目录名。只用来搬家，新代码里别再出现。
+pub const LEGACY_DIR: &str = "majiang-3d";
+
+/// 在 `base` 下取应用目录，顺手把老名字的目录整体搬过来。
+///
+/// 三种情况：
+/// - `base/paidazi` 已存在 → 直接用（搬过，或者本来就是新装的）；
+/// - 只有 `base/majiang-3d` → `rename` 过去；
+/// - `rename` 失败（权限、目录被占、跨设备）→ **退回老目录继续用**。
+///
+/// 最后一条是刻意的：宁可目录名没改干净，也不能让玩家"设置没了、存档没了"。
+fn app_dir(base: PathBuf) -> PathBuf {
+    let new = base.join(DIR);
+    let old = base.join(LEGACY_DIR);
+    if !new.exists() && old.is_dir() && std::fs::rename(&old, &new).is_err() {
+        return old;
+    }
+    new
+}
 
 /// 原子写：同目录写 `<名字>.tmp` → `sync_all` → `rename` 覆盖。
 ///
@@ -75,13 +98,15 @@ pub fn set_test_config(dir: Option<PathBuf>) {
 
 /// 配置与中途存档的根目录（`settings.conf`、`resume.json` 都在里面）。
 ///
-/// Windows：`%APPDATA%\majiang-3d`；其它：`$XDG_CONFIG_HOME/majiang-3d` 或 `~/.config/...`。
+/// Windows：`%APPDATA%\paidazi`；其它：`$XDG_CONFIG_HOME/paidazi` 或 `~/.config/...`。
+///
+/// 从 `majiang-3d` 升上来的老目录会被 `app_dir` 整体搬过来。
 #[cfg(windows)]
 pub fn config() -> Option<PathBuf> {
     // `%APPDATA%` 为空（服务账户、精简过的 launcher）时退回 `%USERPROFILE%\AppData\Roaming`
     env_dir("APPDATA")
         .or_else(|| home().map(|h| h.join("AppData").join("Roaming")))
-        .map(|p| p.join("majiang-3d"))
+        .map(app_dir)
 }
 
 #[cfg(not(windows))]
@@ -90,22 +115,22 @@ pub fn config() -> Option<PathBuf> {
     if let Some(dir) = test_config() {
         return Some(dir);
     }
-    resolve("XDG_CONFIG_HOME", ".config").map(|d| d.join("majiang-3d"))
+    resolve("XDG_CONFIG_HOME", ".config").map(app_dir)
 }
 
 /// 数据目录（牌谱）。
 ///
-/// Windows：`%LOCALAPPDATA%\majiang-3d`；其它：`$XDG_DATA_HOME/majiang-3d` 或 `~/.local/share/...`。
+/// Windows：`%LOCALAPPDATA%\paidazi`；其它：`$XDG_DATA_HOME/paidazi` 或 `~/.local/share/...`。
 #[cfg(windows)]
 pub fn data() -> Option<PathBuf> {
     env_dir("LOCALAPPDATA")
         .or_else(|| home().map(|h| h.join("AppData").join("Local")))
-        .map(|p| p.join("majiang-3d"))
+        .map(app_dir)
 }
 
 #[cfg(not(windows))]
 pub fn data() -> Option<PathBuf> {
-    resolve("XDG_DATA_HOME", ".local/share").map(|d| d.join("majiang-3d"))
+    resolve("XDG_DATA_HOME", ".local/share").map(app_dir)
 }
 
 /// 家目录。Windows 用 `USERPROFILE`：Git Bash / MSYS 之类会塞一个 `/c/Users/...` 风格的
@@ -133,7 +158,7 @@ fn resolve(var: &str, sub: &str) -> Option<PathBuf> {
 /// consider the path invalid and ignore it"）。
 ///
 /// 照收空值是另一条静默丢档的路：`XDG_CONFIG_HOME=` 在 launcher、容器、`env -i`
-/// 下都出现过，`PathBuf::from("").join("majiang-3d")` 拼出来是**相对路径** ——
+/// 下都出现过，`PathBuf::from("").join("paidazi")` 拼出来是**相对路径** ——
 /// 从 `.desktop` 启动时 CWD 是 `/`（写不进去，只剩一行 log），
 /// 从终端启动时存进了当前目录（下次从桌面进来读不到）。
 fn env_dir(var: &str) -> Option<PathBuf> {
@@ -150,13 +175,45 @@ fn var_dir(value: Option<OsString>) -> Option<PathBuf> {
 mod tests {
     use super::*;
 
-    /// 目录名得还是 `majiang-3d`：改名等于把老玩家的存档当垃圾扔了。
+    /// 目录名是 `paidazi`。
     #[test]
-    fn 目录名没变() {
+    fn 目录名是_paidazi() {
         let Some(dir) = config() else {
             return; // 环境里连家目录都没有：跳过，不当失败
         };
-        assert!(dir.ends_with("majiang-3d"), "配置目录：{}", dir.display());
+        assert!(dir.ends_with(DIR), "配置目录：{}", dir.display());
+    }
+
+    /// 老目录（`majiang-3d`）会被整体搬过来，设置和存档不能因为改名丢掉。
+    #[test]
+    fn 老目录会搬过来() {
+        let base = std::env::temp_dir().join(format!("paidazi-migrate-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join(LEGACY_DIR)).unwrap();
+        std::fs::write(base.join(LEGACY_DIR).join("settings.conf"), b"volume=0.5").unwrap();
+
+        let dir = app_dir(base.clone());
+
+        assert!(dir.ends_with(DIR), "搬到 {}", dir.display());
+        assert_eq!(std::fs::read_to_string(dir.join("settings.conf")).unwrap(), "volume=0.5");
+        assert!(!base.join(LEGACY_DIR).exists(), "老目录应该已经不存在");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// 新目录已经在了就别动它（搬过一次之后不会再搬第二次）。
+    #[test]
+    fn 新目录在就不搬() {
+        let base = std::env::temp_dir().join(format!("paidazi-keep-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join(DIR)).unwrap();
+        std::fs::write(base.join(DIR).join("settings.conf"), b"new").unwrap();
+        std::fs::create_dir_all(base.join(LEGACY_DIR)).unwrap();
+
+        let dir = app_dir(base.clone());
+
+        assert_eq!(std::fs::read_to_string(dir.join("settings.conf")).unwrap(), "new");
+        assert!(base.join(LEGACY_DIR).exists(), "老目录不该被动");
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// 空值 / 相对路径当没设 —— 这一条不守住，存档就又变成"看 CWD 的脸色"。
