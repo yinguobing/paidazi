@@ -2,21 +2,31 @@
 #
 # 这不是全量闸门 —— 本地 `tools/check.sh` 跑的是同一套（外加 release 编译）。
 # CI 的唯一不可替代价值是：干净 checkout、没有我们本机的环境变量和残留产物。
+#
+# 2026-11-28 起也挂在 pull_request 上：仓库公开了，别人的代码要进 main，闸门得在
+# **别人的代码上**跑，而不是等他合进来之后在 main 上跑。
 name: CI
 
 on:
   push:
     branches: [main]
-  # 不挂 pull_request：单人开发，PR 本来就走不到这条闸门。
-  # （原来还写着"挂了只会白烧 private 仓库的额度"—— 仓库 2026-11-28 转公开之后，
-  #   公开仓库的标准 runner 不计分钟数，这条理由不成立了。真开始收 PR 时再挂。）
-  # 手动跑用 workflow_dispatch。
+  # PR 闸门。用 `pull_request` 而**不是** `pull_request_target`：
+  # 前者跑的是合并结果、token 只读、拿不到 secrets —— 陌生人的 PR 进来也只是
+  # "编一遍、跑一遍测试"，不可能碰到仓库里的东西。`pull_request_target` 会给
+  # 写权限和 secrets，对着不可信代码那是事故配方。
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
-# 同一个分支上后一次推送取消前一次：Bevy 一次构建好几分钟，旧的那次没意义
+# 同一个分支上后一次推送取消前一次：Bevy 一次构建好几分钟，旧的那次没意义。
+# PR 的 ref 是 `refs/pull/<号>/merge` —— 每个 PR 天然一个组，不会互相取消。
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
+
+# PR 闸门不需要任何写权限：只读代码、跑测试、报结果
+permissions:
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
