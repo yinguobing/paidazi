@@ -128,3 +128,21 @@ MJ3D_FELT_DIR=$PWD/footage/tex ... ./target/release/paidazi
 - `--target-std` 是目标对比度：发货版 0.08，拍摄版 0.15~0.22。**指数由它解出来**，
   别写死 —— 同一张照片在 4k 上按 1k 的参数跑，出来比 1k 还平。
 - `MJ3D_FELT_DIR` 只换目录，文件名不变（`felt_detail.jpg` / `felt_detail_normal.jpg`）。
+
+## 8. 先冻结，再录
+
+镜 1、镜 2 拍的是"开局的样子"。只要 AI 还在走，牌墙就会一张张被摸走 ——
+录到一半墙就空了。所以这两条默认**把牌局冻住**再来：
+
+```bash
+tools/rec.sh footage/cut/act1-wall.mp4 tools/cam/act1-wall.json
+tools/rec.sh footage/cut/act1-hand.mp4 tools/cam/act1-hand.json "MJ3D_SHOW_ALL_FACES=1"
+```
+
+- 冻结的做法是把 `MJ3D_AI_DELAY_MS` 拉到 600000 —— 一局永远停在第一手。
+- **发牌动画仍然会演**，所以 `WAIT`（默认 8 秒）要留给它演完，不然录到的是半副牌。
+- 反过来，要拍"真的在打"（镜 3、镜 4），用 `LIVE=1`：会加上 `MJ3D_AUTOPLAY=1`
+  并按 `AI_DELAY`（默认 900 ms）走。**注意 `MJ3D_AUTOSTART=1` 不等于开打**，
+  庄家是玩家时牌局会一直等输入。
+- `MJ3D_SHOW_ALL_FACES=1` 只给镜 2 用：把别人的手牌也翻出牌面。手牌的牌面朝
+  桌心，所以相机要放在桌子**对面外侧**（对家是 z ≈ -0.585）往回看。
