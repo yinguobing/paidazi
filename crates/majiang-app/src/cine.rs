@@ -329,9 +329,16 @@ pub fn follow_flyer(
         // 一开始没排掉它，相机就锁死在半空，一帧牌都没跟住。
         (Without<MainCamera>, Without<crate::scene::HandOverlayTile>),
     >,
+    // 牌面那块端面的本地旋转（相对牌身）。牌脸朝哪由它决定，不是根节点的 +z。
+    // 又要 `Without<MainCamera>`：同一条系统里已经有 `&mut Transform` 的相机查询，
+    // 再加一条读 `Transform` 的查询就是 B0001（Bevy 报完错直接 panic，不是退出）。
+    faces: Query<(&ChildOf, &Transform), (With<crate::scene::TileFace>, Without<MainCamera>)>,
     mut offset: Local<Option<Vec3>>,
-    // (跟的是哪张牌, 平滑后的牌面法线, 平滑后的画面上方)
-    mut smooth: Local<Option<(Entity, Vec3, Vec3)>>,
+    // (跟的是哪个座位打的哪张牌, 平滑后的牌面法线, 平滑后的画面上方)
+    //
+    // 用 (座位, 牌) 当身份、**不用实体 id**：弃牌每重建一次，飞牌就是一个新实体，
+    // 拿 id 比对会以为"换了一张牌"从而立刻对齐 —— 交接那一刻就跳一下。
+    mut smooth: Local<Option<((usize, majiang_core::tile::Tile), Vec3, Vec3)>>,
     time: Res<Time>,
 ) {
     let off = *offset.get_or_insert_with(|| {
@@ -381,9 +388,20 @@ pub fn follow_flyer(
     // 牌面永远正对着观众。距离 `MJ3D_FOLLOW_DIST`（默认 0.30 米）。
     let face_mode = std::env::var("MJ3D_FOLLOW_FACE").is_ok_and(|v| v != "0" && !v.is_empty());
     let (pos, up, dist) = if face_mode {
-        // 牌面朝实体本地 +z（见 `scene::spawn_tile` 的注释）
-        let normal = tf.rotation * Vec3::Z;
-        let up = tf.rotation * Vec3::Y;
+        // 牌面朝哪，问那块端面自己 —— 它的本地旋转相对牌身是固定的，
+        // 乘上牌身的世界旋转就得到这一帧的牌面朝向。立着的手牌和躺着的弃牌
+        // 姿态不同，但这条换算对两者都成立。
+        //
+        // 之前直接拿根节点的 `rotation * Z` 当法线：桌上躺着的牌是对的，
+        // 立着的手牌就错到侧面去了（停住那两秒只看见一排牌的侧边）。
+        let face_rot = faces
+            .iter()
+            .find(|(child_of, _)| child_of.parent() == entity)
+            .map(|(_, local)| local.rotation)
+            .unwrap_or(Quat::IDENTITY);
+        let world = tf.rotation * face_rot;
+        let normal = world * Vec3::Z;
+        let up = world * Vec3::Y;
         let dist = std::env::var("MJ3D_FOLLOW_DIST")
             .ok()
             .and_then(|v| v.trim().parse::<f32>().ok())
@@ -417,14 +435,15 @@ pub fn follow_flyer(
             .unwrap_or(0.18);
         let alpha = 1.0 - (-time.delta_secs() / tau).exp();
         // 换了另一张牌就立刻对齐 —— 否则相机会从上一张的位置横穿整张桌子滑过来
+        let key = (want_seat, want_tile);
         let (n_s, up_s) = match smooth.as_ref() {
-            Some((e, n0, u0)) if *e == entity => (
+            Some((k, n0, u0)) if *k == key => (
                 n0.slerp(normal, alpha).normalize(),
                 u0.slerp(up, alpha).normalize(),
             ),
             _ => (normal, up),
         };
-        *smooth = Some((entity, n_s, up_s));
+        *smooth = Some((key, n_s, up_s));
         let fwd = -n_s;
         let up = if fwd.dot(up_s).abs() > 0.99 {
             Vec3::Z

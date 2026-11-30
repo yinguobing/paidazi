@@ -522,6 +522,14 @@ pub struct TileView {
     pub base_rot: Quat,
 }
 
+/// 牌的**牌面**那块端面（`assets.face_mesh`）。
+///
+/// 为什么要有这个标记：跟拍要「始终垂直于牌面」，可牌面朝哪**不是**根节点的本地 +z
+/// —— 立着的手牌、躺着的弃牌、牌墙上的牌，三个姿态各不同。可靠的办法是问这块端面
+/// 自己的朝向：它相对牌身的旋转是固定的（写死在 `spawn_tile` 里），跟姿态无关。
+#[derive(Component)]
+pub struct TileFace;
+
 /// 这张牌"现在该摆在哪"—— 动画系统唯一的出口。
 ///
 /// 以前入场、滑动、倒下、抬牌、高亮全挤在一个系统里（9 个可选组件的查询），
@@ -847,6 +855,7 @@ pub fn spawn_tile(
         // `MJ3D_SHOW_ALL_FACES`：拍片时把别人的手牌也翻出牌面（见 tuning.rs）
         if (spec.face_up || tuning().show_all_faces) && !tuning().no_face {
             let mut face = p.spawn((
+                TileFace,
                 Mesh3d(assets.face_mesh.clone()),
                 MeshMaterial3d(assets.faces[tile.id()].clone()),
                 layers.clone(),
