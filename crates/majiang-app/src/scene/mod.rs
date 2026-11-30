@@ -998,16 +998,24 @@ struct TableMaps {
 
 impl TableMaps {
     fn load(images: &mut Assets<Image>) -> Self {
-        let felt_diffuse = images.add(load_texture(
-            &asset_path("textures/felt_diffuse.jpg"),
-            true,
-            true,
-        ));
-        let felt_normal: Option<Handle<Image>> = Some(images.add(load_texture(
-            &asset_path("textures/felt_normal.jpg"),
-            false,
-            true,
-        )));
+        // 台呢贴图两套：
+        //   `detail`（默认）—— `tools/gen-felt.py` 做的中性细节图：均值不变、
+        //       纤维对比放大 3.8×，法线按同一张高度场重算。原来那套米色照片
+        //       乘绿色 base_color 之后纤维几乎看不见，0.24 米拍下来是一整块纯绿
+        //       （`footage/macro/0.24m-无景深.png`），而台呢在近景里占三分之一画面。
+        //   `photo` —— 原始 Poly Haven 照片，留着对照（`MJ3D_FELT_MAPS=photo`）。
+        let detail = crate::tuning::env_string("MJ3D_FELT_MAPS") != "photo";
+        let (diffuse_name, normal_name) = if detail {
+            (
+                "textures/felt_detail.jpg",
+                "textures/felt_detail_normal.jpg",
+            )
+        } else {
+            ("textures/felt_diffuse.jpg", "textures/felt_normal.jpg")
+        };
+        let felt_diffuse = images.add(load_texture(&asset_path(diffuse_name), true, true));
+        let felt_normal: Option<Handle<Image>> =
+            Some(images.add(load_texture(&asset_path(normal_name), false, true)));
         // 临时诊断开关
         let felt_test: u8 = std::env::var("MJ3D_FELT_TEST")
             .ok()
