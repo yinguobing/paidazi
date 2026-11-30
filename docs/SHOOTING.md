@@ -104,3 +104,27 @@ MJ3D_CAM_PATH=tools/cam/fly.json MJ3D_PIPE=footage/promo/fly.mp4 MJ3D_PIPE_FRAME
 4. 字幕有没有被底部 20% 的 UI 盖住？
 5. 镜头运动有没有一顿一顿（没开运动模糊就会）；
 6. 有没有穿模（镜头钻到牌里面去）—— 一镜到底最怕这个。
+
+## 7. 台呢贴图：两档
+
+发货版是 `assets/textures/felt_detail{,_normal}.jpg`（1024，`tools/gen-felt.py` 生成）。
+它挡不住 0.16 米的特写：1024 铺 0.225 m 只有 0.22 mm/纹素，放大 6 倍就是糊的；
+可把分辨率提上去、对比度照着 0.16 米调，**1.5 米的正常视角又会显得毛**
+（用户 2026-11-30："感觉太毛了"）。同一个材质两头兼顾不了。
+
+所以拍摄另开一档：
+
+```bash
+# 一次性：从 Poly Haven 取 4k（CC0），重新生成，放进 footage/tex/（不进仓库）
+curl -Lo /tmp/fleece.jpg https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/polar_fleece/polar_fleece_diff_4k.jpg
+python3 tools/gen-felt.py --src /tmp/fleece.jpg --target-std 0.22 --normal 0.8 \
+    --out footage/tex/felt_detail.jpg
+
+# 拍摄时指过去
+MJ3D_FELT_DIR=$PWD/footage/tex ... ./target/release/paidazi
+```
+
+- `--src` 要先裁成正方（源图 4096×4069）。
+- `--target-std` 是目标对比度：发货版 0.08，拍摄版 0.15~0.22。**指数由它解出来**，
+  别写死 —— 同一张照片在 4k 上按 1k 的参数跑，出来比 1k 还平。
+- `MJ3D_FELT_DIR` 只换目录，文件名不变（`felt_detail.jpg` / `felt_detail_normal.jpg`）。

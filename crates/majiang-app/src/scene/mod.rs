@@ -1006,16 +1006,27 @@ impl TableMaps {
         //   `photo` —— 原始 Poly Haven 照片，留着对照（`MJ3D_FELT_MAPS=photo`）。
         let detail = crate::tuning::env_string("MJ3D_FELT_MAPS") != "photo";
         let (diffuse_name, normal_name) = if detail {
-            (
-                "textures/felt_detail.jpg",
-                "textures/felt_detail_normal.jpg",
-            )
+            ("felt_detail.jpg", "felt_detail_normal.jpg")
         } else {
-            ("textures/felt_diffuse.jpg", "textures/felt_normal.jpg")
+            ("felt_diffuse.jpg", "felt_normal.jpg")
         };
-        let felt_diffuse = images.add(load_texture(&asset_path(diffuse_name), true, true));
+        // `MJ3D_FELT_DIR=<目录>`：换一个目录去找这两张（同样的文件名）。
+        //
+        // 拍片专用。台呢的发货版是 2048 以内的一张细节图：再高，屏幕上 1.5 米
+        // 看过去就是"毛"（用户 2026-11-30："感觉太毛了"）。可 0.16 米的特写又
+        // 需要 4k 才不糊（1024 铺 0.225 m 只有 0.22 mm/纹素）。同一个材质做不到
+        // 两头兼顾，所以让拍摄那一档去读仓库里没有的 4k 图（`footage/tex/`）。
+        let felt_dir = crate::tuning::env_string("MJ3D_FELT_DIR");
+        let p = |file: &str| {
+            if felt_dir.is_empty() {
+                asset_path(format!("textures/{file}"))
+            } else {
+                std::path::Path::new(&felt_dir).join(file)
+            }
+        };
+        let felt_diffuse = images.add(load_texture(&p(diffuse_name), true, true));
         let felt_normal: Option<Handle<Image>> =
-            Some(images.add(load_texture(&asset_path(normal_name), false, true)));
+            Some(images.add(load_texture(&p(normal_name), false, true)));
         // 临时诊断开关
         let felt_test: u8 = std::env::var("MJ3D_FELT_TEST")
             .ok()
