@@ -438,6 +438,9 @@ pub fn run() {
                 // 演着的时候近景系统整个停手（不然杠一下就把路线打断）
                 (closeup::drive_closeup, closeup::trigger_closeups).run_if(cine::idle),
                 cine::drive_cine,
+                // 跟拍：必须排在 `apply_pose` 之后 —— 它读的是这一帧牌的落位结果，
+                // 读早一帧，镜头就永远比牌慢半拍（拍出来是"追不上"而不是"跟着走"）。
+                cine::follow_flyer.run_if(cine::follows),
                 scene::pano_control,
                 scene::sync_hand_camera,
             )

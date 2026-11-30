@@ -298,6 +298,71 @@ pub fn drive_cine(
     }
 }
 
+/// `MJ3D_CAM_FOLLOW=1` 开着没有。
+pub fn follows() -> bool {
+    std::env::var("MJ3D_CAM_FOLLOW").is_ok_and(|v| v != "0" && !v.is_empty())
+}
+
+/// `MJ3D_CAM_FOLLOW=1`：镜头**跟着正在飞的那张牌**走。
+///
+/// 为什么不是关键帧：宣传片的第三镜要"锚定一张牌，跟着它从手牌飞到桌面，
+/// 牌在画面里的位置不动"。牌什么时候飞、飞多快、飞到哪，是牌局决定的 ——
+/// 写死的时间轴对不上，只能让镜头去追目标。
+///
+/// 做法：找到此刻正在做入场动画的牌（带 `Appear` 且进度在 [delay, delay+dur)），
+/// 把相机放到"牌的固定偏移"上，看向牌本身。偏移由 `MJ3D_FOLLOW_OFF` 给
+/// （默认 `0,0.20,0.16`：牌的上方偏后，才看得见牌面和落点）。
+///
+/// 牌在世界里的位置直接读 `Transform` —— 桌面上的牌都是根实体，没挂父节点。
+#[allow(clippy::type_complexity)]
+pub fn follow_flyer(
+    mut cam: Query<(&mut Transform, &mut Projection, Option<&mut DepthOfField>), With<MainCamera>>,
+    // `Without<MainCamera>`：同一条系统里既读相机（&mut Transform）又读牌（&Transform），
+    // 不加互斥过滤 Bevy 会报 B0001 并当场崩掉（2026-11-30 踩过：录了十分钟一帧没出）。
+    tiles: Query<
+        (&Transform, &crate::motion::Appear),
+        // 手牌层那排贴片也一直在做入场动画，但它在 y≈1.5 的半空里 ——
+        // 一开始没排掉它，相机就锁死在半空，一帧牌都没跟住。
+        (Without<MainCamera>, Without<crate::scene::HandOverlayTile>),
+    >,
+    mut offset: Local<Option<Vec3>>,
+) {
+    let off = *offset.get_or_insert_with(|| {
+        let raw = std::env::var("MJ3D_FOLLOW_OFF").unwrap_or_else(|_| "0,0.20,0.16".into());
+        let v: Vec<f32> = raw
+            .split(',')
+            .filter_map(|n| n.trim().parse::<f32>().ok())
+            .collect();
+        if v.len() == 3 {
+            Vec3::new(v[0], v[1], v[2])
+        } else {
+            Vec3::new(0.0, 0.20, 0.16)
+        }
+    });
+    // 正在飞的那张牌：进度落在动画窗口里
+    let flying = tiles.iter().find(|(tf, ap)| {
+        ap.elapsed >= ap.delay
+            && ap.elapsed < ap.delay + ap.dur
+            && !tf.translation.is_nan()
+            && ap.dur > 0.0
+    });
+    let Some((tf, _)) = flying else {
+        return;
+    };
+    let target = tf.translation;
+    let Ok((mut cam_tf, mut proj, dof)) = cam.single_mut() else {
+        return;
+    };
+    *cam_tf = Transform::from_translation(target + off).looking_at(target, Vec3::Y);
+    if let Projection::Perspective(p) = &mut *proj {
+        p.near = 0.01;
+        p.far = 200.0;
+    }
+    if let Some(mut d) = dof {
+        d.focal_distance = off.length().max(0.02);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
