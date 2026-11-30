@@ -121,10 +121,15 @@ def main() -> None:
         args.out, quality=94
     )
 
-    # 法线：同一张细节图当高度场。斜率 × 强度，然后归一化到单位向量。
-    height = boosted - 1.0
+    # 法线：先用**平滑过的**高度场求斜率。
+    #
+    # 第一版直接在原始高频上 `np.gradient`，于是每一个像素的斜率都由相邻两个像素
+    # 的**噪点差**决定 —— 出来是彩虹色的胡椒盐（`/tmp/detail-zoom.png` 右半边），
+    # 打上光就是砂纸。纤维是"成簇"的，斜率必须在簇的尺度上算：
+    # 先按 2 px 平滑，再把斜率系数从 24 压到 6，出来的才是起伏不是噪声。
+    height = blur(boosted, 2.0)
     gy, gx = np.gradient(height)
-    k = args.normal * 24.0  # 1k 贴图上"一个像素的高度差"要放大多少才是真斜率
+    k = args.normal * 6.0
     nx, ny, nz = -gx * k, -gy * k, np.ones_like(height)
     ln = np.sqrt(nx * nx + ny * ny + nz * nz)
     rgb = np.stack([nx / ln, ny / ln, nz / ln], axis=-1)
