@@ -514,10 +514,6 @@ pub fn run() {
             // 顶视过渡里手牌往外滑：得赶在 `apply_pose` 之前把 `Pose.shift` 写进去
             scene::peek_hand_exit,
             motion::apply_pose,
-            // 跟拍必须排在 `apply_pose` **之后**：它读的是这一帧牌的落位结果。
-            // 挂在前一条链里的话读的是上一帧的位置 —— 60fps 下一张飞牌每帧走几厘米，
-            // 拍出来牌会一直偏在画面一边（2026-11-30 实测：牌在框里飘，不在中心）。
-            cine::follow_flyer.run_if(cine::follows),
         )
             .chain()
             .after(audio::play_event_sounds)
@@ -536,6 +532,13 @@ pub fn run() {
             .after(mechanism::sync_plates)
             .after(motion::sync_marker_visibility),
     );
+
+    // 跟拍相机是**最终裁判**：它要在所有写主相机的系统之后跑。
+    //
+    // 放在 `Update` 里试过两次，都是"日志说跟拍开始了、画面还停在俯视" ——
+    // `Update` 里写主相机的不止一个（游戏机位、近景推镜），谁最后写谁说了算，
+    // 而那个顺序是隐式的。`PostUpdate` 是 Bevy 留给"这一帧最终的变换"的位置。
+    app.add_systems(PostUpdate, cine::follow_flyer.run_if(cine::follows));
 
     if let Some(shot) = shot_from_env() {
         app.insert_resource(shot)

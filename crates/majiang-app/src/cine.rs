@@ -314,7 +314,7 @@ pub fn follows() -> bool {
 /// （默认 `0,0.20,0.16`：牌的上方偏后，才看得见牌面和落点）。
 ///
 /// 牌在世界里的位置直接读 `Transform` —— 桌面上的牌都是根实体，没挂父节点。
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn follow_flyer(
     table: Option<Res<crate::play::Table>>,
     mut cam: Query<(&mut Transform, &mut Projection, Option<&mut DepthOfField>), With<MainCamera>>,
@@ -340,6 +340,11 @@ pub fn follow_flyer(
     // 拿 id 比对会以为"换了一张牌"从而立刻对齐 —— 交接那一刻就跳一下。
     mut smooth: Local<Option<((usize, majiang_core::tile::Tile), Vec3, Vec3)>>,
     time: Res<Time>,
+    // 跟拍起止的时间线：剪片的时候按日志切，不靠肉眼找窗口
+    mut clock: Local<f32>,
+    mut was_on: Local<bool>,
+    // 落地之后继续看一会儿：(最后一帧的相机姿态, 还剩几秒)
+    mut tail: Local<Option<(Transform, f32)>>,
 ) {
     let off = *offset.get_or_insert_with(|| {
         let raw = std::env::var("MJ3D_FOLLOW_OFF").unwrap_or_else(|_| "0,0.20,0.16".into());
@@ -370,11 +375,37 @@ pub fn follow_flyer(
             && ap.dur > 0.0
             && view.seat == Some(want_seat)
             && view.tile == want_tile
+            // **落点必须在牌河里**。碰/杠也会把"刚打出的那张牌"从牌河飞到家门口，
+            // 那张的座位和牌面同样对得上 —— 只按 (座位, 牌) 认，会跟着一张被碰走的牌
+            // 飞到副露带去（2026-11-30 实测：日志说"跟拍开始"，画面却停在俯视）。
+            // 牌河在牌墙以内（径 < 0.25），副露带在墙外（径 ≈ 0.30）。
+            && view.base.x.abs() < 0.25
+            && view.base.z.abs() < 0.25
             && !tf.translation.is_nan()
     });
+    *clock += time.delta_secs();
     let Some((entity, tf, _, _)) = flying else {
+        if *was_on {
+            info!("跟拍 结束 {:.2}s", *clock);
+            *was_on = false;
+        }
+        // **落地后停一会儿**：牌一落，`Appear` 就结束，跟拍系统这一帧就交还镜头 ——
+        // 画面立刻跳回俯视机位，最后落定那一下根本看不到。
+        // 这里把最后的姿态再顶住 `MJ3D_FOLLOW_TAIL` 秒（默认 1.2）。
+        if let Some((pose, left)) = tail.as_mut()
+            && *left > 0.0
+        {
+            *left -= time.delta_secs();
+            if let Ok((mut cam_tf, _, _)) = cam.single_mut() {
+                *cam_tf = *pose;
+            }
+        }
         return;
     };
+    if !*was_on {
+        info!("跟拍 开始 {:.2}s", *clock);
+        *was_on = true;
+    }
     let target = tf.translation;
     let Ok((mut cam_tf, mut proj, dof)) = cam.single_mut() else {
         return;
@@ -455,6 +486,11 @@ pub fn follow_flyer(
         (target + off, Vec3::Y, off.length())
     };
     *cam_tf = Transform::from_translation(pos).looking_at(target, up);
+    let tail_secs: f32 = std::env::var("MJ3D_FOLLOW_TAIL")
+        .ok()
+        .and_then(|v| v.trim().parse::<f32>().ok())
+        .unwrap_or(1.2);
+    *tail = Some((*cam_tf, tail_secs));
     if let Projection::Perspective(p) = &mut *proj {
         p.near = 0.01;
         p.far = 200.0;
