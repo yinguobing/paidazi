@@ -319,12 +319,20 @@ pub fn follow_flyer(
     table: Option<Res<crate::play::Table>>,
     mut cam: Query<(&mut Transform, &mut Projection, Option<&mut DepthOfField>), With<MainCamera>>,
     tiles: Query<
-        (&Transform, &crate::motion::Appear, &crate::scene::TileView),
+        (
+            Entity,
+            &Transform,
+            &crate::motion::Appear,
+            &crate::scene::TileView,
+        ),
         // 手牌层那排贴片也一直在做入场动画，但它在 y≈1.5 的半空里 ——
         // 一开始没排掉它，相机就锁死在半空，一帧牌都没跟住。
         (Without<MainCamera>, Without<crate::scene::HandOverlayTile>),
     >,
     mut offset: Local<Option<Vec3>>,
+    // (跟的是哪张牌, 平滑后的牌面法线, 平滑后的画面上方)
+    mut smooth: Local<Option<(Entity, Vec3, Vec3)>>,
+    time: Res<Time>,
 ) {
     let off = *offset.get_or_insert_with(|| {
         let raw = std::env::var("MJ3D_FOLLOW_OFF").unwrap_or_else(|_| "0,0.20,0.16".into());
@@ -348,7 +356,7 @@ pub fn follow_flyer(
     let Some((want_seat, want_tile)) = want else {
         return;
     };
-    let flying = tiles.iter().find(|(tf, ap, view)| {
+    let flying = tiles.iter().find(|(_, tf, ap, view)| {
         // 注意**不要求** `elapsed >= delay`：`MJ3D_DISCARD_HOLD` 让牌先在手牌位子上
         // 停两秒，那两秒正是"还没起飞的那一下"，镜头得提前锁上去。
         ap.elapsed < ap.delay + ap.dur
@@ -357,7 +365,7 @@ pub fn follow_flyer(
             && view.tile == want_tile
             && !tf.translation.is_nan()
     });
-    let Some((tf, _, _)) = flying else {
+    let Some((entity, tf, _, _)) = flying else {
         return;
     };
     let target = tf.translation;
@@ -398,13 +406,32 @@ pub fn follow_flyer(
         } else {
             up
         };
-        let fwd = -normal;
-        let up = if fwd.dot(up).abs() > 0.99 {
+        // **交接保护**：起飞那一两秒里牌的朝向变化最快，相机如果立刻跟着转，
+        // 看上去就是"跳切"（停住时在牌的正前方，一飞就绕着牌甩大半圈）。
+        // 这里把法线和画面上方都做时间平滑：视线仍然每帧对准牌心（牌不会偏），
+        // 只是"从哪个侧面看"慢慢过渡过去。时间常数 `MJ3D_FOLLOW_TAU`（默认 0.18 s）。
+        let tau: f32 = std::env::var("MJ3D_FOLLOW_TAU")
+            .ok()
+            .and_then(|v| v.trim().parse::<f32>().ok())
+            .filter(|v| *v > 0.001)
+            .unwrap_or(0.18);
+        let alpha = 1.0 - (-time.delta_secs() / tau).exp();
+        // 换了另一张牌就立刻对齐 —— 否则相机会从上一张的位置横穿整张桌子滑过来
+        let (n_s, up_s) = match smooth.as_ref() {
+            Some((e, n0, u0)) if *e == entity => (
+                n0.slerp(normal, alpha).normalize(),
+                u0.slerp(up, alpha).normalize(),
+            ),
+            _ => (normal, up),
+        };
+        *smooth = Some((entity, n_s, up_s));
+        let fwd = -n_s;
+        let up = if fwd.dot(up_s).abs() > 0.99 {
             Vec3::Z
         } else {
-            up
+            up_s
         };
-        (target + normal * dist, up, dist)
+        (target + n_s * dist, up, dist)
     } else {
         (target + off, Vec3::Y, off.length())
     };
