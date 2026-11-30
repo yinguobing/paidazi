@@ -216,6 +216,14 @@ pub fn buttons_for(table: &Table, gate: &crate::flow::BoardGate) -> Vec<BarButto
         Some(Pending::Claim {
             seat: 0, options, ..
         }) => {
+            // 打牌那一家还在演（牌没落地 / 手牌没补完位）：响应先不出来。
+            //
+            // 以前一开响应窗口就把四颗按钮摆上，手快的人 0.2 秒就点下去 ——
+            // 正好在人家补位滑到一半的时候把牌全删了重摆。等落定了再给，
+            // 也就晚 0.2 秒，看着更像真的牌桌（牌落地，才有人伸手）。
+            if !table.claims_ready {
+                return out;
+            }
             if options.win {
                 out.push(BarButton {
                     action: ButtonAction::Hu,
@@ -246,6 +254,17 @@ pub fn buttons_for(table: &Table, gate: &crate::flow::BoardGate) -> Vec<BarButto
 
 /// 把按钮动作交给牌局。界面点击和测试都走这里。
 pub fn resolve(table: &mut Table, action: ButtonAction) -> Result<(), String> {
+    // 打牌那一家还没演完：响应动作先不认（按钮这时候本来就不该在，
+    // 这一句兜的是"上一帧的按钮"和以后新加的入口）。
+    if !table.claims_ready
+        && matches!(table.game.pending, Some(Pending::Claim { .. }))
+        && matches!(
+            action,
+            ButtonAction::Hu | ButtonAction::Pong | ButtonAction::Kong | ButtonAction::Pass
+        )
+    {
+        return Ok(());
+    }
     match action {
         ButtonAction::Declare => {
             // 不是引擎动作，只是开/关"下一张点牌用来报听"的模式
@@ -1354,6 +1373,44 @@ mod tests {
         assert_eq!(
             labels(&buttons_for(&t, &crate::flow::BoardGate::open())),
             vec!["胡", "碰", "过"]
+        );
+    }
+
+    /// 打牌那一家还没演完（牌没落地 / 手牌没补完位）：响应按钮先不出来。
+    ///
+    /// 用户 2026-11-30："弃牌动画会被打断，例如碰，杠，听。" 手快的人在
+    /// 0.2 秒内点下"碰"，正好把人家补位滑到一半的 13 张牌全删了重摆。
+    #[test]
+    fn 打牌那家没演完就先不出响应按钮() {
+        let mut t = table();
+        t.game.pending = Some(Pending::Claim {
+            seat: 0,
+            from: 1,
+            tile: Tile::new(9),
+            rob_kong: false,
+            options: ClaimOptions {
+                win: false,
+                pong: true,
+                kong: false,
+            },
+        });
+        t.claims_ready = false;
+        assert!(
+            labels(&buttons_for(&t, &crate::flow::BoardGate::open())).is_empty(),
+            "还没落定就不该给按钮"
+        );
+        // 真点到了也不认（上一帧的按钮 / 键盘入口）
+        resolve(&mut t, ButtonAction::Pong).expect("闸关着也不该报错");
+        assert!(
+            matches!(t.game.pending, Some(Pending::Claim { .. })),
+            "闸关着的时候按「碰」不能落子"
+        );
+
+        // 演完了：按钮回来，按下去才是真的碰
+        t.claims_ready = true;
+        assert_eq!(
+            labels(&buttons_for(&t, &crate::flow::BoardGate::open())),
+            vec!["碰", "过"]
         );
     }
 

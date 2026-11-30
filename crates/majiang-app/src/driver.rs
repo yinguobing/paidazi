@@ -350,6 +350,15 @@ pub fn ai_driver(
     if !table.ai_timer.is_finished() {
         return;
     }
+    // **打牌那一家还在演，响应就先不落子。**
+    //
+    // 响应的下限是 0.35 s，可人家那张牌飞进牌河要 0.26 s、手牌补位还要再滑
+    // 0.26 s；重建是"全删重摆"，这一下按下去就把还没演完的动画当场删掉，
+    // 牌直接跳到终点（用户 2026-11-30 报的"弃牌动画会被打断"）。
+    // 只要不动 `pace_action`，等闸开了下一帧照样落子 —— 不是丢掉这一手。
+    if matches!(table.game.pending, Some(Pending::Claim { .. })) && !table.claims_ready {
+        return;
+    }
     let Some(action) = table.pace_action.take() else {
         return;
     };

@@ -163,6 +163,12 @@ pub struct Table {
     /// 加载界面还扣着：谁都不许动。3D 那一两秒黑屏期间，牌局已经建好了，
     /// 这时候让 AI 出牌会把发牌动画的牌局搅乱（等发牌时牌已经打出去了）
     pub hold: bool,
+    /// 打牌那一家这一手演完了没有（见 `motion::claim_gate`）。
+    ///
+    /// 响应窗口在"打牌"那一步就开了，可打牌牵连的动画（牌飞进牌河、
+    /// 手牌补位）比 AI 的响应下限长。重建是"全删重摆"，所以谁先落子，
+    /// 谁的动画就当场被掐断 —— 这一位就是"等牌落定再响应"的那道闸。
+    pub claims_ready: bool,
 }
 
 impl Table {
@@ -193,6 +199,7 @@ impl Table {
             deal: None,
             dice_toss: None,
             hold,
+            claims_ready: true,
         }
     }
 

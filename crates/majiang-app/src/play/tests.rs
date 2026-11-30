@@ -1186,6 +1186,73 @@ fn 掉帧不会吃掉ai的思考时间() {
     );
 }
 
+/// 打牌那一家还在演（牌没落地 / 手牌没补完位）时，响应先等着。
+///
+/// 用户 2026-11-30："弃牌动画会被打断，例如碰，杠，听。"
+/// 响应的下限是 0.35 s，可打牌那一下牵连的动画（牌飞 0.26 s + 手牌补位
+/// 0.26 s 延迟 + 0.26 s 滑动）比它长；一落子重建就把没演完的动画删掉重摆。
+#[test]
+fn 打牌那家没演完时响应先等着() {
+    use bevy::ecs::system::RunSystemOnce;
+
+    let seats = seats();
+    let mut game = Game::new(Rules::shanxi(), 7, seats, 0);
+    game.start();
+    // 造一个"座位 1 能碰"的响应窗口（挑一张他手里真有两张的牌）
+    let tile = (0..34)
+        .map(Tile::new)
+        .find(|t| game.players[1].hand[t.id()] >= 2)
+        .expect("开局总该有一对");
+    game.phase = Phase::Claim;
+    game.pending = Some(Pending::Claim {
+        seat: 1,
+        from: 0,
+        tile,
+        rob_kong: false,
+        options: majiang_core::engine::ClaimOptions {
+            win: false,
+            pong: true,
+            kong: false,
+        },
+    });
+    let mut table = Table::new(game, false, false);
+    table.ai_base_ms = 1000.0;
+    table.claims_ready = false;
+
+    let mut world = World::new();
+    world.insert_resource(crate::flow::BoardGate::open());
+    world.insert_resource(Time::<()>::default());
+    world.insert_resource(AudioClock::default());
+    world.insert_resource(Prefs::default());
+    world.insert_resource(table);
+
+    // 等 2 秒（远超过 0.35 s 的响应下限）：动作早算好了，但闸还关着
+    let before = world.resource::<Table>().game.log.len();
+    for _ in 0..40 {
+        world
+            .resource_mut::<Time<()>>()
+            .advance_by(std::time::Duration::from_millis(50));
+        world.run_system_once(ai_driver).unwrap();
+    }
+    assert_eq!(
+        world.resource::<Table>().game.log.len(),
+        before,
+        "闸关着的时候不该落子（落了就把人家的动画删了）"
+    );
+    assert!(
+        world.resource::<Table>().pace_action.is_some(),
+        "这一手并没有丢：动作算好了在等闸开"
+    );
+
+    // 牌落定：下一帧就落子
+    world.resource_mut::<Table>().claims_ready = true;
+    world.run_system_once(ai_driver).unwrap();
+    assert!(
+        world.resource::<Table>().game.log.len() > before,
+        "闸开了就该落子"
+    );
+}
+
 /// 声音也有时长：念牌念 0.5 s，下一家就不能在 0.2 s 时动手。
 #[test]
 fn 说话不再当拍子_只在刚开口时让一下() {

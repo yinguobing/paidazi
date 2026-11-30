@@ -393,6 +393,9 @@ pub fn run() {
                 motion::tick_wall_taken,
                 motion::celebrate,
                 motion::update_sparks,
+                // 打牌那一家还在演（牌没落地 / 手牌没补完位）：响应先等着。
+                // 必须在 `ai_driver` 前面 —— 它是"落子"的那只手。
+                motion::claim_gate,
                 driver::ai_driver,
                 mechanism::sync_plates,
                 mechanism::plate_interaction,

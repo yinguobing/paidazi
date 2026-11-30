@@ -1025,6 +1025,57 @@ pub fn sync_marker_visibility(
 /// 重建时要收掉的东西：桌上所有的牌 + 最新弃牌那支箭头。
 type RebuildableQuery<'w, 's> = Query<'w, 's, Entity, Or<(With<TileView>, With<DiscardMarker>)>>;
 
+/// 滑动是不是还没演完（跟 `Appear` 一样，演完也不摘组件，只能看时间）。
+fn still_sliding(slide: &Slide) -> bool {
+    slide.elapsed < slide.delay + slide.dur
+}
+
+/// 打牌那一家这一手演完了没有 —— 没演完就不许碰/杠/胡/过。
+///
+/// 引擎在"打牌"那一步就把响应窗口开了（`open_claims`），而 AI 的响应下限只有
+/// 0.35 s（`pacing::min_think`）。可打牌牵连的动画比它长：那张牌飞进牌河要
+/// `DISCARD_FLY`（0.26 s），打牌那家 13 张手牌的补位还要 0.26 s 延迟 + 0.26 s
+/// 滑动。重建又是"全删重摆"，所以碰一落子，补位演到一半就被删掉重摆，整排牌
+/// 直接跳到终点（用户 2026-11-30："弃牌动画会被打断，例如碰，杠，听"）。
+///
+/// 判据不抄常数，直接问牌身上的动画：最新那张弃牌的 `Appear` 还在飞、
+/// 或者打牌那家手里还有 `Slide` 在滑，就算没落定。
+///
+/// 问不到东西（没有弃牌、箭头被收掉）就算落定 —— 宁可早一拍，
+/// 也别把响应窗口钉死。
+pub fn claim_gate(
+    mut table: ResMut<Table>,
+    markers: Query<&DiscardMarker>,
+    tiles: Query<(&TileView, Option<&Appear>, Option<&Slide>)>,
+    mut last: Local<Option<bool>>,
+) {
+    let Some((seat, _)) = table.game.last_discard else {
+        table.claims_ready = true;
+        *last = Some(true);
+        return;
+    };
+    // 最新那张弃牌自己还在飞？（`DiscardMarker` 指着它，见 `sync_marker_visibility`）
+    let landing = markers.iter().any(|m| {
+        tiles
+            .get(m.tile)
+            .is_ok_and(|(_, appear, _)| appear.is_some_and(still_flying))
+    });
+    // 打牌那家手里还在补位？
+    let tidying = tiles
+        .iter()
+        .any(|(view, _, slide)| view.seat == Some(seat) && slide.is_some_and(still_sliding));
+    let ready = !(landing || tidying);
+    if tuning().trace && *last != Some(ready) {
+        info!(
+            "响应闸：{}（打牌那家 座位{seat} 的牌{}落定）",
+            if ready { "开" } else { "关" },
+            if ready { "已" } else { "还没" }
+        );
+    }
+    *last = Some(ready);
+    table.claims_ready = ready;
+}
+
 /// 诊断用：一张牌身上可能挂着的三种"还在动"的动画（都没有 = 静止）。
 type EntryAnimsQuery<'w, 's> = Query<
     'w,
@@ -1535,6 +1586,82 @@ mod marker_tests {
         let (kind, span, _) = unfinished(None, None, Some(&fall)).unwrap();
         assert_eq!(kind, "倒下");
         assert!((span - 0.30).abs() < 1e-6);
+    }
+
+    /// 打牌那一家还没演完 → 响应闸关着；牌落地、手牌补完位 → 闸开。
+    #[test]
+    fn 响应等打牌那一家演完() {
+        use bevy::ecs::system::RunSystemOnce;
+        use majiang_core::engine::Game;
+        use majiang_core::rules::Rules;
+
+        let game = Game::new(Rules::shanxi(), 7, crate::play::seats(), 0);
+        let mut table = Table::new(game, false, false);
+        // 座位 2 刚打出一张，响应窗口开着
+        table.game.last_discard = Some((2, Tile::new(0)));
+        let mut world = World::new();
+        world.insert_resource(table);
+
+        let view = || TileView {
+            tile: Tile::new(0),
+            face_up: true,
+            seat: Some(2),
+            base: Vec3::ZERO,
+            base_rot: Quat::IDENTITY,
+        };
+        // 最新那张弃牌还在飞
+        let discard = world
+            .spawn((
+                view(),
+                Appear {
+                    offset: Vec3::ZERO,
+                    from_rot: None,
+                    arc: 0.0,
+                    delay: 0.0,
+                    dur: layout::DISCARD_FLY,
+                    elapsed: 0.10,
+                    hold_visible: false,
+                },
+            ))
+            .id();
+        world.spawn(DiscardMarker { tile: discard });
+        world.run_system_once(claim_gate).unwrap();
+        assert!(
+            !world.resource::<Table>().claims_ready,
+            "牌还在飞，不该放行碰/杠"
+        );
+
+        // 落地了：全程 0.26 s
+        world.get_mut::<Appear>(discard).unwrap().elapsed = layout::DISCARD_FLY;
+        world.run_system_once(claim_gate).unwrap();
+        assert!(
+            world.resource::<Table>().claims_ready,
+            "牌落地了就该放行（后面没有别的动画）"
+        );
+
+        // 打牌那家还在补位：0.26 s 延迟 + 0.26 s 滑动
+        let hand = world
+            .spawn((
+                view(),
+                Slide {
+                    from: Vec3::ZERO,
+                    arc: 0.0,
+                    delay: layout::DISCARD_FLY,
+                    dur: HAND_SLIDE_MS / 1000.0,
+                    elapsed: 0.10,
+                },
+            ))
+            .id();
+        world.run_system_once(claim_gate).unwrap();
+        assert!(
+            !world.resource::<Table>().claims_ready,
+            "手牌补位没滑完，不该放行碰/杠"
+        );
+
+        // 补完位
+        world.get_mut::<Slide>(hand).unwrap().elapsed = 0.60;
+        world.run_system_once(claim_gate).unwrap();
+        assert!(world.resource::<Table>().claims_ready, "演完了就该放行");
     }
 
     /// 牌还在飞 → 箭头藏着；牌落地 → 箭头露出来。
