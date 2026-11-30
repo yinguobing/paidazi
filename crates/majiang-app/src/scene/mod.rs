@@ -7,6 +7,7 @@
 //! 立起来面向玩家 = 不转；躺下朝上 = 绕 x 轴转 -90°；背朝上 = 绕 x 轴转 +90°。
 
 mod camera;
+mod hall;
 mod light;
 mod mesh;
 
@@ -928,6 +929,7 @@ pub fn setup_table_scene(
         &mut commands,
         &mut meshes,
         &mut materials,
+        &mut images,
         &asset_server,
         &pano,
         &assets,
@@ -1061,6 +1063,7 @@ fn spawn_room(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
+    images: &mut Assets<Image>,
     asset_server: &AssetServer,
     pano: &PanoRig,
     assets: &TileAssets,
@@ -1080,13 +1083,22 @@ fn spawn_room(
     commands.spawn((
         Mesh3d(meshes.add(Plane3d::default().mesh().size(24.0, 24.0))),
         MeshMaterial3d(materials.add(StandardMaterial {
-            base_color_texture: Some(asset_server.load("textures/night_paving.jpg")),
+            // 注意：这里必须走 `load_texture(.., repeat = true)`，**不能用** `asset_server.load`。
+            // AssetServer 的默认采样是 ClampToEdge，而下面的 uv_transform 乘了 8 ——
+            // UV 一出门就被夹到贴图边上，整块地于是只是"边缘那一行像素"拉大，
+            // 看着是一片纯色的地板（2026-11-30 卡在这里很久：砖也这样，只是砖的边缘
+            // 本身有条纹，像模像样地骗过去了）。
+            base_color_texture: Some(images.add(load_texture(
+                &asset_path("textures/floor_planks.jpg"),
+                true,
+                true,
+            ))),
             // 贴图就是青砖的 albedo（均值 ≈ 0.32），**不要再乘一层暗色**：
             // 原来乘了 0.52，加上贴图本身是压暗版，地面在画面上几乎是纯黑，
             // 玩家只看到"一块暗背景"，看不出是砖。夜色交给灯和雾。
             base_color: Color::srgb(0.96, 0.98, 1.0),
-            // 一张贴图铺 4 m，24 m 就重复 6 次
-            uv_transform: Affine2::from_scale(Vec2::splat(6.0)),
+            // 木地板：一张贴图铺 3 m（板宽约 15 cm），24 m 重复 8 次
+            uv_transform: Affine2::from_scale(Vec2::splat(8.0)),
             perceptual_roughness: 0.93,
             reflectance: 0.18,
             ..default()
@@ -1097,6 +1109,12 @@ fn spawn_room(
         NotShadowCaster,
         GroundPlane,
     ));
+
+    // 四壁：四面都是壁画的殿。
+    //
+    // 没有它的时候，地面之外就是黑的 —— 镜头一低，画面上半截全是虚空。
+    // 见 `scene/hall.rs` 的模块注释（为什么是壁画、为什么不做天花板）。
+    hall::spawn(commands, meshes, materials, asset_server);
 
     // 桌下的团花地毯（`MJ3D_FLOOR_CARPET=1`）：
     // 2.4 m 见方一张铺开（不重复 —— 图案是团花，铺开会破），桌子 0.9 m 坐在正中。
