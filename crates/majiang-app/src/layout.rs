@@ -516,8 +516,22 @@ fn layout_hands(
         // 而下一家的手牌已经要腾出摸牌的位置了。真实牌桌上顺序是反的 ——
         // 上家的牌先落地、停一下，下家才摸，摸了才腾位置。所以让位得等
         // `draw_pause`（跟摸牌入场用的是同一个数，见 `draw_pause`）。
-        let slide_delay = if separate && !deal_active && !cfg.fast_forward {
-            draw_pause(game, cfg)
+        // 这一家刚打出去一张吗？（打完之后手牌回到 13 张，`separate` 为假）
+        //
+        // 真牌桌上的顺序是：牌**离手 → 飞到牌河 → 落下**，然后手里才把那条缝补上。
+        // 引擎这边是"打完立刻重建"，重建时手牌已经按 13 张摆好了 —— 于是牌还在
+        // 半空飞着，手里那条缝已经合上（用户 2026-11-30 报的现象；正常速度下
+        // 只是一闪，把飞行放慢 8 倍去跟拍时非常明显）。
+        // 所以补位要等弃牌落地：`DISCARD_FLY` 是它的飞行时长。
+        let just_discarded = game.last_discard.map(|(s, _)| s == seat).unwrap_or(false);
+        let slide_delay = if !deal_active && !cfg.fast_forward {
+            if separate {
+                draw_pause(game, cfg)
+            } else if just_discarded {
+                DISCARD_FLY
+            } else {
+                0.0
+            }
         } else {
             0.0
         };
@@ -2289,11 +2303,16 @@ mod tests {
             "下家让位必须跟摸牌同时出发，实际 {next:?}"
         );
 
+        // 打牌那家自己的补位：**等那张牌飞出去**再合缝。
+        //
+        // 原来这条断言写的是"立刻重排"，理由是"牌已经离手了"。可用户 2026-11-30
+        // 从特写里看出来的正是它的反面：牌还在半空飞，手里那条缝已经合上了。
+        // 正常速度下只是一闪，把飞行放慢 8 倍跟拍时非常明显。
         let mine = slide_delays(0);
         assert!(!mine.is_empty(), "打牌那家剩下的手牌要重排");
         assert!(
-            mine.iter().all(|d| d.abs() < 1e-6),
-            "自己打牌后的重排是立刻的（牌已经在手上飞出去了），实际 {mine:?}"
+            mine.iter().all(|d| (*d - DISCARD_FLY).abs() < 1e-6),
+            "自己打牌后的补位要等弃牌落地（{DISCARD_FLY} s），实际 {mine:?}"
         );
 
         // 整条时间轴：弃牌 0.000 → 0.260 落地；让位和摸牌都在 0.430 起步。
