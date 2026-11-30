@@ -844,7 +844,8 @@ pub fn spawn_tile(
         if !casts_shadow {
             back_cap.insert(NotShadowCaster);
         }
-        if spec.face_up && !tuning().no_face {
+        // `MJ3D_SHOW_ALL_FACES`：拍片时把别人的手牌也翻出牌面（见 tuning.rs）
+        if (spec.face_up || tuning().show_all_faces) && !tuning().no_face {
             let mut face = p.spawn((
                 Mesh3d(assets.face_mesh.clone()),
                 MeshMaterial3d(assets.faces[tile.id()].clone()),

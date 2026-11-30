@@ -18,6 +18,9 @@ LOOK="${3:?看向坐标}"
 FOV="${4:-40}"
 FSTOP="${5:-8}"
 FRAMES="${FRAMES:-600}"
+# `MJ3D_FAST=1` 会连 AI 的思考一起跳过 —— 牌局在开拍前就打完了，牌墙被摸空。
+# 定机位时人不动更好看，所以默认把 AI 的基准时长拉到很大（等于冻住），
+# 要拍"真的在打"的镜头就 AI=600 tools/peek.sh ...
 
 json() { echo "$1" | tr ',' ' ' | awk '{printf "[%.4f, %.4f, %.4f]", $1, $2, $3}'; }
 
@@ -33,7 +36,7 @@ EOF
 
 DIR="$(mktemp -d)"
 env XDG_CONFIG_HOME="$DIR" \
-    MJ3D_REC=1 MJ3D_FAST=1 MJ3D_SEED=49 MJ3D_AUTOSTART=1 \
+    MJ3D_REC=1 MJ3D_SEED=49 MJ3D_AUTOSTART=1 MJ3D_AI_DELAY_MS=${AI:-600000} \
     MJ3D_WINDOW=1920x1080 MJ3D_FPS_CAP=60 \
     MJ3D_CINE=1 MJ3D_CAM_PATH="$CAT" MJ3D_CAM_AT=0 \
     MJ3D_DOF_STOP="$FSTOP" MJ3D_HAND_LAYER=0 \

@@ -182,6 +182,12 @@ pub struct Tuning {
     /// 这些东西的可见性每帧都会被设回来，所以开关的实现是一条跑在那些系统
     /// **之后**的系统（见 `mechanism::hide_props`）。
     pub no_props: bool,
+    /// `MJ3D_SHOW_ALL_FACES=1`：把**所有人的手牌都翻成牌面朝外**。只给拍片用。
+    ///
+    /// 平时 AI 的手牌只画牌背（`face_up` 由视图决定）—— 玩家不该看见别人的牌。
+    /// 可宣传片要拍「平视某一位的手牌、沿着牌面横移」，那得看得见牌面。这个开关
+    /// 只影响画哪块端面，不改任何规则，也不影响电脑怎么打。
+    pub show_all_faces: bool,
     /// `MJ3D_WIND_FRAME=0`：关掉"庄家用圆角框标出来"，退回旧的"庄家用金色"。
     /// 只给对照截图用 —— 平时都开。
     pub wind_frame: bool,
@@ -275,6 +281,7 @@ impl Default for Tuning {
             fullscreen: false,
             hand_tenpai: false,
             rec: false,
+            show_all_faces: false,
             no_props: false,
             wind_frame: true,
             firefly_force: false,
@@ -393,6 +400,7 @@ impl Tuning {
             fullscreen: flag("MJ3D_FULLSCREEN"),
             hand_tenpai: std::env::var("MJ3D_HAND").is_ok_and(|v| v == "tenpai"),
             rec: flag("MJ3D_REC"),
+            show_all_faces: flag("MJ3D_SHOW_ALL_FACES"),
             no_props: flag("MJ3D_NO_PROPS"),
             wind_frame: !flag("MJ3D_WIND_FRAME_OFF"),
             firefly_force: flag("MJ3D_FIREFLY_FORCE"),
