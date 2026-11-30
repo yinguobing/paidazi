@@ -95,7 +95,16 @@ def main() -> None:
         "--sigma",
         type=float,
         default=6.0,
-        help="分离频率用的模糊半径（像素，1k 贴图上 6 差不多是「纤维 vs 大块明暗」的分界）",
+        help="分离频率的半径，按 **1k 贴图** 上的像素算（1k 上 6 差不多是「纤维 vs 大块明暗」的分界）。"
+        "实际用的时候会按分辨率折算 —— 4k 上就是 24 px，不然同样的物理尺度会被切错。",
+    )
+    ap.add_argument(
+        "--target-std",
+        type=float,
+        default=0.08,
+        help="细节图的目标标准差（线性光）。指数是**解**出来的，不是写死的："
+        "同一张照片在 1k 上放大 3 倍和在 4k 上放大 3 倍出来的对比度差得远，"
+        "写死指数会让「换高分辨率」反而更糊。",
     )
     args = ap.parse_args()
 
@@ -106,13 +115,29 @@ def main() -> None:
     # 均值（光里）—— 后面要一比一维持住
     mean_lin = float(lin.mean())
 
-    # 低频 = 大块明暗（打光不匀、绒面整体起伏），高频 = 纤维
-    low = blur(lin, args.sigma)
-    detail = (lin + 1e-4) / (low + 1e-4)
+    # 像素半径要按分辨率折算：同一个物理尺度，4k 上的半径是 1k 的 4 倍
+    scale = grey.size[0] / 1024.0
+    sigma = args.sigma * scale
 
-    # 放大对比。指数放大比线性放大更"保住暗部的纤维"，也更不容易把高光顶爆
-    boosted = np.power(detail, args.boost, dtype=np.float32)
-    boosted = np.clip(boosted, np.percentile(boosted, 0.5), np.percentile(boosted, 99.5))
+    # 低频 = 大块明暗（打光不匀、绒面整体起伏），高频 = 纤维
+    low = blur(lin, sigma)
+    detail = (lin + 1e-4) / (low + 1e-4)
+    # 先夹住再解指数：夹一次比每次迭代都算分位数便宜得多
+    detail = np.clip(detail, 0.5, 2.0)
+
+    # 放大对比。指数是**解出来的**：目标是细节图的标准差落到 `--target-std`。
+    # 写死指数会掉进一个坑 —— 同一张照片 1k 放大 3 倍出来是砂纸，4k 放大 3 倍
+    # 出来还是平的（每像素的高频占比更小），于是"换高分辨率"反而更糊。
+    lo, hi = 0.5, 8.0
+    for _ in range(24):
+        p = 0.5 * (lo + hi)
+        d = np.power(detail, p, dtype=np.float32)
+        d /= float(d.mean())
+        if float(np.std(mean_lin * d)) < args.target_std:
+            lo = p
+        else:
+            hi = p
+    boosted = np.power(detail, 0.5 * (lo + hi), dtype=np.float32)
     boosted /= boosted.mean()
 
     out_lin = np.clip(mean_lin * boosted, 0.0, 1.0)
@@ -127,9 +152,11 @@ def main() -> None:
     # 的**噪点差**决定 —— 出来是彩虹色的胡椒盐（`/tmp/detail-zoom.png` 右半边），
     # 打上光就是砂纸。纤维是"成簇"的，斜率必须在簇的尺度上算：
     # 先按 2 px 平滑，再把斜率系数从 24 压到 6，出来的才是起伏不是噪声。
-    height = blur(boosted, 2.0)
+    height = blur(boosted, 2.0 * scale)
     gy, gx = np.gradient(height)
-    k = args.normal * 6.0
+    # 像素间距随分辨率变细，梯度随之变小 —— 要让"同一个物理斜率"得到同一个法线，
+    # 系数得跟着分辨率放大
+    k = args.normal * 6.0 * scale
     nx, ny, nz = -gx * k, -gy * k, np.ones_like(height)
     ln = np.sqrt(nx * nx + ny * ny + nz * nz)
     rgb = np.stack([nx / ln, ny / ln, nz / ln], axis=-1)
