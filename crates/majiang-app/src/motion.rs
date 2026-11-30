@@ -188,8 +188,8 @@ pub fn sync_scene(
     frames: Option<Res<crate::FpsMeter>>,
     // 上一次重建时日志有多长：一次涨太多 = 这一手跑了一串动作（都报听时会这样）
     mut shown_log: Local<usize>,
-    // 只用来诊断："这次重建收掉了哪些还在飞的牌"（见下面的 `打断`）
-    flying: Query<(&'static Appear, Option<&'static TileView>)>,
+    // 只用来诊断："这次重建收掉了哪些还没演完的牌"（见下面的 `打断`）
+    flying: EntryAnimsQuery,
     // 顶视时要把手牌从"屏幕下方那一层"切回"桌上那一排"（见下）
     rig: Option<Res<crate::scene::CameraRig>>,
     // 上一次用的手牌层开关
@@ -329,26 +329,25 @@ pub fn sync_scene(
         cfg,
     );
 
-    // 重建会把还在飞的牌一起收掉：新牌要么从头飞（`Appear` 重新挂），
-    // 要么因为"这张已经演过"直接摆到位 —— 后者就是"牌瞬移过去"。
-    // 这里只负责把这件事喊出来，好知道它到底多久发生一次。
+    // 重建会把还没演完的牌一起收掉：入场（飞/升/翻）和滑动都会被新出的牌顶掉，
+    // 新牌要么从头再演一遍，要么因为"这张已经演过"直接摆到位 —— 后者就是"瞬移"。
+    // 这里只负责把这件事喊出来，好知道它到底多久发生一次、打断的是哪一种动作。
     let interrupted: Vec<String> = existing
         .iter()
-        .filter_map(|e| flying.get(e).ok())
-        .filter(|(a, _)| still_flying(a))
-        .map(|(a, view)| {
-            format!(
-                "{:?}/{} {:.2}s 剩 {:.2}s",
+        .filter_map(|e| {
+            let (appear, slide, fall, view) = flying.get(e).ok()?;
+            let (kind, span, elapsed) = unfinished(appear, slide, fall)?;
+            Some(format!(
+                "{:?}/{} {kind} {span:.2}s 剩 {:.2}s",
                 view.and_then(|v| v.seat),
                 view.map(|v| v.tile.id()).unwrap_or(0),
-                a.delay + a.dur,
-                a.delay + a.dur - a.elapsed
-            )
+                span - elapsed
+            ))
         })
         .collect();
     if tuning().trace && !interrupted.is_empty() {
         info!(
-            "重建打断了 {} 张还在飞的牌：{}",
+            "重建打断了 {} 张还没演完的牌：{}",
             interrupted.len(),
             interrupted.join("、")
         );
@@ -973,6 +972,34 @@ pub fn still_flying(appear: &Appear) -> bool {
     appear.elapsed < appear.delay + appear.dur
 }
 
+/// 这一帧还没演完的是哪一种动作：`(名字, 全程, 已演)`。
+///
+/// 入场、滑动、倒下各活各的组件，重建又是一律删实体 —— 所以"打断"不只发生在
+/// 飞着的牌上，**手牌补位的滑动**同样会被掐断。挑剩下时间最长的那条报出来，
+/// 那才是眼睛能看见的一下。
+fn unfinished(
+    appear: Option<&Appear>,
+    slide: Option<&Slide>,
+    fall: Option<&Fall>,
+) -> Option<(&'static str, f32, f32)> {
+    let mut out: Option<(&'static str, f32, f32)> = None;
+    let mut take = |name: &'static str, span: f32, elapsed: f32| {
+        if elapsed < span && out.is_none_or(|(_, s, e)| span - elapsed > s - e) {
+            out = Some((name, span, elapsed));
+        }
+    };
+    if let Some(a) = appear.filter(|a| still_flying(a)) {
+        take("入场", a.delay + a.dur, a.elapsed);
+    }
+    if let Some(s) = slide {
+        take("滑动", s.delay + s.dur, s.elapsed);
+    }
+    if let Some(f) = fall {
+        take("倒下", f.delay + f.dur, f.elapsed);
+    }
+    out
+}
+
 /// 箭头跟着"牌落地"露出来。
 ///
 /// 用户："应该在弃牌落地后再显示标记" —— 牌还在半空翻着，旁边先摆一支箭头，
@@ -997,6 +1024,18 @@ pub fn sync_marker_visibility(
 
 /// 重建时要收掉的东西：桌上所有的牌 + 最新弃牌那支箭头。
 type RebuildableQuery<'w, 's> = Query<'w, 's, Entity, Or<(With<TileView>, With<DiscardMarker>)>>;
+
+/// 诊断用：一张牌身上可能挂着的三种"还在动"的动画（都没有 = 静止）。
+type EntryAnimsQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Option<&'static Appear>,
+        Option<&'static Slide>,
+        Option<&'static Fall>,
+        Option<&'static TileView>,
+    ),
+>;
 
 /// 诊断用：断过再接上的动画在日志里标出来（`MJ3D_TRACE` 时）
 fn resume_note(resumed: bool, elapsed: f32, delay: f32, dur: f32) -> String {
@@ -1449,6 +1488,53 @@ mod marker_tests {
         // 牌墙 / 别人手牌 / 副露：一律不抬
         assert_eq!(hover_lift(&view(None, false), false, true, &[]), 0.0);
         assert_eq!(hover_lift(&view(Some(1), true), true, true, &[]), 0.0);
+    }
+
+    /// "打断"诊断要认得三种动画：飞/升（`Appear`）、补位（`Slide`）、摊牌（`Fall`）。
+    ///
+    /// 只盯 `Appear` 的话，"碰/杠把手牌补位那一排滑断"在日志里根本不出现 ——
+    /// 而那才是眼睛能看见的一下。实测：碰在 0.35 s 落子，打牌那家 13 张手牌
+    /// 正在演 0.52 s 的补位滑动，剩 0.16 s 被删掉重摆（牌直接跳到位）。
+    #[test]
+    fn 打断诊断认得滑动和倒下() {
+        let appear = |elapsed: f32| Appear {
+            offset: Vec3::ZERO,
+            from_rot: None,
+            arc: 0.0,
+            delay: 0.0,
+            dur: 0.26,
+            elapsed,
+            hold_visible: false,
+        };
+        let slide = |elapsed: f32| Slide {
+            from: Vec3::ZERO,
+            arc: 0.0,
+            delay: 0.26,
+            dur: 0.26,
+            elapsed,
+        };
+        // 飞着的牌：全程 0.26 s
+        let (kind, span, elapsed) = unfinished(Some(&appear(0.16)), None, None).unwrap();
+        assert_eq!(kind, "入场");
+        assert!((span - 0.26).abs() < 1e-6);
+        assert!((elapsed - 0.16).abs() < 1e-6);
+        // 补位滑动（0.26 + 0.26 = 0.52 s）比飞行长：挑剩下最多的那条报
+        let (kind, span, _) = unfinished(Some(&appear(0.16)), Some(&slide(0.35)), None).unwrap();
+        assert_eq!(kind, "滑动");
+        assert!((span - 0.52).abs() < 1e-6);
+        // 演完的都不算
+        assert!(unfinished(Some(&appear(0.30)), Some(&slide(0.60)), None).is_none());
+        // 摊牌倒下也算（一局结束那一下）
+        let fall = Fall {
+            from_pos: Vec3::ZERO,
+            from_rot: Quat::IDENTITY,
+            delay: 0.0,
+            dur: 0.30,
+            elapsed: 0.10,
+        };
+        let (kind, span, _) = unfinished(None, None, Some(&fall)).unwrap();
+        assert_eq!(kind, "倒下");
+        assert!((span - 0.30).abs() < 1e-6);
     }
 
     /// 牌还在飞 → 箭头藏着；牌落地 → 箭头露出来。
