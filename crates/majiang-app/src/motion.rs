@@ -1198,7 +1198,18 @@ pub fn debug_anims(
 /// `Slide`/`Fall`/`Appear`，它们都在往"静止位"上写位置。这条由
 /// `沉的优先级高于滑动` 钉住，加新动画时先想清楚该排在哪。
 pub fn animate_entry(time: Res<Time>, mut tiles: TileEntryQuery) {
-    let dt = time.delta_secs();
+    // `MJ3D_FLIGHT_SCALE`：**只放慢"牌怎么飞"**，不动 AI 的节奏、也不动别的动画。
+    //
+    // 为什么单独一个开关：宣传片的第三镜要跟着一张牌从手牌飞到桌面，可这个飞行
+    // 只有零点几秒，60fps 下三四十帧就完了 —— 跟拍的时候镜头还没稳住，牌已经落了。
+    // `MJ3D_ANIM_SCALE` 不是干这个用的（它管发牌和收桌的步长），改了会连牌局一起变慢。
+    // 这里只把"入场动画的时钟"调慢：0.15 就是放慢到 1/6.7。
+    let scale: f32 = std::env::var("MJ3D_FLIGHT_SCALE")
+        .ok()
+        .and_then(|v| v.trim().parse::<f32>().ok())
+        .filter(|v| *v > 0.0)
+        .unwrap_or(1.0);
+    let dt = time.delta_secs() * scale;
     for (view, mut pose, mut visibility, appear, fall, slide, sink) in &mut tiles {
         // 摊牌：一张接一张绕底边倒下
         if let Some(mut fall) = fall {

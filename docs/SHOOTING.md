@@ -146,3 +146,27 @@ tools/rec.sh footage/cut/act1-hand.mp4 tools/cam/act1-hand.json "MJ3D_SHOW_ALL_F
   庄家是玩家时牌局会一直等输入。
 - `MJ3D_SHOW_ALL_FACES=1` 只给镜 2 用：把别人的手牌也翻出牌面。手牌的牌面朝
   桌心，所以相机要放在桌子**对面外侧**（对家是 z ≈ -0.585）往回看。
+
+## 9. 镜 3：跟着一张牌飞
+
+```bash
+LIVE=1 AI_DELAY=1500 tools/rec.sh footage/cut/act2-follow.mp4 "" "MJ3D_CAM_PATH=/dev/null"
+# 实际用法（跟拍不吃关键帧，只要几个开关）：
+dir=$(mktemp -d); env XDG_CONFIG_HOME=$dir MJ3D_REC=1 MJ3D_AUTOSTART=1 MJ3D_AUTOPLAY=1 \
+  MJ3D_SEED=128 MJ3D_DICE=2,3 MJ3D_AI_DELAY_MS=1500 \
+  MJ3D_FLIGHT_SCALE=0.12 MJ3D_CAM_FOLLOW=1 MJ3D_FOLLOW_OFF=0,0.26,0.30 \
+  MJ3D_WINDOW=1920x1080 MJ3D_PIPE=$PWD/out.mp4 MJ3D_PIPE_FRAMES=1500 \
+  ./target/release/paidazi
+```
+
+三个开关各管一件事：
+
+- `MJ3D_CAM_FOLLOW=1`：相机跟着**刚打出去的那张牌**（引擎的 `last_discard`，
+  不是"任何一张在动的牌"——那样会把发牌、摸牌、副露全跟一遍，画面乱跳）。
+- `MJ3D_FLIGHT_SCALE=0.12`：**只放慢入场动画的时钟**，把零点几秒的飞行拉成两秒多。
+  它不动 AI 的节奏、也不动发牌步长 —— 那些归 `MJ3D_ANIM_SCALE`。
+- `MJ3D_FOLLOW_OFF=0,0.26,0.30`：相机相对牌的偏移。太近（0.2 米）牌会占满画面、
+  背景乱甩；0.3 米左右才看得清"它从哪儿飞出来、落在哪儿"。
+
+这个系统必须排在 `motion::apply_pose` **之后**读牌的位置。挂在前面读的是上一帧的
+位置 —— 60fps 下一张飞牌每帧走几厘米，拍出来牌会一直偏在画面一边。

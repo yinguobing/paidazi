@@ -438,9 +438,6 @@ pub fn run() {
                 // 演着的时候近景系统整个停手（不然杠一下就把路线打断）
                 (closeup::drive_closeup, closeup::trigger_closeups).run_if(cine::idle),
                 cine::drive_cine,
-                // 跟拍：必须排在 `apply_pose` 之后 —— 它读的是这一帧牌的落位结果，
-                // 读早一帧，镜头就永远比牌慢半拍（拍出来是"追不上"而不是"跟着走"）。
-                cine::follow_flyer.run_if(cine::follows),
                 scene::pano_control,
                 scene::sync_hand_camera,
             )
@@ -517,6 +514,10 @@ pub fn run() {
             // 顶视过渡里手牌往外滑：得赶在 `apply_pose` 之前把 `Pose.shift` 写进去
             scene::peek_hand_exit,
             motion::apply_pose,
+            // 跟拍必须排在 `apply_pose` **之后**：它读的是这一帧牌的落位结果。
+            // 挂在前一条链里的话读的是上一帧的位置 —— 60fps 下一张飞牌每帧走几厘米，
+            // 拍出来牌会一直偏在画面一边（2026-11-30 实测：牌在框里飘，不在中心）。
+            cine::follow_flyer.run_if(cine::follows),
         )
             .chain()
             .after(audio::play_event_sounds)

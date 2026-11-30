@@ -316,11 +316,10 @@ pub fn follows() -> bool {
 /// 牌在世界里的位置直接读 `Transform` —— 桌面上的牌都是根实体，没挂父节点。
 #[allow(clippy::type_complexity)]
 pub fn follow_flyer(
+    table: Option<Res<crate::play::Table>>,
     mut cam: Query<(&mut Transform, &mut Projection, Option<&mut DepthOfField>), With<MainCamera>>,
-    // `Without<MainCamera>`：同一条系统里既读相机（&mut Transform）又读牌（&Transform），
-    // 不加互斥过滤 Bevy 会报 B0001 并当场崩掉（2026-11-30 踩过：录了十分钟一帧没出）。
     tiles: Query<
-        (&Transform, &crate::motion::Appear),
+        (&Transform, &crate::motion::Appear, &crate::scene::TileView),
         // 手牌层那排贴片也一直在做入场动画，但它在 y≈1.5 的半空里 ——
         // 一开始没排掉它，相机就锁死在半空，一帧牌都没跟住。
         (Without<MainCamera>, Without<crate::scene::HandOverlayTile>),
@@ -339,14 +338,25 @@ pub fn follow_flyer(
             Vec3::new(0.0, 0.20, 0.16)
         }
     });
-    // 正在飞的那张牌：进度落在动画窗口里
-    let flying = tiles.iter().find(|(tf, ap)| {
+    // **只跟"刚打出去的那张牌"。**
+    //
+    // 第一版是"任何一张正在做入场动画的牌都跟"——发牌、别人摸牌、副露全算，
+    // 拍出来是一串乱跳的视角。判据用引擎自己的 `last_discard`：谁打的、哪张牌，
+    // 再拿 `TileView` 的 seat/tile 对上那个正在飞的实体。这比"抛得高的就是弃牌"
+    // 可靠 —— 副露和杠补牌也抛得高。
+    let want = table.as_ref().and_then(|t| t.game.last_discard);
+    let Some((want_seat, want_tile)) = want else {
+        return;
+    };
+    let flying = tiles.iter().find(|(tf, ap, view)| {
         ap.elapsed >= ap.delay
             && ap.elapsed < ap.delay + ap.dur
-            && !tf.translation.is_nan()
             && ap.dur > 0.0
+            && view.seat == Some(want_seat)
+            && view.tile == want_tile
+            && !tf.translation.is_nan()
     });
-    let Some((tf, _)) = flying else {
+    let Some((tf, _, _)) = flying else {
         return;
     };
     let target = tf.translation;
