@@ -18,6 +18,7 @@ use std::fs;
 use majiang_ai::{Difficulty, Persona, choose_claim, choose_turn_action};
 use majiang_app::play::SEAT_NAMES;
 use majiang_app::replay::Record;
+use majiang_core::dice::Dice;
 use majiang_core::engine::{EventKind, Game, Pending, Phase, SeatSpec};
 use majiang_core::rules::Rules;
 
@@ -35,12 +36,18 @@ struct Reel {
     record: Record,
 }
 
-/// 四家都按"老陈"打一整局（跟 `session.rs` 里那条测试同一套）。
-fn play(seed: u32) -> Reel {
+/// 四家按**游戏里的身份**打一整局。骰子也要照游戏里掷的那一颗来
+/// （骰子定开牌位置 = 切墙张数，切了几张就是另一副牌）。
+///
+/// 以前这里给四家都用老陈，图省事 —— 但那样搜出来的牌谱跟游戏里实际会打出来的
+/// 是两局牌：`driver::ai_driver` 是 `Persona::for_seat(seat)`，座位不同性格不同，
+/// 出牌就不同。要拿这个种子去拍片，就得照游戏的口径来。
+fn play(seed: u32, dice: Dice) -> Reel {
     let seats: Vec<SeatSpec> = SEAT_NAMES.iter().map(|n| SeatSpec::new(*n)).collect();
-    let mut game = Game::new(Rules::shanxi(), seed, seats, 0);
+    let mut game = Game::with_dice(Rules::shanxi(), seed, seats, 0, Some(dice));
     game.start();
     let mut record = Record::new(seed, 0, 0, "shanxi");
+    record.dice = Some(dice);
     let mut guard = 0;
     while let Some(pending) = game.pending.clone() {
         guard += 1;
@@ -48,11 +55,13 @@ fn play(seed: u32) -> Reel {
             break;
         }
         let seat = pending.acting_seat();
+        // 按**游戏里的身份**算：`driver::ai_driver` 用的是 `Persona::for_seat(seat)`。
+        // 四个座位都用老陈的话，搜出来的牌谱是另一局牌，种子拿去拍片对不上。
         let action = match pending {
             Pending::Turn { .. } => {
-                choose_turn_action(&game, seat, Persona::Laochen, Difficulty::Fox)
+                choose_turn_action(&game, seat, Persona::for_seat(seat), Difficulty::Fox)
             }
-            Pending::Claim { .. } => choose_claim(&game, seat, Persona::Laochen),
+            Pending::Claim { .. } => choose_claim(&game, seat, Persona::for_seat(seat)),
         };
         // 报听那家"白给的一步"不要记：重放会自己补，记了就成打两遍。
         let forced = game.pending.as_ref().and_then(|p| p.forced()).is_some();
@@ -121,8 +130,19 @@ fn main() {
     let mut args = std::env::args().skip(1);
     let games: u32 = args.next().and_then(|s| s.parse().ok()).unwrap_or(200);
     let out = args.next().unwrap_or_else(|| "footage/reel.json".into());
+    // 骰子：`2,3` 这样给。不掷骰子（切 0 张）跟游戏里对不上 —— 游戏每局都掷。
+    let dice = match args.next() {
+        Some(spec) => {
+            let (a, b) = spec.split_once(',').expect("骰子写成 2,3");
+            Dice::new(
+                a.trim().parse().expect("骰子点数"),
+                b.trim().parse().expect("骰子点数"),
+            )
+        }
+        None => Dice::new(2, 3),
+    };
 
-    let reels: Vec<Reel> = (1..=games).map(play).collect();
+    let reels: Vec<Reel> = (1..=games).map(|s| play(s, dice)).collect();
 
     let ended = reels.iter().filter(|r| r.ended).count();
     let wins = reels.iter().filter(|r| r.winner.is_some()).count();
@@ -133,8 +153,10 @@ fn main() {
     hits.sort_by_key(|r| r.discards);
 
     println!(
-        "{} 局：打完 {}、分出胜负 {}、碰+杠+胡 三样齐的 {}",
+        "{} 局（骰子 {} + {}）：打完 {}、分出胜负 {}、碰+杠+胡 三样齐的 {}",
         games,
+        dice.a,
+        dice.b,
         ended,
         wins,
         hits.len()
