@@ -23,7 +23,7 @@
 
 use bevy::camera::visibility::RenderLayers;
 use bevy::light::NotShadowCaster;
-use bevy::math::Affine2;
+use bevy::math::{Affine2, Mat3};
 use bevy::prelude::*;
 
 use crate::scene::FLOOR_Y;
@@ -42,6 +42,22 @@ const WALLS: [&str; 4] = [
     "textures/mural_wall3.jpg",
     "textures/mural_wall4.jpg",
 ];
+
+/// 一面墙的朝向：法线朝屋里，而且**画是立着的**（纹理的"上"就是世界 +Y）。
+///
+/// 以前用 `Quat::from_rotation_arc(Vec3::Y, normal)` —— 它只保证**法线**对，
+/// 画在墙面里的朝向是"最短弧顺手给的"，四面各转各的。实测（2026-12-01 四个
+/// 机位各拍一张）：北墙正、西墙正、东墙横躺 90°、南墙倒立 180°。
+///
+/// `Plane3d` 的约定：局部 +Y 是法线，纹理的"上"是局部 −Z（从北墙那面已知是
+/// 正的推出来）。所以约束就两条：局部 Y → `normal`，局部 −Z → 世界 +Y。
+/// 剩下那一根轴由叉乘定，旋转矩阵就是右手系（不会镜像）。
+fn wall_rot(normal: Vec3) -> Quat {
+    // 局部 +Z 要落到"世界向下"，局部 −Z 才是"上"
+    let z = Vec3::NEG_Y;
+    let x = normal.cross(z);
+    Quat::from_mat3(&Mat3::from_cols(x, normal, z))
+}
 
 /// 搭四面壁画墙 + 檐枋 + 踢脚 + 几盏灯。
 pub fn spawn(
@@ -65,18 +81,17 @@ pub fn spawn(
     });
 
     let w = HALL_HALF * 2.0;
-    // 四面：(法线朝内的方向, 中心位置, 转角)
-    let sides: [(Vec3, Vec3, f32); 4] = [
-        (Vec3::NEG_Z, Vec3::new(0.0, 0.0, HALL_HALF), 0.0),
-        (Vec3::Z, Vec3::new(0.0, 0.0, -HALL_HALF), 0.0),
-        (Vec3::NEG_X, Vec3::new(HALL_HALF, 0.0, 0.0), 0.0),
-        (Vec3::X, Vec3::new(-HALL_HALF, 0.0, 0.0), 0.0),
+    // 四面：(法线朝内的方向, 中心位置)
+    let sides: [(Vec3, Vec3); 4] = [
+        (Vec3::NEG_Z, Vec3::new(0.0, 0.0, HALL_HALF)),
+        (Vec3::Z, Vec3::new(0.0, 0.0, -HALL_HALF)),
+        (Vec3::NEG_X, Vec3::new(HALL_HALF, 0.0, 0.0)),
+        (Vec3::X, Vec3::new(-HALL_HALF, 0.0, 0.0)),
     ];
-    let _ = sides;
 
-    for (i, (normal, at, _)) in sides.iter().enumerate() {
-        // 壁画面片：法线朝内
-        let rot = Quat::from_rotation_arc(Vec3::Y, *normal);
+    for (i, (normal, at)) in sides.iter().enumerate() {
+        // 壁画面片：法线朝内，而且**画立着**（见 `wall_rot`）
+        let rot = wall_rot(*normal);
         commands.spawn((
             Mesh3d(meshes.add(Plane3d::default().mesh().size(w, WALL_H))),
             MeshMaterial3d(materials.add(StandardMaterial {
@@ -187,4 +202,44 @@ pub fn spawn(
     // 桌上方原有那盏灯之外，再给两面墙一点"洗墙"的暖光就够了；
     // 灯罩本身用不着画 —— 这一版要的是"不空"，不是"可信"（见模块注释）。
     let _ = Affine2::IDENTITY;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 四面墙：法线朝里、画立着（局部 −Z 落到世界 +Y）、而且不镜像。
+    ///
+    /// 这条盯的是"墙只保证了法线"那个坑：以前四面各转各的 ——
+    /// 北/西正、东横躺 90°、南倒立 180°（2026-12-01 四个机位各拍一张看出来的）。
+    #[test]
+    fn 四面墙的壁画画正() {
+        for n in [Vec3::NEG_Z, Vec3::Z, Vec3::NEG_X, Vec3::X] {
+            let r = wall_rot(n);
+            assert!(
+                (r * Vec3::Y - n).length() < 1e-5,
+                "法线没朝屋里：{n:?} → {:?}",
+                r * Vec3::Y
+            );
+            assert!(
+                (r * Vec3::NEG_Z - Vec3::Y).length() < 1e-5,
+                "画没立着：局部 −Z 落到了 {:?}（{n:?}）",
+                r * Vec3::NEG_Z
+            );
+            // 右手系 = 不镜像
+            let x = r * Vec3::X;
+            let y = r * Vec3::Y;
+            let z = r * Vec3::Z;
+            assert!((x.cross(y) - z).length() < 1e-5, "是镜像：{n:?}");
+        }
+        // 北墙原本就是正的：新算式必须跟它一模一样（回归会在这条上炸）
+        let old = Quat::from_rotation_arc(Vec3::Y, Vec3::Z);
+        let new = wall_rot(Vec3::Z);
+        for v in [Vec3::X, Vec3::Y, Vec3::Z, Vec3::NEG_Z] {
+            assert!(
+                ((new * v) - (old * v)).length() < 1e-5,
+                "北墙被改歪了：{v:?}"
+            );
+        }
+    }
 }
