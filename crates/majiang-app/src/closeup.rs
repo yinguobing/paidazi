@@ -169,8 +169,15 @@ pub fn drive_closeup(
         return;
     };
     let shot = close.shot.unwrap_or(Shot::Kong);
+    // `MJ3D_CLOSEUP_HOLD=<秒>`：杠的**停留**时长。拍片用 —— 宣传片里这一镜
+    // 要"从副露的特写开始"，0.8 秒的停留不够剪一个镜头，拉长到 2 秒才站得住。
+    let hold_env: f32 = std::env::var("MJ3D_CLOSEUP_HOLD")
+        .ok()
+        .and_then(|v| v.trim().parse::<f32>().ok())
+        .filter(|v| *v >= 0.0)
+        .unwrap_or(HOLD);
     let (pin, hold, pout) = match shot {
-        Shot::Kong => (PUSH_IN, HOLD, PUSH_OUT),
+        Shot::Kong => (PUSH_IN, hold_env, PUSH_OUT),
         Shot::Pong => (0.08, 0.05, 0.12),
     };
     let dt = time.delta_secs();
