@@ -852,8 +852,17 @@ pub fn spawn_tile(
         if !casts_shadow {
             back_cap.insert(NotShadowCaster);
         }
-        // `MJ3D_SHOW_ALL_FACES`：拍片时把别人的手牌也翻出牌面（见 tuning.rs）
-        if (spec.face_up || tuning().show_all_faces) && !tuning().no_face {
+        // **牌面永远画**（除了 `MJ3D_NO_FACE` 的验收场景）。
+        //
+        // 以前只在"面朝上"时画：不画的时候正脸那侧是一口空腔（2026-11-30 用户从
+        // 绕桌镜头里看出"所有手牌都是空心的"）。先补了一块**牌背材质的封板**，
+        // 又变成"牌面和牌背长得一样"—— 因为那块封板是背面图案。
+        //
+        // 想通了一件事：牌面**不会**因此泄露。别家的手牌是立着的、面朝他们自己
+        // （朝桌外），玩家视角（在 +z 这一侧往桌心看）看到的是后盖。只有把镜头
+        // 绕到那一家身后，才会看到他们的牌面 —— 那本来就是我们在拍的东西。
+        // 所以直接画牌面：两侧都封上，且两侧都是对的。
+        if !tuning().no_face {
             let mut face = p.spawn((
                 TileFace,
                 Mesh3d(assets.face_mesh.clone()),
@@ -862,23 +871,6 @@ pub fn spawn_tile(
             ));
             if !casts_shadow {
                 face.insert(NotShadowCaster);
-            }
-        } else {
-            // 不画牌面的时候，**正脸这一侧也要封口**。
-            //
-            // 牌身是"侧身 + 前后两块端面"拼的：不贴牌面就只剩后盖，正脸那侧是
-            // 一口开着的空腔。平时从玩家视角看不到（别人的牌背对着我们），可镜头
-            // 一旦绕到那家自己那一侧，画面里就是一排**空心**的牌（用户 2026-11-30
-            // 从绕桌镜头里看出来的）。
-            //
-            // 用牌面那块网格 + 背面材质封上：看起来就是一片没图案的牌背，不泄露牌面。
-            let mut blank = p.spawn((
-                Mesh3d(assets.face_mesh.clone()),
-                MeshMaterial3d(back_material.clone()),
-                layers.clone(),
-            ));
-            if !casts_shadow {
-                blank.insert(NotShadowCaster);
             }
         }
     });

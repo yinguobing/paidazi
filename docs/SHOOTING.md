@@ -136,7 +136,7 @@ MJ3D_FELT_DIR=$PWD/footage/tex ... ./target/release/paidazi
 
 ```bash
 tools/rec.sh footage/cut/act1-wall.mp4 tools/cam/act1-wall.json
-tools/rec.sh footage/cut/act1-hand.mp4 tools/cam/act1-hand.json "MJ3D_SHOW_ALL_FACES=1"
+tools/rec.sh footage/cut/act1-hand.mp4 tools/cam/act1-hand.json
 ```
 
 - 冻结的做法是把 `MJ3D_AI_DELAY_MS` 拉到 600000 —— 一局永远停在第一手。
@@ -144,8 +144,8 @@ tools/rec.sh footage/cut/act1-hand.mp4 tools/cam/act1-hand.json "MJ3D_SHOW_ALL_F
 - 反过来，要拍"真的在打"（镜 3、镜 4），用 `LIVE=1`：会加上 `MJ3D_AUTOPLAY=1`
   并按 `AI_DELAY`（默认 900 ms）走。**注意 `MJ3D_AUTOSTART=1` 不等于开打**，
   庄家是玩家时牌局会一直等输入。
-- `MJ3D_SHOW_ALL_FACES=1` 只给镜 2 用：把别人的手牌也翻出牌面。手牌的牌面朝
-  桌心，所以相机要放在桌子**对面外侧**（对家是 z ≈ -0.585）往回看。
+- 手牌的牌面朝桌心，所以镜 2 的相机要放在桌子**对面外侧**（对家是 z ≈ -0.585）
+  往回看。牌面现在**永远画**（见 `scene/mod.rs` 的注释），不再需要开关。
 
 ## 9. 镜 3：跟着一张牌飞
 
