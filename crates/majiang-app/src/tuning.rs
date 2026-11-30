@@ -172,9 +172,16 @@ pub struct Tuning {
     /// `MJ3D_HAND=tenpai`：开局把玩家手牌换成一幅**已经听牌**的 13 张，并标成报听。
     /// 只给拍摄/截图用（"报听之后摸什么打什么"那条镜头需要画面里有牌在等）。
     pub hand_tenpai: bool,
-    /// `MJ3D_REC=1`：录制模式 —— 不弹操作提示（调音量那种 toast）、不显示帧率。
-    /// 画面里只留牌桌本身。
+    /// `MJ3D_REC=1`：录制模式 —— 不弹操作提示（调音量那种 toast）、不显示帧率、
+    /// 不显示台词字幕和"等哪几张"的提示行。画面里只留牌桌本身。
     pub rec: bool,
+    /// `MJ3D_NO_PROPS=1`：把桌面上的"道具"藏起来，只留牌和桌。
+    ///
+    /// 拍宣传片用：一局打完，四块「添/扣/继续」会翻起来压住翻开的牌 ——
+    /// 片子要的是牌本身，不是记分按钮；最新弃牌那支白色箭头同理。
+    /// 这些东西的可见性每帧都会被设回来，所以开关的实现是一条跑在那些系统
+    /// **之后**的系统（见 `mechanism::hide_props`）。
+    pub no_props: bool,
     /// `MJ3D_WIND_FRAME=0`：关掉"庄家用圆角框标出来"，退回旧的"庄家用金色"。
     /// 只给对照截图用 —— 平时都开。
     pub wind_frame: bool,
@@ -268,6 +275,7 @@ impl Default for Tuning {
             fullscreen: false,
             hand_tenpai: false,
             rec: false,
+            no_props: false,
             wind_frame: true,
             firefly_force: false,
             replay_path: None,
@@ -385,6 +393,7 @@ impl Tuning {
             fullscreen: flag("MJ3D_FULLSCREEN"),
             hand_tenpai: std::env::var("MJ3D_HAND").is_ok_and(|v| v == "tenpai"),
             rec: flag("MJ3D_REC"),
+            no_props: flag("MJ3D_NO_PROPS"),
             wind_frame: !flag("MJ3D_WIND_FRAME_OFF"),
             firefly_force: flag("MJ3D_FIREFLY_FORCE"),
             replay_path: std::env::var("MJ3D_REPLAY").ok(),

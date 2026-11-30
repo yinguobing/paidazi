@@ -647,8 +647,10 @@ pub fn sync_subtitle(
     mut texts: Query<&mut Text, With<SubtitleText>>,
     mut bars: Query<&mut Visibility, (With<SubtitleBar>, Without<SubtitleText>)>,
 ) {
-    // 设置页里可以关掉（`字幕 开/关`）
-    let on = prefs.is_none_or(|p| p.0.subtitles != Some(false));
+    // 设置页里可以关掉（`字幕 开/关`）；录制模式（`MJ3D_REC=1`）也一律不显示 ——
+    // 片子自己的字幕是后期烧的（`tools/promo-spine.py` 出 ASS），引擎这条留着只会
+    // 叠成两层，而且引擎说的是模型现场写的词，跟片子固定的那 212 条 take 对不上。
+    let on = prefs.is_none_or(|p| p.0.subtitles != Some(false)) && !crate::tuning::tuning().rec;
     let want = if !on {
         String::new()
     } else {
@@ -819,7 +821,12 @@ pub fn sync_hud(
     // 否则 Bevy 认为两个查询会同时可变借用同一个组件（启动就 panic）
     mut panel: Query<&mut Visibility, (With<StatusPanel>, Without<HudText>)>,
 ) {
-    let hint = hint_suffix(&table, table.hint).unwrap_or_default();
+    // 录制模式里连"等哪几张"也不显示：那是一行情报，不是画面的一部分。
+    let hint = if crate::tuning::tuning().rec {
+        String::new()
+    } else {
+        hint_suffix(&table, table.hint).unwrap_or_default()
+    };
     // 圈和局已经挪到桌上的局牌（`sideboard.rs`）。这块屏幕上的小牌只留临时状态：
     // 调音量/节奏的反馈、`MJ3D_TRACE` 的调试行。`round_label` 里带圈风的那版
     // 还给日志和结算用。

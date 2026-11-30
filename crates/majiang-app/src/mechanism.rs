@@ -603,6 +603,35 @@ pub struct PlateGlyph(#[allow(dead_code)] pub usize);
 #[derive(Component)]
 pub struct PlateFrame(#[allow(dead_code)] pub usize);
 
+/// `MJ3D_NO_PROPS=1`：把桌面上的道具全藏起来 —— 机关板、台呢上那几块"洞"、
+/// 最新弃牌那支白箭头。拍片用。
+///
+/// 为什么是一条独立的系统、而不是在 `sync_plates` 里加个 `if`：
+/// `sync_plates` 每帧按局面把可见性设回来，而且它管的是**状态**（该翻哪块），
+/// 跟"画面里要不要出现这块板"是两件事。拍一局打完的收尾时，四块「添/扣/继续」
+/// 会翻上来压住刚翻开的牌 —— 片子要的正是牌本身。所以做成一条跑在它**之后**
+/// 的系统：先照样按规矩翻，再统一盖住。
+#[allow(clippy::type_complexity)]
+pub fn hide_props(
+    mut q: Query<
+        &mut Visibility,
+        Or<(
+            With<Plate>,
+            With<PlateHole>,
+            With<crate::motion::DiscardMarker>,
+        )>,
+    >,
+) {
+    if !crate::tuning::tuning().no_props {
+        return;
+    }
+    for mut vis in &mut q {
+        if *vis != Visibility::Hidden {
+            *vis = Visibility::Hidden;
+        }
+    }
+}
+
 /// 每帧看一次动作集合：该翻的翻出来，不该翻的翻回去。
 ///
 /// 方位与动作的对应是固定的（胡→东…），所以这里只按 `buttons_for` 的结果打标记，

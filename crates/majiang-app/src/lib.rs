@@ -523,6 +523,16 @@ pub fn run() {
             .run_if(resource_exists::<session::Live>),
     );
 
+    // 拍片用的"藏道具"：机关板 + 台呢上的洞 + 最新弃牌的箭头。
+    // **必须排在设置可见性的那两条之后** —— `sync_plates` 每帧按局面翻板，
+    // `sync_marker_visibility` 每帧跟着牌落地露箭头，先藏后设等于没藏。
+    app.add_systems(
+        Update,
+        mechanism::hide_props
+            .after(mechanism::sync_plates)
+            .after(motion::sync_marker_visibility),
+    );
+
     if let Some(shot) = shot_from_env() {
         app.insert_resource(shot)
             .init_resource::<ShotState>()
