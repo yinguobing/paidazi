@@ -846,7 +846,7 @@ pub fn spawn_tile(
         // "动画中的手牌是空心的，没有背面"）。
         let mut back_cap = p.spawn((
             Mesh3d(assets.back_mesh.clone()),
-            MeshMaterial3d(back_material),
+            MeshMaterial3d(back_material.clone()),
             layers.clone(),
         ));
         if !casts_shadow {
@@ -862,6 +862,23 @@ pub fn spawn_tile(
             ));
             if !casts_shadow {
                 face.insert(NotShadowCaster);
+            }
+        } else {
+            // 不画牌面的时候，**正脸这一侧也要封口**。
+            //
+            // 牌身是"侧身 + 前后两块端面"拼的：不贴牌面就只剩后盖，正脸那侧是
+            // 一口开着的空腔。平时从玩家视角看不到（别人的牌背对着我们），可镜头
+            // 一旦绕到那家自己那一侧，画面里就是一排**空心**的牌（用户 2026-11-30
+            // 从绕桌镜头里看出来的）。
+            //
+            // 用牌面那块网格 + 背面材质封上：看起来就是一片没图案的牌背，不泄露牌面。
+            let mut blank = p.spawn((
+                Mesh3d(assets.face_mesh.clone()),
+                MeshMaterial3d(back_material.clone()),
+                layers.clone(),
+            ));
+            if !casts_shadow {
+                blank.insert(NotShadowCaster);
             }
         }
     });
