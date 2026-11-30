@@ -144,25 +144,37 @@ pub fn spawn(
         ));
     }
 
-    // 月光：一盏很弱的冷色平行光，只负责"让墙和地面有朝向"。
-    commands.spawn((
-        DirectionalLight {
-            color: Color::srgb(0.58, 0.68, 1.0),
-            illuminance: 900.0,
-            shadow_maps_enabled: false,
-            ..default()
-        },
-        Transform::from_xyz(2.5, 7.0, -3.0).looking_at(Vec3::ZERO, Vec3::Y),
-        RenderLayers::layer(0),
-    ));
+    // 月光：一盏冷色平行光，从右后上方打过来，只照被它迎着的西墙和南墙。
+    //
+    // **默认关**（用户 2026-12-01："关掉殿内月光即可"）。
+    // 它没开阴影，所以除了墙，还在台呢上叠了一层冷分量（约 780 lux，吊灯在桌面
+    // 约 8000 lux）—— 画面整体带一层冷底，跟"一盏暖灯罩着桌子"的调子不合。
+    // `MJ3D_HALL_MOON=<倍率>` 要冷边光的时候再开（1 = 原来的 900 lux）。
+    // 关掉以后西墙/南墙只剩四盏暖壁灯，本来"让墙有朝向"的活儿也还给它们。
+    let moon = 900.0 * super::env_f32("MJ3D_HALL_MOON", 0.0);
+    if moon > 0.0 {
+        commands.spawn((
+            DirectionalLight {
+                color: Color::srgb(0.58, 0.68, 1.0),
+                illuminance: moon,
+                shadow_maps_enabled: false,
+                ..default()
+            },
+            Transform::from_xyz(2.5, 7.0, -3.0).looking_at(Vec3::ZERO, Vec3::Y),
+            RenderLayers::layer(0),
+        ));
+    }
 
     // 四壁各一盏壁灯：贴着壁画上沿，暖光。壁画不吃光就是一团黑。
+    //
+    // `MJ3D_HALL_LAMP`：倍率（月光关掉之后，墙面就靠这几盏了）。
+    let lamp = 4200.0 * super::env_f32("MJ3D_HALL_LAMP", 1.0);
     let inner = HALL_HALF - 0.22;
     for (x, z) in [(-inner, 0.0), (inner, 0.0), (0.0, -inner), (0.0, inner)] {
         commands.spawn((
             PointLight {
                 color: Color::srgb(1.0, 0.76, 0.5),
-                intensity: 4200.0,
+                intensity: lamp,
                 range: 7.5,
                 shadow_maps_enabled: false,
                 ..default()
