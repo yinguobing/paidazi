@@ -610,6 +610,7 @@ fn apply_anim(
                     dur: dur * scale,
                     // 被打断过就接着演：`elapsed` 是已经演掉的实时秒数
                     elapsed: *elapsed,
+                    hold_visible: false,
                 });
             }
             layout::Anim::Rise {
@@ -651,6 +652,7 @@ fn apply_anim(
                     delay: (delay + dur) * scale,
                     dur: 0.22 * scale,
                     elapsed: *elapsed,
+                    hold_visible: false,
                 });
             }
             layout::Anim::Sink { delay, dur } => {
@@ -703,13 +705,34 @@ fn apply_anim(
                 // 一条抛物线：起点在打牌那家的手里（人类玩家是桌子右下方），
                 // 越过牌墙落进弃牌行。竖直速度最大的一刻正好是落地那一刻 ——
                 // 不用再叠一个"落下"组件，也就不会出现"抬着 5 cm 悬在半空"。
+                // `MJ3D_DISCARD_HOLD=<秒>`：牌**先在手牌位子上停住**，再飞。
+                //
+                // 为什么要有：宣传片要从"一张牌静静躺在手里"开始拍，然后跟它飞出去。
+                // 可弃牌是"引擎决定要打哪张"之后才诞生的，那时候它已经离手了 ——
+                // 镜头永远慢一步。所以让飞牌在手牌位置先停住 N 秒（这期间它**可见**，
+                // 看上去就是那张牌还在手里），镜头趁机锁上去，停完再飞。
+                // 单位是**真实秒**：`Appear` 的 `elapsed` 走的是被 `MJ3D_FLIGHT_SCALE`
+                // 拉慢过的时钟，所以这里要乘回去 —— 不然 `HOLD=2` 配 `FLIGHT_SCALE=0.12`
+                // 会变成真的停 16 秒。
+                let flight_scale: f32 = std::env::var("MJ3D_FLIGHT_SCALE")
+                    .ok()
+                    .and_then(|v| v.trim().parse::<f32>().ok())
+                    .filter(|v| *v > 0.0)
+                    .unwrap_or(1.0);
+                let hold: f32 = std::env::var("MJ3D_DISCARD_HOLD")
+                    .ok()
+                    .and_then(|v| v.trim().parse::<f32>().ok())
+                    .filter(|v| *v > 0.0)
+                    .map(|v| v * flight_scale)
+                    .unwrap_or(0.0);
                 commands.entity(entity).insert(Appear {
                     offset: from.translation - p.pose.translation,
                     from_rot: *from_rot,
                     arc: *arc,
-                    delay: 0.0,
+                    delay: hold,
                     dur: layout::DISCARD_FLY * scale,
                     elapsed: 0.0,
+                    hold_visible: hold > 0.0,
                 });
             }
             layout::Anim::MeldFly { from, delay } => {
@@ -721,6 +744,7 @@ fn apply_anim(
                     delay: delay * scale,
                     dur: 0.22 * scale,
                     elapsed: 0.0,
+                    hold_visible: false,
                 });
             }
             layout::Anim::FlyLeg { from, to, delay } => {
@@ -747,6 +771,7 @@ fn apply_anim(
                     delay: delay * scale,
                     dur: 0.30 * scale,
                     elapsed: 0.0,
+                    hold_visible: false,
                 });
             }
             layout::Anim::Declare { from, delay } => {
@@ -758,6 +783,7 @@ fn apply_anim(
                     delay: delay * scale,
                     dur: 0.30 * scale,
                     elapsed: 0.0,
+                    hold_visible: false,
                 });
             }
             layout::Anim::WallTaken { at } => {
@@ -997,6 +1023,11 @@ pub struct Appear {
     pub arc: f32,
     /// 先等多久（秒）再开始滑 —— 玩家摸牌是两段：世界上飞过来 → 手牌层从下方滑出
     pub delay: f32,
+    /// 等 `delay` 的这段时间里**要不要露着**。
+    ///
+    /// 默认是藏的（`delay` 就是"还没轮到"）。只有弃牌的"先停两秒再飞"
+    /// （`MJ3D_DISCARD_HOLD`）要露着 —— 那两秒它就是那张静静躺在手里的牌。
+    pub hold_visible: bool,
     pub dur: f32,
     pub elapsed: f32,
 }
@@ -1009,7 +1040,7 @@ impl Appear {
     /// 负责把"露还是藏"算对，不能先让它露着等下一帧再藏（2026-11-20 的牌墙残影：
     /// 十几张飞行体在牌墙格位上站了一帧）。
     pub fn visibility(&self) -> Visibility {
-        if self.elapsed < self.delay {
+        if self.elapsed < self.delay && !self.hold_visible {
             Visibility::Hidden
         } else {
             Visibility::Inherited
@@ -1061,6 +1092,7 @@ fn spawn_flyer(
         delay,
         dur,
         elapsed,
+        hold_visible: false,
     };
     // 静止位（`TileView::base`）是**落点**：入场动画从 `base + offset` 飞过来
     let entity = spawn_tile(
@@ -1434,6 +1466,7 @@ mod marker_tests {
                 delay: 0.0,
                 dur: 0.26,
                 elapsed: 0.0,
+                hold_visible: false,
             })
             .id();
         let marker = app
@@ -1642,6 +1675,7 @@ mod round_change_tests {
             delay: 0.5,
             dur: 0.2,
             elapsed: 0.0,
+            hold_visible: false,
         };
         assert_eq!(
             appear.visibility(),

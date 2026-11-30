@@ -349,8 +349,9 @@ pub fn follow_flyer(
         return;
     };
     let flying = tiles.iter().find(|(tf, ap, view)| {
-        ap.elapsed >= ap.delay
-            && ap.elapsed < ap.delay + ap.dur
+        // 注意**不要求** `elapsed >= delay`：`MJ3D_DISCARD_HOLD` 让牌先在手牌位子上
+        // 停两秒，那两秒正是"还没起飞的那一下"，镜头得提前锁上去。
+        ap.elapsed < ap.delay + ap.dur
             && ap.dur > 0.0
             && view.seat == Some(want_seat)
             && view.tile == want_tile

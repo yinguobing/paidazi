@@ -184,3 +184,17 @@ dir=$(mktemp -d); env XDG_CONFIG_HOME=$dir MJ3D_REC=1 MJ3D_AUTOSTART=1 MJ3D_AUTO
 
 注意 `stable` 在牌翻成"面朝天"的那一刻会退化（世界上下方向与牌面垂直），
 这时退回牌自己的上沿 —— 落地那一下会有一点点视角变化，是正常的。
+
+### 起飞前先停两秒
+
+```bash
+MJ3D_DISCARD_HOLD=2 MJ3D_FLIGHT_SCALE=0.12 MJ3D_CAM_FOLLOW=1 MJ3D_FOLLOW_FACE=stable ...
+```
+
+- `MJ3D_DISCARD_HOLD=<真实秒>`：弃牌**先在手牌位子上停住**再飞，这期间它是**可见**的
+  （`Appear.hold_visible`），看上去就是那张牌还静静躺在手里。跟拍相机在这两秒里
+  就锁上去，然后跟着它飞出去、落下。
+- 为什么要延迟而不是"提前知道要打哪张"：弃牌实体是引擎决定出牌之后才诞生的，
+  在那之前那张牌还是手牌行里的一员 —— 没有"将要飞的那张牌"这个对象可以跟。
+- 注意 `HOLD` 是**真实秒**，代码里会乘上 `FLIGHT_SCALE` 换算成动画时钟，
+  不然 `HOLD=2` 配 `FLIGHT_SCALE=0.12` 会变成真停 16 秒。
