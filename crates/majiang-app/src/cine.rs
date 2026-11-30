@@ -298,6 +298,11 @@ pub fn drive_cine(
     }
 }
 
+/// 弃牌飞行的基准时长（秒，动画时钟），跟 `layout::DISCARD_FLY` 是同一个数。
+fn layout_flight() -> f32 {
+    0.26
+}
+
 /// `MJ3D_CAM_FOLLOW=1` 开着没有。
 pub fn follows() -> bool {
     std::env::var("MJ3D_CAM_FOLLOW").is_ok_and(|v| v != "0" && !v.is_empty())
@@ -345,6 +350,10 @@ pub fn follow_flyer(
     mut was_on: Local<bool>,
     // 落地之后继续看一会儿：(最后一帧的相机姿态, 还剩几秒)
     mut tail: Local<Option<(Transform, f32)>>,
+    // 诊断节流（`MJ3D_FOLLOW_TRACE=1`）：每 0.4 秒打一次"为什么没跟住"
+    mut trace_at: Local<f32>,
+    // 这一次跟拍锁的是哪一张牌、从哪一刻开始（以 `last_discard` 换人为准）
+    mut engaged: Local<Option<((usize, majiang_core::tile::Tile), f32)>>,
 ) {
     let off = *offset.get_or_insert_with(|| {
         let raw = std::env::var("MJ3D_FOLLOW_OFF").unwrap_or_else(|_| "0,0.20,0.16".into());
@@ -368,22 +377,99 @@ pub fn follow_flyer(
     let Some((want_seat, want_tile)) = want else {
         return;
     };
-    let flying = tiles.iter().find(|(_, tf, ap, view)| {
-        // 注意**不要求** `elapsed >= delay`：`MJ3D_DISCARD_HOLD` 让牌先在手牌位子上
-        // 停两秒，那两秒正是"还没起飞的那一下"，镜头得提前锁上去。
-        ap.elapsed < ap.delay + ap.dur
-            && ap.dur > 0.0
-            && view.seat == Some(want_seat)
-            && view.tile == want_tile
-            // **落点必须在牌河里**。碰/杠也会把"刚打出的那张牌"从牌河飞到家门口，
-            // 那张的座位和牌面同样对得上 —— 只按 (座位, 牌) 认，会跟着一张被碰走的牌
-            // 飞到副露带去（2026-11-30 实测：日志说"跟拍开始"，画面却停在俯视）。
-            // 牌河在牌墙以内（径 < 0.25），副露带在墙外（径 ≈ 0.30）。
-            && view.base.x.abs() < 0.25
-            && view.base.z.abs() < 0.25
-            && !tf.translation.is_nan()
-    });
+    // **判据不是 `Appear` 的时间窗口**（踩过）：
+    // 牌落地之后 `Appear` 不会消失，`elapsed` 一直往上爬；同一张牌下次再被打出时
+    // 视图是原地复用的，`elapsed` 不归零。于是"正在飞"的那个窗口根本对不上 ——
+    // 日志里能看到 want 明明在、同牌照也在，但 elapsed=1.09 早就越过了 delay+dur。
+    //
+    // 改成看**事件**：`last_discard` 一换，就锁定新那张，跟它
+    // `HOLD + 飞行 + 尾巴` 那么久。这期间每一帧都在同牌照里挑"离静止位最远"的那张
+    // （真在飞的那张离 base 最远），它落回 base 之后仍然跟着，画面才是连续的。
+    let want_key = (want_seat, want_tile);
+    if engaged.as_ref().map(|(k, _)| *k) != Some(want_key) {
+        *engaged = Some((want_key, *clock));
+        info!(
+            "跟拍 开始 {:.2}s want=({},{})",
+            *clock,
+            want_seat,
+            want_tile.id()
+        );
+        *was_on = true;
+        *smooth = None;
+        *tail = None;
+    }
+    let span: f32 = {
+        let flight_scale: f32 = std::env::var("MJ3D_FLIGHT_SCALE")
+            .ok()
+            .and_then(|v| v.trim().parse::<f32>().ok())
+            .filter(|v| *v > 0.0)
+            .unwrap_or(1.0);
+        let hold: f32 = std::env::var("MJ3D_DISCARD_HOLD")
+            .ok()
+            .and_then(|v| v.trim().parse::<f32>().ok())
+            .unwrap_or(0.0);
+        let tail_secs: f32 = std::env::var("MJ3D_FOLLOW_TAIL")
+            .ok()
+            .and_then(|v| v.trim().parse::<f32>().ok())
+            .unwrap_or(1.2);
+        hold + layout_flight() / flight_scale + tail_secs + 0.5
+    };
+    let engaged_for = engaged.as_ref().map(|(_, t0)| *clock - *t0).unwrap_or(0.0);
+    let flying = tiles
+        .iter()
+        .filter(|(_, tf, _, view)| {
+            view.seat == Some(want_seat)
+                && view.tile == want_tile
+                // **落点必须在牌河里**。碰/杠也会把"刚打出的那张牌"从牌河飞到家门口，
+                // 座位和牌面同样对得上 —— 只按 (座位, 牌) 认，会跟着一张被碰走的牌
+                // 飞到副露带去。牌河在牌墙以内（径 < 0.25），副露带在墙外。
+                && view.base.x.abs() < 0.25
+                && view.base.z.abs() < 0.25
+                && !tf.translation.is_nan()
+        })
+        // 同一张牌面可能有两张视图：挑"离静止位最远"的那张 —— 正在飞的那张。
+        .max_by(|a, b| {
+            let da = (a.1.translation - a.3.base).length();
+            let db = (b.1.translation - b.3.base).length();
+            da.total_cmp(&db)
+        });
+    let flying = if engaged_for <= span { flying } else { None };
     *clock += time.delta_secs();
+    // 诊断：说清是哪一关没过。只在 `MJ3D_FOLLOW_TRACE=1` 时打，0.4 秒一次。
+    if std::env::var("MJ3D_FOLLOW_TRACE").is_ok_and(|v| v != "0" && !v.is_empty())
+        && *clock - *trace_at > 0.4
+    {
+        *trace_at = *clock;
+        let mut with_appear = 0;
+        let mut same_tile = Vec::new();
+        for (_, tfx, apx, vx) in tiles.iter() {
+            with_appear += 1;
+            if vx.seat == Some(want_seat) && vx.tile == want_tile {
+                same_tile.push(format!(
+                    "base=({:.2},{:.2},{:.2}) elapsed={:.2} delay={:.2} dur={:.2} pos=({:.2},{:.2},{:.2})",
+                    vx.base.x,
+                    vx.base.z,
+                    vx.base.y,
+                    apx.elapsed,
+                    apx.delay,
+                    apx.dur,
+                    tfx.translation.x,
+                    tfx.translation.z,
+                    tfx.translation.y
+                ));
+            }
+        }
+        if flying.is_none() {
+            info!(
+                "跟拍 没跟住 @{:.2}s want=({},{}) 带Appear的牌={} 同牌={:?}",
+                *clock,
+                want_seat,
+                want_tile.id(),
+                with_appear,
+                same_tile
+            );
+        }
+    }
     let Some((entity, tf, _, _)) = flying else {
         if *was_on {
             info!("跟拍 结束 {:.2}s", *clock);
