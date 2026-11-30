@@ -96,6 +96,7 @@ pub fn trigger_closeups(
         *seen = log.len();
     }
     // 只看新增的事件
+    // 剪片用：近景什么时候推、推给谁。日志是唯一不用猜的时间轴。
     let mut latest: Option<(Shot, usize)> = None;
     for event in &log[*seen..] {
         latest = match event.kind {

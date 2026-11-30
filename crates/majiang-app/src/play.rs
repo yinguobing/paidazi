@@ -398,6 +398,30 @@ pub fn begin_deal(table: &mut Table, plan: DealPlan) {
 ///
 /// 杠要摸到四张同样的牌才可能有，自播时几乎碰不上（实测 2000 局零次），
 /// 可"杠后从牌尾补一张"这条路上摆过一张悬空的牌 —— 得能随手复现。
+/// `MJ3D_KONG_AT=<帧号>`：**进牌局之后第 N 帧**再替玩家暗杠一次。
+///
+/// 和 `MJ3D_KONG_AT_START` 的区别：那条在 `start_game` 里就把杠打完了，而近景系统
+/// 进牌局时会把游标推到日志末尾（不重演历史）—— 于是杠的推镜**正好被跳过**，
+/// 想拍杠牌特写时永远拍不到。这条晚几帧再杠，近景就能自然推过去。
+pub fn kong_at_frame(mut table: Option<ResMut<Table>>, mut frames: Local<u32>) {
+    let at: u32 = match std::env::var("MJ3D_KONG_AT")
+        .ok()
+        .and_then(|v| v.trim().parse::<u32>().ok())
+    {
+        Some(v) => v,
+        None => return,
+    };
+    let Some(table) = table.as_mut() else {
+        return;
+    };
+    *frames += 1;
+    if *frames != at {
+        return;
+    }
+    kong_at_start(&mut table.game);
+    info!("强推暗杠（第 {at} 帧）");
+}
+
 fn kong_at_start(game: &mut Game) {
     let mut hand = [0u8; 34];
     hand[0] = 4;

@@ -412,6 +412,8 @@ pub fn run() {
             )
                 .chain(),
             (sideboard::sync_plaque,).chain(),
+            // 拍片用：`MJ3D_KONG_AT=<帧>` 在第 N 帧强推一次暗杠（近景才不会被跳过）
+            (play::kong_at_frame,).chain(),
             (
                 ui::handle_clicks,
                 // 悬停/按压的外观反馈：跟点击判定共用 `BarLayout` 的矩形
