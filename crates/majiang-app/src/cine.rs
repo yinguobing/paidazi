@@ -363,13 +363,57 @@ pub fn follow_flyer(
     let Ok((mut cam_tf, mut proj, dof)) = cam.single_mut() else {
         return;
     };
-    *cam_tf = Transform::from_translation(target + off).looking_at(target, Vec3::Y);
+
+    // `MJ3D_FOLLOW_FACE=1`：**相机始终垂直于牌面**。
+    //
+    // 普通的跟拍只跟位置（偏移固定在世界坐标里），牌一边飞一边翻，观众看到的
+    // 是它的侧边、背面。这里改成跟着牌自己的坐标系走：相机放在"牌面法线"方向上，
+    // 视线正对牌面，画面上方对齐牌的上沿 —— 牌怎么翻，镜头就怎么翻，
+    // 牌面永远正对着观众。距离 `MJ3D_FOLLOW_DIST`（默认 0.30 米）。
+    let face_mode = std::env::var("MJ3D_FOLLOW_FACE").is_ok_and(|v| v != "0" && !v.is_empty());
+    let (pos, up, dist) = if face_mode {
+        // 牌面朝实体本地 +z（见 `scene::spawn_tile` 的注释）
+        let normal = tf.rotation * Vec3::Z;
+        let up = tf.rotation * Vec3::Y;
+        let dist = std::env::var("MJ3D_FOLLOW_DIST")
+            .ok()
+            .and_then(|v| v.trim().parse::<f32>().ok())
+            .filter(|v| *v > 0.05)
+            .unwrap_or(0.30);
+        // 牌面朝上（落地那一刻）时，法线和"牌的上沿"几乎垂直 —— 正常。
+        // 真正会炸的是 forward 和 up 平行，那时候换一个临时上方向。
+        // `MJ3D_FOLLOW_FACE=stable`：同样正对牌面，但**不让画面跟着牌滚**。
+        // 做法是把世界的"上"投影到牌面所在的平面上当画面上方；牌翻到面朝天时
+        // 这个投影退化，就退回牌自己的上沿。
+        let stable =
+            std::env::var("MJ3D_FOLLOW_FACE").is_ok_and(|v| v.eq_ignore_ascii_case("stable"));
+        let up = if stable {
+            let projected = Vec3::Y - normal * Vec3::Y.dot(normal);
+            if projected.length() > 0.02 {
+                projected.normalize()
+            } else {
+                up
+            }
+        } else {
+            up
+        };
+        let fwd = -normal;
+        let up = if fwd.dot(up).abs() > 0.99 {
+            Vec3::Z
+        } else {
+            up
+        };
+        (target + normal * dist, up, dist)
+    } else {
+        (target + off, Vec3::Y, off.length())
+    };
+    *cam_tf = Transform::from_translation(pos).looking_at(target, up);
     if let Projection::Perspective(p) = &mut *proj {
         p.near = 0.01;
         p.far = 200.0;
     }
     if let Some(mut d) = dof {
-        d.focal_distance = off.length().max(0.02);
+        d.focal_distance = dist.max(0.02);
     }
 }
 
