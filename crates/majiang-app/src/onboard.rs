@@ -29,17 +29,22 @@ pub const STEPS: [Step; 3] = [
         hint_text: "王磊",
         field: Field::Name,
     },
+    // key 那两页的第二行是给"不知道 Key 是什么"的人看的（2026-12-02）。
+    // 原来只写「Ctrl+V 粘贴」，会填的人不用教，不会填的人卡在这儿 —— 站上有
+    // 一步步的教程，把地址直接写在这一行里，比让他去猜着搜索强。
     Step {
         title: "DeepSeek API Key",
         body: "填写后，游戏角色可以感知牌局并与您对话",
-        hint: "Ctrl+V 粘贴 · 回车 下一步",
+        hint: "Ctrl+V 粘贴 · 回车 下一步\n\
+               没有 Key？浏览器打开 yinguobing.cn/help/deepseek-api-key.html",
         hint_text: "sk-…",
         field: Field::DeepSeek,
     },
     Step {
         title: "阿里百炼API Key",
         body: "填写后，游戏角色可以开口讲话",
-        hint: "Ctrl+V 粘贴 · 回车 完成",
+        hint: "Ctrl+V 粘贴 · 回车 完成\n\
+               没有 Key？浏览器打开 yinguobing.cn/help/bailian-api-key.html",
         hint_text: "sk-…",
         field: Field::Bailian,
     },
