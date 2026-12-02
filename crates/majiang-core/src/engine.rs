@@ -299,7 +299,8 @@ pub struct WinResult {
     /// 底分（番制是底分 + 番；扣点子是"点数 + 龙胡加分"，自摸已经翻过倍）
     pub base: i32,
     pub fan: Vec<Fan>,
-    /// 一包三：点炮那家没报听、打出的又是够门槛的牌，赔三家（扣点子的规矩）
+    /// 一包三：点炮那家没报听、打出的又是够门槛的牌，**一个人赔三份**（扣点子的规矩）——
+    /// 赢家收三份，另外两家不进不出。
     pub bao_three: bool,
 }
 
@@ -1337,13 +1338,13 @@ impl Game {
             }
         } else if let Some(from) = from {
             if bao {
-                // 一包三：点炮那家既付赢家、也付另外两家
+                // 一包三：点炮那家一个人掏三份，**三份都进赢家**。
+                //
+                // 「帮另外两家出钱」说的是这个意思：另外两家这局不掏也不进 —— 他们本来
+                // 该付的那两份由点炮的替他们付给赢家。以前这里把 base 分别加到了另外
+                // 两家账上（他们白赚一份、赢家只拿一份），2026-12-02 玩家报的 bug。
                 self.players[from].score -= base * 3;
-                for (i, p) in self.players.iter_mut().enumerate() {
-                    if i != from {
-                        p.score += base;
-                    }
-                }
+                self.players[seat].score += base * 3;
             } else {
                 // 点炮或抢杠：放铳的那家一个人付
                 self.players[from].score -= base;
