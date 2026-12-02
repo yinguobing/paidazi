@@ -90,7 +90,8 @@ cargo test --workspace      # 503 个测试，约 12 秒
 - **阿里百炼** —— 把话念出来。怎么拿 Key：<https://yinguobing.cn/help/bailian-api-key.html>
 
 两篇都是写给第一次碰 API 的人看的：实名认证、充值/开通、在哪儿复制、
-报错怎么对。DeepSeek 那篇三分钟，百炼多几步。
+报错怎么对。游戏内怎么填、配没配上怎么看、常见报错怎么查，写在
+`docs/TALK-KEYS.md`。
 
 两个都不填：桌上静音，牌照打。
 只填 DeepSeek：有字幕，没声音。
@@ -117,6 +118,7 @@ docs/                  计划、规则、素材、说话链路、代码检视，
 - [`docs/PLAN.md`](docs/PLAN.md) —— 计划与全部决策记录（按日期分节，很长）
 - [`docs/RULES.md`](docs/RULES.md) —— 规则清单，每条都对应一个测试
 - [`docs/TALK.md`](docs/TALK.md) —— 说话链路的设计与实测
+- [`docs/TALK-KEYS.md`](docs/TALK-KEYS.md) —— 两个 Key 怎么拿、怎么填、出错怎么查
 - [`docs/CHARACTERS.md`](docs/CHARACTERS.md) —— 三个搭子的人设
 - [`docs/README.md`](docs/README.md) —— 那 77 张截图分别是什么
 - [`docs/DISTRIBUTION.md`](docs/DISTRIBUTION.md) —— 怎么打包、发到哪
