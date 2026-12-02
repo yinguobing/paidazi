@@ -20,19 +20,33 @@ const FADE_SECONDS: f32 = 0.5;
 /// 翻页动画时长（秒）。再长就拖沓了。
 const ANIM_SECONDS: f32 = 0.26;
 
+/// 站上那两篇教程（写给第一次碰 API 的人：实名、充值、在哪复制、报错怎么对）。
+///
+/// **换域名只改这里**。另外三处引着同样的地址，改的时候一起改：
+/// `README.md`（「需要两个 Key」那一段）、`docs/TALK-KEYS.md`、
+/// `packaging/user/先看这个.txt`（那是纯文本，没法共享常量）。
+pub const HELP_DEEPSEEK: &str = "yinguobing.cn/help/deepseek-api-key.html";
+/// 见 [`HELP_DEEPSEEK`]。
+pub const HELP_BAILIAN: &str = "yinguobing.cn/help/bailian-api-key.html";
+
 /// 三步的内容。改文案只动这里。
 pub const STEPS: [Step; 3] = [
     Step {
         title: "名字",
         body: "在游戏内如何称呼您？",
         hint: "回车 下一步 · 留空用默认",
+        help: None,
         hint_text: "王磊",
         field: Field::Name,
     },
+    // key 那两页多一行给"不知道 Key 是什么"的人看（2026-12-02）。原来只写
+    // 「Ctrl+V 粘贴」：会填的人不用教，不会填的人卡在这儿，而站上早就有一步步
+    // 的教程。地址单独一个字段，是为了换域名只改常量（见 `HELP_DEEPSEEK`）。
     Step {
         title: "DeepSeek API Key",
         body: "填写后，游戏角色可以感知牌局并与您对话",
         hint: "Ctrl+V 粘贴 · 回车 下一步",
+        help: Some(HELP_DEEPSEEK),
         hint_text: "sk-…",
         field: Field::DeepSeek,
     },
@@ -40,6 +54,7 @@ pub const STEPS: [Step; 3] = [
         title: "阿里百炼API Key",
         body: "填写后，游戏角色可以开口讲话",
         hint: "Ctrl+V 粘贴 · 回车 完成",
+        help: Some(HELP_BAILIAN),
         hint_text: "sk-…",
         field: Field::Bailian,
     },
@@ -66,8 +81,19 @@ pub struct Step {
     pub title: &'static str,
     pub body: &'static str,
     pub hint: &'static str,
+    /// 没有 Key 的人去哪拿。单独一个字段而不是拼进 `hint`：换域名只改常量，
+    /// 画的时候也能给它单独的颜色（见 `egui_panels::onboarding_ui`）。
+    pub help: Option<&'static str>,
     pub hint_text: &'static str,
     pub field: Field,
+}
+
+/// 这一页提示区一共几行（`hint` 一行 + 有 `help` 时再加一行）。
+///
+/// 版式要按行数算高度：小窗口上多一行就可能把「继续」挤出屏幕
+/// （2026-12-02 检视，见 `egui_panels::onboarding_ui` 里的纵向节奏）。
+pub fn hint_rows(step: usize) -> usize {
+    1 + usize::from(STEPS[step.min(STEPS.len() - 1)].help.is_some())
 }
 
 /// 引导的状态。
@@ -296,6 +322,27 @@ mod tests {
     static CFG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     use super::*;
+
+    /// key 那两步必须有"去哪拿"的地址，名字那步没有。
+    ///
+    /// 这条守的是两件事：一是文案别在改的时候把 Help 那行丢了（它就一行，删了没人发现）；
+    /// 二是版式按行数算高度（`hint_rows`），行数一变，小窗口上的间距就得跟着变。
+    #[test]
+    fn key那两步带教程地址() {
+        assert_eq!(hint_rows(0), 1, "名字那页只有一行提示");
+        assert_eq!(hint_rows(1), 2, "DeepSeek 那页多一行「没有 Key？」");
+        assert_eq!(hint_rows(2), 2);
+        assert!(STEPS[0].help.is_none(), "名字那页不需要教程");
+        assert_eq!(STEPS[1].help, Some(HELP_DEEPSEEK));
+        assert_eq!(STEPS[2].help, Some(HELP_BAILIAN));
+        for url in [HELP_DEEPSEEK, HELP_BAILIAN] {
+            assert!(
+                !url.starts_with("http"),
+                "引导里写的是能直接读的短地址：{url}"
+            );
+            assert!(url.contains("/help/"), "指向站上的教程：{url}");
+        }
+    }
 
     /// 三步：名字 → DeepSeek → 百炼，走完就收工。
     ///
