@@ -192,9 +192,12 @@ fn 只听一二点不算活等张() {
     assert!(!opts.declare, "听死的牌不该给报听");
 }
 
-/// 一包三：没报听的人点出 6 点以上的炮，赔三家。
+/// 一包三：没报听的人点出 6 点以上的炮，一个人赔三份，**三份都进赢家**。
+///
+/// 2026-12-02 玩家报的 bug：以前把 base 分别加到了另外两家账上 —— 点炮的少付了
+/// 钱、赢家少收了钱、两个闲家白赚一份。现在钉住"另外两家不进不出、总账为零"。
 #[test]
-fn 一包三_没报听的赔三家() {
+fn 一包三_点炮那家把三份都付给赢家() {
     let mut g = wait_36p(Rules::koudian());
     g.players[0].hand = counts(&[pin(6), man(1), man(2)]);
     g.turn = 0;
@@ -216,10 +219,16 @@ fn 一包三_没报听的赔三家() {
     assert!(w.bao_three, "没报听的人点 6 点的炮，要包胡");
     let base = w.base;
     assert_eq!(base, 6, "六筒 6 点、点炮不翻倍");
-    assert_eq!(g.players[2].score, base, "赢家拿一份");
-    assert_eq!(g.players[0].score, -base * 3, "点炮的赔三家");
-    assert_eq!(g.players[1].score, base, "闲家也收一份");
-    assert_eq!(g.players[3].score, base, "另一家也收一份");
+    assert_eq!(
+        g.players[2].score,
+        base * 3,
+        "赢家收三份（点炮的替他两家一起付）"
+    );
+    assert_eq!(g.players[0].score, -base * 3, "点炮的一人赔三份");
+    assert_eq!(g.players[1].score, 0, "闲家不进不出");
+    assert_eq!(g.players[3].score, 0, "另一家也不进不出");
+    let total: i32 = g.players.iter().map(|p| p.score).sum();
+    assert_eq!(total, 0, "钱只能在四家之间搬，总分恒为零（实际 {total}）");
 }
 
 /// 已经报听的人点炮不包：各付各的。
