@@ -53,7 +53,8 @@ MinVersion=10.0
 
 [Languages]
 ; Inno 官方只带英文（Default.isl），中文是社区维护的语言包，和本文件放在一起提交，
-; 这样 CI（choco 现装 Inno）和本机打包都不依赖外网。
+; 这样 CI（choco 现装 Inno）和本机打包都不依赖外网。出处与许可见
+; `LICENSE-ChineseSimplified.txt`（MIT，版权是对方的，不适用本仓库的 MIT）。
 ; 中文排第一：检测不出系统语言时就用它 —— 玩家绝大多数是中文 Windows。
 Name: "chinesesimplified"; MessagesFile: "ChineseSimplified.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"

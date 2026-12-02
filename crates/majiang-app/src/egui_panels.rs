@@ -40,6 +40,25 @@ fn load_fonts(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
+/// egui 的 `Context::load_texture` 里有一句 `debug_assert!(边长 <= max_texture_side)`，
+/// 而 `max_texture_side` 默认是 2048 —— 超过它的图在 debug 构建里直接 panic。
+/// 2026-12-02：`mural_soft.jpg` 是 2560×1390，`cargo run` 一进菜单就炸；
+/// release 里那句 assert 被去掉，所以发布版从来没露出过这个雷。
+const MAX_TEX_SIDE: u32 = 2048;
+
+/// 超过 [`MAX_TEX_SIDE`] 就等比缩回来，没超原样返回。
+fn fit_side(w: u32, h: u32) -> (u32, u32) {
+    let m = w.max(h);
+    if m <= MAX_TEX_SIDE {
+        return (w, h);
+    }
+    let k = MAX_TEX_SIDE as f32 / m as f32;
+    (
+        ((w as f32 * k).round() as u32).max(1),
+        ((h as f32 * k).round() as u32).max(1),
+    )
+}
+
 /// 读永乐宫那张壁画当引导页背景。
 ///
 /// 2026-11-26 用户："既然做不了模糊，那干脆复用一下永乐宫那张图片如何？"
@@ -57,6 +76,13 @@ fn load_mural(ctx: &egui::Context, art: &mut PanelArt) {
         return;
     };
     let rgba = img.to_rgba8();
+    // 背景是一层虚化过的图，缩到 2048 以内看不出来，但能躲开 egui 那个上限
+    let (nw, nh) = fit_side(rgba.width(), rgba.height());
+    let rgba = if (nw, nh) != (rgba.width(), rgba.height()) {
+        image::imageops::resize(&rgba, nw, nh, image::imageops::FilterType::Triangle)
+    } else {
+        rgba
+    };
     let size = [rgba.width() as usize, rgba.height() as usize];
     let color = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
     art.tex = Some(ctx.load_texture("mural", color, egui::TextureOptions::LINEAR));
@@ -95,6 +121,10 @@ pub fn setup_fonts(mut contexts: EguiContexts, mut art: ResMut<PanelArt>, mut do
     load_mural(ctx, &mut art);
     *done = true;
 }
+
+// 引导页版式里两个固定高度（逻辑点）。算纵向节奏要用到（见 `onboarding_ui`）。
+const FIELD_H: f32 = 62.0;
+const BUTTON_H: f32 = 54.0;
 
 /// 三步引导：全屏、极简、一页一项。
 ///
@@ -194,18 +224,48 @@ pub fn onboarding_ui(
                     });
                 });
             }
-            ui.add_space(view.height() * 0.22);
+            // 纵向节奏：1080 pt 高的视口上就是原来那套（顶部 0.22 屏、元素间 20/54/10/30）。
+            // 窗口矮了就按比例收 —— **1366×768 的笔记本在 1.5 倍缩放下只有 512 pt 高**，
+            // 不收的话 key 那两页多出来的第二行提示正好把「继续」顶出屏幕
+            // （2026-12-02 检视：1024×790 上按钮已经整颗看不见了）。
+            // 每个元素的实际占高（点）。**不是字号**：egui 的行高比字号大 ——
+            // 标题字号 66 实占 90，说明 22 实占 30，提示 14 实占 20。
+            // 2026-12-02 实测：按字号算会少估 34 pt，1366×768 上按钮正好被切掉。
+            const TITLE_H: f32 = 90.0;
+            const BODY_H: f32 = 30.0;
+            const HINT_ROW_H: f32 = 20.0;
+            let (fixed_h, gaps) = if closing {
+                // 淡出中只剩标题和说明
+                (TITLE_H + BODY_H, 20.0)
+            } else {
+                (
+                    TITLE_H
+                        + BODY_H
+                        + FIELD_H
+                        + crate::onboard::hint_rows(step) as f32 * HINT_ROW_H
+                        + BUTTON_H,
+                    20.0 + 54.0 + 10.0 + 30.0,
+                )
+            };
+            // 元素之间还有 egui 自己的 item_spacing（默认 4 点 × 4 道缝）
+            let fixed_h = fixed_h + 4.0 * 4.0;
+            let avail = (view.height() - 80.0).max(1.0); // 顶行（返回 / 跳过）+ 上下留白 + 底部余量
+            let s = ((avail - fixed_h) / gaps).clamp(0.2, 1.0);
+            // 剩下的空白分给顶部。上限还是原来那个 0.22 屏 —— 大窗口上的观感不变，
+            // 小窗口上它才会缩（原来这里是写死的 0.22 屏，那 113 pt 就是溢出的元凶）。
+            let spare = (avail - fixed_h - gaps * s).max(0.0);
+            ui.add_space((spare * 0.45).min(view.height() * 0.22));
             ui.vertical_centered(|ui| {
                 ui.label(egui::RichText::new(meta.title).size(66.0).color(ink));
-                ui.add_space(20.0);
+                ui.add_space(20.0 * s);
                 ui.label(egui::RichText::new(meta.body).size(22.0).color(faint));
-                ui.add_space(54.0);
+                ui.add_space(54.0 * s);
 
                 if !closing {
                     let width = 640.0_f32.min(view.width() * 0.6);
                     // 自己画一个框：不靠 egui 主题的深色描边（在近黑底上看不见）
                     let (field_rect, _) =
-                        ui.allocate_exact_size(egui::vec2(width, 62.0), egui::Sense::hover());
+                        ui.allocate_exact_size(egui::vec2(width, FIELD_H), egui::Sense::hover());
                     ui.painter().rect_filled(
                         field_rect,
                         4.0,
@@ -244,9 +304,23 @@ pub fn onboarding_ui(
                     }
                     // 操作提示（回车 / Ctrl+V）：key 那两页最要紧的一条，
                     // 以前定义了 `hint` 却从没画过（2026-11-26 检视 P2-11）
-                    ui.add_space(10.0);
+                    ui.add_space(10.0 * s);
                     ui.label(egui::RichText::new(meta.hint).size(14.0).color(faint));
-                    ui.add_space(30.0);
+                    if let Some(url) = meta.help {
+                        // 单独一行、铜色：跟"回车 / Ctrl+V"那种纯提示分开，
+                        // 读起来像"去哪儿问"，而不是"再按一个键"
+                        ui.label(
+                            egui::RichText::new(format!("没有 Key？浏览器打开 {url}"))
+                                .size(14.0)
+                                .color(egui::Color32::from_rgba_unmultiplied(
+                                    201,
+                                    166,
+                                    104,
+                                    intensity(235.0, alpha) as u8,
+                                )),
+                        );
+                    }
+                    ui.add_space(30.0 * s);
                     let label = if entry.name_only || step + 1 == STEPS.len() {
                         "完成"
                     } else {
@@ -264,7 +338,7 @@ pub fn onboarding_ui(
                         egui::Color32::from_rgb(150, 120, 70),
                     ))
                     .corner_radius(3.0)
-                    .min_size(egui::vec2(168.0, 54.0));
+                    .min_size(egui::vec2(168.0, BUTTON_H));
                     if ui.add(primary).clicked() {
                         advance = true;
                     }
@@ -288,4 +362,18 @@ pub fn onboarding_ui(
 /// 把一个 0..=255 的强度按淡出系数缩放成 f32（给 `from_black_alpha` 用）。
 fn intensity(base: f32, alpha: f32) -> f32 {
     (base * alpha).clamp(0.0, 255.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fit_side;
+
+    /// 2560 宽的那张壁画缩到 2048（等比），小图不动。
+    #[test]
+    fn 壁画超过上限就等比缩回来() {
+        assert_eq!(fit_side(2560, 1390), (2048, 1112));
+        assert_eq!(fit_side(1024, 768), (1024, 768));
+        assert_eq!(fit_side(4096, 4096), (2048, 2048));
+        assert_eq!(fit_side(2048, 512), (2048, 512), "正好等于上限不缩");
+    }
 }
