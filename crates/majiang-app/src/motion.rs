@@ -16,6 +16,36 @@ use crate::scene::{self, TileAssets, TileSpec, TileView, spawn_tile};
 use crate::tuning::tuning;
 use bevy::light::NotShadowCaster;
 
+/// `MJ3D_FLIGHT_SCALE`：**只放慢"牌怎么飞"**，不动 AI 的节奏、也不动别的动画。
+///
+/// 宣传片第三镜要跟着一张牌从手牌飞到桌面，可这个飞行只有零点几秒，60fps 下
+/// 三四十帧就完了。`MJ3D_ANIM_SCALE` 不管这个（它管发牌和收桌的步长），
+/// 改了会连牌局一起变慢。默认 1；写 0、负数、乱码都当 1。
+///
+/// 这个开关有三处读点（入场动画的时钟、跟拍算停留、弃牌停住的换算），
+/// 解析规则收在这里，别在各自的系统里再抄一遍 —— 抄出来的副本会慢慢长出
+/// 不一样的校验（2026-12-02 盘点：`cine` 那一份就漏了 `>0` 的过滤）。
+pub(crate) fn flight_scale() -> f32 {
+    std::env::var("MJ3D_FLIGHT_SCALE")
+        .ok()
+        .and_then(|v| v.trim().parse::<f32>().ok())
+        .filter(|v| *v > 0.0)
+        .unwrap_or(1.0)
+}
+
+/// `MJ3D_DISCARD_HOLD`：弃牌起飞前先在手牌位子上停多久，**真实秒**。
+///
+/// 注意单位：`Appear` 的 `delay` 走的是被 [`flight_scale`] 拉慢过的时钟，
+/// 所以想"真停 2 秒"得在那边乘回去（`delay = hold * flight_scale`）；
+/// 而算镜头停留时用的是真实秒，不乘。默认 0；写 0、负数、乱码都当 0。
+pub(crate) fn discard_hold_secs() -> f32 {
+    std::env::var("MJ3D_DISCARD_HOLD")
+        .ok()
+        .and_then(|v| v.trim().parse::<f32>().ok())
+        .filter(|v| *v > 0.0)
+        .unwrap_or(0.0)
+}
+
 /// 手牌上的标记：只用来认出"重建之前这排手牌摆在哪"，摸打时好让它们滑过去。
 ///
 /// 弃牌、副露、牌墙都**不**打这个标记 —— 它们各有各的动画，不能跟手牌混在一起。
@@ -713,17 +743,9 @@ fn apply_anim(
                 // 单位是**真实秒**：`Appear` 的 `elapsed` 走的是被 `MJ3D_FLIGHT_SCALE`
                 // 拉慢过的时钟，所以这里要乘回去 —— 不然 `HOLD=2` 配 `FLIGHT_SCALE=0.12`
                 // 会变成真的停 16 秒。
-                let flight_scale: f32 = std::env::var("MJ3D_FLIGHT_SCALE")
-                    .ok()
-                    .and_then(|v| v.trim().parse::<f32>().ok())
-                    .filter(|v| *v > 0.0)
-                    .unwrap_or(1.0);
-                let hold: f32 = std::env::var("MJ3D_DISCARD_HOLD")
-                    .ok()
-                    .and_then(|v| v.trim().parse::<f32>().ok())
-                    .filter(|v| *v > 0.0)
-                    .map(|v| v * flight_scale)
-                    .unwrap_or(0.0);
+                let scale = flight_scale();
+                // 真实秒 → 被拉慢过的时钟（见 `discard_hold_secs` 的注释）
+                let hold = discard_hold_secs() * scale;
                 commands.entity(entity).insert(Appear {
                     offset: from.translation - p.pose.translation,
                     from_rot: *from_rot,
@@ -1326,11 +1348,7 @@ pub fn animate_entry(time: Res<Time>, mut tiles: TileEntryQuery) {
     // 只有零点几秒，60fps 下三四十帧就完了 —— 跟拍的时候镜头还没稳住，牌已经落了。
     // `MJ3D_ANIM_SCALE` 不是干这个用的（它管发牌和收桌的步长），改了会连牌局一起变慢。
     // 这里只把"入场动画的时钟"调慢：0.15 就是放慢到 1/6.7。
-    let scale: f32 = std::env::var("MJ3D_FLIGHT_SCALE")
-        .ok()
-        .and_then(|v| v.trim().parse::<f32>().ok())
-        .filter(|v| *v > 0.0)
-        .unwrap_or(1.0);
+    let scale = flight_scale();
     let dt = time.delta_secs() * scale;
     for (view, mut pose, mut visibility, appear, fall, slide, sink) in &mut tiles {
         // 摊牌：一张接一张绕底边倒下

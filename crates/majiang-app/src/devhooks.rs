@@ -308,7 +308,7 @@ pub fn scripted_keys(
     }
 }
 
-/// `MJ3D_MENU_KEY` 里的键名
+/// `MJ3D_SCRIPT_KEY` 里的键名（`菜单:60-160:down` 里的 `down`）
 fn key_of(name: &str) -> Option<KeyCode> {
     Some(match name {
         "up" => KeyCode::ArrowUp,
