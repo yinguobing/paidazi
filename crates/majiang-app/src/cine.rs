@@ -399,15 +399,8 @@ pub fn follow_flyer(
         *tail = None;
     }
     let span: f32 = {
-        let flight_scale: f32 = std::env::var("MJ3D_FLIGHT_SCALE")
-            .ok()
-            .and_then(|v| v.trim().parse::<f32>().ok())
-            .filter(|v| *v > 0.0)
-            .unwrap_or(1.0);
-        let hold: f32 = std::env::var("MJ3D_DISCARD_HOLD")
-            .ok()
-            .and_then(|v| v.trim().parse::<f32>().ok())
-            .unwrap_or(0.0);
+        let flight_scale = crate::motion::flight_scale();
+        let hold = crate::motion::discard_hold_secs();
         let tail_secs: f32 = std::env::var("MJ3D_FOLLOW_TAIL")
             .ok()
             .and_then(|v| v.trim().parse::<f32>().ok())
