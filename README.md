@@ -86,8 +86,11 @@ cargo test --workspace      # 503 个测试，约 12 秒
 需要两个 Key，都只是读权限的普通 Key，填在首次启动的引导里，或者
 `~/.config/paidazi/{deepseek,dashscope}.key`：
 
-- **DeepSeek** —— 写那一句话。<https://platform.deepseek.com>
-- **阿里百炼** —— 把话念出来。<https://bailian.console.aliyun.com>
+- **DeepSeek** —— 写那一句话。怎么拿 Key：<https://yinguobing.cn/help/deepseek-api-key.html>
+- **阿里百炼** —— 把话念出来。怎么拿 Key：<https://yinguobing.cn/help/bailian-api-key.html>
+
+两篇都是写给第一次碰 API 的人看的：实名认证、充值/开通、在哪儿复制、
+报错怎么对。DeepSeek 那篇三分钟，百炼多几步。
 
 两个都不填：桌上静音，牌照打。
 只填 DeepSeek：有字幕，没声音。
