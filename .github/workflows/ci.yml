@@ -77,3 +77,9 @@ jobs:
       # 4) 测试
       - name: 测试
         run: cargo test --workspace
+
+      # 5) 环境变量清单：附录表有没有过期 + 注释里有没有"代码里没人读"的名字。
+      #    不用装 Rust、不跑构建，两秒的事；但它挡的是那种很贵的错 ——
+      #    注释写着 `MJ3D_XXX=0`，代码读的却是另一个名字（2026-12-02 真发生过）。
+      - name: 环境变量清单
+        run: python3 tools/env-audit.py --check
