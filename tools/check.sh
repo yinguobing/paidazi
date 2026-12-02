@@ -19,6 +19,10 @@ step() { printf '\n=== %s ===\n' "$1"; }
 step "格式（cargo fmt --check）"
 cargo fmt --all -- --check
 
+# 跟 CI 第 5 步同一件事：环境变量清单没过期、注释里没有悬空的名字
+step "环境变量清单（env-audit --check）"
+python3 tools/env-audit.py --check
+
 if [[ $fast -eq 1 ]]; then
     step "编译（debug, 全部目标）"
     cargo check --workspace --all-targets

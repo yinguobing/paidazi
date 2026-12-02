@@ -128,7 +128,9 @@ pub fn enter(
         if let Ok(mut bloom) = main_bloom.single_mut() {
             bloom.intensity = tune.bloom;
         } else {
-            // 没有预先挂 `Bloom`（没开 MJ3D_BLOOM）就现场加 —— 会卡，所以只加景深
+            // 主相机上本来就有 `Bloom`（预热阶段挂的）：把强度改成这一屏要的值。
+            // 没有的话上面那句 `insert` 已经补上了 —— 2026-12-02 盘点：
+            // 这条注释原来写"没开 MJ3D_BLOOM 就现场加"，那个变量早就不存在了。
         }
         commands.entity(cam).insert(DepthOfField {
             focal_distance: tune.focal,
