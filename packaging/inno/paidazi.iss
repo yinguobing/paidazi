@@ -5,6 +5,8 @@
 ; 装到 %LOCALAPPDATA%\Programs\Paidazi，不弹 UAC，卸载项也留在同一个地方。
 ; 想要全机安装的话把 DefaultDirName 改成 {autopf}\Paidazi、PrivilegesRequired=admin。
 ;
+; 界面语言：简体中文（中文 Windows 自动选中），英文留给其他系统。见 [Languages]。
+;
 ; 注意：**没有代码签名**，所以首次运行会有 SmartScreen 的"未知发布者"提示。
 ; 这一步只能靠证书解决，不是安装器能绕过去的。
 
@@ -36,6 +38,8 @@ DefaultDirName={localappdata}\Programs\{#MyAppNameEn}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
+; 按系统界面语言自动选中文/英文，不弹语言选择框
+LanguageDetectionMethod=uilanguage
 OutputDir={#MyOutDir}
 OutputBaseFilename=paidazi-{#MyAppVersion}-win64-setup
 SetupIconFile=..\..\assets\icons\icon.ico
@@ -48,7 +52,10 @@ ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
 
 [Languages]
-; Inno 官方不带中文语言包，界面用英文；应用名、快捷方式仍是中文。
+; Inno 官方只带英文（Default.isl），中文是社区维护的语言包，和本文件放在一起提交，
+; 这样 CI（choco 现装 Inno）和本机打包都不依赖外网。
+; 中文排第一：检测不出系统语言时就用它 —— 玩家绝大多数是中文 Windows。
+Name: "chinesesimplified"; MessagesFile: "ChineseSimplified.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
