@@ -167,8 +167,8 @@ pub fn run() {
     // 窗口多大、要不要全屏：**在建窗口之前**定下来（`WindowPlugin` 那一段要用）
     let start = display::begin();
     let mut app = App::new();
-    app.add_plugins(
-        DefaultPlugins
+    app.add_plugins({
+        let g = DefaultPlugins
             .set(AssetPlugin {
                 // 开发时资源在仓库根目录；打包后跟可执行文件放一起（M8 再改布局）。
                 file_path: asset_root(),
@@ -231,8 +231,20 @@ pub fn run() {
                     ..default()
                 }),
                 ..default()
-            }),
-    )
+            });
+        // web：`bevy_post_process` 的 shader 用 `textureLoad` 读深度图，WebGL2 不支持，
+        // 一编译就报 Validation Error、整个应用退出（2026-12-04 实测黑屏就是这个）。
+        // 景深和运动模糊只有主菜单的调参和宣传片镜头用得上，web 上两者都不跑，
+        // 直接把这个插件组摘掉。
+        #[cfg(target_arch = "wasm32")]
+        {
+            g.disable::<bevy::post_process::PostProcessPlugin>()
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            g
+        }
+    })
     // 锯齿交给 FXAA（相机上挂 Fxaa 组件即可，插件已在 DefaultPlugins 里）；
     // MSAA 在相机上关掉 —— SSAO 要求
     .insert_resource(ClearColor(Color::srgb(0.028, 0.032, 0.038)))
