@@ -1,0 +1,79 @@
+# 上 B站 Toy 可行吗：一次试水的记录（2026-12-04）
+
+**结论：技术上成立，产品上还有两个决定要做。**
+
+目标不是"能不能编成网页"，而是"牌搭子这种东西放进 B站 Toy 的容器里，还像不像牌搭子"。
+所以这次只做最小验证：一个 188 张牌、带阴影、带贴图的牌桌，跑真机、跑真容器。
+
+## 1. 数字
+
+| 项 | 结果 |
+|---|---|
+| 场景 | 桌面 + 188 张牌（每张独立 mesh）+ 带阴影主光 + MSAA 4 + 真实台呢/牌面贴图 |
+| 桌面 3090（headless Chrome，ANGLE/Vulkan） | 60 fps（上限锁） |
+| **华为 nova flip（麒麟）真机，1280×720 物理** | **45 fps** |
+| 同上，在 **Toy 预览容器**里 | **45 fps**（一致） |
+| wasm 体积 | cargo release 61 MB → wasm-bindgen 73 MB → `wasm-opt -Oz` **24 MB**（gzip 7.7 MB） |
+| 平台包体 | 25 MB，`toy_doctor.py` **0 warning**，上传成功 |
+| 首帧 | wasm init 约 0.4–0.6 s（本地）；首 0.5 s 有着色器编译毛刺 |
+
+**最关键的一条**：瓶颈是**像素数（devicePixelRatio）**，不是特效。
+同一台麒麟机上，`720p×DPR2`（即 2560×1440）+ MSAA + 阴影只有 10 fps；
+把渲染分辨率钉在 1280×720 后，MSAA + 阴影 + 贴图全开是 45 fps。
+
+## 2. 踩到的四个坑（只有真跑才会撞到）
+
+1. **`std::time::Instant::now()` 在 wasm 上直接 panic**：`time not implemented on this platform`。
+   牌搭子里有 7 处 `Instant::now()` + 5 处 `SystemTime`，必须换成 Bevy 的 `Time` 或 `web_time`。
+2. **特性名是 `webgl2`，不是 `webgl`**（写错直接编译失败）。
+3. **不开 `tonemapping_luts` 材质会渲染成洋红**；开了它还必须同时开 `zstd_rust`，否则 `bevy_image` 编译报错。
+4. **图像格式是特性开关**：不开 `png` / `jpeg`，贴图全部加载失败（`invalid image extension`），画面变黑。
+
+## 3. 平台侧的验证（已跑通）
+
+- 官方 `toy` CLI v0.8.1 已装，`toy login` 走 OAuth；
+- 发布是两段式：不带 `--yes` 只上传并给 `preview_url`，带 `--yes` 才提交审核；
+- 预览：<https://www.bilibili.com/toy/preview/author_bjQRNXTi/index.html>
+  （slug `paidazi-spike`、`link-only`、未提交审核）；
+- 真容器里画面正常、帧率与本地一致 → **子路径资源、`.wasm` MIME、canvas 创建都没问题**。
+
+## 4. 还没验证的
+
+- **音频**：468 个 ogg 的解码与 WebAudio（手机上有卡顿风险）
+- **egui**：引导/设置/结算全在 egui 上，移动端触摸与 IME 是另一套
+- **场景重建**：`sync_scene` 每次状态变化整桌重摆，单线程 wasm 上会被放大
+- **殿与壁画**：四面墙 + 4 张 2K 壁画还没上
+- **235 张 PNG 的显存**：目前只放了 1 张
+
+## 5. 白名单与合规（改起来小，但必须改）
+
+Toy 只放行固定后缀：
+
+- 页面/代码/数据 `.html .css .js .json .wasm .data .md .csv .tsv`
+- 图片 `.png .jpg .gif .svg .webp .ico`；字体 `.woff2 .woff .ttf .eot`；音视频 `.mp3 .wav .ogg .m4a .mp4 .webm`
+
+我们包里有四个不在名单里、会被**静默丢弃**的文件：
+
+| 文件 | 后果 | 处理 |
+|---|---|---|
+| `assets/fonts/I.MahjongCAN.otf` | 牌面字全没 | 转 ttf/woff2 |
+| `assets/ibl/{diffuse,specular}.bin` | 环境光塌 | 改 `.js` 内嵌或运行时算 |
+| `assets/icons/icon-128.rgba` | 只影响图标 | 转 png |
+| `assets/fonts/LICENSE-*.txt` | 许可文本丢失 | 改 `.md` |
+
+另有三条规则和现在的实现冲突：
+
+1. **不允许玩家自建昵称** —— 引导第一步（填名字）得改成预置候选；
+2. **不允许跳转站外链接** —— 0.16.1 刚加的 `yinguobing.cn/help/...` 必须删；
+3. **AI 对话要玩家自备 Key** —— 浏览器里存 Key 等于公开，且是站外引导；Toy 版应当**整块砍掉**（牌力不依赖它：`majiang-ai` 是纯 Rust，编进 wasm 就在本地跑）。
+
+## 6. 路线
+
+| 切片 | 目标 |
+|---|---|
+| 2a | `Cargo.toml` 按目标拆特性；`std::fs` / 线程 / `Instant` 打 cfg 桩；`cargo check --target wasm32` 编过 |
+| 2b | 真实牌桌上屏（136 张牌 + 殿 + 桌布），真机 container 里能发牌 |
+| 2c | 触屏操作 + 画面比例（letterbox / 按屏比定相机） |
+| 2d | 瘦身（字体子集、纹理 webp）到 20 MB 内；合规改造；`toy create --yes` 提交审核 |
+
+产品侧还有一个决定没做：**一局麻将 10 分钟，Toy 的用户是"点开即玩"**。要么做快局（打到第一胡就结算 / 每日一局），要么接受留存低。这不是技术问题，但决定这个版本值不值得做。
