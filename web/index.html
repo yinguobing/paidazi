@@ -36,11 +36,26 @@
     }
     #gate button:active { transform: translateY(1px); }
     #gate.hidden { display: none; }
+    #rotate {
+      position: fixed; inset: 0; display: none; z-index: 10;
+      flex-direction: column; align-items: center; justify-content: center; gap: 16px;
+      background: #0b0a09; color: #efe6d2; font-size: 16px; letter-spacing: .1em;
+    }
+    #rotate .icon { font-size: 44px; color: #c9a668; }
+    @media (orientation: portrait) and (pointer: coarse) {
+      #rotate { display: flex; }
+    }
     #err { position: fixed; inset: auto 12px 12px 12px; color: #f66; font: 13px/1.5 monospace; white-space: pre-wrap; }
   </style>
 </head>
 <body>
   <canvas id="bevy"></canvas>
+
+  <!-- 竖屏提示：牌桌是横的，竖着看只剩一条。旋转回来自动消失（纯 CSS 判定） -->
+  <div id="rotate">
+    <div class="icon">⟳</div>
+    <div class="tip">请把手机横过来</div>
+  </div>
 
   <div id="gate">
     <h1>牌搭子</h1>
