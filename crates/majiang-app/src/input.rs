@@ -334,3 +334,32 @@ pub fn demo_select(mut table: ResMut<Table>, tiles: Query<(Entity, &TileView, Ha
         table.hover = Some(*entity);
     }
 }
+
+/// web/触屏：把手指事件翻译成"光标 + 鼠标左键"。
+///
+/// `pick_own_hand` / `click_select` 都是按 `Window::cursor_position()` +
+/// `ButtonInput<MouseButton>` 写的（桌面那一套）。移动端浏览器给的是 touch 事件，
+/// winit 不会替我们合成鼠标 —— 所以这里补一层：手指按下就把软件光标挪过去并按左键，
+/// 抬起就松开。桌面不受影响（这一段只在 wasm 编译）。
+#[cfg(target_arch = "wasm32")]
+pub fn touch_as_pointer(
+    mut windows: Query<&mut Window, With<PrimaryWindow>>,
+    mut mouse: ResMut<ButtonInput<MouseButton>>,
+    touches: Res<Touches>,
+) {
+    let Ok(mut window) = windows.single_mut() else {
+        return;
+    };
+    // 先看有没有正在按着的手指（多点触控只认第一根）
+    if let Some(touch) = touches.iter().next() {
+        window.set_cursor_position(Some(touch.position()));
+        if !mouse.pressed(MouseButton::Left) {
+            mouse.press(MouseButton::Left);
+        }
+        return;
+    }
+    // 手指全抬起来了：松开左键（`just_pressed` 的那一帧已经过去了，够 `click_select` 用）
+    if mouse.pressed(MouseButton::Left) {
+        mouse.release(MouseButton::Left);
+    }
+}

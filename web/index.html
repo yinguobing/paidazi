@@ -11,7 +11,13 @@
       font-family: "Noto Serif CJK SC", "Songti SC", serif;
       -webkit-user-select: none; user-select: none;
     }
-    #bevy { width: 100vw; height: 100vh; display: block; opacity: 0; transition: opacity .35s; }
+    /* 16:9 letterbox：手机竖屏时上下留黑边，别把牌桌拉变形 */
+    #bevy {
+      position: fixed; inset: 0; margin: auto; display: block;
+      width: min(100vw, calc(100vh * 16 / 9));
+      height: min(100vh, calc(100vw * 9 / 16));
+      opacity: 0; transition: opacity .35s;
+    }
     #bevy.on { opacity: 1; }
     /* 开始页：**必须有这一层** —— 浏览器要一次用户手势才允许起 WebAudio，
        顺带也满足 Toy 的"不得自动播放/不得常驻引导"那两条。 */

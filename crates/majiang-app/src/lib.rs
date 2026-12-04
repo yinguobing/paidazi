@@ -281,6 +281,8 @@ pub fn run() {
         (
             display::key_toggle,
             display::fit_first,
+            #[cfg(target_arch = "wasm32")]
+            input::touch_as_pointer,
             display::apply_display,
             display::reapply_windowed,
             display::remember_window,
