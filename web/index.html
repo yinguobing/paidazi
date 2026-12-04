@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>牌搭子</title>
+  <style>
+    :root { color-scheme: dark; }
+    html, body {
+      margin: 0; height: 100%; background: #0b0a09; overflow: hidden;
+      font-family: "Noto Serif CJK SC", "Songti SC", serif;
+      -webkit-user-select: none; user-select: none;
+    }
+    #bevy { width: 100vw; height: 100vh; display: block; opacity: 0; transition: opacity .35s; }
+    #bevy.on { opacity: 1; }
+    /* 开始页：**必须有这一层** —— 浏览器要一次用户手势才允许起 WebAudio，
+       顺带也满足 Toy 的"不得自动播放/不得常驻引导"那两条。 */
+    #gate {
+      position: fixed; inset: 0; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 18px;
+      background: radial-gradient(120% 90% at 50% 20%, #1d1a15 0%, #0b0a09 70%);
+      color: #efe6d2;
+    }
+    #gate h1 { font-size: clamp(40px, 9vw, 84px); letter-spacing: .18em; margin: 0; font-weight: 500; }
+    #gate .sub { color: #b9ab8f; font-size: clamp(13px, 3.4vw, 16px); letter-spacing: .08em; }
+    #gate button {
+      margin-top: 10px; padding: 14px 34px; font-size: clamp(16px, 4vw, 20px);
+      font-family: inherit; color: #1a140c; background: #c9a668; border: 0;
+      border-radius: 3px; cursor: pointer;
+    }
+    #gate button:active { transform: translateY(1px); }
+    #gate.hidden { display: none; }
+    #err { position: fixed; inset: auto 12px 12px 12px; color: #f66; font: 13px/1.5 monospace; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <canvas id="bevy"></canvas>
+
+  <div id="gate">
+    <h1>牌搭子</h1>
+    <div class="sub">三维山西麻将 · 忻州扣点子</div>
+    <button id="start" type="button">点击开始</button>
+  </div>
+
+  <script type="module">
+    const gate = document.getElementById('gate');
+    const canvas = document.getElementById('bevy');
+    const err = (msg) => {
+      const el = document.createElement('div');
+      el.id = 'err';
+      el.textContent = String(msg);
+      document.body.appendChild(el);
+    };
+    document.getElementById('start').addEventListener('click', () => {
+      gate.classList.add('hidden');
+      // **必须离开点击回调**再初始化：winit 的 web 事件循环在 handler 里已经把
+      // 自己的 RefCell 借出去了，同步进 `init()` 会 panic（RefCell already borrowed）。
+      // 推迟一拍不影响音频：Chrome 的自动播放策略看的是"页面有没有过用户手势"
+      // （sticky activation），不是"同一个 task 里"。
+      // ⚠️ 已知问题（2026-12-04）：即便推迟到 setTimeout 里，winit 0.30 的 web 事件
+      // 循环仍会 panic `RefCell already borrowed`（platform_impl/web/event_loop/
+      // runner.rs:706）。原因是它在模块求值时就占住了自己的 RefCell。
+      // 下一步要么在页面加载时就把 wasm 起起来、把"音频解锁"单独做（点一下只
+      // resume AudioContext），要么等 winit/bevy 的 web 事件循环支持延迟启动。
+      setTimeout(() => {
+        import('./paidazi.js')
+          .then(({ default: init }) => init())
+          .then(() => canvas.classList.add('on'))
+          .catch((e) => {
+            console.error(e);
+            err(e);
+          });
+      }, 0);
+    }, { once: true });
+  </script>
+</body>
+</html>
