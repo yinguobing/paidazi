@@ -222,6 +222,16 @@ pub fn fit_first(
     if *done {
         return;
     }
+    // web：没有"屏幕"这个概念，窗口尺寸就是 canvas 的 CSS 尺寸。这套按显示器
+    // 比例去算的布局一旦跑起来，会把窗口改成 4:3 兜底值，跟 canvas 的真实尺寸
+    // 对不上 —— 渲染时深度/颜色附件尺寸不一致，整帧报 Validation Error（2026-12-04）。
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (&start, &monitors, &mut windows, &mut restore, &mut tries);
+        *done = true;
+        return;
+    }
+    #[allow(unreachable_code)]
     let Ok(mut window) = windows.single_mut() else {
         return;
     };
