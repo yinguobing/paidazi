@@ -238,8 +238,8 @@ pub fn save_to(record: &Record, path: &std::path::Path) -> Result<(), String> {
 pub fn save(record: &Record) -> Result<std::path::PathBuf, String> {
     let dir = data_dir().ok_or("找不到数据目录（HOME 没设？）")?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("建目录失败：{e}"))?;
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let stamp = web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
     let path = dir.join(format!("牌谱-{stamp}.json"));

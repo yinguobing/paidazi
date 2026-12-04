@@ -179,8 +179,8 @@ pub fn setup(
     let body_back = meshes.add(body_back);
     // 牌面要切线 + 法线图：这一屏的牌放大 2.6 倍、又被一盏主光和一盏轮廓光夹着打，
     // 是**唯一能看清牌面刻痕的地方**（手牌在屏幕上只有 90 px，刻槽不到 2 px）
-    let seed = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let seed = web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
         .map(|d| (d.as_secs() as u32) ^ d.subsec_nanos())
         .unwrap_or(0);
     let face_file = loading_face(seed);

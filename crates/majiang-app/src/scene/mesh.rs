@@ -419,28 +419,54 @@ pub(crate) fn wood_box_mesh(size: Vec3, tile: f32, grain: GrainAxis) -> Mesh {
 
 /// 同步读一张贴图并指定采样方式。台呢要按 4×4 铺分才看得清绒布纹理，
 /// 而走 `asset_server.load` 拿到的图默认是 ClampToEdge（铺分会拉出条纹）。
-pub(crate) fn load_texture(path: &std::path::Path, srgb: bool, repeat: bool) -> Image {
-    let bytes =
-        std::fs::read(path).unwrap_or_else(|err| panic!("读不到贴图 {}: {err}", path.display()));
-    let sampler = if repeat {
-        ImageSampler::Descriptor(bevy::image::ImageSamplerDescriptor {
-            address_mode_u: bevy::image::ImageAddressMode::Repeat,
-            address_mode_v: bevy::image::ImageAddressMode::Repeat,
-            address_mode_w: bevy::image::ImageAddressMode::Repeat,
-            ..Default::default()
-        })
-    } else {
-        ImageSampler::linear()
-    };
-    Image::from_buffer(
-        &bytes,
-        bevy::image::ImageType::Extension("jpg"),
-        bevy::image::CompressedImageFormats::NONE,
-        srgb,
-        sampler,
-        RenderAssetUsages::default(),
-    )
-    .unwrap_or_else(|err| panic!("解码贴图 {} 失败: {err}", path.display()))
+pub(crate) fn load_texture(
+    images: &mut Assets<Image>,
+    asset_server: &AssetServer,
+    path: &std::path::Path,
+    srgb: bool,
+    repeat: bool,
+) -> Handle<Image> {
+    // web：没有 `std::fs`，只能交给 `AssetServer` 异步加载。路径要从绝对路径
+    // 剥成相对 `assets/` 的名字（AssetServer 会自己拼根目录）。
+    // 代价：`repeat` 这一档暂时设不上（Bevy 的加载器不给逐图 sampler），
+    // 台呢/木纹在 web 上可能看到接缝 —— 留给 2c 用后处理或镜像 UV 补。
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (images, srgb, repeat);
+        let root = crate::asset_root();
+        let rel = path
+            .strip_prefix(&root)
+            .map(|p| p.to_path_buf())
+            .unwrap_or_else(|_| path.to_path_buf());
+        return asset_server.load(rel.to_string_lossy().replace('\\', "/"));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = asset_server;
+        let bytes = std::fs::read(path)
+            .unwrap_or_else(|err| panic!("读不到贴图 {}: {err}", path.display()));
+        let sampler = if repeat {
+            ImageSampler::Descriptor(bevy::image::ImageSamplerDescriptor {
+                address_mode_u: bevy::image::ImageAddressMode::Repeat,
+                address_mode_v: bevy::image::ImageAddressMode::Repeat,
+                address_mode_w: bevy::image::ImageAddressMode::Repeat,
+                ..Default::default()
+            })
+        } else {
+            ImageSampler::linear()
+        };
+        let image = Image::from_buffer(
+            &bytes,
+            bevy::image::ImageType::Extension("jpg"),
+            bevy::image::CompressedImageFormats::NONE,
+            srgb,
+            sampler,
+            RenderAssetUsages::default(),
+        )
+        .unwrap_or_else(|err| panic!("解码贴图 {} 失败: {err}", path.display()));
+        images.add(image)
+    }
 }
 
 /// 从 `assets/ibl/*.bin` 装一张立方体贴图。

@@ -33,8 +33,8 @@ use crate::tuning::tuning;
 /// 默认取系统时间，`MJ3D_SEED=12345` 可以固定下来复现某一副牌。
 fn shuffle_seed(round_no: u32) -> u32 {
     let base = tuning().seed.unwrap_or_else(|| {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+        let now = web_time::SystemTime::now()
+            .duration_since(web_time::UNIX_EPOCH)
             .unwrap_or_default();
         // 纳秒低位变得最快；混上秒，连续启动也不会撞
         (now.as_secs() as u32).rotate_left(13) ^ now.subsec_nanos()

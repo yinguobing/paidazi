@@ -941,7 +941,7 @@ pub fn setup_table_scene(
     // 素材先落地：IBL 立方图、牌面/牌身、台呢与木料贴图
     let env = EnvMaps::load(&mut images);
     let assets = TileAssets::load(&asset_server, &mut meshes, &mut materials);
-    let maps = TableMaps::load(&mut images);
+    let maps = TableMaps::load(&mut images, &asset_server);
 
     // 然后是场景本身：屋子、桌子、两台相机、灯
     spawn_room(
@@ -1028,7 +1028,7 @@ struct TableMaps {
 }
 
 impl TableMaps {
-    fn load(images: &mut Assets<Image>) -> Self {
+    fn load(images: &mut Assets<Image>, asset_server: &AssetServer) -> Self {
         // 台呢贴图两套：
         //   `detail`（默认）—— `tools/gen-felt.py` 做的中性细节图：均值不变、
         //       纤维对比放大 3.8×，法线按同一张高度场重算。原来那套米色照片
@@ -1055,9 +1055,14 @@ impl TableMaps {
                 std::path::Path::new(&felt_dir).join(file)
             }
         };
-        let felt_diffuse = images.add(load_texture(&p(diffuse_name), true, true));
-        let felt_normal: Option<Handle<Image>> =
-            Some(images.add(load_texture(&p(normal_name), false, true)));
+        let felt_diffuse = load_texture(images, asset_server, &p(diffuse_name), true, true);
+        let felt_normal: Option<Handle<Image>> = Some(load_texture(
+            images,
+            asset_server,
+            &p(normal_name),
+            false,
+            true,
+        ));
         // 临时诊断开关
         let felt_test: u8 = std::env::var("MJ3D_FELT_TEST")
             .ok()
@@ -1073,11 +1078,13 @@ impl TableMaps {
         // 木料贴图：`MJ3D_WOOD` 可以现场换（wood_rosewood / wood_dark / table_wood）。
         // UV 走的是世界尺度（见 wood_box_mesh），木纹不会被拉长。
         let wood_name = std::env::var("MJ3D_WOOD").unwrap_or_else(|_| "wood_dark".into());
-        let wood_diffuse = images.add(load_texture(
+        let wood_diffuse = load_texture(
+            images,
+            asset_server,
             &asset_path(format!("textures/{wood_name}.jpg")),
             true,
             true,
-        ));
+        );
 
         TableMaps {
             felt_diffuse,
@@ -1117,11 +1124,13 @@ fn spawn_room(
             // UV 一出门就被夹到贴图边上，整块地于是只是"边缘那一行像素"拉大，
             // 看着是一片纯色的地板（2026-11-30 卡在这里很久：砖也这样，只是砖的边缘
             // 本身有条纹，像模像样地骗过去了）。
-            base_color_texture: Some(images.add(load_texture(
+            base_color_texture: Some(load_texture(
+                images,
+                asset_server,
                 &asset_path("textures/floor_planks.jpg"),
                 true,
                 true,
-            ))),
+            )),
             // 贴图就是青砖的 albedo（均值 ≈ 0.32），**不要再乘一层暗色**：
             // 原来乘了 0.52，加上贴图本身是压暗版，地面在画面上几乎是纯黑，
             // 玩家只看到"一块暗背景"，看不出是砖。夜色交给灯和雾。

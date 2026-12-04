@@ -438,9 +438,9 @@ pub fn default_save_path() -> PathBuf {
 
 fn time_stamp() -> String {
     // 不引 chrono：用系统时间拼一个够用的
-    let now = std::time::SystemTime::now();
+    let now = web_time::SystemTime::now();
     let secs = now
-        .duration_since(std::time::UNIX_EPOCH)
+        .duration_since(web_time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
     format!("{secs}")

@@ -96,7 +96,7 @@ mod icon;
 /// 踩过的坑：release 版直接给相对路径 `assets`，Bevy 会把它拼到 `CARGO_MANIFEST_DIR`
 /// 后面 —— `cargo run --release` 下那个值是 `crates/majiang-app`，于是满屏
 /// "Path not found: crates/majiang-app/assets/... "，牌面和念牌音全静音。
-fn asset_root() -> String {
+pub(crate) fn asset_root() -> String {
     if let Some(p) = &tuning::tuning().assets {
         return p.clone();
     }
