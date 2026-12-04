@@ -3763,6 +3763,7 @@ dependencies = [
  "ab_glyph",
  "bevy",
  "bevy_egui",
+ "console_error_panic_hook",
  "cpal",
  "image",
  "majiang-ai",

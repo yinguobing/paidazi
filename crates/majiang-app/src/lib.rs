@@ -165,6 +165,9 @@ pub fn run() {
         );
     }
     // 窗口多大、要不要全屏：**在建窗口之前**定下来（`WindowPlugin` 那一段要用）
+    // wasm 上 panic 不挂钩子只会看到 "unreachable"，什么都查不出来
+    #[cfg(target_arch = "wasm32")]
+    console_error_panic_hook::set_once();
     let start = display::begin();
     let mut app = App::new();
     app.add_plugins({
@@ -921,6 +924,9 @@ fn frame_cap(
     // 两帧对消，实际跑出来是一半的帧率（30 的设定跑出 47 fps，踩过）
     let next_frame = next.get_or_insert(now);
     if *next_frame > now {
+        // web：`thread::sleep` 在 wasm 上直接 panic（"can't sleep"）。浏览器自己有
+        // requestAnimationFrame 的节奏，不需要我们再睡；帧率上限在 web 上先不生效。
+        #[cfg(not(target_arch = "wasm32"))]
         std::thread::sleep(*next_frame - now);
         *next_frame += budget;
     } else {

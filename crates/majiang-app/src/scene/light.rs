@@ -362,9 +362,10 @@ pub(crate) fn spawn_lights(commands: &mut Commands) {
             // 内角决定"光池中心有多平"，外角决定边缘多软。
             inner_angle: t.lamp_inner,
             outer_angle: t.lamp_outer,
-            shadow_maps_enabled: std::env::var("MJ3D_LAMP_SHADOW")
-                .map(|v| v != "0")
-                .unwrap_or(true),
+            shadow_maps_enabled: super::SHADOWS
+                && std::env::var("MJ3D_LAMP_SHADOW")
+                    .map(|v| v != "0")
+                    .unwrap_or(true),
             // 接触阴影：`SpotLight` 的这个开关默认就是 false，相机上挂 `ContactShadows`
             // 也没用（灯不参与就一个像素都不出）。开过一版，它在牌墙两层之间压出一
             // 条明显的暗带 —— 用户："去除软阴影，有点夸张"。所以**默认保持关闭**，
@@ -395,7 +396,7 @@ pub(crate) fn spawn_lights(commands: &mut Commands) {
             illuminance: key,
             color: key_color(),
             // `MJ3D_NO_KEY_SHADOW=1` 关掉投影（诊断用：判断"影子有问题"是不是投影贴图）
-            shadow_maps_enabled: std::env::var("MJ3D_NO_KEY_SHADOW").is_err(),
+            shadow_maps_enabled: super::SHADOWS && std::env::var("MJ3D_NO_KEY_SHADOW").is_err(),
             shadow_depth_bias: t.shadow_bias,
             shadow_normal_bias: t.shadow_normal,
             ..default()

@@ -24,6 +24,11 @@ use bevy::image::ImageSampler;
 use bevy::light::NotShadowCaster;
 use bevy::math::{Affine2, Mat2};
 use bevy::pbr::{ContactShadows, ScreenSpaceAmbientOcclusion};
+
+/// 投影开关。**web 上先全关**：GL 后端的阴影贴图是 `D2Array`，而 Bevy 的绑定布局
+/// 按 `D2` 建，建组时报 "heuristics assumed ... D2Array rather than D2"（2026-12-04）。
+/// 桌面不受影响。
+pub(crate) const SHADOWS: bool = !cfg!(target_arch = "wasm32");
 use bevy::prelude::*;
 use bevy::render::render_resource::Face;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
@@ -1634,7 +1639,7 @@ pub fn setup_shadow_scene(
     commands.spawn((
         DirectionalLight {
             illuminance: 6000.0,
-            shadow_maps_enabled: true,
+            shadow_maps_enabled: SHADOWS,
             ..default()
         },
         Transform::from_xyz(1.2, 2.0, 1.2).looking_at(Vec3::ZERO, Vec3::Y),
