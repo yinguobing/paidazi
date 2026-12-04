@@ -43,14 +43,6 @@ pub(crate) fn spawn_cameras(
             fov: vfov,
             ..default()
         }),
-        // 环境光贴图：房间的真实光照信息（漫反射 + 柔和镜面），
-        // 让牌面、木框、台呢之间开始"互相照亮"，而不是靠一盏聚光烘出来
-        EnvironmentMapLight {
-            diffuse_map: env.diffuse,
-            specular_map: env.specular,
-            intensity: env_f32("MJ3D_IBL", 220.0),
-            ..default()
-        },
         // SSAO 要求 MSAA 关掉，锯齿交给 FXAA（牌边是长直线，够用）
         Msaa::Off,
         initial_transform,
@@ -71,6 +63,20 @@ pub(crate) fn spawn_cameras(
         // 0.18 m 约等于真人的两耳间距，桌面大小也匹配。
         SpatialListener::new(0.18),
     ));
+    // 环境光贴图：房间的真实光照信息（漫反射 + 柔和镜面），让牌面、木框、台呢
+    // 之间"互相照亮"，而不是靠一盏聚光烘出来。
+    //
+    // **web 上先不挂**：我们的 IBL 是自制立方体贴图，GL 后端把它的视图维度当成
+    // `D2Array`、布局里写的却是 `D2`，绑定组一建就报 "heuristics assumed ...
+    // D2Array rather than D2"（2026-12-04 实测）。这是 2b 的下一步，不是桌面问题。
+    #[cfg(not(target_arch = "wasm32"))]
+    camera_entity.insert(EnvironmentMapLight {
+        diffuse_map: env.diffuse,
+        specular_map: env.specular,
+        intensity: env_f32("MJ3D_IBL", 220.0),
+        ..default()
+    });
+
     // AcesFitted 会把正对灯光的牌面顶到纯白；TonyMcMapface 的高光过渡柔和得多
     {
         camera_entity.insert(Tonemapping::TonyMcMapface);
@@ -81,6 +87,10 @@ pub(crate) fn spawn_cameras(
     // 进牌局前就摘掉。
     // 屏幕空间环境光遮蔽 + 接触阴影：牌根、桌沿、牌与牌之间的缝会暗下去
     // 这两个是屏幕空间效果，跟光源无关。诊断开关：`MJ3D_NO_SSAO` / `MJ3D_NO_CONTACT`
+    // web：SSAO 和接触阴影都要读**预处理的深度图**，而 WebGL2 不支持
+    // `textureLoad` 深度图 —— 一编译 pbr 管线就 Validation Error、整个应用退出
+    // （2026-12-04 实测：黑屏的真凶就是这两行）。桌面照旧。
+    #[cfg(not(target_arch = "wasm32"))]
     if std::env::var("MJ3D_NO_SSAO").is_err() {
         camera_entity.insert(ScreenSpaceAmbientOcclusion {
             radius: env_f32("MJ3D_SSAO_R", 0.075),
@@ -88,6 +98,7 @@ pub(crate) fn spawn_cameras(
             ..default()
         });
     }
+    #[cfg(not(target_arch = "wasm32"))]
     if std::env::var("MJ3D_NO_CONTACT").is_err() {
         camera_entity.insert(ContactShadows {
             linear_steps: 16,
