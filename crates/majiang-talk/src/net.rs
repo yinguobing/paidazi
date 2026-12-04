@@ -76,7 +76,9 @@ pub trait Transport: Send + Sync + 'static {
 
 /// 真接口。`key` 是 DeepSeek API Key。
 pub struct Http {
+    #[cfg(feature = "net")]
     agent: ureq::Agent,
+    #[cfg_attr(not(feature = "net"), allow(dead_code))]
     key: String,
     base: String,
 }
@@ -85,12 +87,14 @@ impl Http {
     pub fn new(key: String) -> Self {
         // 超时是设计的一部分：说话迟到就别说，宁可不开口也不拖着一个请求。
         // 实测 LLM 0.8~1.3 s、TTS 1.1~1.9 s，给到 6 s 已经很宽容了。
+        #[cfg(feature = "net")]
         let agent = ureq::AgentBuilder::new()
             .timeout_connect(Duration::from_millis(800))
             .timeout(Duration::from_secs(6))
             .user_agent(concat!("paidazi/", env!("CARGO_PKG_VERSION")))
             .build();
         Http {
+            #[cfg(feature = "net")]
             agent,
             key,
             base: "https://api.deepseek.com".to_string(),
@@ -103,6 +107,14 @@ impl Http {
         self
     }
 
+    #[cfg(not(feature = "net"))]
+    fn post_json(&self, _path: &str, _body: serde_json::Value) -> Result<Vec<u8>, Error> {
+        // wasm / 无网络构建：说话链路整块关掉，调用方拿到的是"网络不可用"，
+        // 跟真的断网走同一条错误处理路径（不 panic、不阻塞）。
+        Err(Error::Network("这个构建没有联网能力".to_string()))
+    }
+
+    #[cfg(feature = "net")]
     fn post_json(&self, path: &str, body: serde_json::Value) -> Result<Vec<u8>, Error> {
         let url = format!("{}{path}", self.base);
         let payload = serde_json::to_string(&body).map_err(|e| Error::Bad(e.to_string()))?;
@@ -167,6 +179,12 @@ impl Transport for Http {
             .ok_or_else(|| Error::Bad("回复里没有 content".to_string()))
     }
 
+    #[cfg(not(feature = "net"))]
+    fn asr(&self, _wav: &[u8]) -> Result<String, Error> {
+        Err(Error::Network("这个构建没有联网能力".to_string()))
+    }
+
+    #[cfg(feature = "net")]
     fn asr(&self, wav: &[u8]) -> Result<String, Error> {
         // **multipart 得自己拼**：ureq 没有表单封装，而 ASR 是文件上传。
         // 边界串固定即可（一次请求一个 body，不会撞）。
@@ -243,19 +261,23 @@ impl Transport for Http {
 /// 为什么换：DeepSeek TTS 只有两把嗓子，而阿里云这套有 83 个中文音色、支持方言
 /// （老炮要太原话 `zh-shan`），而且同输入即同输出 —— 短词不会每次重新采样。
 pub struct Dashscope {
+    #[cfg(feature = "net")]
     agent: ureq::Agent,
+    #[cfg_attr(not(feature = "net"), allow(dead_code))]
     key: String,
     base: String,
 }
 
 impl Dashscope {
     pub fn new(key: String) -> Self {
+        #[cfg(feature = "net")]
         let agent = ureq::AgentBuilder::new()
             .timeout_connect(Duration::from_millis(800))
             .timeout(Duration::from_secs(20))
             .user_agent(concat!("paidazi/", env!("CARGO_PKG_VERSION")))
             .build();
         Dashscope {
+            #[cfg(feature = "net")]
             agent,
             key,
             base: "https://dashscope.aliyuncs.com".to_string(),
@@ -279,6 +301,12 @@ impl Transport for Dashscope {
         Err(Error::Bad("DashScope 只做 TTS".to_string()))
     }
 
+    #[cfg(not(feature = "net"))]
+    fn tts(&self, _text: &str, _voice: &str, _hints: Option<&str>) -> Result<Pcm, Error> {
+        Err(Error::Network("这个构建没有联网能力".to_string()))
+    }
+
+    #[cfg(feature = "net")]
     fn tts(&self, text: &str, voice: &str, hints: Option<&str>) -> Result<Pcm, Error> {
         let mut input = serde_json::json!({
             "text": text,
@@ -332,6 +360,7 @@ impl Transport for Dashscope {
 
 /// 把 WAV 拆成裸 PCM。阿里云返回的 WAV 数据长度字段有时是占位值（0x7fffff…），
 /// 交给 rodio 解会各说各话，所以统一剥掉头、自己按 24k 单声道重封。
+#[cfg_attr(not(feature = "net"), allow(dead_code))]
 fn strip_wav(bytes: Vec<u8>) -> Pcm {
     const RATE: u32 = 24_000;
     if bytes.len() > 44

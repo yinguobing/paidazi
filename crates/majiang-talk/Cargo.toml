@@ -6,6 +6,13 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[features]
+default = ["net"]
+# `net`：真正发 HTTP（ureq + rustls）。**wasm 上要关掉** —— ring 要 clang，而且
+# Toy 版根本没有说话链路（浏览器里放 Key 等于公开）。关掉后 `Http`/`Dashscope`
+# 变成"一调就报网络不可用"的桩，调用方的代码不用改。
+net = ["dep:ureq"]
+
 [dependencies]
 majiang-core = { workspace = true }
 serde_json = { workspace = true }
@@ -13,4 +20,4 @@ sha2 = { workspace = true }
 # 只要一个 HTTP 客户端。**不引 tokio / reqwest**：两个阻塞线程够了，
 # async 运行时会让"谁在等"变模糊，也平白多编二十几个 crate。
 # 默认特性走 rustls（不是 OpenSSL），Windows/macOS 打包不用额外库。
-ureq = { version = "2.12", default-features = false, features = ["tls"] }
+ureq = { version = "2.12", optional = true, default-features = false, features = ["tls"] }

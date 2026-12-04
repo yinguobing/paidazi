@@ -29,7 +29,6 @@ pub mod egui_panels;
 pub mod face_offsets;
 pub mod flow;
 pub mod hint;
-mod icon;
 pub mod input;
 pub mod layout;
 pub mod loading;
@@ -60,7 +59,36 @@ pub mod timeline;
 pub mod tuning;
 pub mod ui;
 pub mod video;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod voice_in;
+
+/// wasm 上不采音（浏览器里要用户点授权、而且 Toy 版根本没有说话链路）。
+/// 保留同名资源，让状态机和 `push_to_talk` 照常编译：`ready = false`，
+/// 按 V 走的是"没有麦克风"那条提示。
+#[cfg(target_arch = "wasm32")]
+pub mod voice_in {
+    use bevy::prelude::*;
+
+    #[derive(Resource, Default)]
+    pub struct Recorder {
+        pub ready: bool,
+    }
+
+    impl Recorder {
+        pub fn new() -> Self {
+            Self { ready: false }
+        }
+        pub fn start(&self) {}
+        pub fn stop(&self) -> Option<Vec<u8>> {
+            None
+        }
+        pub fn recording(&self) -> bool {
+            false
+        }
+    }
+}
+#[cfg(not(target_arch = "wasm32"))]
+mod icon;
 
 /// 资源目录。开发时指向仓库里的 `assets/`，打包后留给 M8 处理。
 /// 素材目录：返回**绝对路径**，省得 Bevy 自己拿 `CARGO_MANIFEST_DIR` 去猜。
@@ -636,7 +664,10 @@ pub fn run() {
             .before(debug_layout::hotkeys)
             .before(settle::sync_settle),
     );
+    #[cfg(not(target_arch = "wasm32"))]
     app.add_systems(Update, (seq_shot, icon::set_window_icon));
+    #[cfg(target_arch = "wasm32")]
+    app.add_systems(Update, seq_shot);
     if let Some(pipe) = video::FramePipe::from_env() {
         app.insert_resource(pipe);
         app.add_systems(Update, (video::request_frames, video::exit_when_done));

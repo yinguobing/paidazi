@@ -38,14 +38,14 @@ bevy = { version = "0.20", default-features = false, features = [
     "async_executor",
     "multi_threaded",
     "std",
-    # 窗口与输入（x11 + wayland 都留：本机是 Wayland，别人的机器可能只有 X）
+    # 窗口与输入。
+    # `x11` / `wayland` 在 `majiang-app` 的非 wasm 目标里加 —— wasm 上没有窗口后端，
+    # 开着这两个特性 winit 会去编 Linux 的 C 代码，wasm 目标直接编不过。
     # `system_clipboard`：三步引导要 Ctrl+V 粘 API key（没人手打 40 个字符）
     "system_clipboard",
     "bevy_winit",
     "bevy_window",
     "bevy_input_focus",
-    "x11",
-    "wayland",
     # 渲染：3D + 后处理。不用 gltf/mikktspace（网格全是程序化生成的）
     "bevy_render",
     "bevy_camera",

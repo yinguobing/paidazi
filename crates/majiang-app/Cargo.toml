@@ -15,13 +15,7 @@ path = "src/main.rs"
 [dependencies]
 majiang-core = { workspace = true }
 majiang-ai = { path = "../majiang-ai" }
-majiang-talk = { workspace = true }
-# 录音（按住 V 说话）。版本跟 rodio 带的那份一致，不新增依赖树
-cpal = "0.17"
 bevy = { workspace = true }
-# 窗口图标：Bevy 0.20 的 `Window` 没有 icon 字段，得自己去 winit 的窗口上设。
-# 版本跟 bevy_winit 依赖的一致（Cargo 会合并成同一份）。
-winit = "0.30"
 # 脚本镜头（`cine.rs`）的关键帧文件要 derive，所以连 serde 一起挂上
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -32,6 +26,21 @@ qrcode = { version = "0.14", default-features = false }
 # 在海报上写"牌搭子"：直接拿游戏自己的字体光栅化，不引系统字体
 ab_glyph = "0.2"
 bevy_egui = "0.43"
+
+# 只在原生目标上编：wasm 上没有窗口后端、没有音频设备、也不该把 HTTP/TLS 带进去。
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+majiang-talk = { workspace = true }
+# 录音（按住 V 说话）。版本跟 rodio 带的那份一致，不新增依赖树
+cpal = "0.17"
+# 窗口图标：Bevy 0.20 的 `Window` 没有 icon 字段，得自己去 winit 的窗口上设。
+# 版本跟 bevy_winit 依赖的一致（Cargo 会合并成同一份）。
+winit = "0.30"
+bevy = { workspace = true, features = ["x11", "wayland"] }
+
+# wasm（B站 Toy）：WebGL2 渲染，说话链路关掉（`net` 关掉 = 不带 ureq/rustls/ring）。
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+majiang-talk = { workspace = true, default-features = false }
+bevy = { workspace = true, features = ["webgl2"] }
 
 # Windows 的 exe 图标要在编译期嵌进资源段（见 build.rs）
 [target.'cfg(windows)'.build-dependencies]
