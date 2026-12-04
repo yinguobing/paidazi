@@ -999,8 +999,18 @@ pub(crate) struct EnvMaps {
 impl EnvMaps {
     fn load(images: &mut Assets<Image>) -> Self {
         EnvMaps {
-            diffuse: load_env_cube(images, &asset_path("ibl/diffuse.bin"), 32),
-            specular: load_env_cube(images, &asset_path("ibl/specular.bin"), 64),
+            diffuse: load_env_cube(
+                images,
+                include_bytes!("../../../../assets/ibl/diffuse.bin"),
+                32,
+                "ibl/diffuse.bin",
+            ),
+            specular: load_env_cube(
+                images,
+                include_bytes!("../../../../assets/ibl/specular.bin"),
+                64,
+                "ibl/specular.bin",
+            ),
         }
     }
 }

@@ -435,6 +435,13 @@ impl Tuning {
             t.ai_delay_ms = Some(0.0);
             t.draw_pause_ms = Some(0.0);
         }
+        // web：没有环境变量，也没有主菜单里的那些入口（引导要填名字、要 Key，
+        // Toy 版整块不要）。直接开局，先把牌桌跑起来（2b 的临时行为）。
+        #[cfg(target_arch = "wasm32")]
+        {
+            t.autostart = true;
+            t.fast = true;
+        }
         t
     }
 

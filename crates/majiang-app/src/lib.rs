@@ -100,6 +100,13 @@ fn asset_root() -> String {
     if let Some(p) = &tuning::tuning().assets {
         return p.clone();
     }
+    // web：AssetServer 走 fetch，路径必须是相对 index.html 的 URL（`assets`）。
+    // 走下面的 current_exe 分支在浏览器里拿到的是空，最后会拼出一个 file:// 路径。
+    #[cfg(target_arch = "wasm32")]
+    {
+        return "assets".to_string();
+    }
+    #[cfg(not(target_arch = "wasm32"))]
     // 1) 可执行文件旁边（打包后的样子：dist/paidazi/{majiang-app, assets/}）
     if let Some(beside) = std::env::current_exe()
         .ok()
@@ -868,7 +875,7 @@ fn log_stalls(time: Res<Time>, mut frame: Local<u32>) {
 /// 上实测不封顶（这台机器跑到 ~150 fps，150% CPU）。所以用"睡到下一帧该来的时刻"
 /// 这种最土的办法：把一帧的时间补到 `1/fps` 秒。
 fn frame_cap(
-    mut next: Local<Option<std::time::Instant>>,
+    mut next: Local<Option<web_time::Instant>>,
     mut fps_logged: Local<Option<f32>>,
     prefs: Option<Res<crate::menu::MenuSettings>>,
 ) {
@@ -897,7 +904,7 @@ fn frame_cap(
         return;
     }
     let budget = std::time::Duration::from_secs_f32(1.0 / fps);
-    let now = std::time::Instant::now();
+    let now = web_time::Instant::now();
     // 用绝对时刻排队，而不是"这一帧还剩多少"：用 delta 算会一帧睡满、一帧不睡，
     // 两帧对消，实际跑出来是一半的帧率（30 的设定跑出 47 fps，踩过）
     let next_frame = next.get_or_insert(now);

@@ -79,6 +79,9 @@ bevy = { version = "0.20", default-features = false, features = [
     "png",
     "jpeg",
 ] }
+# `Instant` 在 wasm 上不能用 std（`std::time::Instant::now()` 直接 panic）。
+# web-time 在 wasm 上走 performance.now，其它目标原样转发 std。
+web-time = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"

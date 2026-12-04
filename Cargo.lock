@@ -3771,6 +3771,7 @@ dependencies = [
  "qrcode",
  "serde",
  "serde_json",
+ "web-time",
  "winit",
  "winresource",
 ]

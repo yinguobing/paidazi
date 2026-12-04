@@ -16,6 +16,7 @@ path = "src/main.rs"
 majiang-core = { workspace = true }
 majiang-ai = { path = "../majiang-ai" }
 bevy = { workspace = true }
+web-time = { workspace = true }
 # 脚本镜头（`cine.rs`）的关键帧文件要 derive，所以连 serde 一起挂上
 serde = { workspace = true }
 serde_json = { workspace = true }

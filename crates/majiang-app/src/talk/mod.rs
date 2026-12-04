@@ -150,7 +150,7 @@ impl Judge {
                                 .join("\n")
                         );
                     }
-                    let sent = std::time::Instant::now();
+                    let sent = web_time::Instant::now();
                     let (raw, judged) = match http.chat(&msgs) {
                         Ok(raw) => {
                             health.store(true, std::sync::atomic::Ordering::Relaxed);

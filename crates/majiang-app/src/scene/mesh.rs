@@ -445,22 +445,18 @@ pub(crate) fn load_texture(path: &std::path::Path, srgb: bool, repeat: bool) -> 
 
 /// 从 `assets/ibl/*.bin` 装一张立方体贴图。
 ///
-/// 文件是我们自己的 `tools/gen-ibl.py` 烘的原始 RGBA8（6 面依次排列），
-/// 读进来直接当 `TextureDimension::Cube` 用，不需要 KTX2 工具链。
+/// 数据是我们自己的 `tools/gen-ibl.py` 烘的原始 RGBA8（6 面依次排列），
+/// **编译期用 `include_bytes!` 嵌进来**（128 KB）：web 上没有 `std::fs`，
+/// 而且 Toy 的白名单不收 `.bin` —— 嵌进去两头都省了。
 pub(crate) fn load_env_cube(
     images: &mut Assets<Image>,
-    path: &std::path::Path,
+    bytes: &[u8],
     size: u32,
+    name: &str,
 ) -> Handle<Image> {
-    let bytes = std::fs::read(path)
-        .unwrap_or_else(|err| panic!("读不到 IBL 贴图 {}: {err}", path.display()));
+    let bytes = bytes.to_vec();
     let expected = (size * size * 4 * 6) as usize;
-    assert_eq!(
-        bytes.len(),
-        expected,
-        "IBL 贴图尺寸对不上: {}",
-        path.display()
-    );
+    assert_eq!(bytes.len(), expected, "IBL 贴图尺寸对不上: {name}");
 
     let mut image = Image::new(
         Extent3d {
