@@ -252,14 +252,72 @@
       if (contexts.length && contexts.every((c) => c.state === 'running')) return false;
       return true;
     };
+    // 浏览器每秒到底给了几次 rAF。wasm 5.8ms、gpu 0ms、帧间隔却有 55ms ——
+    // 要么是浏览器在节流（raf 只有 18/s），要么是我们自己少画了（raf 60 但只画 18）。
+    // **rAF 被节流时换定时器驱动。**
+    //
+    // 真机实测：wasm 一帧 5.8ms、GPU 0ms，可 rAF 只有 20/s（间隔 55ms）——
+    // 浏览器在"不叫我们"，画得再快也没用。iPhone SE 和麒麟机都是这个数，
+    // 不像设备性能问题，更像 WebView 的合成节流。
+    //
+    // 所以：先按正常 rAF 跑，如果连续几秒都上不到 40/s，就把主循环换成
+    // `setTimeout`（不受这条节流影响）。`?mode=timer` 可以强制。
+    const forceTimer = /[?&]mode=timer/.test(location.search);
+    const origRAF = window.requestAnimationFrame.bind(window);
+    const origCAF = window.cancelAnimationFrame.bind(window);
+    let loopMode = forceTimer ? 'timer' : 'raf';
+    let rafSamples = 0;
+    let rafT0 = performance.now();
+    window.requestAnimationFrame = (cb) => {
+      if (loopMode === 'timer') {
+        // 负 id 表示"这是定时器"，cancel 那头据此分派
+        return -setTimeout(() => cb(performance.now()), 4);
+      }
+      return origRAF(cb);
+    };
+    window.cancelAnimationFrame = (id) => {
+      if (id < 0) clearTimeout(-id);
+      else origCAF(id);
+    };
+
+    let rafCount = 0;
+    let rafGap = 0;
+    let rafLast = 0;
+    const rafTick = (ts) => {
+      rafCount += 1;
+      if (rafLast) {
+        const d = ts - rafLast;
+        rafGap = rafGap ? rafGap * 0.9 + d * 0.1 : d;
+      }
+      rafLast = ts;
+      requestAnimationFrame(rafTick);
+    };
+    requestAnimationFrame(rafTick);
+
     let lastDraw = 0;
     let lastFrames = 0;
     let perFrame = 0;
+    let lastRaf = 0;
+    let lastRafAt = 0;
+    let rafPerSec = 0;
     setInterval(() => {
       const box = document.getElementById('dbg2');
       if (!box) return;
       // 用"这一段的增量"算每帧 draw call，别拿全程平均（开局那段没东西可画）
       perFrame = frames > lastFrames ? (drawCalls - lastDraw) / (frames - lastFrames) : 0;
+      const nowMs = performance.now();
+      rafPerSec = lastRafAt
+        ? Math.round(((rafCount - lastRaf) * 1000) / (nowMs - lastRafAt))
+        : 0;
+      lastRaf = rafCount;
+      lastRafAt = nowMs;
+      // 只在**游戏真的跑起来之后**才判定：加载阶段本来就没几帧，早判会误切。
+      if (loopMode === 'raf' && document.title === 'paidazi-ready') {
+        rafSamples += 1;
+        if (rafSamples >= 6 && rafPerSec < 35 && nowMs - rafT0 > 4000) {
+          loopMode = 'timer';
+        }
+      }
       lastDraw = drawCalls;
       lastFrames = frames;
       if (!contexts.length) {
@@ -271,7 +329,9 @@
         + '  电平 ' + peak().toFixed(3)
         + '  draw/帧 ' + perFrame.toFixed(0)
         + '  wasm ' + frameWork.toFixed(1) + 'ms'
-        + '  gpu ' + gpuWait.toFixed(1) + 'ms';
+        + '  gpu ' + gpuWait.toFixed(1) + 'ms'
+        + '  raf ' + rafPerSec + '/s 间隔 ' + rafGap.toFixed(1) + 'ms'
+        + ' 模式 ' + loopMode;
     }, 700);
 
     // 调试用：`?tone=1` 时在第一次手势里放一声 440Hz，验证"页面到底能不能出声"
