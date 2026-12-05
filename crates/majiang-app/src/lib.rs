@@ -213,7 +213,7 @@ pub fn run() {
                 default_sampler: ImageSamplerDescriptor {
                     // 手机上各向异性过滤很贵（台呢/木纹都是大角度斜看）：8 档降到 4 档，
                     // 画面上只差"远处地面略糊一点"，但填充率的开销实实在在。
-                    anisotropy_clamp: if cfg!(target_arch = "wasm32") { 4 } else { 16 },
+                    anisotropy_clamp: 16,
                     ..ImageSamplerDescriptor::linear()
                 },
             })
@@ -287,6 +287,8 @@ pub fn run() {
         input::touch_as_pointer.after(bevy::input::InputSystems),
     );
     // wasm 上一帧的"逻辑耗时"（量 CPU 还是 GPU 在拖，见 `FrameCpu`）
+    #[cfg(target_arch = "wasm32")]
+    app.add_systems(Update, web_texture_settings);
     #[cfg(target_arch = "wasm32")]
     app.init_resource::<FrameCpu>()
         .init_resource::<FrameMark>()
@@ -1163,6 +1165,70 @@ fn frame_measure(mark: Res<FrameMark>, mut cpu: ResMut<FrameCpu>) {
     } else {
         cpu.smooth_ms * 0.9 + ms * 0.1
     };
+}
+
+/// web 上"这张贴图想要什么采样方式 / 要不要 sRGB"的登记表。
+///
+/// 桌面走 `Image::from_buffer` 可以在加载那一刻把 sampler 定死；web 只能
+/// `asset_server.load()`，加载器不给逐图 sampler。于是加载时登记、加载完再由
+/// `web_texture_settings` 补写 —— 不补的话台呢（UV 4×4）会被 ClampToEdge 拉成
+/// 一条条竖纹，法线贴图也会被当成 sRGB。
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn web_note_texture_settings(rel: &str, srgb: bool, repeat: bool) {
+    use std::sync::{Mutex, OnceLock};
+    static TABLE: OnceLock<Mutex<Vec<(String, bool, bool)>>> = OnceLock::new();
+    let list = TABLE.get_or_init(|| Mutex::new(Vec::new()));
+    let mut list = list.lock().unwrap();
+    let entry = (rel.to_string(), srgb, repeat);
+    if !list.contains(&entry) {
+        list.push(entry);
+    }
+}
+
+/// 把登记过的贴图设置补上（等图真的加载出来再改，否则改了也会被覆盖）。
+#[cfg(target_arch = "wasm32")]
+fn web_texture_settings(
+    server: Res<AssetServer>,
+    mut images: ResMut<Assets<Image>>,
+    mut done: Local<bool>,
+) {
+    if *done {
+        return;
+    }
+    use std::sync::{Mutex, OnceLock};
+    static TABLE: OnceLock<Mutex<Vec<(String, bool, bool)>>> = OnceLock::new();
+    let Some(list) = TABLE.get() else {
+        return;
+    };
+    let entries = list.lock().unwrap().clone();
+    if entries.is_empty() {
+        return;
+    }
+    let mut all_ready = true;
+    for (rel, srgb, repeat) in entries {
+        let handle: Handle<Image> = server.load(rel);
+        let Some(mut image) = images.get_mut(&handle) else {
+            all_ready = false; // 还没加载出来，下一帧再来
+            continue;
+        };
+        if repeat {
+            image.sampler =
+                bevy::image::ImageSampler::Descriptor(bevy::image::ImageSamplerDescriptor {
+                    address_mode_u: bevy::image::ImageAddressMode::Repeat,
+                    address_mode_v: bevy::image::ImageAddressMode::Repeat,
+                    address_mode_w: bevy::image::ImageAddressMode::Repeat,
+                    ..bevy::image::ImageSamplerDescriptor::linear()
+                });
+        }
+        if !srgb
+            && image.texture_descriptor.format
+                == bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb
+        {
+            image.texture_descriptor.format =
+                bevy::render::render_resource::TextureFormat::Rgba8Unorm;
+        }
+    }
+    *done = all_ready;
 }
 
 /// web 调试条：把"窗口 / 光标 / 拾取 / 帧率"写进页面的 `#dbg`。

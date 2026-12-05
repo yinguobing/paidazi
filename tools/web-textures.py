@@ -30,8 +30,16 @@ RULES = [
     ("labels/", 1024),
 ]
 
+# 例外：**牌桌自己那张脸**。台呢和桌面木料是画面里最大、最平、最斜着看的一块，
+# 512 加各向异性 4 会在侧边拉出明显条纹（用户 2026-12-05："台呢左侧和上侧有条纹，
+# 像被拉升"）。这几张保留 1024 原尺寸，代价是几 MB 显存。
+KEEP_FULL = ("felt_", "table_", "wood_", "carpet_")
+
 
 def limit_for(rel: str) -> int | None:
+    name = rel.rsplit("/", 1)[-1]
+    if name.startswith(KEEP_FULL):
+        return 1024
     for prefix, cap in RULES:
         if rel.startswith(prefix):
             return cap

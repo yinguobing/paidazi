@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>牌搭子</title>
+  <title>扣点子</title>
   <style>
     :root { color-scheme: dark; }
     html, body {
@@ -68,8 +68,8 @@
   </div>
 
   <div id="gate">
-    <h1>牌搭子</h1>
-    <div class="sub">三维山西麻将 · 忻州扣点子</div>
+    <h1>扣点子</h1>
+    <div class="sub">一副牌，四家。摸、打、碰、杠，先把手里这副牌做成。</div>
     <button id="start" type="button">点击开始</button>
   </div>
 
@@ -428,7 +428,7 @@
 
       const tip = document.createElement('div');
       tip.id = 'tip';
-      tip.textContent = '加载中…（首次打开要下几十 MB，手机上可能要十几秒）';
+      tip.textContent = '加载中…（首次打开要下几十兆，手机上十几秒）';
       tip.style.cssText = 'position:fixed;left:0;right:0;bottom:18px;text-align:center;'
         + 'color:#b9ab8f;font-size:13px;z-index:11';
       document.body.appendChild(tip);
@@ -449,10 +449,12 @@
       const poll = setInterval(() => {
         if (document.title === 'paidazi-ready') {
           clearInterval(poll);
+          // 这个 title 只是"第一帧画出来了"的信号，别让它留在标签页上
+          document.title = '扣点子';
           tip.remove();
           reveal();
         } else if (Date.now() - t0 > 6000) {
-          tip.textContent = '还在加载…（wasm 编译中）';
+          tip.textContent = '还在加载…';
         }
       }, 200);
     };

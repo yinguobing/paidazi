@@ -432,13 +432,22 @@ pub(crate) fn load_texture(
     // 台呢/木纹在 web 上可能看到接缝 —— 留给 2c 用后处理或镜像 UV 补。
     #[cfg(target_arch = "wasm32")]
     {
-        let _ = (images, srgb, repeat);
+        let _ = images;
         let root = crate::asset_root();
         let rel = path
             .strip_prefix(&root)
             .map(|p| p.to_path_buf())
             .unwrap_or_else(|_| path.to_path_buf());
-        return asset_server.load(rel.to_string_lossy().replace('\\', "/"));
+        let rel = rel.to_string_lossy().replace('\\', "/");
+        // **web 上没法在加载时指定采样方式和 sRGB**（Bevy 的 ImageLoader 不给逐图
+        // sampler），而这两件事都会在画面上露出来：
+        //   - 台呢/木纹 UV 铺了 4×，ClampToEdge 会把边缘那一行像素拉满整个面
+        //     —— 用户在手机上看到的就是"左侧和上侧有条纹，像被拉升"；
+        //   - 法线贴图当 sRGB 采样会让光照变亮、变灰。
+        // 所以先把"这张图想要什么样"登记下来，等它加载完了由
+        // `web_texture_settings` 系统补上（见 lib.rs）。
+        crate::web_note_texture_settings(&rel, srgb, repeat);
+        return asset_server.load(rel);
     }
 
     #[cfg(not(target_arch = "wasm32"))]

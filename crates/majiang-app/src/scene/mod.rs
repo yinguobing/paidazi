@@ -964,6 +964,9 @@ pub fn setup_table_scene(
     //
     // **网页精简版不建屋子**：四面墙 + 壁画 + 地毯 + 全景球是"好看"的部分，
     // 也是手机烤机的主要来源（填充率 + 显存）。牌桌和牌一张不少。
+    if crate::tuning::tuning().lite {
+        spawn_backdrop(&mut commands, &mut meshes, &mut materials, &mut images);
+    }
     if !crate::tuning::tuning().lite {
         spawn_room(
             &mut commands,
@@ -1117,6 +1120,81 @@ impl TableMaps {
 }
 
 /// 屋子：背景全景、远处的灯、桌心的方位字、三家的名牌。
+/// 网页精简版的背景：一个**不带光照**的深色渐变球。
+///
+/// 屋子里那些东西（四面墙、壁画、地面、全景照片）都被裁掉了，四周是纯黑，桌子
+/// 像是浮在虚空里。这里补一层最便宜的天幕：
+///
+/// - 球是 40 m 的，等距柱状图的 v 轴从下往上（跟 `PanoSphere` 同一个约定）；
+/// - 材质 `unlit`：一个像素只查一次渐变贴图，没有光照循环、没有法线贴图 ——
+///   比原来那间屋子的填充成本低一个数量级；
+/// - 贴图是**运行时生成的 4×256**，不占包体、不进显存预算。
+///
+/// 渐变本身：顶上接近纯黑（夜里抬头），往下过渡到一点暖褐（桌面那圈被灯照亮）。
+/// 别做成光源的样子 —— 它只是背景板，桌上那盏聚光才是光。
+fn spawn_backdrop(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    images: &mut Assets<Image>,
+) {
+    const H: u32 = 256;
+    const W: u32 = 4;
+    // 三段颜色：顶（夜）、中（墙的暗示）、底（桌面周围的一点暖）
+    let top = [0.035f32, 0.032, 0.030];
+    let mid = [0.085, 0.070, 0.058];
+    let bottom = [0.16, 0.115, 0.082];
+    let lerp = |a: [f32; 3], b: [f32; 3], t: f32| -> [f32; 3] {
+        [
+            a[0] + (b[0] - a[0]) * t,
+            a[1] + (b[1] - a[1]) * t,
+            a[2] + (b[2] - a[2]) * t,
+        ]
+    };
+    let mut data = Vec::with_capacity((W * H * 4) as usize);
+    for y in 0..H {
+        // y = 0 是图的上沿（配合 FLIP_VERTICAL 就是"天上"）
+        let t = y as f32 / (H - 1) as f32;
+        let c = if t < 0.5 {
+            lerp(top, mid, t / 0.5)
+        } else {
+            lerp(mid, bottom, (t - 0.5) / 0.5)
+        };
+        // 线性 → sRGB 空间存（贴图按 sRGB 采样，值直接给 sRGB 数）
+        let to_srgb = |v: f32| (v.powf(1.0 / 2.2) * 255.0).round().clamp(0.0, 255.0) as u8;
+        for _ in 0..W {
+            data.extend_from_slice(&[to_srgb(c[0]), to_srgb(c[1]), to_srgb(c[2]), 255]);
+        }
+    }
+    let image = Image::new(
+        Extent3d {
+            width: W,
+            height: H,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::default(),
+    );
+    let texture = images.add(image);
+
+    commands.spawn((
+        Mesh3d(meshes.add(Sphere::new(40.0).mesh().uv(32, 16))),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color_texture: Some(texture),
+            uv_transform: StandardMaterial::FLIP_VERTICAL,
+            unlit: true,
+            double_sided: true,
+            cull_mode: None,
+            ..default()
+        })),
+        Transform::default(),
+        RenderLayers::layer(0),
+        NotShadowCaster,
+    ));
+}
+
 fn spawn_room(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
