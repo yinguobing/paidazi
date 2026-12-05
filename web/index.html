@@ -48,6 +48,13 @@
       #rotate { display: flex; }
     }
     #err { position: fixed; inset: auto 12px 12px 12px; color: #f66; font: 13px/1.5 monospace; white-space: pre-wrap; }
+    /* 调试条：留在预览包里，正式包由脚本决定不建这个元素。
+       手机上出问题，用户截一张图就是全部证据（没有 console 可看）。 */
+    #dbg {
+      position: fixed; left: 6px; top: 6px; z-index: 30; pointer-events: none;
+      color: #8fe0a0; background: rgba(0,0,0,.55); padding: 3px 6px; border-radius: 3px;
+      font: 11px/1.45 monospace; white-space: pre-wrap; max-width: 92vw;
+    }
   </style>
 </head>
 <body>
@@ -64,6 +71,33 @@
     <div class="sub">三维山西麻将 · 忻州扣点子</div>
     <button id="start" type="button">点击开始</button>
   </div>
+
+  <script>
+    // 调试条：预览路径或 ?dbg=1 时才有；正式包上这块 DOM 不存在。
+    // 手机 WebView 里没有控制台，白屏/点不动时唯一能拿到的证据就是屏幕上的字。
+    const wantDbg = /(^|\/)preview\//.test(location.pathname)
+      || /[?&]dbg=1/.test(location.search);
+    if (wantDbg) {
+      const dbg = document.createElement('div');
+      dbg.id = 'dbg';
+      // 上次跑到哪一步：崩溃/白屏之后重新打开，这一行就是全部线索
+      let last = '';
+      try {
+        last = localStorage.getItem('paidazi.progress') || '';
+      } catch (e) { /* 隐私模式下 storage 会抛 */ }
+      dbg.textContent = last ? '上次: ' + last : 'boot…';
+      document.body.appendChild(dbg);
+      const say = (line) => {
+        dbg.textContent = (dbg.textContent === 'boot…' ? '' : dbg.textContent + '\n')
+          + line;
+      };
+      window.addEventListener('error', (e) => say('JS ERR: ' + e.message));
+      window.addEventListener('unhandledrejection', (e) => say('REJ: ' + e.reason));
+      // WebGL 上下文丢了（手机上常见：显存不够 / 被系统回收）
+      document.addEventListener('webglcontextlost', () => say('WEBGL LOST'), true);
+      document.addEventListener('webglcontextcreationerror', () => say('WEBGL CREATION ERR'), true);
+    }
+  </script>
 
   <script type="module">
     const gate = document.getElementById('gate');

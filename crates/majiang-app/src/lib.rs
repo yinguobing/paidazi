@@ -167,7 +167,23 @@ pub fn run() {
     // 窗口多大、要不要全屏：**在建窗口之前**定下来（`WindowPlugin` 那一段要用）
     // wasm 上 panic 不挂钩子只会看到 "unreachable"，什么都查不出来
     #[cfg(target_arch = "wasm32")]
-    console_error_panic_hook::set_once();
+    {
+        let prev = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            // 浏览器和手机上没人能贴日志给开发者。把 panic 第一句写进 localStorage，
+            // 用户重新打开页面就能看到"上次挂在哪"（渲染进程直接崩掉时这是唯一线索）。
+            let msg = info
+                .payload()
+                .downcast_ref::<&str>()
+                .map(|s| s.to_string())
+                .or_else(|| info.payload().downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "?".into());
+            web_progress(&format!("PANIC {}", msg.replace(char::is_whitespace, "_")));
+            prev(info);
+        }));
+        console_error_panic_hook::set_once();
+        web_progress("boot");
+    }
     let start = display::begin();
     let mut app = App::new();
     app.add_plugins({
@@ -231,6 +247,17 @@ pub fn run() {
                     position: bevy::window::WindowPosition::Automatic,
                     // 尺寸要等第一帧才算得出来（要窗口比例），算完再露面
                     visible: false,
+                    // **web 必须点名用页面里哪个 canvas**。不给的话 winit 自己
+                    // `document.createElement("canvas")` 再 append 到 body（默认 300×150、
+                    // 不受我们 CSS 管），而页面里那层 `#bevy` 是 `position: fixed; inset: 0`
+                    // 的透明画布 —— 它盖在上面，把鼠标/手指事件全吃掉，游戏里表现就是
+                    // "点什么都没反应"（2026-12-05 用户 PC + 手机都撞上）。
+                    #[cfg(target_arch = "wasm32")]
+                    canvas: Some("#bevy".into()),
+                    // 画布铺满父元素（body 撑满视口）。窗口尺寸就跟着 canvas 的 CSS 盒子
+                    // 走，指针坐标（offsetX/Y，相对 canvas）才和相机视口是同一套。
+                    #[cfg(target_arch = "wasm32")]
+                    fit_canvas_to_parent: true,
                     ..default()
                 }),
                 ..default()
@@ -285,6 +312,8 @@ pub fn run() {
             input::touch_as_pointer,
             #[cfg(target_arch = "wasm32")]
             web_ready,
+            #[cfg(target_arch = "wasm32")]
+            web_hud,
             display::apply_display,
             display::reapply_windowed,
             display::remember_window,
@@ -1084,6 +1113,117 @@ fn seq_shot(mut commands: Commands, mut state: Local<(bool, u32)>, mut frame: Lo
 ///
 /// 页面那头靠它决定何时撤掉"加载中"的盖板：**50 MB 的 wasm 在手机 WebView 里
 /// 编译要十几秒**，按固定 800ms 撤盖板只会得到一块黑屏（2026-12-05 用户报的）。
+/// web 调试条：把"窗口 / 光标 / 拾取 / 帧率"写进页面的 `#dbg`。
+///
+/// 浏览器和手机 WebView 里没有终端可看，用户也不是开发者 —— 出事时唯一能拿到的
+/// 证据就是屏幕上这一行字。页面只在 `?dbg=1` 或预览路径里建那个元素，
+/// 正式包上这块 DOM 不存在，这里每帧就是一次 `getElementById` 查空。
+#[cfg(target_arch = "wasm32")]
+fn web_hud(
+    time: Res<Time>,
+    state: Res<State<AppState>>,
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    cameras: Query<(&Camera, &GlobalTransform), Without<crate::boot::WarmProbeCamera>>,
+    tiles: Query<(Entity, &crate::scene::TileView, Has<crate::motion::InHand>)>,
+    gate: Res<crate::flow::BoardGate>,
+    table: Option<Res<crate::play::Table>>,
+    mut acc: Local<f32>,
+    mut frames: Local<u32>,
+    mut last_state: Local<Option<AppState>>,
+) {
+    *frames += 1;
+    *acc += time.delta_secs();
+    if *acc < 0.25 {
+        return;
+    }
+    let fps = *frames as f32 / *acc;
+    *acc = 0.0;
+    *frames = 0;
+
+    let Ok(window) = windows.single() else {
+        return;
+    };
+    // 状态切换记进 localStorage（崩溃后能复盘：压根没进牌局，还是进了以后才崩）
+    if *last_state != Some(*state.get()) {
+        *last_state = Some(*state.get());
+        web_progress(&format!("st={:?}", state.get()));
+    }
+    let mut text = format!(
+        "st={:?} fps={:.0} win={:.0}x{:.0} sf={:.2}",
+        state.get(),
+        fps,
+        window.width(),
+        window.height(),
+        window.scale_factor()
+    );
+    let cursor = window.cursor_position();
+    text.push_str(&match cursor {
+        Some(c) => format!(" cur={:.0},{:.0}", c.x, c.y),
+        None => " cur=-".to_string(),
+    });
+    // 手牌张数：点一下少一张，才算"真的打出去了"（只看 hover 会被骗）
+    let hand: u32 = table.map_or(0, |t| {
+        t.game.players[0].hand.iter().map(|n| *n as u32).sum()
+    });
+    text.push_str(&format!(
+        " gate={} stage={:?} h0={} hov={:?}",
+        gate.input as u8,
+        gate.stage,
+        hand,
+        crate::input::pick_own_hand(&windows, &cameras, &tiles)
+    ));
+    // 每台相机单独报：光标能不能转成射线、射线打到了几张牌。
+    // "拾取没反应"要分清是坐标错、相机错，还是牌本来就点不得。
+    if let Some(c) = cursor {
+        for (i, (camera, tf)) in cameras.iter().enumerate() {
+            match camera.viewport_to_world(tf, c) {
+                Ok(ray) => {
+                    let hits = tiles
+                        .iter()
+                        .filter(|(_, view, _)| {
+                            crate::input::ray_hits_tile(
+                                &ray,
+                                &crate::input::settled_transform(view),
+                            )
+                            .is_some()
+                        })
+                        .count();
+                    text.push_str(&format!(" cam{i}=hit{hits}"));
+                }
+                Err(_) => text.push_str(&format!(" cam{i}=err")),
+            }
+        }
+    }
+    let Some(doc) = web_sys::window().and_then(|w| w.document()) else {
+        return;
+    };
+    let Some(el) = doc.get_element_by_id("dbg") else {
+        return;
+    };
+    if let Some(el) = wasm_bindgen::JsCast::dyn_into::<web_sys::HtmlElement>(el).ok() {
+        let _ = el.set_inner_text(&text);
+    }
+}
+
+/// 往 `localStorage` 记一条进度（`boot` / `st=Play` / `PANIC …`）。
+///
+/// 手机 WebView 里一崩就是一片白，console 拿不到、devtools 也没有 —— 但数据还留在
+/// localStorage 里，下次打开页面第一行就能看到上次跑到哪。只留最近 12 条。
+#[cfg(target_arch = "wasm32")]
+fn web_progress(mark: &str) {
+    const KEY: &str = "paidazi.progress";
+    let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) else {
+        return;
+    };
+    let prev = storage.get_item(KEY).ok().flatten().unwrap_or_default();
+    let mut marks: Vec<&str> = prev.split(' ').filter(|s| !s.is_empty()).collect();
+    marks.push(mark);
+    if marks.len() > 12 {
+        marks.drain(0..marks.len() - 12);
+    }
+    let _ = storage.set_item(KEY, &marks.join(" "));
+}
+
 #[cfg(target_arch = "wasm32")]
 fn web_ready(mut done: Local<bool>) {
     if *done {

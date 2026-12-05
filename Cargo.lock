@@ -3772,6 +3772,7 @@ dependencies = [
  "qrcode",
  "serde",
  "serde_json",
+ "wasm-bindgen",
  "web-sys",
  "web-time",
  "winit",

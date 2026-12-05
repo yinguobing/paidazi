@@ -77,3 +77,49 @@ Toy 只放行固定后缀：
 | 2d | 瘦身（字体子集、纹理 webp）到 20 MB 内；合规改造；`toy create --yes` 提交审核 |
 
 产品侧还有一个决定没做：**一局麻将 10 分钟，Toy 的用户是"点开即玩"**。要么做快局（打到第一胡就结算 / 每日一局），要么接受留存低。这不是技术问题，但决定这个版本值不值得做。
+
+## 6. 真机之后踩到的两个大坑（2026-12-05）
+
+### 6.1 Bevy 在 web 上会自己 new 一个 canvas —— 页面里那个 `#bevy` 是废的
+
+Bevy 的 `Window::canvas` 默认是 `None`，winit 就 `document.createElement("canvas")` 再
+append 到 body（默认 300×150，谁也没给它写 CSS）。而我们页面里那个
+`<canvas id="bevy" style="position:fixed; inset:0">` 是个**空画布**：`position: fixed`
+让它排在正常流元素之上，于是把所有鼠标/手指事件都吃掉了。
+
+表现：PC 上"点牌没反应"，手机上"点什么都没反应"、外加画面怪（真在渲染的是那张
+300×150 的小画布）。排查时在页面上打一行状态就一眼看穿：
+
+```
+gate=0 stage=Dealing hov=None          ← 输入根本没进来
+```
+
+修法两行：
+
+```rust
+// WindowPlugin 的 Window 里
+canvas: Some("#bevy".into()),   // 点名用页面里那个
+fit_canvas_to_parent: true,     // 画布铺满父元素，窗口尺寸跟着 canvas 的 CSS 盒子走
+```
+
+`fit_canvas_to_parent` 是必须的：不设的话 winit 建窗口时按 1280×720 逻辑尺寸给 canvas
+写了一行 inline `width/height`，跟 viewport 对不上，指针坐标（`offsetX/Y`，相对 canvas）
+和相机视口就不是同一套。
+
+### 6.2 没有控制台，只能让页面自己说话
+
+手机上崩了只有一片白，用户也贴不了日志。所以 web 构建里常驻两条通道：
+
+- `#dbg` 状态条：`?dbg=1` 或预览路径（`/toy/preview/...`）才建这个 DOM 元素，Rust 每
+  250 ms 往里写一行 `状态/帧率/窗口尺寸/光标/门禁/阶段/手牌数/拾取命中数`；
+- `localStorage['paidazi.progress']`：记 `boot`、每次 `st=...` 切换和 `PANIC ...`，
+  下次打开页面第一行就是"上次跑到哪"——渲染进程直接崩掉时这是唯一线索。
+
+### 6.3 平台侧的小账
+
+- 预览草稿**不在 `toy mylist` 里**，`toy update` 又必须要数字 id —— 也就是说预览链接
+  拿到之后基本回不去了，只能 `toy create` 再开一个草稿（当前预览：
+  <https://www.bilibili.com/toy/preview/author_1iql7eiR/index.html>）。要正式提交就
+  直接 `toy create dist.zip --yes`，别指望回头改。
+- 白名单之外的东西会被**静默丢掉**：`assets/fonts/LICENSE-*.txt` 出包时改名为 `.md`
+  一起带走（授权原文得在包里）；`ibl/*.bin` 已经 `include_bytes!` 进 wasm，不用再拷。

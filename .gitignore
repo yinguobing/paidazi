@@ -16,3 +16,8 @@ assets/fonts/src/
 
 # 录制素材（体积大，不进仓库）
 /footage/
+node_modules
+
+# web 出包产物（tools/build-web.sh）
+/dist/
+/dist.zip
