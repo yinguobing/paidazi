@@ -166,6 +166,28 @@
         return originalConnect.call(this, dest, ...rest);
       };
     }
+    // **wasm 一帧到底占了多少主线程时间。**
+    //
+    // Bevy 的 web 主循环跑在一次 requestAnimationFrame 回调里，所以给回调计时
+    // 就等于"这一帧的 wasm 工作（含渲染提交）"。和帧间隔一比就能分叉：
+    //   wasm ≈ 帧间隔 → CPU 在拖（wasm 逻辑/渲染提交，改代码）
+    //   wasm ≪ 帧间隔 → 在等 GPU/合成（改着色或降分辨率）
+    let frameWork = 0;
+    if (window.requestAnimationFrame) {
+      const origRAF = window.requestAnimationFrame;
+      window.requestAnimationFrame = function (cb) {
+        return origRAF.call(window, (ts) => {
+          const t0 = performance.now();
+          try {
+            cb(ts);
+          } finally {
+            const ms = performance.now() - t0;
+            frameWork = frameWork ? frameWork * 0.9 + ms * 0.1 : ms;
+          }
+        });
+      };
+    }
+
     // 数每帧的 draw call。WebGL2 在 wasm 里每一次 draw 都要过一层 JS 绑定，
     // 几百个独立 mesh 就是几百次 —— 这决定"帧率该往实例化上使劲，还是别处"。
     let drawCalls = 0;
@@ -231,7 +253,8 @@
       box.textContent = 'ctx: ' + contexts.map((c) => c.state).join(' / ')
         + '  采样率 ' + (contexts[0].sampleRate | 0)
         + '  电平 ' + peak().toFixed(3)
-        + '  draw/帧 ' + perFrame.toFixed(0);
+        + '  draw/帧 ' + perFrame.toFixed(0)
+        + '  wasm ' + frameWork.toFixed(1) + 'ms';
     }, 700);
 
     // 调试用：`?tone=1` 时在第一次手势里放一声 440Hz，验证"页面到底能不能出声"

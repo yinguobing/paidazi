@@ -1181,7 +1181,10 @@ fn web_hud(
     voice: Option<Res<crate::audio::VoiceBank>>,
     cpu: Res<FrameCpu>,
     sinks: Query<&bevy::audio::AudioSink>,
-    meshes: Query<&bevy::render::mesh::Mesh3d>,
+    meshes: Query<(
+        &bevy::render::mesh::Mesh3d,
+        &bevy::camera::visibility::ViewVisibility,
+    )>,
     volume: Option<Res<bevy::audio::GlobalVolume>>,
     mut acc: Local<f32>,
     mut frames: Local<u32>,
@@ -1225,7 +1228,8 @@ fn web_hud(
         " plate={:?}",
         plate.as_ref().and_then(|p| p.hovered)
     ));
-    text.push_str(&format!(" meshes={}", meshes.iter().count()));
+    let visible = meshes.iter().filter(|(_, vis)| vis.get()).count();
+    text.push_str(&format!(" meshes={}/{}", visible, meshes.iter().count()));
     text.push_str(&format!(" cpu={:.1}ms", cpu.smooth_ms));
     // 念牌库建起来没有 / 现在有几条念牌在放
     // `sk` = 真正挂上 sink 的音频条数（0 就是 rodio 没开出声卡/流）
