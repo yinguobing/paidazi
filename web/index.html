@@ -168,6 +168,21 @@
         + '  采样率 ' + (contexts[0].sampleRate | 0);
     }, 700);
 
+    // 调试用：`?tone=1` 时在第一次手势里放一声 440Hz，验证"页面到底能不能出声"
+    if (/[?&]tone=1/.test(location.search)) {
+      document.addEventListener('pointerdown', () => {
+        const ctx = new AudioContext();
+        ctx.resume();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        gain.gain.value = 0.2;
+        osc.frequency.value = 440;
+        osc.connect(gain).connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 1.2);
+      }, { once: true });
+    }
+
     const onGesture = () => {
       if (!retry()) {
         document.removeEventListener('pointerdown', onGesture);
@@ -177,36 +192,59 @@
     document.addEventListener('pointerdown', onGesture);
     document.addEventListener('touchstart', onGesture);
 
-    // 手机的分辨率（devicePixelRatio 2–3）这块**暂时不动**：试过把画布 CSS 盒子缩小
-    // 再用 transform 放大回去，winit 的 ResizeObserver 会把"物理尺寸"报成没乘 dpr 的
-    // CSS 尺寸，Bevy 窗口直接变成 191×88、光标全失效（2026-12-05 实测）。要降分辨率
-    // 得等找到不跟 winit 抢尺寸的路子。
-    // 页面加载就起 wasm（winit 0.30 的 web 事件循环不允许延后启动，见 2026-12-04 记录）。
-    const tip = document.createElement('div');
-    tip.id = 'tip';
-    tip.textContent = '加载中…（首次打开要下几十 MB，手机上可能要十几秒）';
-    tip.style.cssText = 'position:fixed;left:0;right:0;bottom:18px;text-align:center;color:#b9ab8f;font-size:13px;z-index:11';
-    document.body.appendChild(tip);
-
-    // 等应用把 title 改成 paidazi-ready（第一帧真的画出来了）再撤盖板。
-    // 固定延时撤盖板在手机上是黑屏：wasm 编译要十几秒。
-    const poll = setInterval(() => {
-      if (document.title === 'paidazi-ready') {
-        clearInterval(poll);
-        tip.remove();
-        reveal();
+    // **wasm 要等用户点一下再导。**
+    //
+    // cpal 的 webaudio 后端是在 `play()` 那一刻用两个 `setTimeout` 把缓冲泵起来的，
+    // 之后靠每个 buffer 的 `ended` 事件接力。AudioContext 要是那时正被浏览器挂着
+    // （页面还没收到过任何手势就是这样），什么都不会播、也就不会有 `ended` ——
+    // 泵在两块之后**永久停住**，之后再 `resume()` 也救不回来（Bevy 只建一次
+    // AudioOutput，不重试）。2026-12-05 用户报"所有声音都没有"就是这个。
+    //
+    // 所以连 `import` 都推到手势之后：那时页面已经有 sticky activation，
+    // cpal 新建的 AudioContext 一出生就是 running，泵能起来。
+    // （以前试过"页面先起 wasm，点完再 defer `init()`"，winit 会报
+    // RefCell already borrowed；这里是模块导入整体推迟，没有二次初始化的问题。）
+    let started = false;
+    const start = async () => {
+      if (started) return;
+      started = true;
+      const button = document.getElementById('start');
+      if (button) {
+        button.disabled = true;
+        button.textContent = '加载中…';
       }
-    }, 200);
-    setTimeout(() => { if (tip.isConnected) tip.textContent = '还在加载…（wasm 编译中）'; }, 6000);
 
-    import('./paidazi.js')
-      .then(({ default: init }) => {
+      const tip = document.createElement('div');
+      tip.id = 'tip';
+      tip.textContent = '加载中…（首次打开要下几十 MB，手机上可能要十几秒）';
+      tip.style.cssText = 'position:fixed;left:0;right:0;bottom:18px;text-align:center;'
+        + 'color:#b9ab8f;font-size:13px;z-index:11';
+      document.body.appendChild(tip);
+
+      try {
+        const { default: init } = await import('./paidazi.js');
         // Bevy 的 `init()` 返回的 Promise 要等应用退出才 resolve，不能当"起来了"用。
         init().catch((e) => { console.error(e); err(e); });
-      })
-      .catch((e) => { console.error(e); err(e); });
-    // 点击：解锁音频（sticky activation）并把盖板立刻撤掉
-    document.getElementById('start').addEventListener('click', reveal, { once: true });
+      } catch (e) {
+        console.error(e);
+        err(e);
+        return;
+      }
+
+      // 等应用把 title 改成 paidazi-ready（第一帧真的画出来了）再撤盖板。
+      // 固定延时撤盖板在手机上是黑屏：wasm 编译要十几秒。
+      const t0 = Date.now();
+      const poll = setInterval(() => {
+        if (document.title === 'paidazi-ready') {
+          clearInterval(poll);
+          tip.remove();
+          reveal();
+        } else if (Date.now() - t0 > 6000) {
+          tip.textContent = '还在加载…（wasm 编译中）';
+        }
+      }, 200);
+    };
+    document.getElementById('start').addEventListener('click', start, { once: true });
   </script>
 </body>
 </html>

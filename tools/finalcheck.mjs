@@ -1,3 +1,16 @@
+
+// 页面把 wasm 的导入推迟到第一次手势之后（音频要靠它解锁），探针得先真点一下按钮。
+const clickStart = async (pg) => {
+  const box = await pg.evaluate(() => {
+    const b = document.getElementById('start');
+    if (!b) return null;
+    const r = b.getBoundingClientRect();
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+  });
+  if (!box) return false;
+  await pg.mouse.click(box.x, box.y);
+  return true;
+};
 // 出包前的最后一道自检：优化过的 dist 能不能起来、点牌能不能打出、有没有缺资源。
 import puppeteer from 'puppeteer-core';
 const url = process.argv[2] || 'http://127.0.0.1:8100/?dbg=1';

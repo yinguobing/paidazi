@@ -1,3 +1,16 @@
+
+// 页面把 wasm 的导入推迟到第一次手势之后（音频要靠它解锁），探针得先真点一下按钮。
+const clickStart = async (pg) => {
+  const box = await pg.evaluate(() => {
+    const b = document.getElementById('start');
+    if (!b) return null;
+    const r = b.getBoundingClientRect();
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+  });
+  if (!box) return false;
+  await pg.mouse.click(box.x, box.y);
+  return true;
+};
 import puppeteer from 'puppeteer-core';
 const b = await puppeteer.launch({ executablePath:'/usr/bin/google-chrome', headless:'new',
   args:['--no-sandbox','--enable-gpu','--use-gl=angle','--use-angle=vulkan','--window-size=1280,800']});
@@ -21,6 +34,7 @@ const waitDealt = async (hud) => {
 const logs=[]; p.on('console',m=>logs.push(m.text())); p.on('pageerror',e=>logs.push('ERR '+e.message));
 const url = process.argv[2] || 'http://127.0.0.1:8099/?dbg=1';
 await p.goto(url,{waitUntil:'load',timeout:120000});
+await clickStart(p);
 const hud = () => p.evaluate(()=>document.getElementById('dbg')?.textContent);
 await waitDealt(hud);
 await new Promise(r=>setTimeout(r,300));

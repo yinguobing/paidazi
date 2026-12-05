@@ -1,3 +1,16 @@
+
+// 页面把 wasm 的导入推迟到第一次手势之后（音频要靠它解锁），探针得先真点一下按钮。
+const clickStart = async (pg) => {
+  const box = await pg.evaluate(() => {
+    const b = document.getElementById('start');
+    if (!b) return null;
+    const r = b.getBoundingClientRect();
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+  });
+  if (!box) return false;
+  await pg.mouse.click(box.x, box.y);
+  return true;
+};
 // 模拟手机：竖屏 → 横屏、dpr 2.75、手指事件。检查分辨率上限生效后拾取还对不对。
 import puppeteer from 'puppeteer-core';
 const url = process.argv[2] || 'http://127.0.0.1:8101/?dbg=1';
@@ -8,6 +21,7 @@ const p = await b.newPage();
 await p.setViewport({width:780,height:360,hasTouch:true,isMobile:true,deviceScaleFactor:2.75});
 const logs=[]; p.on('console',m=>logs.push(m.text())); p.on('pageerror',e=>logs.push('PAGEERROR '+e.message));
 await p.goto(url,{waitUntil:'load',timeout:180000});
+await clickStart(p);
 const hud = () => p.evaluate(()=>document.getElementById('dbg')?.textContent ?? '');
 const t0=Date.now(); let seen=false;
 while (Date.now()-t0 < 180000) { const t=await hud(); if (/stage=Dealing/.test(t)) seen=true;

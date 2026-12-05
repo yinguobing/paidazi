@@ -1,3 +1,16 @@
+
+// 页面把 wasm 的导入推迟到第一次手势之后（音频要靠它解锁），探针得先真点一下按钮。
+const clickStart = async (pg) => {
+  const box = await pg.evaluate(() => {
+    const b = document.getElementById('start');
+    if (!b) return null;
+    const r = b.getBoundingClientRect();
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+  });
+  if (!box) return false;
+  await pg.mouse.click(box.x, box.y);
+  return true;
+};
 // 本地探针：用真 GPU 的 headless Chrome 打开 web 构建，扫一遍屏幕看拾取成不成立。
 //
 //   node tools/web-probe.mjs [url] [--shot out.png]

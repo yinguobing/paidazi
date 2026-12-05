@@ -1139,6 +1139,8 @@ fn web_hud(
     voice: Option<Res<crate::audio::VoiceBank>>,
     players: Query<&crate::audio::VoiceLine>,
     any_audio: Query<&bevy::audio::AudioPlayer>,
+    sinks: Query<&bevy::audio::AudioSink>,
+    volume: Option<Res<bevy::audio::GlobalVolume>>,
     mut acc: Local<f32>,
     mut frames: Local<u32>,
     mut last_state: Local<Option<AppState>>,
@@ -1182,11 +1184,14 @@ fn web_hud(
         plate.as_ref().and_then(|p| p.hovered)
     ));
     // 念牌库建起来没有 / 现在有几条念牌在放
+    // `sk` = 真正挂上 sink 的音频条数（0 就是 rodio 没开出声卡/流）
     text.push_str(&format!(
-        " vb={} vp={} ap={}",
+        " vb={} vp={} ap={} sk={} gv={:.2}",
         voice.as_ref().map_or(0, |v| v.seat_count()),
         players.iter().count(),
-        any_audio.iter().count()
+        any_audio.iter().count(),
+        sinks.iter().count(),
+        volume.as_ref().map_or(0.0, |v| v.volume.to_linear()),
     ));
     let hand: u32 = table.map_or(0, |t| {
         t.game.players[0].hand.iter().map(|n| *n as u32).sum()

@@ -123,3 +123,29 @@ fit_canvas_to_parent: true,     // 画布铺满父元素，窗口尺寸跟着 ca
   直接 `toy create dist.zip --yes`，别指望回头改。
 - 白名单之外的东西会被**静默丢掉**：`assets/fonts/LICENSE-*.txt` 出包时改名为 `.md`
   一起带走（授权原文得在包里）；`ibl/*.bin` 已经 `include_bytes!` 进 wasm，不用再拷。
+
+### 6.4 所有声音都没有：cpal 的泵被挂起的上下文焊死了
+
+现象：游戏能玩，`vb=4`（念牌库建起来了）、`sk=6`（六条音频挂上了 sink）、
+`ctx: running 采样率 44100`，但**一点声音都没有**，连牌摔在桌上也没有。
+
+原因是 cpal 0.17 的 webaudio 后端（`src/host/webaudio/mod.rs`）：
+
+- `Stream::play()` 先 `ctx.resume()`，再用两个 `setTimeout` 把回调排上；
+- 之后每个 buffer 都靠**上一个 buffer 的 `ended` 事件**接力。
+
+页面还没收到用户手势时，浏览器把 `AudioContext` 建成 `suspended`：什么都不会播，
+于是也不会有 `ended` —— 泵在两块之后**永久停住**。之后再 `resume()` 只是把状态改成
+`running`，泵不会自己重启，而 Bevy 的 `AudioOutput` 只建一次、不重试。
+
+**修法：把 wasm 的 `import` 推到用户第一次点击之后。** 那时页面已经有 sticky
+activation，cpal 新建的 `AudioContext` 一出生就是 `running`，泵能起来。
+（顺带说明为什么"页面先起 wasm、点完再 defer `init()`"不行：winit 会报
+`RefCell already borrowed`；推迟的必须是模块导入本身。）
+
+页面上另外保留了这两手，作为兜底：包一层 `AudioContext` 构造函数把所有上下文收起来，
+每次触碰 `resume()` + 播一帧静音，`?tone=1` 还能手动放一声 440 Hz 验证"页面能不能出声"。
+
+工程上的教训：**这个坑本地验不出来**。headless Chrome 的音频输出进 PulseAudio 后
+录出来是数字静音（连它自己播的振荡器都录不到），所以"本地听不到"不能当证据；
+一条可信的证据是在 HUD 上把 `vb/ap/sk/gv` 和 `ctx` 状态报出来，让真机截图。
