@@ -188,3 +188,30 @@ activation，cpal 新建的 `AudioContext` 一出生就是 `running`，泵能起
 最后按"干净牌桌"裁掉房间（`tuning().lite`，wasm 默认开，`?full=1` 还原），
 帧率稳定 30+。**顺带一条教训**：`gl.finish()`、draw call 计数、音频分析节点这些
 探针本身就会拖慢机器，量出来的数不干净 —— 现在统一 `?probe=1` 才开。
+
+## 8. 正式提交（2026-12-06）
+
+| 项 | 值 |
+|---|---|
+| Toy id | **62797992164352** |
+| 标题 / slug | 扣点子 / `koudianzi` |
+| 分类 / 可见性 | GAME / public（审核中：`auditing`） |
+| 包体 | zip 31.2 MB |
+| 预览（审核前） | <https://www.bilibili.com/toy/preview/author_WSbxcVVr/index.html> |
+
+**从这里开始，更新走 id，不再换链接**：
+
+```bash
+bash tools/build-web.sh --release
+toy update 62797992164352 dist.zip            # 只传草稿、给预览
+toy update 62797992164352 dist.zip --yes      # 提交审核
+```
+
+（之前每次 `toy create` 都是新作品：预览上传不生成作品记录、拿不到 id，所以链接
+每次都变 —— 见 §6.3。）
+
+### 上线文案（审过的口径）
+
+- 标题「扣点子」，副标题「一副牌，四家。摸、打、碰、杠，先把手里这副牌做成。」
+- **不出现**"麻将 / 山西 / 忻州 / 钱 / 账 / 赔 / 赌"，页面已全量扫过。
+- 结算界面保持原样（点数合计），不改。
