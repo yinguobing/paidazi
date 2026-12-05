@@ -1174,10 +1174,12 @@ fn frame_measure(mark: Res<FrameMark>, mut cpu: ResMut<FrameCpu>) {
 /// `web_texture_settings` 补写 —— 不补的话台呢（UV 4×4）会被 ClampToEdge 拉成
 /// 一条条竖纹，法线贴图也会被当成 sRGB。
 #[cfg(target_arch = "wasm32")]
+static WEB_TEXTURE_SETTINGS: std::sync::OnceLock<std::sync::Mutex<Vec<(String, bool, bool)>>> =
+    std::sync::OnceLock::new();
+
+#[cfg(target_arch = "wasm32")]
 pub(crate) fn web_note_texture_settings(rel: &str, srgb: bool, repeat: bool) {
-    use std::sync::{Mutex, OnceLock};
-    static TABLE: OnceLock<Mutex<Vec<(String, bool, bool)>>> = OnceLock::new();
-    let list = TABLE.get_or_init(|| Mutex::new(Vec::new()));
+    let list = WEB_TEXTURE_SETTINGS.get_or_init(|| std::sync::Mutex::new(Vec::new()));
     let mut list = list.lock().unwrap();
     let entry = (rel.to_string(), srgb, repeat);
     if !list.contains(&entry) {
@@ -1195,9 +1197,7 @@ fn web_texture_settings(
     if *done {
         return;
     }
-    use std::sync::{Mutex, OnceLock};
-    static TABLE: OnceLock<Mutex<Vec<(String, bool, bool)>>> = OnceLock::new();
-    let Some(list) = TABLE.get() else {
+    let Some(list) = WEB_TEXTURE_SETTINGS.get() else {
         return;
     };
     let entries = list.lock().unwrap().clone();
@@ -1206,7 +1206,7 @@ fn web_texture_settings(
     }
     let mut all_ready = true;
     for (rel, srgb, repeat) in entries {
-        let handle: Handle<Image> = server.load(rel);
+        let handle: Handle<Image> = server.load(rel.clone());
         let Some(mut image) = images.get_mut(&handle) else {
             all_ready = false; // 还没加载出来，下一帧再来
             continue;
@@ -1217,6 +1217,14 @@ fn web_texture_settings(
                     address_mode_u: bevy::image::ImageAddressMode::Repeat,
                     address_mode_v: bevy::image::ImageAddressMode::Repeat,
                     address_mode_w: bevy::image::ImageAddressMode::Repeat,
+                    mag_filter: bevy::image::ImageFilterMode::Linear,
+                    min_filter: bevy::image::ImageFilterMode::Linear,
+                    mipmap_filter: bevy::image::ImageFilterMode::Linear,
+                    // **必须显式给**：`ImageSamplerDescriptor::linear()` 里
+                    // `anisotropy_clamp` 是 1。只写 `..linear()` 等于把各向异性关掉 ——
+                    // 45° 俯角、4×4 铺分的台呢会糊成一条条横纹（用户 2026-12-05
+                    // 报的"左侧和上侧条纹"就是这个）。
+                    anisotropy_clamp: 16,
                     ..bevy::image::ImageSamplerDescriptor::linear()
                 });
         }
