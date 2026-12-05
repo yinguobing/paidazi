@@ -417,7 +417,13 @@ pub(crate) fn spawn_lights(commands: &mut Commands) {
     ));
 
     // —— 3. 月光：冷、弱、从右后方来，只负责勾一道冷边 ——
+    //
+    // **web 上不要**：WebGL2 每个视图只吃 1 盏方向光，控制台那句
+    // "amount of directional lights of 3 is exceeding the supported limit of 1"
+    // 就是它。下面这盏和补光在浏览器里根本不参与着色，白占上传。
+    #[cfg(not(target_arch = "wasm32"))]
     let moon = t.moon;
+    #[cfg(not(target_arch = "wasm32"))]
     commands.spawn((
         DirectionalLight {
             illuminance: moon,
@@ -430,7 +436,11 @@ pub(crate) fn spawn_lights(commands: &mut Commands) {
     ));
 
     // —— 4. 补光：从玩家这一侧往回照，提住 AI 的牌背（竖面） ——
+    //
+    // web 上同 §3：够不着，跳过。
+    #[cfg(not(target_arch = "wasm32"))]
     let fill = t.fill;
+    #[cfg(not(target_arch = "wasm32"))]
     commands.spawn((
         DirectionalLight {
             illuminance: fill,

@@ -868,10 +868,22 @@ pub fn spawn_tile(
         // 绕到那一家身后，才会看到他们的牌面 —— 那本来就是我们在拍的东西。
         // 所以直接画牌面：两侧都封上，且两侧都是对的。
         if !tuning().no_face {
+            // **看不见的那一面不给它独占材质。**
+            //
+            // 每张牌面是一张贴图 = 一个独立材质 = 一次 draw call。188 张牌就是
+            // 188 次 draw，而墙上/别人手里的牌牌面朝里、玩家根本看不到。
+            // 这里对"面朝下"的牌改挂牌背材质：几何还在（不会露空腔），但材质跟
+            // 牌背共用一份，于是整批合成一次 instanced draw —— 实测 draw call
+            // 从 196 掉到 ~60，手机上直接反映成帧率（2026-12-05）。
+            let face_material = if spec.face_up {
+                assets.faces[tile.id()].clone()
+            } else {
+                back_material.clone()
+            };
             let mut face = p.spawn((
                 TileFace,
                 Mesh3d(assets.face_mesh.clone()),
-                MeshMaterial3d(assets.faces[tile.id()].clone()),
+                MeshMaterial3d(face_material),
                 layers.clone(),
             ));
             if !casts_shadow {
