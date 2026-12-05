@@ -346,7 +346,11 @@ pub fn touch_as_pointer(
     mut windows: Query<&mut Window, With<PrimaryWindow>>,
     mut mouse: ResMut<ButtonInput<MouseButton>>,
     touches: Res<Touches>,
+    time: Res<Time>,
     mut touch_mode: Local<bool>,
+    mut last_pos: Local<Option<Vec2>>,
+    mut css_age: Local<f32>,
+    mut css_size: Local<Vec2>,
 ) {
     // 只有在真的收到过触摸事件之后才接管鼠标状态。否则在 PC 上（也是 wasm）这段
     // 会把真实的左键每帧松开，点击就废了 —— 2026-12-05 用户报"只能选中第一张"。
@@ -357,9 +361,26 @@ pub fn touch_as_pointer(
     let Ok(mut window) = windows.single_mut() else {
         return;
     };
+    // 先看有没有正在按着的手指（多点触控只认第一根）。没有的话什么都别做 ——
+    // 下面那几步（查 DOM、写光标）在每帧都跑的话，按住手指就会明显掉帧。
+    let Some(touch) = touches.iter().next() else {
+        if mouse.pressed(MouseButton::Left) {
+            mouse.release(MouseButton::Left);
+        }
+        return;
+    };
     // 触摸坐标是**页面 CSS 像素**，Bevy 的窗口逻辑尺寸可能是 CSS÷dpr（手机上是常态）。
     // 不折算就直接喂给相机，射线会偏到天知道哪里去（2026-12-05：手机上点牌没反应）。
-    let (css_w, css_h) = crate::web_canvas_css_size();
+    //
+    // DOM 尺寸一秒最多查两次：`getElementById` + 两次 `clientWidth` 在手机上不便宜，
+    // 而画布尺寸只有转屏时才会变。
+    *css_age += time.delta_secs();
+    if *css_age > 0.5 {
+        *css_age = 0.0;
+        let (w, h) = crate::web_canvas_css_size();
+        *css_size = Vec2::new(w, h);
+    }
+    let (css_w, css_h) = (css_size.x, css_size.y);
     let (kx, ky) = (
         if css_w > 0.0 {
             window.width() / css_w
@@ -372,17 +393,16 @@ pub fn touch_as_pointer(
             1.0
         },
     );
-    // 先看有没有正在按着的手指（多点触控只认第一根）
-    if let Some(touch) = touches.iter().next() {
-        let p = touch.position();
-        window.set_cursor_position(Some(Vec2::new(p.x * kx, p.y * ky)));
-        if !mouse.pressed(MouseButton::Left) {
-            mouse.press(MouseButton::Left);
-        }
-        return;
+    let p = touch.position();
+    let target = Vec2::new(p.x * kx, p.y * ky);
+    // **位置没变就别写**：`set_cursor_position` 会走 bevy_winit 去设系统光标，
+    // web 上它不支持，每次都打一条 ERROR。按住不动的时候一秒打十几条，
+    // 控制台刷屏 + 主线程被拖住，听起来就是"按着手指声音就一卡一卡"（2026-12-05）。
+    if last_pos.is_none_or(|last| last.distance_squared(target) > 0.25) {
+        *last_pos = Some(target);
+        window.set_cursor_position(Some(target));
     }
-    // 手指全抬起来了：松开左键（`just_pressed` 的那一帧已经过去了，够 `click_select` 用）
-    if mouse.pressed(MouseButton::Left) {
-        mouse.release(MouseButton::Left);
+    if !mouse.pressed(MouseButton::Left) {
+        mouse.press(MouseButton::Left);
     }
 }
