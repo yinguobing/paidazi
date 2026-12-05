@@ -1162,6 +1162,8 @@ fn web_hud(
         None => " cur=-".to_string(),
     });
     // 手牌张数：点一下少一张，才算"真的打出去了"（只看 hover 会被骗）
+    let (css_w, css_h) = web_canvas_css_size();
+    text.push_str(&format!(" css={css_w:.0}x{css_h:.0}"));
     let hand: u32 = table.map_or(0, |t| {
         t.game.players[0].hand.iter().map(|n| *n as u32).sum()
     });
@@ -1209,8 +1211,28 @@ fn web_hud(
 ///
 /// 手机 WebView 里一崩就是一片白，console 拿不到、devtools 也没有 —— 但数据还留在
 /// localStorage 里，下次打开页面第一行就能看到上次跑到哪。只留最近 12 条。
+/// 画布在页面上的 CSS 尺寸（逻辑像素）。
+///
+/// 手机上必需：Bevy 的窗口逻辑尺寸和 canvas 的 CSS 盒子**不是 1:1**（`dpr ≠ 1` 时
+/// winit 报上来的物理尺寸就是 CSS 尺寸，Bevy 再除以 dpr，于是 780 宽的屏在 Bevy
+/// 眼里只有 284）。指针事件给的却是 CSS 像素，直接喂给相机就是错的 —— 拿这个比例
+/// 折一下才对齐。
 #[cfg(target_arch = "wasm32")]
-fn web_progress(mark: &str) {
+pub(crate) fn web_canvas_css_size() -> (f32, f32) {
+    let Some(doc) = web_sys::window().and_then(|w| w.document()) else {
+        return (0.0, 0.0);
+    };
+    let Some(el) = doc.get_element_by_id("bevy") else {
+        return (0.0, 0.0);
+    };
+    let Ok(canvas) = wasm_bindgen::JsCast::dyn_into::<web_sys::HtmlCanvasElement>(el) else {
+        return (0.0, 0.0);
+    };
+    (canvas.client_width() as f32, canvas.client_height() as f32)
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn web_progress(mark: &str) {
     const KEY: &str = "paidazi.progress";
     let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) else {
         return;
@@ -1222,6 +1244,24 @@ fn web_progress(mark: &str) {
         marks.drain(0..marks.len() - 12);
     }
     let _ = storage.set_item(KEY, &marks.join(" "));
+}
+
+/// 加载进度写进 localStorage，每跨过 25% 记一条。
+///
+/// 用静态计数器而不是系统参数：`boot_gate` 已经 16 个参数了，再加 Bevy 就不认了。
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn web_progress_load(done: usize, total: usize) {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static LAST: AtomicU32 = AtomicU32::new(0);
+    if total == 0 {
+        return;
+    }
+    let pct = (done * 100 / total) as u32;
+    let last = LAST.load(Ordering::Relaxed);
+    if pct >= last + 25 {
+        LAST.store(pct / 25 * 25, Ordering::Relaxed);
+        web_progress(&format!("load {done}/{total}"));
+    }
 }
 
 #[cfg(target_arch = "wasm32")]

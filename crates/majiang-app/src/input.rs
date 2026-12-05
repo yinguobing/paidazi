@@ -357,9 +357,25 @@ pub fn touch_as_pointer(
     let Ok(mut window) = windows.single_mut() else {
         return;
     };
+    // 触摸坐标是**页面 CSS 像素**，Bevy 的窗口逻辑尺寸可能是 CSS÷dpr（手机上是常态）。
+    // 不折算就直接喂给相机，射线会偏到天知道哪里去（2026-12-05：手机上点牌没反应）。
+    let (css_w, css_h) = crate::web_canvas_css_size();
+    let (kx, ky) = (
+        if css_w > 0.0 {
+            window.width() / css_w
+        } else {
+            1.0
+        },
+        if css_h > 0.0 {
+            window.height() / css_h
+        } else {
+            1.0
+        },
+    );
     // 先看有没有正在按着的手指（多点触控只认第一根）
     if let Some(touch) = touches.iter().next() {
-        window.set_cursor_position(Some(touch.position()));
+        let p = touch.position();
+        window.set_cursor_position(Some(Vec2::new(p.x * kx, p.y * ky)));
         if !mouse.pressed(MouseButton::Left) {
             mouse.press(MouseButton::Left);
         }

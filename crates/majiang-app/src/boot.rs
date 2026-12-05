@@ -401,6 +401,10 @@ pub fn boot_gate(
     }
     let now = time.elapsed_secs();
     let (done, total) = boot.progress(&server);
+    // web：把加载进度记进 localStorage（每 25% 一条）。手机上要是加载到一半
+    // 白屏了，下次打开页面第一行就知道断在几分之几，而不是只有一个 `boot`。
+    #[cfg(target_arch = "wasm32")]
+    crate::web_progress_load(done, total);
 
     // 字体到了就把界面换成中文（内嵌字体只有 ASCII）
     let font_ok = boot.font_ready(&server);

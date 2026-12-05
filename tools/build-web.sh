@@ -51,6 +51,10 @@ rsync -a \
   --exclude '.tmp-*' \
   assets/ dist/assets/
 
+# 手机显存是硬约束：257 张图原尺寸解出来 578 MB，WebGL 上下文直接被打爆
+# （加载到一半白屏、localStorage 只剩 `boot`）。按屏幕实际看得见的尺寸缩一遍。
+python3 tools/web-textures.py dist/assets
+
 # 授权原文是 .txt（不在 Toy 白名单里，会被静默丢掉）。内容不动，改成 .md 一起带走 ——
 # 牌面字那部分来源本来就写着"见 assets/fonts/LICENSE-IMahjong.txt"，得让它在包里。
 for f in dist/assets/fonts/LICENSE-*.txt; do

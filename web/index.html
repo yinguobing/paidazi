@@ -112,10 +112,15 @@
       gate.classList.add('hidden');
       canvas.classList.add('on');
     };
+
+    // 手机的分辨率（devicePixelRatio 2–3）这块**暂时不动**：试过把画布 CSS 盒子缩小
+    // 再用 transform 放大回去，winit 的 ResizeObserver 会把"物理尺寸"报成没乘 dpr 的
+    // CSS 尺寸，Bevy 窗口直接变成 191×88、光标全失效（2026-12-05 实测）。要降分辨率
+    // 得等找到不跟 winit 抢尺寸的路子。
     // 页面加载就起 wasm（winit 0.30 的 web 事件循环不允许延后启动，见 2026-12-04 记录）。
     const tip = document.createElement('div');
     tip.id = 'tip';
-    tip.textContent = '加载中…（首次打开要下载约 50 MB，手机上可能要十几秒）';
+    tip.textContent = '加载中…（首次打开要下几十 MB，手机上可能要十几秒）';
     tip.style.cssText = 'position:fixed;left:0;right:0;bottom:18px;text-align:center;color:#b9ab8f;font-size:13px;z-index:11';
     document.body.appendChild(tip);
 
