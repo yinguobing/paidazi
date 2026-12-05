@@ -50,11 +50,12 @@
     #err { position: fixed; inset: auto 12px 12px 12px; color: #f66; font: 13px/1.5 monospace; white-space: pre-wrap; }
     /* 调试条：留在预览包里，正式包由脚本决定不建这个元素。
        手机上出问题，用户截一张图就是全部证据（没有 console 可看）。 */
-    #dbg {
+    #dbg, #dbg2 {
       position: fixed; left: 6px; top: 6px; z-index: 30; pointer-events: none;
       color: #8fe0a0; background: rgba(0,0,0,.55); padding: 3px 6px; border-radius: 3px;
       font: 11px/1.45 monospace; white-space: pre-wrap; max-width: 92vw;
     }
+    #dbg2 { top: auto; bottom: 6px; color: #ffd479; }
   </style>
 </head>
 <body>
@@ -87,6 +88,13 @@
       } catch (e) { /* 隐私模式下 storage 会抛 */ }
       dbg.textContent = last ? '上次: ' + last : 'boot…';
       document.body.appendChild(dbg);
+      // 音频第二行：AudioContext 到底是 running 还是 suspended。
+      // 这一条决定"没声音"是浏览器卡着手势，还是 rodio 根本没建出设备。
+      const dbg2 = document.createElement('div');
+      dbg2.id = 'dbg2';
+      dbg2.textContent = 'ctx: -';
+      document.body.appendChild(dbg2);
+
       const say = (line) => {
         dbg.textContent = (dbg.textContent === 'boot…' ? '' : dbg.textContent + '\n')
           + line;
@@ -130,7 +138,17 @@
       window[name] = Patched;
     }
     const unlockAudio = () => {
-      for (const ctx of contexts) if (ctx.state === 'suspended') ctx.resume();
+      for (const ctx of contexts) {
+        if (ctx.state !== 'running') ctx.resume();
+        // 经典解锁动作：在上下文里放一段 1 帧的静音。有些浏览器的 `resume()`
+        // 只把状态改成 running，图的时钟照样不走 —— 播一下才真的启动。
+        try {
+          const src = ctx.createBufferSource();
+          src.buffer = ctx.createBuffer(1, 1, ctx.sampleRate | 0 || 22050);
+          src.connect(ctx.destination);
+          src.start(0);
+        } catch (e) { /* 已经在跑的时候这里可能抛，忽略 */ }
+      }
     };
     // **不能只试一次**：Bevy 的 AudioContext 是在 wasm 起来之后才建的，
     // 用户在"加载中"那十几秒里可能已经点过屏幕了。每次触碰都试一下，直到都 running。
@@ -139,6 +157,17 @@
       if (contexts.length && contexts.every((c) => c.state === 'running')) return false;
       return true;
     };
+    setInterval(() => {
+      const box = document.getElementById('dbg2');
+      if (!box) return;
+      if (!contexts.length) {
+        box.textContent = 'ctx: 还没建（0 个）';
+        return;
+      }
+      box.textContent = 'ctx: ' + contexts.map((c) => c.state).join(' / ')
+        + '  采样率 ' + (contexts[0].sampleRate | 0);
+    }, 700);
+
     const onGesture = () => {
       if (!retry()) {
         document.removeEventListener('pointerdown', onGesture);

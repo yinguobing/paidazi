@@ -1136,6 +1136,9 @@ fn web_hud(
     gate: Res<crate::flow::BoardGate>,
     table: Option<Res<crate::play::Table>>,
     plate: Option<Res<crate::mechanism::PlateFocus>>,
+    voice: Option<Res<crate::audio::VoiceBank>>,
+    players: Query<&crate::audio::VoiceLine>,
+    any_audio: Query<&bevy::audio::AudioPlayer>,
     mut acc: Local<f32>,
     mut frames: Local<u32>,
     mut last_state: Local<Option<AppState>>,
@@ -1177,6 +1180,13 @@ fn web_hud(
     text.push_str(&format!(
         " plate={:?}",
         plate.as_ref().and_then(|p| p.hovered)
+    ));
+    // 念牌库建起来没有 / 现在有几条念牌在放
+    text.push_str(&format!(
+        " vb={} vp={} ap={}",
+        voice.as_ref().map_or(0, |v| v.seat_count()),
+        players.iter().count(),
+        any_audio.iter().count()
     ));
     let hand: u32 = table.map_or(0, |t| {
         t.game.players[0].hand.iter().map(|n| *n as u32).sum()

@@ -198,6 +198,11 @@ struct SeatVoice {
 const VOICE_BY_SEAT: [&str; 4] = ["longshu", "xunanchuan", "yuxiaoyun", "longsanshu"];
 
 impl VoiceBank {
+    /// 载了几个音色（HUD 诊断用：0 = 念牌库根本没建起来）。
+    pub fn seat_count(&self) -> usize {
+        self.seats.len()
+    }
+
     pub fn load(asset_server: &AssetServer) -> Self {
         let seats = VOICE_BY_SEAT
             .iter()
