@@ -284,6 +284,12 @@ pub fn run() {
         PreUpdate,
         input::touch_as_pointer.after(bevy::input::InputSystems),
     );
+    // wasm 上一帧的"逻辑耗时"（量 CPU 还是 GPU 在拖，见 `FrameCpu`）
+    #[cfg(target_arch = "wasm32")]
+    app.init_resource::<FrameCpu>()
+        .init_resource::<FrameMark>()
+        .add_systems(First, frame_mark)
+        .add_systems(Last, frame_measure);
     app
         // 锯齿交给 FXAA（相机上挂 Fxaa 组件即可，插件已在 DefaultPlugins 里）；
         // MSAA 在相机上关掉 —— SSAO 要求
@@ -1121,6 +1127,42 @@ fn seq_shot(mut commands: Commands, mut state: Local<(bool, u32)>, mut frame: Lo
 ///
 /// 页面那头靠它决定何时撤掉"加载中"的盖板：**50 MB 的 wasm 在手机 WebView 里
 /// 编译要十几秒**，按固定 800ms 撤盖板只会得到一块黑屏（2026-12-05 用户报的）。
+
+/// 一帧里 wasm 逻辑花了多少毫秒（`First` 打点、`Last` 收尾）。
+///
+/// 20 fps 的时候，cpu=45ms 说明是逻辑在拖，cpu=8ms 说明是 GPU/合成在拖 ——
+/// 这两个结论对应的改法完全相反，猜不起。
+#[cfg(target_arch = "wasm32")]
+#[derive(Resource, Default)]
+pub struct FrameCpu {
+    pub last_ms: f32,
+    pub smooth_ms: f32,
+}
+
+#[cfg(target_arch = "wasm32")]
+#[derive(Resource, Default)]
+struct FrameMark(Option<web_time::Instant>);
+
+#[cfg(target_arch = "wasm32")]
+fn frame_mark(mut mark: ResMut<FrameMark>) {
+    mark.0 = Some(web_time::Instant::now());
+}
+
+#[cfg(target_arch = "wasm32")]
+fn frame_measure(mark: Res<FrameMark>, mut cpu: ResMut<FrameCpu>) {
+    let Some(t0) = mark.0 else {
+        return;
+    };
+    let ms = t0.elapsed().as_secs_f32() * 1000.0;
+    cpu.last_ms = ms;
+    // 滑动平均，屏幕上的数别抖
+    cpu.smooth_ms = if cpu.smooth_ms == 0.0 {
+        ms
+    } else {
+        cpu.smooth_ms * 0.9 + ms * 0.1
+    };
+}
+
 /// web 调试条：把"窗口 / 光标 / 拾取 / 帧率"写进页面的 `#dbg`。
 ///
 /// 浏览器和手机 WebView 里没有终端可看，用户也不是开发者 —— 出事时唯一能拿到的
@@ -1137,6 +1179,7 @@ fn web_hud(
     table: Option<Res<crate::play::Table>>,
     plate: Option<Res<crate::mechanism::PlateFocus>>,
     voice: Option<Res<crate::audio::VoiceBank>>,
+    cpu: Res<FrameCpu>,
     sinks: Query<&bevy::audio::AudioSink>,
     meshes: Query<&bevy::render::mesh::Mesh3d>,
     volume: Option<Res<bevy::audio::GlobalVolume>>,
@@ -1183,6 +1226,7 @@ fn web_hud(
         plate.as_ref().and_then(|p| p.hovered)
     ));
     text.push_str(&format!(" meshes={}", meshes.iter().count()));
+    text.push_str(&format!(" cpu={:.1}ms", cpu.smooth_ms));
     // 念牌库建起来没有 / 现在有几条念牌在放
     // `sk` = 真正挂上 sink 的音频条数（0 就是 rodio 没开出声卡/流）
     text.push_str(&format!(
