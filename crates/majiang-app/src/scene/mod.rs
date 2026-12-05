@@ -961,15 +961,20 @@ pub fn setup_table_scene(
     let maps = TableMaps::load(&mut images, &asset_server);
 
     // 然后是场景本身：屋子、桌子、两台相机、灯
-    spawn_room(
-        &mut commands,
-        &mut meshes,
-        &mut materials,
-        &mut images,
-        &asset_server,
-        &pano,
-        &assets,
-    );
+    //
+    // **网页精简版不建屋子**：四面墙 + 壁画 + 地毯 + 全景球是"好看"的部分，
+    // 也是手机烤机的主要来源（填充率 + 显存）。牌桌和牌一张不少。
+    if !crate::tuning::tuning().lite {
+        spawn_room(
+            &mut commands,
+            &mut meshes,
+            &mut materials,
+            &mut images,
+            &asset_server,
+            &pano,
+            &assets,
+        );
+    }
     let felt = spawn_table(
         &mut commands,
         &mut meshes,

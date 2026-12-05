@@ -211,7 +211,9 @@ pub fn run() {
                 // 必须从 `linear()` 起手 —— 只改 anisotropy 会得到一个 "Nearest + aniso 16"
                 // 的非法组合，wgpu 直接报 validation error，整个画面不渲染。
                 default_sampler: ImageSamplerDescriptor {
-                    anisotropy_clamp: 16,
+                    // 手机上各向异性过滤很贵（台呢/木纹都是大角度斜看）：8 档降到 4 档，
+                    // 画面上只差"远处地面略糊一点"，但填充率的开销实实在在。
+                    anisotropy_clamp: if cfg!(target_arch = "wasm32") { 4 } else { 16 },
                     ..ImageSamplerDescriptor::linear()
                 },
             })

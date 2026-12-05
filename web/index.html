@@ -108,6 +108,10 @@
   </script>
 
   <script type="module">
+    // **重探针默认关掉**：gl.finish() 每帧同步 GPU、给每个绘制计数、给每个音频节点
+    // 挂分析器 —— 这些都会拖慢机器、发烫，量出来的数也就不是真实的了。
+    // 只有 `?probe=1` 才开。
+    const probe = /[?&]probe=1/.test(location.search);
     const gate = document.getElementById('gate');
     const canvas = document.getElementById('bevy');
     const err = (msg) => {
@@ -146,7 +150,7 @@
     // （2026-12-05 用户报的）。一个上下文一个就够了：这串源在时间上是接力播放的，
     // 汇总到一个分析器上读到的就是连续的信号。
     const taps = [];
-    if (window.AudioNode && !window.AudioNode.prototype.__paidaziTapped) {
+    if (probe && window.AudioNode && !window.AudioNode.prototype.__paidaziTapped) {
       const originalConnect = window.AudioNode.prototype.connect;
       window.AudioNode.prototype.__paidaziTapped = true;
       window.AudioNode.prototype.connect = function (dest, ...rest) {
@@ -187,7 +191,7 @@
             frameWork = frameWork ? frameWork * 0.9 + ms * 0.1 : ms;
             // `finish()` 会一直等到 GPU 把这一帧画完 —— 量出来的就是**纯 GPU 时间**。
             // 它接近帧间隔 = GPU 真的慢；它接近 0 = 在别处等（合成/vsync/浏览器）。
-            const canvas = document.getElementById('bevy');
+            const canvas = probe ? document.getElementById('bevy') : null;
             if (canvas) {
               if (!gl) {
                 try { gl = canvas.getContext('webgl2'); } catch (e) { gl = null; }
@@ -208,7 +212,7 @@
     // 几百个独立 mesh 就是几百次 —— 这决定"帧率该往实例化上使劲，还是别处"。
     let drawCalls = 0;
     let frames = 0;
-    if (window.WebGL2RenderingContext) {
+    if (probe && window.WebGL2RenderingContext) {
       const proto = WebGL2RenderingContext.prototype;
       for (const name of ['drawElements', 'drawArrays',
                           'drawElementsInstanced', 'drawArraysInstanced']) {
@@ -268,12 +272,33 @@
     let loopMode = forceTimer ? 'timer' : 'raf';
     let rafSamples = 0;
     let rafT0 = performance.now();
+    // **帧率上限**：这不是省钱，是省热。
+    //
+    // 手机上没有风扇。让它按 60fps 全速跑，SoC 几分钟就进入热降频，帧率一路掉到
+    // 14 fps —— 期间又热又卡（2026-12-05 用户实测"越热越卡"）。钉在 30fps 之后
+    // 每帧工作量减半，机器能长期停在这个档位，反而比"先 60 再降到 14"更好玩。
+    // `?fps=60` 可以放开，`?fps=0` 不限。
+    const fpsParam = new URLSearchParams(location.search).get('fps');
+    // **默认不限**：在 JS 里丢帧会把 winit 的 rAF 链搞成 1/3 速（实测 42ms 间隔），
+    // 想限帧用 `?fps=30` 显式指定。
+    const fpsCap = fpsParam === null ? 0 : Number(fpsParam);
+    const minFrameMs = fpsCap > 0 ? 1000 / fpsCap : 0;
+    let lastFrameAt = 0;
     window.requestAnimationFrame = (cb) => {
       if (loopMode === 'timer') {
         // 负 id 表示"这是定时器"，cancel 那头据此分派
         return -setTimeout(() => cb(performance.now()), 4);
       }
-      return origRAF(cb);
+      return origRAF((ts) => {
+        const now = performance.now();
+        if (minFrameMs > 0 && lastFrameAt > 0 && now - lastFrameAt < minFrameMs) {
+          // 这一帧不要了：重新排一个，但不调回调 —— 等于把帧率钉在上限上
+          window.requestAnimationFrame(cb);
+          return;
+        }
+        lastFrameAt = now;
+        cb(ts);
+      });
     };
     window.cancelAnimationFrame = (id) => {
       if (id < 0) clearTimeout(-id);
@@ -311,13 +336,9 @@
         : 0;
       lastRaf = rafCount;
       lastRafAt = nowMs;
-      // 只在**游戏真的跑起来之后**才判定：加载阶段本来就没几帧，早判会误切。
-      if (loopMode === 'raf' && document.title === 'paidazi-ready') {
-        rafSamples += 1;
-        if (rafSamples >= 6 && rafPerSec < 35 && nowMs - rafT0 > 4000) {
-          loopMode = 'timer';
-        }
-      }
+      // 自动切定时器**取消**：真机上切过去之后更热、更卡（2026-12-05）。
+      // 现在只认 `?mode=timer` 显式请求。
+      let _ = (rafSamples, rafT0);
       lastDraw = drawCalls;
       lastFrames = frames;
       if (!contexts.length) {
@@ -331,7 +352,11 @@
         + '  wasm ' + frameWork.toFixed(1) + 'ms'
         + '  gpu ' + gpuWait.toFixed(1) + 'ms'
         + '  raf ' + rafPerSec + '/s 间隔 ' + rafGap.toFixed(1) + 'ms'
-        + ' 模式 ' + loopMode;
+        + ' 模式 ' + loopMode + '  上限 ' + (fpsCap > 0 ? fpsCap : '不限') + 'fps'
+        + '  缓冲 ' + (() => {
+          const c = document.getElementById('bevy');
+          return c ? c.width + 'x' + c.height : '?';
+        })();
     }, 700);
 
     // 调试用：`?tone=1` 时在第一次手势里放一声 440Hz，验证"页面到底能不能出声"

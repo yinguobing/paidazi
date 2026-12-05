@@ -202,6 +202,12 @@ pub struct Tuning {
     pub fps: bool,
     /// 不加载念牌音
     pub no_voice: bool,
+    /// **网页精简版**：不要房间（四面墙/壁画/地毯/全景球），只留牌桌。
+    ///
+    /// 手机上这台机器扛不住整间屋子：试水版 188 个 mesh 在麒麟上 1280×720 带阴影
+    /// 能跑 45 fps，完整场景（600+ mesh、四面墙、壁画、全景）在 iPhone SE 上会把
+    /// SoC 烤进热降频（2026-12-05：越玩越卡，14 fps）。`?full=1` 可以还原完整场景。
+    pub lite: bool,
     /// `MJ3D_NO_AMBIENCE=1`：不铺环境声（A/B 验收、量混音用）
     pub no_ambience: bool,
     /// `MJ3D_AMB_LAYERS=insects,stream`：只铺这几层（不写就是三层全开）
@@ -286,6 +292,7 @@ impl Default for Tuning {
             trace: false,
             fps: false,
             no_voice: false,
+            lite: false,
             no_ambience: false,
             amb_layers: None,
             floor_carpet: true,
@@ -404,6 +411,7 @@ impl Tuning {
             trace: flag("MJ3D_TRACE"),
             fps: flag("MJ3D_FPS"),
             no_voice: flag("MJ3D_NO_VOICE"),
+            lite: false,
             no_ambience: flag("MJ3D_NO_AMBIENCE"),
             amb_layers: std::env::var("MJ3D_AMB_LAYERS").ok(),
             floor_carpet: std::env::var("MJ3D_FLOOR_CARPET")
@@ -444,6 +452,12 @@ impl Tuning {
         #[cfg(target_arch = "wasm32")]
         {
             t.autostart = true;
+            // 默认"干净牌桌"：房间、壁画、地毯、全景球都不建。`?full=1` 还原。
+            t.lite = web_query("full").is_none();
+            if t.lite {
+                // 环境声是三层循环采样，手机上纯属白烧 CPU
+                t.no_ambience = true;
+            }
         }
         t
     }
@@ -503,6 +517,22 @@ impl Tuning {
     pub fn talk_volume(&self) -> f32 {
         self.talk_vol.unwrap_or(0.9)
     }
+}
+
+/// 从 URL 查询串里读一个开关（只有 wasm 有意义）。
+///
+/// 浏览器里没有环境变量，但调试开关还是要有 —— `?full=1`、`?dbg=1`、`?mode=timer`
+/// 这些走这条路。
+#[cfg(target_arch = "wasm32")]
+pub fn web_query(name: &str) -> Option<String> {
+    let search = web_sys::window()?.location().search().ok()?;
+    for kv in search.trim_start_matches('?').split('&') {
+        let mut it = kv.splitn(2, '=');
+        if it.next() == Some(name) {
+            return Some(it.next().unwrap_or("").to_string());
+        }
+    }
+    None
 }
 
 /// 读一个环境变量（去空白）。牌搭子那几个开关用它 ——
