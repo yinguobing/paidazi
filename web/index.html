@@ -137,6 +137,34 @@
       Patched.prototype = Original.prototype;
       window[name] = Patched;
     }
+    // 在音频图里插分析节点，量"到底有没有波形"。headless Chrome 录不到声音，
+    // 但分析节点读的是图内部的数据，跟能不能听见无关 —— 这是本地唯一可信的证据。
+    const analysers = [];
+    if (window.AudioNode && !window.AudioNode.prototype.__paidaziTapped) {
+      const originalConnect = window.AudioNode.prototype.connect;
+      window.AudioNode.prototype.__paidaziTapped = true;
+      window.AudioNode.prototype.connect = function (dest, ...rest) {
+        try {
+          if (window.AudioDestinationNode && dest instanceof window.AudioDestinationNode) {
+            const an = this.context.createAnalyser();
+            an.fftSize = 2048;
+            originalConnect.call(this, an, ...rest);
+            analysers.push(an);
+          }
+        } catch (e) { /* 量不到就算了，别把音频搞坏 */ }
+        return originalConnect.call(this, dest, ...rest);
+      };
+    }
+    const peak = () => {
+      let best = 0;
+      for (const an of analysers) {
+        const buf = new Uint8Array(an.fftSize);
+        an.getByteTimeDomainData(buf);
+        for (const v of buf) best = Math.max(best, Math.abs(v - 128) / 128);
+      }
+      return best;
+    };
+
     const unlockAudio = () => {
       for (const ctx of contexts) {
         if (ctx.state !== 'running') ctx.resume();
@@ -165,7 +193,8 @@
         return;
       }
       box.textContent = 'ctx: ' + contexts.map((c) => c.state).join(' / ')
-        + '  采样率 ' + (contexts[0].sampleRate | 0);
+        + '  采样率 ' + (contexts[0].sampleRate | 0)
+        + '  电平 ' + peak().toFixed(3) + ' / 分析点 ' + analysers.length;
     }, 700);
 
     // 调试用：`?tone=1` 时在第一次手势里放一声 440Hz，验证"页面到底能不能出声"
@@ -204,10 +233,31 @@
     // cpal 新建的 AudioContext 一出生就是 running，泵能起来。
     // （以前试过"页面先起 wasm，点完再 defer `init()`"，winit 会报
     // RefCell already borrowed；这里是模块导入整体推迟，没有二次初始化的问题。）
+    // 在**点击的同一个任务里**先解锁一次音频。
+    //
+    // 光把 wasm 的 import 推到手势之后还不够：`new AudioContext()` 其实发生在点击后
+    // 约一秒（import → wasm 初始化 → cpal 建上下文），那时只剩"粘性激活"。Chrome
+    // 认，部分 Android WebView 不认 —— 上下文仍以 suspended 出生，cpal 的泵又死在
+    // 头两块上。所以这里同步地建一个、resume、播一帧静音，把整个源"打开"；
+    // 之后 cpal 再建上下文就是 running。
+    const unlockNow = () => {
+      try {
+        const ctx = new AudioContext();
+        ctx.resume();
+        const src = ctx.createBufferSource();
+        src.buffer = ctx.createBuffer(1, 1, ctx.sampleRate || 22050);
+        src.connect(ctx.destination);
+        src.start(0);
+      } catch (e) {
+        console.warn('音频解锁失败：', e);
+      }
+    };
+
     let started = false;
     const start = async () => {
       if (started) return;
       started = true;
+      unlockNow();
       const button = document.getElementById('start');
       if (button) {
         button.disabled = true;
