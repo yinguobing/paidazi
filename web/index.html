@@ -138,18 +138,29 @@
       window[name] = Patched;
     }
     // 在音频图里插分析节点，量"到底有没有波形"。headless Chrome 录不到声音，
-    // 但分析节点读的是图内部的数据，跟能不能听见无关 —— 这是本地唯一可信的证据。
-    const analysers = [];
+    // 但分析节点读的是图内部的数据，跟能不能听见无关 —— 本地唯一可信的证据。
+    //
+    // **一个上下文只插一个**。cpal 每 10 毫秒就 new 一个 AudioBufferSourceNode 接到
+    // destination 上；按连接数插分析器，20 秒就是四百多个，每个都占内存、每 700ms
+    // 还要在主线程上读 2048 个采样 —— iOS 上表现就是"声音卡、十几秒后白屏"
+    // （2026-12-05 用户报的）。一个上下文一个就够了：这串源在时间上是接力播放的，
+    // 汇总到一个分析器上读到的就是连续的信号。
+    const taps = [];
     if (window.AudioNode && !window.AudioNode.prototype.__paidaziTapped) {
       const originalConnect = window.AudioNode.prototype.connect;
       window.AudioNode.prototype.__paidaziTapped = true;
       window.AudioNode.prototype.connect = function (dest, ...rest) {
         try {
-          if (window.AudioDestinationNode && dest instanceof window.AudioDestinationNode) {
-            const an = this.context.createAnalyser();
-            an.fftSize = 2048;
-            originalConnect.call(this, an, ...rest);
-            analysers.push(an);
+          if (window.AudioDestinationNode && dest instanceof window.AudioDestinationNode
+              && taps.length < 4) {
+            let tap = taps.find((t) => t.ctx === this.context);
+            if (!tap) {
+              const an = this.context.createAnalyser();
+              an.fftSize = 1024;
+              tap = { ctx: this.context, an, buf: new Uint8Array(an.fftSize) };
+              taps.push(tap);
+            }
+            originalConnect.call(this, tap.an, ...rest);
           }
         } catch (e) { /* 量不到就算了，别把音频搞坏 */ }
         return originalConnect.call(this, dest, ...rest);
@@ -157,10 +168,9 @@
     }
     const peak = () => {
       let best = 0;
-      for (const an of analysers) {
-        const buf = new Uint8Array(an.fftSize);
-        an.getByteTimeDomainData(buf);
-        for (const v of buf) best = Math.max(best, Math.abs(v - 128) / 128);
+      for (const t of taps) {
+        t.an.getByteTimeDomainData(t.buf);
+        for (const v of t.buf) best = Math.max(best, Math.abs(v - 128) / 128);
       }
       return best;
     };
@@ -194,7 +204,7 @@
       }
       box.textContent = 'ctx: ' + contexts.map((c) => c.state).join(' / ')
         + '  采样率 ' + (contexts[0].sampleRate | 0)
-        + '  电平 ' + peak().toFixed(3) + ' / 分析点 ' + analysers.length;
+        + '  电平 ' + peak().toFixed(3);
     }, 700);
 
     // 调试用：`?tone=1` 时在第一次手势里放一声 440Hz，验证"页面到底能不能出声"
