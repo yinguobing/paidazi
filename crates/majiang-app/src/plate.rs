@@ -66,11 +66,20 @@ pub fn sync_table_labels(
 
     // 桌心方位字：东南西北一直印在那儿，轮到谁最亮。
     // **庄家不再染金色** —— 那是形状通道的事（圆角框），见下面的 `frames`。
+    //
+    // **只在颜色真的变了才写材质**：写一次 `base_color` 就是一次 Change，
+    // WebGL2 上会连锁触发绑定组重建。原来这里（加下面几处一共 11 个材质）
+    // 每帧都写，手机上白付一大笔渲染准备开销。呼吸动画量化到 32 级，
+    // 一秒也就变十几次，肉眼看不出跳。
+    let breathe = (breathe * 32.0).round() / 32.0;
     let wind_frame = crate::tuning::tuning().wind_frame;
     for (seat, handle) in assets.wind_materials.iter().enumerate() {
-        if let Some(mut mat) = materials.get_mut(handle) {
-            let gold = dealer.is_some_and(|d| dealer_gold(seat, d, wind_frame));
-            mat.base_color = wind_tint(gold, glow[seat], breathe);
+        let gold = dealer.is_some_and(|d| dealer_gold(seat, d, wind_frame));
+        let want = wind_tint(gold, glow[seat], breathe);
+        if let Some(mut mat) = materials.get_mut(handle)
+            && !same_color(mat.base_color, want)
+        {
+            mat.base_color = want;
         }
     }
     // 庄家的圆角框：**静态**（不呼吸、不变色），只表示"这家坐庄"。
@@ -82,20 +91,36 @@ pub fn sync_table_labels(
     if let Some(plates) = plates.as_ref() {
         for (seat, handle) in plates.frames.iter().enumerate() {
             let alpha = wind_frame_alpha(dealer == Some(seat), wind_frame, glow[seat], breathe);
-            if let Some(mut mat) = materials.get_mut(handle) {
-                mat.base_color = Color::srgba(1.0, 0.96, 0.88, alpha);
+            let want = Color::srgba(1.0, 0.96, 0.88, alpha);
+            if let Some(mut mat) = materials.get_mut(handle)
+                && !same_color(mat.base_color, want)
+            {
+                mat.base_color = want;
             }
         }
     }
 
     // 边栏名牌：暗金底色常亮，庄家那家亮一档
     for (seat, handle) in assets.seat_plate_materials.iter().enumerate() {
-        if let Some(mut mat) = materials.get_mut(handle) {
-            // 庄家标在桌心的框上（`MJ3D_WIND_FRAME_OFF=1` 时退回旧样：名牌也用金色）
-            let gold = dealer.is_some_and(|d| dealer_gold(seat, d, wind_frame));
-            mat.base_color = nameplate_tint(gold, declared(seat), glow[seat], breathe);
+        // 庄家标在桌心的框上（`MJ3D_WIND_FRAME_OFF=1` 时退回旧样：名牌也用金色）
+        let gold = dealer.is_some_and(|d| dealer_gold(seat, d, wind_frame));
+        let want = nameplate_tint(gold, declared(seat), glow[seat], breathe);
+        if let Some(mut mat) = materials.get_mut(handle)
+            && !same_color(mat.base_color, want)
+        {
+            mat.base_color = want;
         }
     }
+}
+
+/// 两个颜色够不够接近（每个通道差 < 1/128 就当没变）。写材质是一次 Change，
+/// 每一次 Change 在 WebGL2 上都要重建绑定组 —— 值没变就别写。
+fn same_color(a: Color, b: Color) -> bool {
+    let (a, b) = (a.to_srgba(), b.to_srgba());
+    (a.red - b.red).abs() < 0.008
+        && (a.green - b.green).abs() < 0.008
+        && (a.blue - b.blue).abs() < 0.008
+        && (a.alpha - b.alpha).abs() < 0.008
 }
 
 /// 诊断用：上一次看到的 `(日志长度, 待办类型, 座位)`（`MJ3D_TRACE` 时打日志）。

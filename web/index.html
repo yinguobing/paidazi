@@ -173,6 +173,8 @@
     //   wasm ≈ 帧间隔 → CPU 在拖（wasm 逻辑/渲染提交，改代码）
     //   wasm ≪ 帧间隔 → 在等 GPU/合成（改着色或降分辨率）
     let frameWork = 0;
+    let gpuWait = 0;
+    let gl = null;
     if (window.requestAnimationFrame) {
       const origRAF = window.requestAnimationFrame;
       window.requestAnimationFrame = function (cb) {
@@ -183,6 +185,20 @@
           } finally {
             const ms = performance.now() - t0;
             frameWork = frameWork ? frameWork * 0.9 + ms * 0.1 : ms;
+            // `finish()` 会一直等到 GPU 把这一帧画完 —— 量出来的就是**纯 GPU 时间**。
+            // 它接近帧间隔 = GPU 真的慢；它接近 0 = 在别处等（合成/vsync/浏览器）。
+            const canvas = document.getElementById('bevy');
+            if (canvas) {
+              if (!gl) {
+                try { gl = canvas.getContext('webgl2'); } catch (e) { gl = null; }
+              }
+              if (gl) {
+                const g0 = performance.now();
+                gl.finish();
+                const gms = performance.now() - g0;
+                gpuWait = gpuWait ? gpuWait * 0.9 + gms * 0.1 : gms;
+              }
+            }
           }
         });
       };
@@ -254,7 +270,8 @@
         + '  采样率 ' + (contexts[0].sampleRate | 0)
         + '  电平 ' + peak().toFixed(3)
         + '  draw/帧 ' + perFrame.toFixed(0)
-        + '  wasm ' + frameWork.toFixed(1) + 'ms';
+        + '  wasm ' + frameWork.toFixed(1) + 'ms'
+        + '  gpu ' + gpuWait.toFixed(1) + 'ms';
     }, 700);
 
     // 调试用：`?tone=1` 时在第一次手势里放一声 440Hz，验证"页面到底能不能出声"
