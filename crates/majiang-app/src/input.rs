@@ -346,7 +346,14 @@ pub fn touch_as_pointer(
     mut windows: Query<&mut Window, With<PrimaryWindow>>,
     mut mouse: ResMut<ButtonInput<MouseButton>>,
     touches: Res<Touches>,
+    mut touch_mode: Local<bool>,
 ) {
+    // 只有在真的收到过触摸事件之后才接管鼠标状态。否则在 PC 上（也是 wasm）这段
+    // 会把真实的左键每帧松开，点击就废了 —— 2026-12-05 用户报"只能选中第一张"。
+    if touches.iter().next().is_none() && !*touch_mode {
+        return;
+    }
+    *touch_mode = true;
     let Ok(mut window) = windows.single_mut() else {
         return;
     };

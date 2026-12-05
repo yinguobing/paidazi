@@ -11,11 +11,13 @@
       font-family: "Noto Serif CJK SC", "Songti SC", serif;
       -webkit-user-select: none; user-select: none;
     }
-    /* 16:9 letterbox：手机竖屏时上下留黑边，别把牌桌拉变形 */
+    /* 画布铺满窗口：**不要 letterbox**。
+       缩小画布会让指针坐标和相机的视口对不上（Bevy 的 cursor_position 是相对
+       canvas 的），表现就是"怎么点都只命中左边那张牌"（2026-12-05 用户报的）。
+       比例问题交给相机：竖屏由上层的"请横过来"挡掉。 */
     #bevy {
-      position: fixed; inset: 0; margin: auto; display: block;
-      width: min(100vw, calc(100vh * 16 / 9));
-      height: min(100vh, calc(100vw * 9 / 16));
+      position: fixed; inset: 0; display: block;
+      width: 100vw; height: 100vh;
       opacity: 0; transition: opacity .35s;
     }
     #bevy.on { opacity: 1; }
@@ -77,11 +79,27 @@
       canvas.classList.add('on');
     };
     // 页面加载就起 wasm（winit 0.30 的 web 事件循环不允许延后启动，见 2026-12-04 记录）。
+    const tip = document.createElement('div');
+    tip.id = 'tip';
+    tip.textContent = '加载中…（首次打开要下载约 50 MB，手机上可能要十几秒）';
+    tip.style.cssText = 'position:fixed;left:0;right:0;bottom:18px;text-align:center;color:#b9ab8f;font-size:13px;z-index:11';
+    document.body.appendChild(tip);
+
+    // 等应用把 title 改成 paidazi-ready（第一帧真的画出来了）再撤盖板。
+    // 固定延时撤盖板在手机上是黑屏：wasm 编译要十几秒。
+    const poll = setInterval(() => {
+      if (document.title === 'paidazi-ready') {
+        clearInterval(poll);
+        tip.remove();
+        reveal();
+      }
+    }, 200);
+    setTimeout(() => { if (tip.isConnected) tip.textContent = '还在加载…（wasm 编译中）'; }, 6000);
+
     import('./paidazi.js')
       .then(({ default: init }) => {
         // Bevy 的 `init()` 返回的 Promise 要等应用退出才 resolve，不能当"起来了"用。
         init().catch((e) => { console.error(e); err(e); });
-        setTimeout(reveal, 800);
       })
       .catch((e) => { console.error(e); err(e); });
     // 点击：解锁音频（sticky activation）并把盖板立刻撤掉

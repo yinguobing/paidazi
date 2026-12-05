@@ -283,6 +283,8 @@ pub fn run() {
             display::fit_first,
             #[cfg(target_arch = "wasm32")]
             input::touch_as_pointer,
+            #[cfg(target_arch = "wasm32")]
+            web_ready,
             display::apply_display,
             display::reapply_windowed,
             display::remember_window,
@@ -1076,4 +1078,19 @@ fn seq_shot(mut commands: Commands, mut state: Local<(bool, u32)>, mut frame: Lo
     commands
         .spawn(Screenshot::primary_window())
         .observe(save_to_disk(path));
+}
+
+/// 第一帧画出来之后，把 `document.title` 改成 `paidazi-ready`。
+///
+/// 页面那头靠它决定何时撤掉"加载中"的盖板：**50 MB 的 wasm 在手机 WebView 里
+/// 编译要十几秒**，按固定 800ms 撤盖板只会得到一块黑屏（2026-12-05 用户报的）。
+#[cfg(target_arch = "wasm32")]
+fn web_ready(mut done: Local<bool>) {
+    if *done {
+        return;
+    }
+    *done = true;
+    if let Some(doc) = web_sys::window().and_then(|w| w.document()) {
+        let _ = doc.set_title("paidazi-ready");
+    }
 }

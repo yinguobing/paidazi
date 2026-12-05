@@ -43,6 +43,7 @@ bevy = { workspace = true, features = ["x11", "wayland"] }
 majiang-talk = { workspace = true, default-features = false }
 # wasm 上的 panic 默认只报 "unreachable"，什么都看不出：挂个钩子把消息打到 console。
 console_error_panic_hook = "0.1"
+web-sys = { version = "0.3", features = ["Window", "Document"] }
 bevy = { workspace = true, features = ["webgl2"] }
 
 # Windows 的 exe 图标要在编译期嵌进资源段（见 build.rs）
