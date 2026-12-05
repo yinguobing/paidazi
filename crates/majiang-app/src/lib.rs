@@ -274,274 +274,282 @@ pub fn run() {
         {
             g
         }
-    })
-    // 锯齿交给 FXAA（相机上挂 Fxaa 组件即可，插件已在 DefaultPlugins 里）；
-    // MSAA 在相机上关掉 —— SSAO 要求
-    .insert_resource(ClearColor(Color::srgb(0.028, 0.032, 0.038)))
-    // 环境光：冷、很低。**140 是白天房间的量**，夜戏里它会把整张桌子均匀提亮到
-    // "影棚打光"，灯再好也看不出是夜里。15 差不多是"月光透过窗"那个底子。
-    .insert_resource(GlobalAmbientLight {
-        color: Color::srgb(0.62, 0.70, 0.92),
-        brightness: std::env::var("MJ3D_AMBIENT")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(15.0),
-        ..default()
-    })
-    .add_plugins(share_ui::plugin)
-    .init_resource::<chips::ChipFocus>()
-    .init_resource::<closeup::CloseUp>()
-    // 脚本镜头：`MJ3D_CAM_PATH` 没配就是空资源，整套功能自动关掉
-    .insert_resource(cine::CinePath::from_env())
-    .init_resource::<dice_scene::DiceRoll>()
-    .init_resource::<settle::SettleView>()
-    .init_resource::<flow::Flow>()
-    .init_resource::<flow::BoardGate>()
-    .init_resource::<audio::RoundSoundAt>()
-    .init_resource::<debug_layout::DebugLayout>()
-    .init_resource::<mechanism::PlateFocus>()
-    // 窗口尺寸/全屏：`start` 是建窗口时算出来的那一份（`display::begin`）
-    .insert_resource(start)
-    .insert_resource(display::Restore::from(start))
-    .add_systems(
-        Update,
-        (
-            display::key_toggle,
-            display::fit_first,
-            #[cfg(target_arch = "wasm32")]
-            input::touch_as_pointer,
-            #[cfg(target_arch = "wasm32")]
-            web_ready,
-            #[cfg(target_arch = "wasm32")]
-            web_hud,
-            display::apply_display,
-            display::reapply_windowed,
-            display::remember_window,
-            display::sync_ui_scale,
-        )
-            .chain(),
-    )
-    // 主菜单：加载 → 菜单 → 牌局。`Boot` 是默认，`boot_gate` 把素材等齐了才切出来
-    .init_state::<AppState>()
-    .add_systems(
-        Startup,
-        (
-            chips::load_chip_assets,
-            menu::setup_assets,
-            session::read_saved_at_startup,
-        ),
-    )
-    .init_resource::<boot::PendingDeal>()
-    .init_resource::<session::FreshGame>()
-    .init_resource::<session::PendingResume>()
-    // 主菜单：电影式标题画面（平视 + 景深 + 灯 + 文字菜单）
-    .init_resource::<menu::LampSway>()
-    .init_resource::<menu::MenuLampLevel>()
-    .init_resource::<menu::MenuFadeLevels>()
-    .add_systems(OnEnter(AppState::Menu), menu::enter)
-    .add_systems(OnExit(AppState::Menu), menu::exit)
-    // 牌局页：进来建牌局、发牌；出去把这一局的东西全收掉
-    // 进牌局：有遗留的局就接着打，没有（或点了「新开一局」）才建新的
-    .add_systems(
-        OnEnter(AppState::Play),
-        (session::enter_play, scene::enter_play_camera),
-    )
-    // 脚本镜头：进牌局才开演（主菜单里不该被镜头带着跑）
-    .add_systems(OnEnter(AppState::Play), cine::start)
-    .add_systems(OnExit(AppState::Play), cine::stop)
-    // 离场**不再拆局**：桌面、牌、账都留着，回菜单再点「继续对局」还是这一局
-    .add_systems(
-        OnExit(AppState::Play),
-        (scene::leave_play_camera, closeup::reset),
-    )
-    .add_systems(Update, boot::begin_play.run_if(in_state(AppState::Play)))
-    .add_systems(
-        Update,
-        (
-            // 磁盘上有存档就先读进桌面：菜单里那张桌子摆的是上次的局面，
-            // 而不是"点了继续才开始加载"。放在最前面 —— 同一帧里菜单就开始画了
-            session::preload_saved_session,
-            menu::idle_sway,
-            // 鼠标划过吊灯：灯像被碰了一下（单摆 + 冲向鼠标移动的方向）
-            menu::sway_lamp,
-            devhooks::scripted_click,
-            devhooks::scripted_rename,
-            devhooks::scripted_resume,
-            // 鼠标/键盘 → 菜单；然后把焦点和页码画出来
-            menu::menu_input,
-            menu::leave_anim,
-            menu::enter_anim,
-            // 进出菜单时把吊灯那盏光淡入/淡出（删灯的那一刻桌面亮度不许跳）
-            menu::fade_menu_lamp,
-            menu::fade_menu_overlay,
-            menu::fade_menu_post,
-            menu::sync_version,
-            menu::sync_menu,
-            // 难度那一行的图标：单独一个系统（`sync_menu` 的参数快到 16 个上限了）
-            menu::sync_difficulty_icon,
-            // 装饰线跟着文字淡。**必须排在 sync_menu 之后**：它读 `nav.fade`，
-            // 早一帧就会比文字慢一拍（用户 2026-11-22 报的"细线消失得更慢"）
-            menu::fade_menu_deco,
-        )
-            .chain()
-            .run_if(in_state(AppState::Menu)),
-    )
-    // 调机位的快捷键单独一组：打字时得停（`[` `-` `;` `,` 都是标点）
-    .add_systems(
-        Update,
-        menu::tune_keys
-            .run_if(in_state(AppState::Menu))
-            .run_if(not(menu::typing_now)),
-    )
-    // 三步引导 + 改名字：两张"要打字"的界面都交给 egui 画（见 `egui_panels`）。
-    // 自己用 Bevy UI 画的那版在这台机器上收不到 IME 事件，中文名打不进去。
-    .add_plugins(bevy_egui::EguiPlugin::default())
-    .init_resource::<onboard::Onboarding>()
-    .init_resource::<egui_panels::PanelArt>()
-    .add_systems(Startup, init_player_name)
-    .add_systems(OnEnter(AppState::Menu), onboard::maybe_begin)
-    // 兜底：真进了牌局就把没收尾的引导收掉（P1-12）
-    .add_systems(
-        OnEnter(AppState::Play),
-        |mut onboarding: ResMut<onboard::Onboarding>| onboarding.abort(),
-    )
-    // egui 的界面要挂在它自己的 pass 里（挂在 Update 里那个 schedule 不会被初始化，
-    // 报 "schedule EguiPrimaryContextPass was not found"）
-    .add_systems(
-        bevy_egui::EguiPrimaryContextPass,
-        (egui_panels::setup_fonts, egui_panels::onboarding_ui)
-            .chain()
-            .run_if(in_state(AppState::Menu)),
-    )
-    // 加载界面：空中翻滚的牌 + 黑场淡入淡出
-    .add_systems(Update, (loading::animate_tile, loading::apply_fade))
-    // 按键脚本：验收时替玩家按键。它要**跨状态**跑（菜单里验"方向键会不会偷动镜头"，
-    // 牌局里验"镜头按键还灵不灵"），而且必须排在菜单读键之前 ——
-    // 菜单翻条读的是 `just_pressed`，晚一帧就什么都不发生
-    .add_systems(
+    });
+    // web 的手指→光标翻译必须跑在**所有读输入的系统之前**：`click_select`、
+    // `mechanism::plate_interaction`、`ui::handle_clicks` 都在 Update 里，
+    // 翻译要是排在它们后面，`just_pressed` 那一帧就整个错过 —— 表现是
+    // "牌桌中心的机关板点了没反应"（2026-12-05 用户报的）。
+    #[cfg(target_arch = "wasm32")]
+    app.add_systems(
         PreUpdate,
-        devhooks::scripted_keys.after(bevy::input::keyboard::keyboard_input_system),
-    )
-    // 下沉动画要跨状态跑（点「开始」的那一瞬间菜单就开始沉，牌也开始发）
-    .add_systems(
-        Update,
-        (
-            menu::sync_sideboard,
-            devhooks::auto_back,
-            devhooks::scripted_quit,
-            devhooks::scripted_close,
-        ),
-    )
-    .insert_resource(SceneMode::from_env())
-    // 开机机位要在相机出生前就位（见 `menu::boot_camera` 的注释）
-    .insert_resource(scene::BootCamera(menu::boot_camera()))
-    // 聚光灯的影子用的是这张贴图（Bevy 走的是点光影子贴图数组），
-    // 1024 对 2 cm 的牌来说 texel 太粗，配合小偏置会出锯齿；给到 2048
-    .insert_resource(bevy::light::PointLightShadowMap { size: 2048 })
-    // 方向光的影子也吃分辨率：牌的接触阴影全靠它
-    .insert_resource(bevy::light::DirectionalLightShadowMap { size: 2048 })
-    // 动作栏矩形表从启动就在（开局前没有按钮，但系统照样要能跑）
-    .init_resource::<loading::FadeAlpha>()
-    .init_resource::<loading::ExitAnim>()
-    .init_resource::<ui::BarLayout>()
-    .init_resource::<scene::CameraRig>()
-    .init_resource::<scene::PanoRig>()
-    .add_systems(
-        Startup,
-        (
-            // 桌子/灯/相机这些同步读到内存的先摆好，同时挂上加载界面；
-            // 牌局和 HUD 要等素材（见 boot）
-            (scene::setup_table_scene, boot::setup_loading)
+        input::touch_as_pointer.after(bevy::input::InputSystems),
+    );
+    app
+        // 锯齿交给 FXAA（相机上挂 Fxaa 组件即可，插件已在 DefaultPlugins 里）；
+        // MSAA 在相机上关掉 —— SSAO 要求
+        .insert_resource(ClearColor(Color::srgb(0.028, 0.032, 0.038)))
+        // 环境光：冷、很低。**140 是白天房间的量**，夜戏里它会把整张桌子均匀提亮到
+        // "影棚打光"，灯再好也看不出是夜里。15 差不多是"月光透过窗"那个底子。
+        .insert_resource(GlobalAmbientLight {
+            color: Color::srgb(0.62, 0.70, 0.92),
+            brightness: std::env::var("MJ3D_AMBIENT")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(15.0),
+            ..default()
+        })
+        .add_plugins(share_ui::plugin)
+        .init_resource::<chips::ChipFocus>()
+        .init_resource::<closeup::CloseUp>()
+        // 脚本镜头：`MJ3D_CAM_PATH` 没配就是空资源，整套功能自动关掉
+        .insert_resource(cine::CinePath::from_env())
+        .init_resource::<dice_scene::DiceRoll>()
+        .init_resource::<settle::SettleView>()
+        .init_resource::<flow::Flow>()
+        .init_resource::<flow::BoardGate>()
+        .init_resource::<audio::RoundSoundAt>()
+        .init_resource::<debug_layout::DebugLayout>()
+        .init_resource::<mechanism::PlateFocus>()
+        // 窗口尺寸/全屏：`start` 是建窗口时算出来的那一份（`display::begin`）
+        .insert_resource(start)
+        .insert_resource(display::Restore::from(start))
+        .add_systems(
+            Update,
+            (
+                display::key_toggle,
+                display::fit_first,
+                #[cfg(target_arch = "wasm32")]
+                web_ready,
+                #[cfg(target_arch = "wasm32")]
+                web_hud,
+                display::apply_display,
+                display::reapply_windowed,
+                display::remember_window,
+                display::sync_ui_scale,
+            )
+                .chain(),
+        )
+        // 主菜单：加载 → 菜单 → 牌局。`Boot` 是默认，`boot_gate` 把素材等齐了才切出来
+        .init_state::<AppState>()
+        .add_systems(
+            Startup,
+            (
+                chips::load_chip_assets,
+                menu::setup_assets,
+                session::read_saved_at_startup,
+            ),
+        )
+        .init_resource::<boot::PendingDeal>()
+        .init_resource::<session::FreshGame>()
+        .init_resource::<session::PendingResume>()
+        // 主菜单：电影式标题画面（平视 + 景深 + 灯 + 文字菜单）
+        .init_resource::<menu::LampSway>()
+        .init_resource::<menu::MenuLampLevel>()
+        .init_resource::<menu::MenuFadeLevels>()
+        .add_systems(OnEnter(AppState::Menu), menu::enter)
+        .add_systems(OnExit(AppState::Menu), menu::exit)
+        // 牌局页：进来建牌局、发牌；出去把这一局的东西全收掉
+        // 进牌局：有遗留的局就接着打，没有（或点了「新开一局」）才建新的
+        .add_systems(
+            OnEnter(AppState::Play),
+            (session::enter_play, scene::enter_play_camera),
+        )
+        // 脚本镜头：进牌局才开演（主菜单里不该被镜头带着跑）
+        .add_systems(OnEnter(AppState::Play), cine::start)
+        .add_systems(OnExit(AppState::Play), cine::stop)
+        // 离场**不再拆局**：桌面、牌、账都留着，回菜单再点「继续对局」还是这一局
+        .add_systems(
+            OnExit(AppState::Play),
+            (scene::leave_play_camera, closeup::reset),
+        )
+        .add_systems(Update, boot::begin_play.run_if(in_state(AppState::Play)))
+        .add_systems(
+            Update,
+            (
+                // 磁盘上有存档就先读进桌面：菜单里那张桌子摆的是上次的局面，
+                // 而不是"点了继续才开始加载"。放在最前面 —— 同一帧里菜单就开始画了
+                session::preload_saved_session,
+                menu::idle_sway,
+                // 鼠标划过吊灯：灯像被碰了一下（单摆 + 冲向鼠标移动的方向）
+                menu::sway_lamp,
+                devhooks::scripted_click,
+                devhooks::scripted_rename,
+                devhooks::scripted_resume,
+                // 鼠标/键盘 → 菜单；然后把焦点和页码画出来
+                menu::menu_input,
+                menu::leave_anim,
+                menu::enter_anim,
+                // 进出菜单时把吊灯那盏光淡入/淡出（删灯的那一刻桌面亮度不许跳）
+                menu::fade_menu_lamp,
+                menu::fade_menu_overlay,
+                menu::fade_menu_post,
+                menu::sync_version,
+                menu::sync_menu,
+                // 难度那一行的图标：单独一个系统（`sync_menu` 的参数快到 16 个上限了）
+                menu::sync_difficulty_icon,
+                // 装饰线跟着文字淡。**必须排在 sync_menu 之后**：它读 `nav.fade`，
+                // 早一帧就会比文字慢一拍（用户 2026-11-22 报的"细线消失得更慢"）
+                menu::fade_menu_deco,
+            )
+                .chain()
+                .run_if(in_state(AppState::Menu)),
+        )
+        // 调机位的快捷键单独一组：打字时得停（`[` `-` `;` `,` 都是标点）
+        .add_systems(
+            Update,
+            menu::tune_keys
+                .run_if(in_state(AppState::Menu))
+                .run_if(not(menu::typing_now)),
+        )
+        // 三步引导 + 改名字：两张"要打字"的界面都交给 egui 画（见 `egui_panels`）。
+        // 自己用 Bevy UI 画的那版在这台机器上收不到 IME 事件，中文名打不进去。
+        .add_plugins(bevy_egui::EguiPlugin::default())
+        .init_resource::<onboard::Onboarding>()
+        .init_resource::<egui_panels::PanelArt>()
+        .add_systems(Startup, init_player_name)
+        .add_systems(OnEnter(AppState::Menu), onboard::maybe_begin)
+        // 兜底：真进了牌局就把没收尾的引导收掉（P1-12）
+        .add_systems(
+            OnEnter(AppState::Play),
+            |mut onboarding: ResMut<onboard::Onboarding>| onboarding.abort(),
+        )
+        // egui 的界面要挂在它自己的 pass 里（挂在 Update 里那个 schedule 不会被初始化，
+        // 报 "schedule EguiPrimaryContextPass was not found"）
+        .add_systems(
+            bevy_egui::EguiPrimaryContextPass,
+            (egui_panels::setup_fonts, egui_panels::onboarding_ui)
+                .chain()
+                .run_if(in_state(AppState::Menu)),
+        )
+        // 加载界面：空中翻滚的牌 + 黑场淡入淡出
+        .add_systems(Update, (loading::animate_tile, loading::apply_fade))
+        // 按键脚本：验收时替玩家按键。它要**跨状态**跑（菜单里验"方向键会不会偷动镜头"，
+        // 牌局里验"镜头按键还灵不灵"），而且必须排在菜单读键之前 ——
+        // 菜单翻条读的是 `just_pressed`，晚一帧就什么都不发生
+        .add_systems(
+            PreUpdate,
+            devhooks::scripted_keys.after(bevy::input::keyboard::keyboard_input_system),
+        )
+        // 下沉动画要跨状态跑（点「开始」的那一瞬间菜单就开始沉，牌也开始发）
+        .add_systems(
+            Update,
+            (
+                menu::sync_sideboard,
+                devhooks::auto_back,
+                devhooks::scripted_quit,
+                devhooks::scripted_close,
+            ),
+        )
+        .insert_resource(SceneMode::from_env())
+        // 开机机位要在相机出生前就位（见 `menu::boot_camera` 的注释）
+        .insert_resource(scene::BootCamera(menu::boot_camera()))
+        // 聚光灯的影子用的是这张贴图（Bevy 走的是点光影子贴图数组），
+        // 1024 对 2 cm 的牌来说 texel 太粗，配合小偏置会出锯齿；给到 2048
+        .insert_resource(bevy::light::PointLightShadowMap { size: 2048 })
+        // 方向光的影子也吃分辨率：牌的接触阴影全靠它
+        .insert_resource(bevy::light::DirectionalLightShadowMap { size: 2048 })
+        // 动作栏矩形表从启动就在（开局前没有按钮，但系统照样要能跑）
+        .init_resource::<loading::FadeAlpha>()
+        .init_resource::<loading::ExitAnim>()
+        .init_resource::<ui::BarLayout>()
+        .init_resource::<scene::CameraRig>()
+        .init_resource::<scene::PanoRig>()
+        .add_systems(
+            Startup,
+            (
+                // 桌子/灯/相机这些同步读到内存的先摆好，同时挂上加载界面；
+                // 牌局和 HUD 要等素材（见 boot）
+                (scene::setup_table_scene, boot::setup_loading)
+                    .chain()
+                    .run_if(is_table),
+                scene::setup_faces_scene.run_if(is_faces),
+                scene::setup_shadow_scene.run_if(is_shadow),
+            ),
+        )
+        .add_systems(
+            Update,
+            (boot::probe_scene, boot::boot_gate)
                 .chain()
                 .run_if(is_table),
-            scene::setup_faces_scene.run_if(is_faces),
-            scene::setup_shadow_scene.run_if(is_shadow),
-        ),
-    )
-    .add_systems(
-        Update,
-        (boot::probe_scene, boot::boot_gate)
-            .chain()
-            .run_if(is_table),
-    )
-    .add_systems(
-        Update,
-        (
-            // 两段链：Bevy 的 `chain()` 只支持到 20 个系统一组，拆开还是按顺序执行
-            (
-                // 声音先起：这一帧的"声音还有多久"要影响下面的重建与 AI 节奏
-                audio::play_event_sounds,
-                audio::play_delayed_sfx,
-                audio::play_shuffle,
-                motion::tick_wall_taken,
-                motion::celebrate,
-                motion::update_sparks,
-                // 打牌那一家还在演（牌没落地 / 手牌没补完位）：响应先等着。
-                // 必须在 `ai_driver` 前面 —— 它是"落子"的那只手。
-                motion::claim_gate,
-                driver::ai_driver,
-                mechanism::sync_plates,
-                mechanism::plate_interaction,
-                chips::sync_chips,
-                chips::chip_interaction,
-                chips::animate_chips,
-                ui::sync_bar,
-                ui::update_bar_layout,
-            )
-                .chain(),
-            // 环境声跟着时间走（淡入、呼吸、让路），得每帧推一次；
-            // 单独一组是因为上面那两串已经到 Bevy 的 20 元组上限了
-            (
-                ambience::start_bed,
-                ambience::toggle_layers,
-                ambience::update_bed,
-            )
-                .chain(),
-            (sideboard::sync_plaque,).chain(),
-            // 拍片用：`MJ3D_KONG_AT=<帧>` 在第 N 帧强推一次暗杠（近景才不会被跳过）
-            (play::kong_at_frame,).chain(),
-            (
-                ui::handle_clicks,
-                // 悬停/按压的外观反馈：跟点击判定共用 `BarLayout` 的矩形
-                ui::sync_button_look,
-                input::update_hover,
-                // 验收模式得紧跟在拾取后面：`update_hover` 每帧都会把 hover 重算成
-                // "光标下的牌"，排在后面的话刚摆好的悬停下一帧就被清掉（以前排在最末尾，
-                // 所以 MJ3D_DEMO_SELECT 的截图里其实从来没抬起来过）
-                input::demo_select,
-                input::click_select,
-                play::dump_replay,
-                driver::adjust_pace,
-                driver::adjust_mix,
-                driver::toggle_pause,
-                ui::sync_hud,
-                ui::sync_subtitle,
-                ui::sync_status,
-                play::log_result,
-                scene::animate_fireflies,
-                scene::camera_control,
-                // 近景：跟着 `camera_control` 之后写镜头，它写的是"基础机位"，
-                // 我们在它上面叠推入的权重
-                // 近景：跟 `camera_control` 抢镜头的还有脚本镜头，它排在最后，
-                // 演着的时候近景系统整个停手（不然杠一下就把路线打断）
-                (closeup::drive_closeup, closeup::trigger_closeups).run_if(cine::idle),
-                cine::drive_cine,
-                scene::pano_control,
-                scene::sync_hand_camera,
-            )
-                .chain(),
         )
-            .chain()
-            .run_if(is_table)
-            // 素材没到齐、`boot::boot_gate` 还没开局时，牌局相关的系统一个都不跑
-            .run_if(resource_exists::<session::Live>)
-            // **只有牌局态才跑**。回主菜单时这一局还留着（`Table` 资源在），
-            // 但牌局的一切都得停手：
-            //   - 方向键/鼠标：菜单拿它选条目，`camera_control` 又拿它转镜头 —— 两头抢；
-            //   - 更要紧的是 `ai_driver` 不看状态：坐在菜单里它会自己把这一局打完
-            //     （实测：Esc 回菜单后 3 秒内 AI 走了 75 手、还打完了一局）。
-            .run_if(in_state(AppState::Play)),
-    );
+        .add_systems(
+            Update,
+            (
+                // 两段链：Bevy 的 `chain()` 只支持到 20 个系统一组，拆开还是按顺序执行
+                (
+                    // 声音先起：这一帧的"声音还有多久"要影响下面的重建与 AI 节奏
+                    audio::play_event_sounds,
+                    audio::play_delayed_sfx,
+                    audio::play_shuffle,
+                    motion::tick_wall_taken,
+                    motion::celebrate,
+                    motion::update_sparks,
+                    // 打牌那一家还在演（牌没落地 / 手牌没补完位）：响应先等着。
+                    // 必须在 `ai_driver` 前面 —— 它是"落子"的那只手。
+                    motion::claim_gate,
+                    driver::ai_driver,
+                    mechanism::sync_plates,
+                    mechanism::plate_interaction,
+                    chips::sync_chips,
+                    chips::chip_interaction,
+                    chips::animate_chips,
+                    ui::sync_bar,
+                    ui::update_bar_layout,
+                )
+                    .chain(),
+                // 环境声跟着时间走（淡入、呼吸、让路），得每帧推一次；
+                // 单独一组是因为上面那两串已经到 Bevy 的 20 元组上限了
+                (
+                    ambience::start_bed,
+                    ambience::toggle_layers,
+                    ambience::update_bed,
+                )
+                    .chain(),
+                (sideboard::sync_plaque,).chain(),
+                // 拍片用：`MJ3D_KONG_AT=<帧>` 在第 N 帧强推一次暗杠（近景才不会被跳过）
+                (play::kong_at_frame,).chain(),
+                (
+                    ui::handle_clicks,
+                    // 悬停/按压的外观反馈：跟点击判定共用 `BarLayout` 的矩形
+                    ui::sync_button_look,
+                    input::update_hover,
+                    // 验收模式得紧跟在拾取后面：`update_hover` 每帧都会把 hover 重算成
+                    // "光标下的牌"，排在后面的话刚摆好的悬停下一帧就被清掉（以前排在最末尾，
+                    // 所以 MJ3D_DEMO_SELECT 的截图里其实从来没抬起来过）
+                    input::demo_select,
+                    input::click_select,
+                    play::dump_replay,
+                    driver::adjust_pace,
+                    driver::adjust_mix,
+                    driver::toggle_pause,
+                    ui::sync_hud,
+                    ui::sync_subtitle,
+                    ui::sync_status,
+                    play::log_result,
+                    scene::animate_fireflies,
+                    scene::camera_control,
+                    // 近景：跟着 `camera_control` 之后写镜头，它写的是"基础机位"，
+                    // 我们在它上面叠推入的权重
+                    // 近景：跟 `camera_control` 抢镜头的还有脚本镜头，它排在最后，
+                    // 演着的时候近景系统整个停手（不然杠一下就把路线打断）
+                    (closeup::drive_closeup, closeup::trigger_closeups).run_if(cine::idle),
+                    cine::drive_cine,
+                    scene::pano_control,
+                    scene::sync_hand_camera,
+                )
+                    .chain(),
+            )
+                .chain()
+                .run_if(is_table)
+                // 素材没到齐、`boot::boot_gate` 还没开局时，牌局相关的系统一个都不跑
+                .run_if(resource_exists::<session::Live>)
+                // **只有牌局态才跑**。回主菜单时这一局还留着（`Table` 资源在），
+                // 但牌局的一切都得停手：
+                //   - 方向键/鼠标：菜单拿它选条目，`camera_control` 又拿它转镜头 —— 两头抢；
+                //   - 更要紧的是 `ai_driver` 不看状态：坐在菜单里它会自己把这一局打完
+                //     （实测：Esc 回菜单后 3 秒内 AI 走了 75 手、还打完了一局）。
+                .run_if(in_state(AppState::Play)),
+        );
 
     // 桌面那套"把牌摆出来"的系统：**有局就跑，菜单里也跑**。
     //
@@ -1127,6 +1135,7 @@ fn web_hud(
     tiles: Query<(Entity, &crate::scene::TileView, Has<crate::motion::InHand>)>,
     gate: Res<crate::flow::BoardGate>,
     table: Option<Res<crate::play::Table>>,
+    plate: Option<Res<crate::mechanism::PlateFocus>>,
     mut acc: Local<f32>,
     mut frames: Local<u32>,
     mut last_state: Local<Option<AppState>>,
@@ -1164,6 +1173,11 @@ fn web_hud(
     // 手牌张数：点一下少一张，才算"真的打出去了"（只看 hover 会被骗）
     let (css_w, css_h) = web_canvas_css_size();
     text.push_str(&format!(" css={css_w:.0}x{css_h:.0}"));
+    // 机关板悬停：手机上"点机关没反应"要分清是没拾取到，还是拾取到了没落子
+    text.push_str(&format!(
+        " plate={:?}",
+        plate.as_ref().and_then(|p| p.hovered)
+    ));
     let hand: u32 = table.map_or(0, |t| {
         t.game.players[0].hand.iter().map(|n| *n as u32).sum()
     });

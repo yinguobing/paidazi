@@ -113,6 +113,41 @@
       canvas.classList.add('on');
     };
 
+    // **先把 AudioContext 拦下来**：Bevy 在插件初始化时就建它，而那时候页面还没
+    // 收到任何用户手势 —— 浏览器会把它挂在 suspended，之后一律没声音（手机上表现
+    // 是"没有念牌声"）。这里包一层构造函数，把建出来的上下文都收着，第一次触碰
+    // 时统一 resume。必须在 import wasm 之前装好。
+    const contexts = [];
+    for (const name of ['AudioContext', 'webkitAudioContext']) {
+      const Original = window[name];
+      if (!Original) continue;
+      const Patched = function (...args) {
+        const ctx = new Original(...args);
+        contexts.push(ctx);
+        return ctx;
+      };
+      Patched.prototype = Original.prototype;
+      window[name] = Patched;
+    }
+    const unlockAudio = () => {
+      for (const ctx of contexts) if (ctx.state === 'suspended') ctx.resume();
+    };
+    // **不能只试一次**：Bevy 的 AudioContext 是在 wasm 起来之后才建的，
+    // 用户在"加载中"那十几秒里可能已经点过屏幕了。每次触碰都试一下，直到都 running。
+    const retry = () => {
+      unlockAudio();
+      if (contexts.length && contexts.every((c) => c.state === 'running')) return false;
+      return true;
+    };
+    const onGesture = () => {
+      if (!retry()) {
+        document.removeEventListener('pointerdown', onGesture);
+        document.removeEventListener('touchstart', onGesture);
+      }
+    };
+    document.addEventListener('pointerdown', onGesture);
+    document.addEventListener('touchstart', onGesture);
+
     // 手机的分辨率（devicePixelRatio 2–3）这块**暂时不动**：试过把画布 CSS 盒子缩小
     // 再用 transform 放大回去，winit 的 ResizeObserver 会把"物理尺寸"报成没乘 dpr 的
     // CSS 尺寸，Bevy 窗口直接变成 191×88、光标全失效（2026-12-05 实测）。要降分辨率
