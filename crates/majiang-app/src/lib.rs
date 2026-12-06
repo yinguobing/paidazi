@@ -288,7 +288,7 @@ pub fn run() {
     );
     // wasm 上一帧的"逻辑耗时"（量 CPU 还是 GPU 在拖，见 `FrameCpu`）
     #[cfg(target_arch = "wasm32")]
-    app.add_systems(Update, web_texture_settings);
+    app.add_systems(Update, (web_texture_settings, web_report_round));
     #[cfg(target_arch = "wasm32")]
     app.init_resource::<FrameCpu>()
         .init_resource::<FrameMark>()
@@ -1237,6 +1237,52 @@ fn web_texture_settings(
         }
     }
     *done = all_ready;
+}
+
+/// 调页面上挂着的 JS 函数（`window.<name>(arg)`）。
+///
+/// 排行榜这类东西全在页面的 `window.toy` 上（B站 的 JS SDK），Rust 这边只需要在
+/// 局终时敲一下门：赢没赢由引擎说了算，上报和 UI 由页面做。
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn web_call(name: &str, arg: bool) {
+    use wasm_bindgen::JsCast;
+    let Some(win) = web_sys::window() else {
+        return;
+    };
+    let Ok(f) = js_sys::Reflect::get(&win, &wasm_bindgen::JsValue::from_str(name)) else {
+        return;
+    };
+    let Ok(f) = f.dyn_into::<js_sys::Function>() else {
+        return;
+    };
+    let _ = f.call1(
+        &wasm_bindgen::JsValue::NULL,
+        &wasm_bindgen::JsValue::from_bool(arg),
+    );
+}
+
+/// 一局打完就把结果告诉页面（`paidaziRoundEnd(won)`），由页面累计胜局并上报榜单。
+///
+/// `round_ended` 在整局里一直是 true，用 `reported` 本地标志保证一局只报一次；
+/// 换局时引擎会把它清回 false，标志跟着复位。
+#[cfg(target_arch = "wasm32")]
+fn web_report_round(table: Option<Res<crate::play::Table>>, mut reported: Local<bool>) {
+    let Some(table) = table else {
+        return;
+    };
+    if !table.game.round_ended {
+        *reported = false;
+        return;
+    }
+    if *reported {
+        return;
+    }
+    *reported = true;
+    let won = matches!(
+        &table.game.result,
+        Some(majiang_core::engine::RoundResult::Win(w)) if w.seat == 0
+    );
+    web_call("paidaziRoundEnd", won);
 }
 
 /// web 调试条：把"窗口 / 光标 / 拾取 / 帧率"写进页面的 `#dbg`。

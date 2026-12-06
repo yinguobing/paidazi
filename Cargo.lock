@@ -3766,6 +3766,7 @@ dependencies = [
  "console_error_panic_hook",
  "cpal",
  "image",
+ "js-sys",
  "majiang-ai",
  "majiang-core",
  "majiang-talk",

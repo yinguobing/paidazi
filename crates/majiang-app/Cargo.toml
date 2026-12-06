@@ -44,6 +44,8 @@ majiang-talk = { workspace = true, default-features = false }
 # wasm 上的 panic 默认只报 "unreachable"，什么都看不出：挂个钩子把消息打到 console。
 console_error_panic_hook = "0.1"
 wasm-bindgen = "0.2"
+# 调页面上的 JS 函数（Toy SDK 的桥）
+js-sys = "0.3"
 # 调试条要往 DOM 里写一行字（`#dbg`）
 web-sys = { version = "0.3", features = ["Window", "Document", "Element", "HtmlElement", "HtmlCanvasElement", "Storage", "Location"] }
 bevy = { workspace = true, features = ["webgl2"] }

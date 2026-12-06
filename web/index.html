@@ -4,6 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>扣点子</title>
+  <!-- B站 Toy 的 JS SDK：榜单 / 云存档 / 安全区都靠它。挂到 window.toy。 -->
+  <script src="//s1.hdslb.com/bfs/seed/toy/app/sdk/toy-sdk.js"></script>
   <style>
     :root { color-scheme: dark; }
     html, body {
@@ -56,6 +58,42 @@
       font: 11px/1.45 monospace; white-space: pre-wrap; max-width: 92vw;
     }
     #dbg2 { top: auto; bottom: 6px; color: #ffd479; }
+    /* 安全区：App 内全屏展示时，顶部胶囊和底部互动条会压住页面边缘。
+       画布用 inset 让开（`!important` 压过 Bevy 写的 inline 100%）——
+       这样连同游戏内的按钮一起落在安全区里，不用逐个挪 UI。 */
+    #bevy {
+      top: var(--safe-top, 0px) !important;
+      right: var(--safe-right, 0px) !important;
+      bottom: var(--safe-bottom, 0px) !important;
+      left: var(--safe-left, 0px) !important;
+      width: auto !important;
+      height: auto !important;
+    }
+    /* 榜单面板：贴在安全区里，不跟游戏 UI 抢位置 */
+    #board {
+      position: fixed; z-index: 40; display: none;
+      left: calc(var(--safe-left, 0px) + 12px);
+      right: calc(var(--safe-right, 0px) + 12px);
+      top: calc(var(--safe-top, 0px) + 46px);
+      max-height: 62vh; overflow: auto;
+      background: rgba(12, 10, 8, .92); color: #efe6d2;
+      border: 1px solid #3a3226; border-radius: 6px; padding: 10px 12px;
+      font: 13px/1.6 "Noto Serif CJK SC", serif;
+    }
+    #board.on { display: block; }
+    #board h2 { margin: 0 0 6px; font-size: 14px; font-weight: 500; color: #c9a668; }
+    #board ol { margin: 0; padding-left: 1.2em; }
+    #board .me { margin-top: 8px; color: #c9a668; }
+    #board .err { color: #d98; }
+    #boardBtn {
+      position: fixed; z-index: 41; padding: 6px 14px; border-radius: 4px;
+      background: rgba(20, 16, 12, .8); color: #c9a668; border: 1px solid #4a3f2e;
+      font: 13px "Noto Serif CJK SC", serif; cursor: pointer;
+      /* 放左上：游戏自己的语音/评论图标在右上，别挤在一起 */
+      left: calc(var(--safe-left, 0px) + 10px);
+      top: calc(var(--safe-top, 0px) + 8px);
+      display: none;
+    }
   </style>
 </head>
 <body>
@@ -414,6 +452,91 @@
         console.warn('音频解锁失败：', e);
       }
     };
+
+    // ---------- B站 Toy SDK：安全区 / 胜局榜 ----------
+    //
+    // SDK 由 <head> 里那行官方脚本挂到 `window.toy`。所有方法都返回 Promise，
+    // 失败会 reject —— 一律 try/catch，玩不能因为榜单挂了就中断。
+    const toy = window.toy;
+
+    // 安全区：App 内全屏，顶部胶囊和底部互动条会压住页面边缘。
+    // 画布用 CSS inset 让开（见 #bevy 那几条 !important），这里只负责把四个值写进去。
+    const applySafeArea = (safe) => {
+      const root = document.documentElement.style;
+      for (const k of ['top', 'right', 'bottom', 'left']) {
+        root.setProperty('--safe-' + k, ((safe && safe[k]) || 0) + 'px');
+      }
+    };
+    if (toy && toy.getContainerState) {
+      toy.getContainerState().then((st) => applySafeArea(st.safeArea)).catch(() => {});
+      if (toy.onContainerChange) {
+        try {
+          toy.onContainerChange((st) => applySafeArea(st.safeArea));
+        } catch (e) { /* 旧客户端不支持 */ }
+      }
+    }
+
+    // 胜局：只增不减，跟 SDK"同榜位只保留历史最高分"的语义正好对上。
+    const WINS_KEY = 'paidazi.wins';
+    let wins = Number(localStorage.getItem(WINS_KEY) || 0) || 0;
+    const submitWins = async () => {
+      if (!toy || !toy.submitScore) return;
+      try {
+        await toy.submitScore({ board: 1, score: wins });
+      } catch (e) {
+        // 限流（307044）或没登录：这次就算了，下一局结算再提交
+        console.warn('榜单提交失败：', e);
+      }
+    };
+    // Rust 侧一局结束会调这个（赢没赢由引擎判定）
+    window.paidaziRoundEnd = (won) => {
+      if (!won) return;
+      wins += 1;
+      try { localStorage.setItem(WINS_KEY, String(wins)); } catch (e) { /* 隐私模式 */ }
+      submitWins();
+    };
+
+    // 胜局榜面板：纯 DOM，不占一点 3D 开销。进 App 才建按钮（浏览器里没有榜单）。
+    if (toy && toy.getRankList) {
+      const btn = document.createElement('button');
+      btn.id = 'boardBtn';
+      btn.type = 'button';
+      btn.textContent = '榜';
+      document.body.appendChild(btn);
+      btn.style.display = 'block';
+
+      const panel = document.createElement('div');
+      panel.id = 'board';
+      document.body.appendChild(panel);
+      const esc = (t) => String(t == null ? '' : t).replace(/[<>&"]/g, (c) => ({
+        '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;',
+      }[c]));
+
+      let lastFetch = 0;
+      const renderBoard = async () => {
+        panel.innerHTML = '<h2>胜局榜</h2><div>加载中…</div>';
+        try {
+          const [list, mine] = await Promise.all([
+            toy.getRankList({ board: 1, period: 'all', limit: 20 }),
+            toy.getMyRank({ board: 1, period: 'all' }).catch(() => null),
+          ]);
+          const rows = (list || []).map((r) =>
+            `<li>${esc(r.nickname)} <span style="color:#c9a668">${r.score}</span></li>`).join('');
+          const my = mine && mine.ranked
+            ? `<div class="me">我：第 ${mine.rank} 名 · ${mine.score} 胜</div>`
+            : `<div class="me">我：还没上榜（赢一局就进来了）</div>`;
+          panel.innerHTML = '<h2>胜局榜</h2>'
+            + (rows ? `<ol>${rows}</ol>` : '<div>还没有人上榜</div>') + my;
+          lastFetch = Date.now();
+        } catch (e) {
+          panel.innerHTML = '<h2>胜局榜</h2><div class="err">暂时读不到榜单</div>';
+        }
+      };
+      btn.addEventListener('click', () => {
+        const open = panel.classList.toggle('on');
+        if (open && Date.now() - lastFetch > 60000) renderBoard();
+      });
+    }
 
     let started = false;
     const start = async () => {
