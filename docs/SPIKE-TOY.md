@@ -215,3 +215,40 @@ toy update 62797992164352 dist.zip --yes      # 提交审核
 - 标题「扣点子」，副标题「一副牌，四家。摸、打、碰、杠，先把手里这副牌做成。」
 - **不出现**"麻将 / 山西 / 忻州 / 钱 / 账 / 赔 / 赌"，页面已全量扫过。
 - 结算界面保持原样（点数合计），不改。
+
+## 9. App 内黑屏：`canvas { width: auto }` 会自己喂自己
+
+安全区适配时为了让开顶部胶囊和底部互动条，一度写成：
+
+```css
+#bevy { inset: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+        width: auto !important; height: auto !important; }
+```
+
+**canvas 是替换元素，`width: auto` 取的是它的固有尺寸**（`canvas.width/height`，
+也就是 backing store）。于是每帧滚一圈：
+
+```
+CSS 尺寸 → winit 的 ResizeObserver 把 backing 设成 CSS×dpr
+        → auto 又把 backing 当 CSS 尺寸 → 更大的 backing → …
+```
+
+本地模拟 App 的安全区，几秒内画布从 780×360 涨到 **3520×1980**，游戏黑屏
+（2026-12-06 用户报"点开始后一直黑屏"）。
+
+正确写法是显式算式，不让 `auto` 参与：
+
+```css
+#bevy {
+  top: var(--safe-top, 0px) !important;
+  left: var(--safe-left, 0px) !important;
+  width: calc(100vw - var(--safe-left, 0px) - var(--safe-right, 0px)) !important;
+  height: calc(100vh - var(--safe-top, 0px) - var(--safe-bottom, 0px)) !important;
+}
+```
+
+顺带一条：`AudioContext.resume()` 对 **closed** 的上下文会抛 `InvalidStateError`，
+而这行挂在触摸事件上 —— 用户每点一下屏幕就弹一条。解锁循环里要跳过 closed。
+
+本地验收：模拟安全区（top 88 / bottom 34）画布 780×238，画面完整落在安全区内；
+普通浏览器 1280×720 不变。
