@@ -63,11 +63,15 @@
        这样连同游戏内的按钮一起落在安全区里，不用逐个挪 UI。 */
     #bevy {
       top: var(--safe-top, 0px) !important;
-      right: var(--safe-right, 0px) !important;
-      bottom: var(--safe-bottom, 0px) !important;
       left: var(--safe-left, 0px) !important;
-      width: auto !important;
-      height: auto !important;
+      /* **不能写 `width:auto`**：canvas 是替换元素，`auto` 取的是它的**固有尺寸**
+         （也就是 `canvas.width/height` 这个 backing store）。于是"CSS 尺寸 →
+         backing store → 更大的 CSS 尺寸"每帧滚雪球，几秒后画布涨到几千像素、
+         游戏黑屏（2026-12-06 App 内实测；本地模拟安全区复现：3520×1980）。 */
+      width: calc(100vw - var(--safe-left, 0px) - var(--safe-right, 0px)) !important;
+      height: calc(100vh - var(--safe-top, 0px) - var(--safe-bottom, 0px)) !important;
+      right: auto !important;
+      bottom: auto !important;
     }
     /* 榜单面板：贴在安全区里，不跟游戏 UI 抢位置 */
     #board {
@@ -291,6 +295,9 @@
 
     const unlockAudio = () => {
       for (const ctx of contexts) {
+        // **`closed` 的上下文 resume() 会抛 InvalidStateError**，而且抛在触摸事件里，
+        // 用户每次点屏幕都会看到一条报错。rodio 建废了的上下文会走到这个状态。
+        if (ctx.state === 'closed') continue;
         if (ctx.state !== 'running') ctx.resume();
         // 经典解锁动作：在上下文里放一段 1 帧的静音。有些浏览器的 `resume()`
         // 只把状态改成 running，图的时钟照样不走 —— 播一下才真的启动。
