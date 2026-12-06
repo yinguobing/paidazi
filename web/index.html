@@ -572,10 +572,29 @@
       shareBtn.id = 'shareBtn';
       shareBtn.type = 'button';
       shareBtn.textContent = '分享';
+      const toast = (msg) => {
+        const t = document.createElement('div');
+        t.textContent = msg;
+        t.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);'
+          + 'top:calc(var(--safe-top, 0px) + 90px);z-index:60;background:rgba(0,0,0,.85);'
+          + 'color:#efe6d2;font:13px/1.5 "Noto Serif CJK SC",serif;padding:8px 14px;'
+          + 'border-radius:4px;pointer-events:none;max-width:80vw';
+        document.body.appendChild(t);
+        setTimeout(() => t.remove(), 2600);
+      };
       shareBtn.addEventListener('click', () => {
+        // 先探一下能力：旧客户端可能没有 share，直接调只会 reject
+        if (toy.isSupport && !toy.isSupport('share')) {
+          toast('这个版本的 B站 App 还不支持分享');
+          return;
+        }
         // 只分享"首页 + 我的胜局"，不碰牌局状态
         toy.share({ path: 'index.html?wins=' + encodeURIComponent(wins) })
-          .catch((e) => console.warn('分享失败：', e));
+          .catch((e) => {
+            console.warn('分享失败：', e);
+            // 失败原因得让人看得见 —— 不然就是"点了没反应"
+            toast('分享没打开：' + (e && e.message ? e.message : e));
+          });
       });
       document.body.appendChild(shareBtn);
       window.__showShare = () => { shareBtn.style.display = 'block'; };

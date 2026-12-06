@@ -444,7 +444,16 @@ pub fn sync_ui_scale(windows: Query<&Window, With<PrimaryWindow>>, mut scale: Re
     let Ok(window) = windows.single() else {
         return;
     };
-    let want = (window.resolution.width() / UI_BASE_W).clamp(0.75, 2.0);
+    // 设计基准是 1920 宽。桌面上窗口不会比 1440 窄，地板 0.75 一直没出事；
+    // 手机上窗口逻辑宽度只有 600 多（Bevy 的"逻辑像素"= CSS 像素），0.75 会把
+    // 按 1920 设计的结算面板放大到画布外面 —— 用户 2026-12-06 报"结算图尺寸特别大，
+    // 超出窗口范围"。web 上按宽度算、地板放到 0.35（真实值大约 0.35~0.6）。
+    let floor = if cfg!(target_arch = "wasm32") {
+        0.35
+    } else {
+        0.75
+    };
+    let want = (window.resolution.width() / UI_BASE_W).clamp(floor, 2.0);
     if (scale.0 - want).abs() > 0.005 {
         scale.0 = want;
     }
