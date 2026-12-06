@@ -489,8 +489,13 @@
         root.setProperty('--safe-' + k, ((safe && safe[k]) || 0) + 'px');
       }
     };
+    // **是否在 B站 App 容器里**：用容器能力探一次，比 `isSupport('share')` 靠谱 ——
+    // 后者在 web 上也会返回 true，真调才报 "not supported on web"（2026-12-06 实测）。
+    let inApp = false;
     if (toy && toy.getContainerState) {
-      toy.getContainerState().then((st) => applySafeArea(st.safeArea)).catch(() => {});
+      toy.getContainerState()
+        .then((st) => { inApp = true; applySafeArea(st.safeArea); })
+        .catch(() => { inApp = false; });
       if (toy.onContainerChange) {
         try {
           toy.onContainerChange((st) => applySafeArea(st.safeArea));
@@ -582,19 +587,37 @@
         document.body.appendChild(t);
         setTimeout(() => t.remove(), 2600);
       };
-      shareBtn.addEventListener('click', () => {
-        // 先探一下能力：旧客户端可能没有 share，直接调只会 reject
-        if (toy.isSupport && !toy.isSupport('share')) {
-          toast('这个版本的 B站 App 还不支持分享');
+      // 分享出去的链接：**都是"首页 + 我的胜局"**，不碰牌局状态。
+      // App 内走 `toy.share`（平台生成完整链接）；浏览器里 SDK 明确不支持
+      // （文档 env: { app: true, web: false }），那就退化成系统分享或复制链接。
+      const shareUrl = () => {
+        const base = location.origin + location.pathname;
+        return base + '?wins=' + encodeURIComponent(wins);
+      };
+      shareBtn.addEventListener('click', async () => {
+        if (inApp && toy && toy.share) {
+          try {
+            // 平台只接受相对路径，完整链接它自己拼
+            await toy.share({ path: 'index.html?wins=' + encodeURIComponent(wins) });
+          } catch (e) {
+            console.warn('分享失败：', e);
+            toast('分享没打开：' + (e && e.message ? e.message : e));
+          }
           return;
         }
-        // 只分享"首页 + 我的胜局"，不碰牌局状态
-        toy.share({ path: 'index.html?wins=' + encodeURIComponent(wins) })
-          .catch((e) => {
-            console.warn('分享失败：', e);
-            // 失败原因得让人看得见 —— 不然就是"点了没反应"
-            toast('分享没打开：' + (e && e.message ? e.message : e));
-          });
+        const url = shareUrl();
+        if (navigator.share) {
+          try {
+            await navigator.share({ title: '扣点子', url });
+            return;
+          } catch (e) { /* 用户取消，继续走复制 */ }
+        }
+        try {
+          await navigator.clipboard.writeText(url);
+          toast('链接已复制，发给朋友试试');
+        } catch (e) {
+          toast(url);
+        }
       });
       document.body.appendChild(shareBtn);
       window.__showShare = () => { shareBtn.style.display = 'block'; };
