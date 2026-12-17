@@ -177,14 +177,14 @@ python3 tools/env-audit.py --check   # 只检查是否过期（可以挂进 CI�
 | `MJ3D_CHIP_R` | 见代码 | chips.rs:69 |  |
 | `MJ3D_CHIP_SLIDE` | 见代码 | chips.rs:60 |  |
 | `MJ3D_CHIP_W` | 见代码 | chips.rs:26 |  |
-| `MJ3D_CINE` | false | scene/camera.rs:112 |  |
+| `MJ3D_CINE` | false | scene/camera.rs:118 |  |
 | `MJ3D_CIRCLE` | 见代码 | tuning.rs:330 |  |
 | `MJ3D_CIRCLE_WIND` | — | tuning.rs:318 |  |
 | `MJ3D_CLOSEUP_DEMO` | 见代码 | closeup.rs:128 |  |
 | `MJ3D_CLOSEUP_HOLD` | 见代码 | closeup.rs:174 |  |
 | `MJ3D_CLOSE_AT` | 见代码 | tuning.rs:357 |  |
-| `MJ3D_CONTACT_LEN` | 0.06 | scene/camera.rs:95 |  |
-| `MJ3D_CONTACT_THICK` | 0.018 | scene/camera.rs:94 |  |
+| `MJ3D_CONTACT_LEN` | 0.06 | scene/camera.rs:101 |  |
+| `MJ3D_CONTACT_THICK` | 0.018 | scene/camera.rs:100 |  |
 | `MJ3D_DEALER` | 见代码 | tuning.rs:325 |  |
 | `MJ3D_DECLARE` | — | tuning.rs:38, tuning.rs:372 |  |
 | `MJ3D_DEMO_SELECT` | — | tuning.rs:373 |  |
@@ -193,7 +193,7 @@ python3 tools/env-audit.py --check   # 只检查是否过期（可以挂进 CI�
 | `MJ3D_DIFFICULTY` | 见代码 | tuning.rs:341 |  |
 | `MJ3D_DISCARD_COLS` | 见代码 | scene/mod.rs:1744 |  |
 | `MJ3D_DISCARD_HOLD` | 见代码 | motion.rs:42 |  |
-| `MJ3D_DOF_STOP` | 5.6 | scene/camera.rs:118 |  |
+| `MJ3D_DOF_STOP` | 5.6 | scene/camera.rs:124 |  |
 | `MJ3D_DRAW_DEMO` | — | tuning.rs:339 |  |
 | `MJ3D_DRAW_PAUSE_MS` | — | tuning.rs:422 |  |
 | `MJ3D_FACE_TINT` | — | （只有注释）scene/mod.rs:403 | ⚠ 死变量 |
@@ -219,14 +219,14 @@ python3 tools/env-audit.py --check   # 只检查是否过期（可以挂进 CI�
 | `MJ3D_HALL_LAMP` | 1.0 | scene/hall.rs:186 |  |
 | `MJ3D_HALL_MOON` | 0.0 | scene/hall.rs:169 |  |
 | `MJ3D_HAND` | 见代码 | tuning.rs:397 |  |
-| `MJ3D_HAND_AMBIENT` | 25.0 | scene/camera.rs:182 |  |
-| `MJ3D_HAND_IBL` | 260.0 | scene/camera.rs:190 |  |
-| `MJ3D_HAND_KELVIN` | 4000.0 | scene/camera.rs:181 |  |
+| `MJ3D_HAND_AMBIENT` | 25.0 | scene/camera.rs:188 |  |
+| `MJ3D_HAND_IBL` | 260.0 | scene/camera.rs:196 |  |
+| `MJ3D_HAND_KELVIN` | 4000.0 | scene/camera.rs:187 |  |
 | `MJ3D_HAND_LAYER` | 见代码 | tuning.rs:374 |  |
 | `MJ3D_HAND_LIGHT` | t.hand_light | scene/light.rs:294 |  |
-| `MJ3D_HAND_PERSP` | 1.0 | scene/camera.rs:259 |  |
-| `MJ3D_HAND_ROW_COMP` | 1.0 | scene/camera.rs:299 |  |
-| `MJ3D_HAND_TILT` | 12.0 | scene/camera.rs:292 |  |
+| `MJ3D_HAND_PERSP` | 1.0 | scene/camera.rs:265 |  |
+| `MJ3D_HAND_ROW_COMP` | 1.0 | scene/camera.rs:305 |  |
+| `MJ3D_HAND_TILT` | 12.0 | scene/camera.rs:298 |  |
 | `MJ3D_HAND_X` | t.hand_pos.x | scene/light.rs:296, scene/light.rs:460 |  |
 | `MJ3D_HAND_Y` | t.hand_pos.y | scene/light.rs:297 |  |
 | `MJ3D_HAND_Z` | t.hand_pos.z | scene/light.rs:298 |  |
@@ -262,7 +262,7 @@ python3 tools/env-audit.py --check   # 只检查是否过期（可以挂进 CI�
 | `MJ3D_LOAD_HOLD` | — | tuning.rs:419 |  |
 | `MJ3D_LOAD_STILL` | 见代码 | tuning.rs:420 |  |
 | `MJ3D_L_` | — | 家族前缀，动态拼接：scene/mod.rs:1514 | 家族 |
-| `MJ3D_MBLUR` | 1.25 | scene/camera.rs:131 |  |
+| `MJ3D_MBLUR` | 1.25 | scene/camera.rs:137 |  |
 | `MJ3D_MENU_BACK` | 见代码 | tuning.rs:351 |  |
 | `MJ3D_MENU_BLOOM` | 0.14 | menu/mod.rs:365 |  |
 | `MJ3D_MENU_CLICK` | — | tuning.rs:350 |  |
@@ -283,15 +283,15 @@ python3 tools/env-audit.py --check   # 只检查是否过期（可以挂进 CI�
 | `MJ3D_NO_AMBIENCE` | — | tuning.rs:407 |  |
 | `MJ3D_NO_CHIPS` | — | chips.rs:252 |  |
 | `MJ3D_NO_CLOSEUP` | 见代码 | closeup.rs:79 |  |
-| `MJ3D_NO_CONTACT` | 见代码 | scene/camera.rs:91 |  |
+| `MJ3D_NO_CONTACT` | 见代码 | scene/camera.rs:97 |  |
 | `MJ3D_NO_DEAL` | — | tuning.rs:369 |  |
 | `MJ3D_NO_DOF` | — | menu/room.rs:111, menu/room.rs:112 |  |
 | `MJ3D_NO_FACE` | — | tuning.rs:370 |  |
-| `MJ3D_NO_HAND` | — | scene/camera.rs:140 |  |
+| `MJ3D_NO_HAND` | — | scene/camera.rs:146 |  |
 | `MJ3D_NO_KEY_SHADOW` | 见代码 | scene/light.rs:398 |  |
 | `MJ3D_NO_PANO` | 见代码 | scene/mod.rs:1279 |  |
 | `MJ3D_NO_PROPS` | — | tuning.rs:399 |  |
-| `MJ3D_NO_SSAO` | 见代码 | scene/camera.rs:84 |  |
+| `MJ3D_NO_SSAO` | 见代码 | scene/camera.rs:90 |  |
 | `MJ3D_NO_VOICE` | — | tuning.rs:406 |  |
 | `MJ3D_OVERHEAD` | — | scene/mod.rs:2300 |  |
 | `MJ3D_PANO_PITCH` | 0.0 | scene/mod.rs:2273 |  |
@@ -331,25 +331,25 @@ python3 tools/env-audit.py --check   # 只检查是否过期（可以挂进 CI�
 | `MJ3D_RUG_BRIGHT` | 0.62 | scene/mod.rs:1166, scene/mod.rs:1167 +1 |  |
 | `MJ3D_RULE` | 见代码 | tuning.rs:317 |  |
 | `MJ3D_SAY` | 见代码 | talk/mod.rs:1206 |  |
-| `MJ3D_SCENE` | 见代码 | lib.rs:711 |  |
+| `MJ3D_SCENE` | 见代码 | lib.rs:723 |  |
 | `MJ3D_SCRIPT_KEY` | — | tuning.rs:363 |  |
 | `MJ3D_SEED` | 见代码 | play.rs:261, play.rs:592 +1 |  |
-| `MJ3D_SEQ_DIR` | 见代码 | lib.rs:998 |  |
-| `MJ3D_SEQ_FROM` | 见代码 | lib.rs:1001 |  |
-| `MJ3D_SEQ_N` | 见代码 | lib.rs:1005 |  |
+| `MJ3D_SEQ_DIR` | 见代码 | lib.rs:1010 |  |
+| `MJ3D_SEQ_FROM` | 见代码 | lib.rs:1013 |  |
+| `MJ3D_SEQ_N` | 见代码 | lib.rs:1017 |  |
 | `MJ3D_SETTLE_VIEW` | 见代码 | settle.rs:729 |  |
 | `MJ3D_SFX_VOL` | — | tuning.rs:416 |  |
 | `MJ3D_SHADOW_BIAS` | t.shadow_bias | scene/light.rs:308 |  |
 | `MJ3D_SHADOW_NORMAL` | t.shadow_normal | scene/light.rs:309 |  |
 | `MJ3D_SHARE_FAKE` | — | share_ui.rs:100 |  |
 | `MJ3D_SHARE_OPEN` | 见代码 | share_ui.rs:648 |  |
-| `MJ3D_SHOT` | 见代码 | shadow_probe.rs:156, lib.rs:810 |  |
-| `MJ3D_SHOT_END` | 见代码 | lib.rs:819 |  |
-| `MJ3D_SHOT_FRAMES` | 见代码 | lib.rs:811 |  |
+| `MJ3D_SHOT` | 见代码 | shadow_probe.rs:156, lib.rs:822 |  |
+| `MJ3D_SHOT_END` | 见代码 | lib.rs:831 |  |
+| `MJ3D_SHOT_FRAMES` | 见代码 | lib.rs:823 |  |
 | `MJ3D_SINGLE` | — | scene/mod.rs:1636 |  |
 | `MJ3D_SLIDE_MS` | — | tuning.rs:414 |  |
-| `MJ3D_SSAO_R` | 0.075 | scene/camera.rs:86 |  |
-| `MJ3D_SSAO_T` | 0.012 | scene/camera.rs:87 |  |
+| `MJ3D_SSAO_R` | 0.075 | scene/camera.rs:92 |  |
+| `MJ3D_SSAO_T` | 0.012 | scene/camera.rs:93 |  |
 | `MJ3D_STATUS_TEST` | 见代码 | ui.rs:725 |  |
 | `MJ3D_STRESS_SEAT` | 见代码 | debug_layout.rs:29 |  |
 | `MJ3D_SUB_TEST` | 见代码 | talk/mod.rs:395 |  |
