@@ -312,7 +312,19 @@ pub fn run() {
     )
     // 三步引导 + 改名字：两张"要打字"的界面都交给 egui 画（见 `egui_panels`）。
     // 自己用 Bevy UI 画的那版在这台机器上收不到 IME 事件，中文名打不进去。
+    //
+    // **关掉 bevy_egui 的"自动认第一台相机"**：它创建 PrimaryEguiContext 时取
+    // `Added<Camera>` 查询里先遇到的那台，而启动时有两台相机 —— 主相机（画窗口）和
+    // 加载探针相机（`boot.rs` 里画 16×16 离屏小图的 WarmProbeCamera）。实测它落到了
+    // 探针相机上（引导页的 viewport 是 16×16），引导页就被画进了那张小图：玩家看到的是
+    // 没有引导的主菜单，而 `menu_input` 因为 `onboarding.active` 直接 return，
+    // 于是"上下回车没反应、点开局也没反应"。主相机要自己挂 `PrimaryEguiContext`（见
+    // `scene::camera::spawn_cameras`）。
     .add_plugins(bevy_egui::EguiPlugin::default())
+    .insert_resource(bevy_egui::EguiGlobalSettings {
+        auto_create_primary_context: false,
+        ..default()
+    })
     .init_resource::<onboard::Onboarding>()
     .init_resource::<egui_panels::PanelArt>()
     .add_systems(Startup, init_player_name)

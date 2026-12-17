@@ -66,6 +66,12 @@ pub(crate) fn spawn_cameras(
             ..default()
         },
         MainCamera,
+        // egui 的"主上下文"（三步引导 / 改名字）必须挂在**画窗口的这台相机**上。
+        // 以前交给 bevy_egui 自己找"第一台相机"，启动时还有一台 16×16 的离屏探针
+        // （`boot::WarmProbeCamera`），它被选中时引导页就画进了那张小图：
+        // 主菜单看得见，但 onboarding.active 一直为真，菜单按键/鼠标全部没反应。
+        // 自动创建已在 `lib.rs` 关掉（auto_create_primary_context = false）。
+        bevy_egui::PrimaryEguiContext,
         // 空间音频的"耳朵"。**必须自己给间距**：Bevy 默认 4 m，
         // 而我们的桌子才 0.9 m —— 用默认值等于左右不分，整体音量还会掉 10 dB 以上。
         // 0.18 m 约等于真人的两耳间距，桌面大小也匹配。
