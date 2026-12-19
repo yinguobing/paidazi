@@ -324,100 +324,64 @@ impl TileAssets {
                 })
                 .load(path.to_string())
         };
-        // OHOS lite: flat faces/backs — no carved normal or MR maps.
-        let flat_faces = std::env::var("MJ3D_FLAT_FACES").is_ok();
         let back_albedo: Handle<Image> = asset_server.load("textures/tile_back_albedo.png");
-        let back = if flat_faces {
-            materials.add(StandardMaterial {
-                base_color: Color::WHITE,
-                base_color_texture: Some(back_albedo.clone()),
-                perceptual_roughness: 0.8,
-                emissive: LinearRgba::from(green_color) * 0.05,
-                ..default()
-            })
-        } else {
-            let back_normal = linear("textures/tile_back_normal.png");
-            let back_mr = linear("textures/tile_back_mr.png");
-            materials.add(StandardMaterial {
-                base_color: Color::WHITE,
-                base_color_texture: Some(back_albedo),
-                normal_map_texture: Some(back_normal),
-                metallic_roughness_texture: Some(back_mr),
-                // 贴图里已经是绝对粗糙度，这里必须是 1.0 让贴图说话
-                perceptual_roughness: 1.0,
-                // 哑光塑料 + 一点点清漆（跟去掉贴图之前那版一致：太亮会被环境光洗成灰绿）
-                clearcoat: 0.12,
-                // 原来那点自发光是拿来当"桌面反光"的，换成贴图以后保留同样的量
-                emissive: LinearRgba::from(green_color) * 0.05,
-                ..default()
-            })
-        };
-        let back_overlay = if flat_faces {
-            materials.add(StandardMaterial {
-                base_color: Color::WHITE,
-                base_color_texture: Some(asset_server.load("textures/tile_back_albedo.png")),
-                perceptual_roughness: 0.8,
-                emissive: LinearRgba::from(green_color) * 0.9,
-                ..default()
-            })
-        } else {
-            materials.add(StandardMaterial {
-                base_color: Color::WHITE,
-                base_color_texture: Some(asset_server.load("textures/tile_back_albedo.png")),
-                normal_map_texture: Some(linear("textures/tile_back_normal.png")),
-                metallic_roughness_texture: Some(linear("textures/tile_back_mr.png")),
-                perceptual_roughness: 1.0,
-                emissive: LinearRgba::from(green_color) * 0.9,
-                ..default()
-            })
-        };
+        let back_normal = linear("textures/tile_back_normal.png");
+        let back_mr = linear("textures/tile_back_mr.png");
+        let back = materials.add(StandardMaterial {
+            base_color: Color::WHITE,
+            base_color_texture: Some(back_albedo),
+            normal_map_texture: Some(back_normal),
+            metallic_roughness_texture: Some(back_mr),
+            // 贴图里已经是绝对粗糙度，这里必须是 1.0 让贴图说话
+            perceptual_roughness: 1.0,
+            // 哑光塑料 + 一点点清漆（跟去掉贴图之前那版一致：太亮会被环境光洗成灰绿）
+            clearcoat: 0.12,
+            // 原来那点自发光是拿来当"桌面反光"的，换成贴图以后保留同样的量
+            emissive: LinearRgba::from(green_color) * 0.05,
+            ..default()
+        });
+        let back_overlay = materials.add(StandardMaterial {
+            base_color: Color::WHITE,
+            base_color_texture: Some(asset_server.load("textures/tile_back_albedo.png")),
+            normal_map_texture: Some(linear("textures/tile_back_normal.png")),
+            metallic_roughness_texture: Some(linear("textures/tile_back_mr.png")),
+            perceptual_roughness: 1.0,
+            emissive: LinearRgba::from(green_color) * 0.9,
+            ..default()
+        });
 
-        // OHOS lite: at 960x640 the carved normal-map detail on the face
-        // (engraved grooves, MR map) turns the pin-suit circles into mush.
-        // `MJ3D_FLAT_FACES=1` drops both maps: the albedo glyph itself is
-        // clean and reads much better at low resolution.
         let faces: Vec<_> = FACE_FILES
             .iter()
             .enumerate()
             .map(|(id, file)| {
-                // 留一圈象牙边：UV 往四周多采一点点，ClampToEdge 会把图像边缘那
-                // 圈象牙色延拓出去 —— 图案四周就多出一条边，像真牌的留白
-                let uv_transform = face_shift(id) * face_inset() * face_uv;
-                if flat_faces {
-                    materials.add(StandardMaterial {
-                        base_color_texture: Some(asset_server.load(format!("faces/png/{file}"))),
-                        uv_transform,
-                        perceptual_roughness: 0.6,
-                        ..default()
+                // 法线图是**线性**数据：必须关掉 sRGB 解码，否则法线会被 gamma 掰弯，
+                // 刻痕的亮暗方向全部错掉（看着像每个笔画都被"压扁"）
+                let normal: Handle<Image> = asset_server
+                    .load_builder()
+                    .with_settings(|settings: &mut bevy::image::ImageLoaderSettings| {
+                        settings.is_srgb = false;
                     })
-                } else {
-                    // 法线图是**线性**数据：必须关掉 sRGB 解码，否则法线会被 gamma 掰弯，
-                    // 刻痕的亮暗方向全部错掉（看着像每个笔画都被"压扁"）
-                    let normal: Handle<Image> = asset_server
-                        .load_builder()
-                        .with_settings(|settings: &mut bevy::image::ImageLoaderSettings| {
-                            settings.is_srgb = false;
-                        })
-                        .load(format!("faces/normal/{file}"));
-                    // 粗糙度也按线性加载：G = 粗糙度，B = 金属度（这里恒 0）
-                    let mr: Handle<Image> = asset_server
-                        .load_builder()
-                        .with_settings(|settings: &mut bevy::image::ImageLoaderSettings| {
-                            settings.is_srgb = false;
-                        })
-                        .load(format!("faces/mr/{file}"));
-                    materials.add(StandardMaterial {
-                        base_color_texture: Some(asset_server.load(format!("faces/png/{file}"))),
-                        // 刻痕：图案是刻进象牙再填墨的，法线来自高度梯度（tools/gen-faces.py）
-                        normal_map_texture: Some(normal),
-                        // 墨哑光、象牙抛光：这一条比颜色更能拉开"印上去"和"一块塑料"的区别
-                        metallic_roughness_texture: Some(mr),
-                        uv_transform,
-                        // 贴图里已经是绝对粗糙度（0.24 象牙 / 0.62 墨），这里必须是 1.0 让贴图说话
-                        perceptual_roughness: 1.0,
-                        ..default()
+                    .load(format!("faces/normal/{file}"));
+                // 粗糙度也按线性加载：G = 粗糙度，B = 金属度（这里恒 0）
+                let mr: Handle<Image> = asset_server
+                    .load_builder()
+                    .with_settings(|settings: &mut bevy::image::ImageLoaderSettings| {
+                        settings.is_srgb = false;
                     })
-                }
+                    .load(format!("faces/mr/{file}"));
+                materials.add(StandardMaterial {
+                    base_color_texture: Some(asset_server.load(format!("faces/png/{file}"))),
+                    // 刻痕：图案是刻进象牙再填墨的，法线来自高度梯度（tools/gen-faces.py）
+                    normal_map_texture: Some(normal),
+                    // 墨哑光、象牙抛光：这一条比颜色更能拉开"印上去"和"一块塑料"的区别
+                    metallic_roughness_texture: Some(mr),
+                    // 留一圈象牙边：UV 往四周多采一点点，ClampToEdge 会把图像边缘那
+                    // 圈象牙色延拓出去 —— 图案四周就多出一条边，像真牌的留白
+                    uv_transform: face_shift(id) * face_inset() * face_uv,
+                    // 贴图里已经是绝对粗糙度（0.24 象牙 / 0.62 墨），这里必须是 1.0 让贴图说话
+                    perceptual_roughness: 1.0,
+                    ..default()
+                })
             })
             .collect();
         // 手牌牌身 = 桌面牌身：同一套材质（含橘皮法线）。2026-11-19 与牌面同一个理由 ——
