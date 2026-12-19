@@ -29,7 +29,6 @@ fn run() {
             "MJ3D_NO_CONTACT",
             "MJ3D_NO_PANO",
             "MJ3D_NO_DOF",
-            "MJ3D_NO_FXAA",
         ] {
             std::env::set_var(k, "1");
         }
