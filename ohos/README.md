@@ -248,3 +248,17 @@ winit 侧映射成 `WindowEvent::CursorLeft`，Bevy 清空光标位置，悬停�
   四个效果开关（SSAO/接触阴影/全景/菜单景深）保留为 OHOS 默认。
 - 注意：`sync_ui_scale` 下限是 0.75，960×640 时界面物理尺寸变为 1.5 倍，
   主菜单「开局」中心约在屏幕 (1438, 1052)（之前 1440×960 是 (1440, 1162)）。
+
+## 系统性能模式测试（2026-12-19 晚）
+
+- `power-shell setmode 602` 是系统性能模式（600 为正常模式），出自华为文档
+  [power-shell 工具](https://developer.huawei.com/consumer/en/doc/doccenter-capabilities/power-shell)。
+  已临时切到 602 做测试；恢复用 `power-shell setmode 600`。
+- 在 33% 分辨率（960×640）下的窗口帧率对比：
+  - 主菜单：正常模式 ~33 fps → 性能模式 **46 fps**（CPU 侧提升明显）；
+  - 牌局：正常模式 ~25 fps → 性能模式 **24 fps**（基本不变）。
+- 说明牌局在 960×640 下已不是 CPU 时钟瓶颈，而更像 GPU 填充/渲染负载瓶颈；
+  性能模式只提升 CPU 调度（或至少没帮到这条 GPU 路径）。系统性能模式入口
+  （设置→电池→性能模式 / 游戏助手高性能开关）属于系统侧；普通三方应用不能直接
+  调 `power.setPowerMode`（系统接口）。可以试的下一档是继续减少牌局的全屏 GPU
+  工作（FXAA/色调映射/IBL、进一步降分辨率或简化牌局 PBR 着色器）。
