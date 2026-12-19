@@ -1,4 +1,4 @@
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(
     html_logo_url = "https://bevy.org/assets/icon.png",
@@ -31,6 +31,8 @@ extern crate alloc;
 
 mod audio;
 mod audio_output;
+#[cfg(target_env = "ohos")]
+mod ohos_audio;
 mod audio_source;
 mod pitch;
 mod sinks;

@@ -220,3 +220,17 @@ Bevy 的 `GpuPreprocessingSupport` 仍报告支持 GPU 预处理（见
 `xcomponent.rs`：`TOUCH_UP` / `TOUCH_CANCEL` 在松手后补发 `OhosEvent::Hover(false)`，
 winit 侧映射成 `WindowEvent::CursorLeft`，Bevy 清空光标位置，悬停随之消失；
 下一次按下仍会先发 `CursorMoved`，点牌/按钮不受影响。真鼠标悬停路径不动。
+
+## 音频（2026-12-19）：OHAudio 输出
+
+- `third_party/bevy_audio` 新增 `src/ohos_audio.rs`（移植自 HRA20K 的
+  `src/audio/ohos_output.rs`）：用 OHAudio renderer（48 kHz、双声道 f32、GAME 用途）
+  写回调从 rodio `Mixer` 拉数据；renderer 用不了时退回一个实时消费 mixer 的哑线程，
+  保证音频实体照常结束。
+- rodio 在 OHOS 目标只编 mixer/decoder 核心（不拉 cpal）；`AudioOutput` 在 OHOS
+  持有 `OhosAudioSink`，打开成功 `audio_output_available()` 才放行播放系统。
+- `AudioPlugin` 其余逻辑不变：`Player`/`SpatialPlayer` 照常从 mixer 播放。
+- 需要 `libohaudio.so`（NDK sysroot 自带），Rust 侧 `#[link(name = "ohaudio")]`。
+- 平板实测日志：`OHAudio renderer started: 48000 Hz stereo f32`、
+  `OHAudio first callback: 8916 samples per block`；进入牌局后系统日志出现
+  `slient ... change to not slient`，用户确认能听到声音（环境声/牌声）。

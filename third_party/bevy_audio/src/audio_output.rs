@@ -36,10 +36,38 @@ impl Default for AudioOutput {
     }
 }
 
-/// OpenHarmony: no audio output yet (OHAudio sink is a later step).
+/// OpenHarmony: OHAudio renderer feeding a rodio mixer (no cpal).
 #[cfg(target_env = "ohos")]
-#[derive(Resource, Default)]
-pub(crate) struct AudioOutput;
+#[derive(Resource)]
+pub(crate) struct AudioOutput {
+    sink: Option<crate::ohos_audio::OhosAudioSink>,
+}
+
+#[cfg(target_env = "ohos")]
+impl Default for AudioOutput {
+    fn default() -> Self {
+        match crate::ohos_audio::OhosAudioSink::open() {
+            Ok(sink) => Self { sink: Some(sink) },
+            Err(error) => {
+                warn!("OHAudio output unavailable: {error}");
+                Self { sink: None }
+            }
+        }
+    }
+}
+
+impl AudioOutput {
+    fn mixer(&self) -> Option<&rodio::mixer::Mixer> {
+        #[cfg(target_env = "ohos")]
+        {
+            self.sink.as_ref().map(crate::ohos_audio::OhosAudioSink::mixer)
+        }
+        #[cfg(not(target_env = "ohos"))]
+        {
+            self.stream.as_ref().map(MixerDeviceSink::mixer)
+        }
+    }
+}
 
 /// Marker for internal use, to despawn entities when playback finishes.
 #[derive(Component, Default)]
@@ -107,26 +135,10 @@ pub(crate) fn play_queued_audio_system<Source: Asset + Decodable>(
     default_spatial_scale: Res<DefaultSpatialScale>,
     mut commands: Commands,
 ) {
-    #[cfg(target_env = "ohos")]
-    {
-        let _ = (
-            audio_output,
-            audio_sources,
-            global_volume,
-            query_nonplaying,
-            ear_positions,
-            default_spatial_scale,
-            commands,
-        );
-        return;
-    }
-    #[cfg(not(target_env = "ohos"))]
-    {
-    let Some(stream) = audio_output.stream.as_ref() else {
+    let Some(mixer) = audio_output.mixer() else {
         // audio output unavailable; cannot play sound
         return;
     };
-    let mixer = stream.mixer();
 
     for (entity, source_handle, settings, maybe_emitter_transform) in &query_nonplaying {
         let Some(audio_source) = audio_sources.get(&source_handle.0) else {
@@ -301,7 +313,6 @@ pub(crate) fn play_queued_audio_system<Source: Asset + Decodable>(
             };
         }
     }
-    }
 }
 
 pub(crate) fn cleanup_finished_audio<T: Decodable + Asset>(
@@ -347,8 +358,8 @@ pub(crate) fn cleanup_finished_audio<T: Decodable + Asset>(
 
 /// Run Condition to only play audio if the audio output is available
 #[cfg(target_env = "ohos")]
-pub(crate) fn audio_output_available(_audio_output: Res<AudioOutput>) -> bool {
-    false
+pub(crate) fn audio_output_available(audio_output: Res<AudioOutput>) -> bool {
+    audio_output.sink.is_some()
 }
 
 #[cfg(not(target_env = "ohos"))]
