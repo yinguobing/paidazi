@@ -19,18 +19,22 @@ pub fn start() {
 }
 
 fn run() {
-    // OHOS tablet visual defaults: SSAO, contact shadows, panorama and the
-    // menu DOF/bloom are expensive on this GPU and visually minor on a small
-    // screen. The surface is rendered at 960x640 and upscaled by ArkUI.
+    // OHOS tablet visual defaults: SSAO, contact shadows, panorama, menu
+    // DOF/bloom, FXAA, tile clearcoat and tile-body normal maps are expensive
+    // on this GPU and visually minor on a small screen. The surface is
+    // rendered at 960x640 and upscaled by ArkUI (33.33% XComponent).
     unsafe {
         for k in [
             "MJ3D_NO_SSAO",
             "MJ3D_NO_CONTACT",
             "MJ3D_NO_PANO",
             "MJ3D_NO_DOF",
+            "MJ3D_NO_FXAA",
         ] {
             std::env::set_var(k, "1");
         }
+        std::env::set_var("MJ3D_IVORY_CC", "0");
+        std::env::set_var("MJ3D_BODY_SURFACE", "0");
     }
     log::info!("Paidazi OHOS host: starting majiang-app");
     // The app takes over logging via Bevy's LogPlugin (disabled here? no: the

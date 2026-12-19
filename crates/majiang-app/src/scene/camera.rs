@@ -43,14 +43,6 @@ pub(crate) fn spawn_cameras(
             fov: vfov,
             ..default()
         }),
-        // 环境光贴图：房间的真实光照信息（漫反射 + 柔和镜面），
-        // 让牌面、木框、台呢之间开始"互相照亮"，而不是靠一盏聚光烘出来
-        EnvironmentMapLight {
-            diffuse_map: env.diffuse,
-            specular_map: env.specular,
-            intensity: env_f32("MJ3D_IBL", 220.0),
-            ..default()
-        },
         // SSAO 要求 MSAA 关掉，锯齿交给 FXAA（牌边是长直线，够用）
         Msaa::Off,
         initial_transform,
@@ -71,8 +63,22 @@ pub(crate) fn spawn_cameras(
         // 0.18 m 约等于真人的两耳间距，桌面大小也匹配。
         SpatialListener::new(0.18),
     ));
+    // OHOS lite: drop the IBL env map entirely (saves shader work); menu
+    // lighting is darker without it, see host defaults.
+    if std::env::var("MJ3D_NO_IBL").is_err() {
+        // 环境光贴图：房间的真实光照信息（漫反射 + 柔和镜面），
+        // 让牌面、木框、台呢之间开始"互相照亮"，而不是靠一盏聚光烘出来
+        camera_entity.insert(EnvironmentMapLight {
+            diffuse_map: env.diffuse,
+            specular_map: env.specular,
+            intensity: env_f32("MJ3D_IBL", 220.0),
+            ..default()
+        });
+    }
     // AcesFitted 会把正对灯光的牌面顶到纯白；TonyMcMapface 的高光过渡柔和得多
-    {
+    if std::env::var("MJ3D_NO_TONEMAP").is_ok() {
+        camera_entity.insert(Tonemapping::None);
+    } else {
         camera_entity.insert(Tonemapping::TonyMcMapface);
     }
     // **主相机不再常驻 HDR/辉光**：手牌层相机（order 1，往同一个窗口叠加）跟
@@ -95,7 +101,7 @@ pub(crate) fn spawn_cameras(
             length: env_f32("MJ3D_CONTACT_LEN", 0.06),
         });
     }
-    {
+    if std::env::var("MJ3D_NO_FXAA").is_err() {
         camera_entity.insert(bevy::anti_alias::fxaa::Fxaa::default());
     }
     // 电影镜头模式（`MJ3D_CINE=1`）：HDR + 景深 + 运动模糊，三样一起开。
@@ -182,17 +188,19 @@ pub fn spawn_hand_camera(
                 brightness: env_f32("MJ3D_HAND_AMBIENT", 25.0),
                 ..default()
             },
-            // 跟主相机同一份 IBL：手牌的清漆/塑料感全靠它（没有环境反射，
-            // 受光的牌面也只是一块均匀的哑光板）
-            EnvironmentMapLight {
-                diffuse_map: env.diffuse.clone(),
-                specular_map: env.specular.clone(),
-                intensity: env_f32("MJ3D_HAND_IBL", 260.0),
-                ..default()
-            },
             HandCamera,
         ))
         .id();
+    if std::env::var("MJ3D_NO_IBL").is_err() {
+        // 跟主相机同一份 IBL：手牌的清漆/塑料感全靠它（没有环境反射，
+        // 受光的牌面也只是一块均匀的哑光板）
+        commands.entity(hand_camera).insert(EnvironmentMapLight {
+            diffuse_map: env.diffuse.clone(),
+            specular_map: env.specular.clone(),
+            intensity: env_f32("MJ3D_HAND_IBL", 260.0),
+            ..default()
+        });
+    }
     bevy::log::info!("建手牌层相机 {hand_camera:?}");
     commands.insert_resource(HandCameraEntity(hand_camera));
 }
