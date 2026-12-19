@@ -140,13 +140,12 @@ struct Index {
           type: XComponentType.SURFACE,
           libraryname: 'paidazi_ohos'
         })
-          // Render at half resolution and let ArkUI scale the surface back up:
-          // the full 2880x1920 surface is fill-rate bound on the Maleoon GPU
-          // (6-8 fps); 1440x960 reaches ~12 fps. Going down to 960x640 does not
-          // help further (CPU-bound), so keep the sharper 1440x960.
-          .width('50%')
-          .height('50%')
-          .scale({ x: 2, y: 2 })
+          // Render at one third resolution (960x640) and let ArkUI scale the
+          // surface back up to 2880x1920: the GPU is fill-rate bound here.
+          // 1440x960 measured 13-14 fps in play, 960x640 measures ~25 fps.
+          .width('33.33%')
+          .height('33.33%')
+          .scale({ x: 3, y: 3 })
           .focusable(true)
           .focusOnTouch(true)
           .onLoad(() => {

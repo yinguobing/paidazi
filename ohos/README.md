@@ -234,3 +234,17 @@ winit 侧映射成 `WindowEvent::CursorLeft`，Bevy 清空光标位置，悬停�
 - 平板实测日志：`OHAudio renderer started: 48000 Hz stereo f32`、
   `OHAudio first callback: 8916 samples per block`；进入牌局后系统日志出现
   `slient ... change to not slient`，用户确认能听到声音（环境声/牌声）。
+
+## 帧率修正（2026-12-19 晚）：窗口帧率与 33% 分辨率
+
+- 发现 `FpsMeter::steady_fps` 之前是"启动以来累计平均"，切场景后打印的数字被前段
+  快帧抬高；已改 `fps_log`：每次打印后清零，下一行是最近 60 帧的真实窗口帧率。
+- 窗口帧率复测（1440×960 表面）：主菜单 **23 fps**、牌局 **13–14 fps**。
+  之前记录的 20–23 fps 是累计平均，偏高。CPU 预处理/clustering、SSAO/接触阴影/
+  全景/景深、lite tiles 等改动的收益在窗口帧率下大多不明显。
+- 真正的杠杆是渲染分辨率：ArkTS 把 XComponent 缩到 **33.33%（960×640）**再
+  `scale(3)` 上采样到 2880×1920 后，主菜单 **~33 fps**、牌局 **~25 fps**。
+- lite tiles（合并牌身、跳过背面牌面）实测无收益且改变牌外观，已撤回；
+  四个效果开关（SSAO/接触阴影/全景/菜单景深）保留为 OHOS 默认。
+- 注意：`sync_ui_scale` 下限是 0.75，960×640 时界面物理尺寸变为 1.5 倍，
+  主菜单「开局」中心约在屏幕 (1438, 1052)（之前 1440×960 是 (1440, 1162)）。

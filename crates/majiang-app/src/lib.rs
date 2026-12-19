@@ -947,7 +947,7 @@ fn measure_fps(time: Res<Time>, mut meter: ResMut<FpsMeter>) {
 }
 
 fn fps_log(
-    meter: Res<FpsMeter>,
+    mut meter: ResMut<FpsMeter>,
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     mut starving: Local<bool>,
 ) {
@@ -962,6 +962,9 @@ fn fps_log(
             w.map(|w| w.visible),
             w.map(|w| (w.width(), w.height()))
         );
+        // 每次打印后清零，下一行就是最近 60 帧的窗口帧率，而不是启动以来的累计平均。
+        meter.steady_frames = 0;
+        meter.steady_time = 0.0;
     }
     // 帧率远低于上限 = 合成器根本没在给我们帧回调（2026-11-17 踩过一次：
     // Wayland 下 `wl_callback.done` 只来 ~5 次/秒，整个游戏被压到 7 fps）。

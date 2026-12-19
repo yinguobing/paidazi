@@ -19,10 +19,9 @@ pub fn start() {
 }
 
 fn run() {
-    // OHOS tablet visual defaults: these four effects are expensive on the
-    // Maleoon GPU/driver and their 3D changes are subtle (menu DOF/bloom,
-    // SSAO, contact shadows, panorama). Disabling them takes the play scene
-    // from ~16-17 fps to ~20-23 fps and the menu from ~17-21 to ~24 fps.
+    // OHOS tablet visual defaults: SSAO, contact shadows, panorama and the
+    // menu DOF/bloom are expensive on this GPU and visually minor on a small
+    // screen. The surface is rendered at 960x640 and upscaled by ArkUI.
     unsafe {
         for k in [
             "MJ3D_NO_SSAO",
