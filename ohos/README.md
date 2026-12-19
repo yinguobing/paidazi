@@ -193,3 +193,22 @@ Bevy 的 `GpuPreprocessingSupport` 仍报告支持 GPU 预处理（见
 - `third_party/bevy_pbr/src/cluster/mod.rs`：OHOS 强制 CPU clustering。
 - 实测（1440×960，`MJ3D_FPS=1` 临时打开）：主菜单 12–13 → **~17–21 fps**，
   牌局 12–13 → **~16–17 fps**；主菜单与牌局截图确认画面与之前一致。
+
+## 性能剖析 2（1440×960，CPU 预处理/clustering 之后）
+
+- 对照：`MJ3D_SCENE=faces`（34 张牌面墙，无桌子/房间/UI）能跑到 **58 fps**
+  （CPU 仍 ~200%），而主菜单/牌局只有 16–21 fps。说明 Bevy/wgpu 基本盘不慢，
+  开销随场景/系统规模增长，不是固定驱动开销。
+- 960×640 与 1440×960 的牌局帧率一样（16–17），仍不是分辨率瓶颈。
+- `MJ3D_NO_HAND`、`MJ3D_NO_PROPS`、`MJ3D_NO_CHIPS` 均无明显收益。
+- 关闭 SSAO / 接触阴影 / 全景 / 菜单景深辉光（`MJ3D_NO_SSAO`、`MJ3D_NO_CONTACT`、
+  `MJ3D_NO_PANO`、`MJ3D_NO_DOF`）后：主菜单 ~24 fps、牌局 ~20–23 fps，
+  截图对比画面差别很小。这四项现作为 OHOS 默认在宿主 `engine.rs` 里设好。
+- 重新用带符号的 unstripped 构建 + hiperf 采样：CPU clustering
+  （`extract_clusters_for_cpu_clustering`/`prepare_clusters_for_cpu_clustering`/
+  `assign_objects_to_clusters`，合计 ~7–9%）、`Frustum::intersects_obb`、
+  wgpu 资源跟踪、taffy 布局等分散出现，最高单项是 musl futex 等待（~13%），
+  没有单一大热点。把 GPU clustering 重新打开也没提升（菜单 16–17 fps），仍用
+  CPU clustering。
+- 再次提醒 profiling 需要：`CARGO_PROFILE_RELEASE_STRIP=false` 构建 +
+  `entry/build-profile.json5` 里 `nativeLib.debugSymbol.strip=false`，跑完撤掉。
