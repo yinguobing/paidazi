@@ -151,6 +151,7 @@ pub fn run() {
             // 直接 SIGSEGV。同步编译就是"要编就当面编"，退出时不会有残留线程。
             // 启动阶段本来就扣在加载界面后面，这点停顿看不见。
             .set(render_plugin())
+            .set(pbr_plugin())
             // 各向异性过滤：地面是**掠射角**看过去的（俯角 30~50°、铺 4 m 一张贴图），
             // 各向同性三线性会一路降到最粗的 mip，砖缝被平均成一整块纯色 ——
             // 玩家看到的就是"一块灰背景"，完全看不出是青砖地。16× 是本机
@@ -701,6 +702,22 @@ fn render_plugin() -> RenderPlugin {
             synchronous_pipeline_compilation: true,
             ..default()
         }
+    }
+}
+
+/// PBR plugin configuration: OHOS skips GPU mesh preprocessing (per-frame
+/// bind-group/buffer creation in the Maleoon driver is too expensive on CPU).
+fn pbr_plugin() -> bevy::pbr::PbrPlugin {
+    #[cfg(target_env = "ohos")]
+    {
+        bevy::pbr::PbrPlugin {
+            use_gpu_instance_buffer_builder: false,
+            ..default()
+        }
+    }
+    #[cfg(not(target_env = "ohos"))]
+    {
+        bevy::pbr::PbrPlugin::default()
     }
 }
 

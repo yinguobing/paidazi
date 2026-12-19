@@ -163,3 +163,19 @@ cd ../ && ./deploy-run.sh       # 打包、签名、安装、启动，打印日�
     试着减少每帧的渲染 pass/command encoder 轮次（例如对比一个只挂
     `DefaultPlugins` + 空场景的 Bevy 应用与游戏在平板上每帧的 submit 次数），
     或研究 Maleoon 驱动上 wgpu 的 command pool 回收/呈现路径。
+
+## 性能优化 1：OHOS 关闭 GPU clustering / GPU 预处理（2026-12-19）
+
+hiperf 采样里 Compute Task Pool 的主要热点是：
+`prepare_preprocess_bind_groups`（每帧 `create_bin_unpacking_bind_group`）和
+`prepare_clusters_for_gpu_clustering`（每帧 `create_buffer_with_data` 写
+cluster storage buffer）—— 在 Maleoon 驱动上 CPU 侧创建 buffer/bind group 很贵。
+
+改动：
+- `third_party/bevy_pbr/src/cluster/mod.rs`：`gpu_clustering_supported` 在
+  `target_env = "ohos"` 下为 false，走 Bevy 自带的 CPU clustering 回退；
+- `majiang-app` 的 `DefaultPlugins` 在 OHOS 上 `.set(PbrPlugin { use_gpu_instance_buffer_builder: false, .. })`。
+
+实测（1440×960，`MJ3D_FPS=1` 临时打开）：
+- 主菜单 12–13 fps → **22–28 fps**；
+- 牌局 12–13 fps → **20–22 fps**（开局、发牌、AI 行动正常）。
