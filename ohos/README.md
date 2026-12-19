@@ -283,3 +283,23 @@ winit 侧映射成 `WindowEvent::CursorLeft`，Bevy 清空光标位置，悬停�
 恢复 FXAA（`MJ3D_NO_FXAA` 不再默认设置）：牌局窗口帧率从 ~26 降到 **~24 fps**
 （约 -2），但边缘明显平滑；分辨率保持 33% 不再降。`MJ3D_NO_FXAA` 开关仍保留，
 以后需要换帧率时可用。
+
+## 手机测试：nova Flip（2026-12-19）
+
+- 设备：HUAWEI nova Flip（PSD-AL00），OpenHarmony 7.0.0.111，API 26，屏幕 2690×1136（内屏横屏）。
+  GPU 为 **Mali-G610**（驱动 v1.r54p2），和平板的 Maleoon 910 不同。
+- 适配：`module.json5` 的 `deviceTypes` 加 `"phone"`；EntryAbility 加 `"orientation": "landscape"`
+  （游戏横屏）。同一签名/profile 可直接装到手机。
+- 首次运行在 `wgpu-hal/src/vulkan/descriptor.rs:208` 直接 panic：
+  `unreachable!()`（vkAllocateDescriptorSets 返回 `VK_ERROR_OUT_OF_POOL_MEMORY` /
+  `VK_ERROR_FRAGMENTED_POOL`，Mali 驱动的已知问题）。已把上游 wgpu PR #10264
+  （Recover from VK_ERROR_FRAGMENTED_POOL / VK_ERROR_OUT_OF_POOL_MEMORY，
+  https://github.com/gfx-rs/wgpu/pull/10264）的补丁回移到 vendored wgpu-hal 30.0.2：
+  Pool 增加 `fragmented` 标记，失败时 reset 空闲池或退休该池、换下一个池重试。
+  补丁后手机正常进主菜单、开局、打牌、声音正常。
+- 帧率（窗口帧率，33% surface = 896×378）：主菜单 ~36–40 fps、牌局 ~27–28 fps
+  （平板 Maleoon 910 同配置：菜单 ~33、牌局 ~24）。手机像素更少但 GPU 更弱，
+  持续性能还要再打几局观察温控。
+- 截图：`screenshots/phone-menu.jpg`、`screenshots/phone-play.jpg`。
+- 说明：mobile 的界面缩放沿用 0.75 下限，手机上菜单/牌局可用；合上翻盖的外屏
+  小屏模式未测试。
