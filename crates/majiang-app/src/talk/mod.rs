@@ -292,6 +292,10 @@ impl Speech {
             .unwrap_or_default();
         let llm_key = key();
         let tts_key = dashscope_key();
+        // HarmonyOS first cut: keep the AI talk channel off.
+        if cfg!(target_env = "ohos") {
+            mode = Mode::Off;
+        }
         if mode == Mode::Live && (llm_key.is_none() || tts_key.is_none()) {
             let missing = [
                 (

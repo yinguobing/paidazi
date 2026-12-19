@@ -111,3 +111,14 @@ codegen-units = 16
 inherits = "release"
 lto = "thin"
 codegen-units = 1
+
+# HarmonyOS port: the winit shim + Bevy window backend, the OHOS Vulkan surface
+# in wgpu-hal 30, and the lean PBR lighting that keeps Maleoon's shader
+# compiler alive. See ohos/README.md.
+[patch.crates-io]
+bevy_winit = { path = "third_party/bevy_winit" }
+accesskit_winit = { path = "third_party/accesskit_winit" }
+wgpu-hal = { path = "third_party/wgpu-hal" }
+bevy_pbr = { path = "third_party/bevy_pbr" }
+bevy_audio = { path = "third_party/bevy_audio" }
+bevy_macro_utils = { path = "third_party/bevy_macro_utils" }

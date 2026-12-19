@@ -62,6 +62,10 @@ pub const STEPS: [Step; 3] = [
 
 /// 进主菜单那一刻调用：没做过引导就弹出来。
 pub fn maybe_begin(mut entry: ResMut<Onboarding>) {
+    // First HarmonyOS cut: no egui panel / text input, so skip onboarding.
+    if cfg!(target_env = "ohos") {
+        return;
+    }
     if entry.active || crate::settings::onboarded() {
         return;
     }

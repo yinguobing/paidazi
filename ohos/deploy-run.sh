@@ -7,6 +7,8 @@ OUT="${1:-/tmp/hilog-paidazi-latest.txt}"
 BIN=/home/robin/harmonyos/command-line-tools/sdk/default/openharmony/native/llvm/bin
 HDC=/home/robin/harmonyos/command-line-tools/sdk/default/openharmony/toolchains/hdc
 cp rust/target/aarch64-unknown-linux-ohos/release/libpaidazi_ohos.so entry/libs/arm64-v8a/libpaidazi_ohos.so
+mkdir -p entry/src/main/resources/rawfile/assets
+rsync -a --delete ../assets/ entry/src/main/resources/rawfile/assets/
 DEVECO_SDK_HOME=/home/robin/harmonyos/command-line-tools/sdk \
   /home/robin/harmonyos/command-line-tools/bin/hvigorw assembleHap \
   --mode module -p product=default -p module=entry@default -p buildMode=debug --no-daemon > /tmp/paidazi-hap.log 2>&1

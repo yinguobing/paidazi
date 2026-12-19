@@ -25,10 +25,12 @@ pub mod devhooks;
 pub mod dice_scene;
 pub mod display;
 pub mod driver;
+#[cfg(not(target_env = "ohos"))]
 pub mod egui_panels;
 pub mod face_offsets;
 pub mod flow;
 pub mod hint;
+#[cfg(not(target_env = "ohos"))]
 mod icon;
 pub mod input;
 pub mod layout;
@@ -60,6 +62,7 @@ pub mod timeline;
 pub mod tuning;
 pub mod ui;
 pub mod video;
+#[cfg_attr(target_env = "ohos", path = "voice_in_stub.rs")]
 pub mod voice_in;
 
 /// 资源目录。开发时指向仓库里的 `assets/`，打包后留给 M8 处理。
@@ -71,6 +74,10 @@ pub mod voice_in;
 fn asset_root() -> String {
     if let Some(p) = &tuning::tuning().assets {
         return p.clone();
+    }
+    #[cfg(target_env = "ohos")]
+    {
+        return answer(crate::paths::files_dir().join("assets"));
     }
     // 1) 可执行文件旁边（打包后的样子：dist/paidazi/{majiang-app, assets/}）
     if let Some(beside) = std::env::current_exe()
@@ -143,10 +150,7 @@ pub fn run() {
             // （libnvidia-glvkspirv）里跑，退出时驱动 dlclose 那个库、线程还在里面，
             // 直接 SIGSEGV。同步编译就是"要编就当面编"，退出时不会有残留线程。
             // 启动阶段本来就扣在加载界面后面，这点停顿看不见。
-            .set(RenderPlugin {
-                synchronous_pipeline_compilation: true,
-                ..default()
-            })
+            .set(render_plugin())
             // 各向异性过滤：地面是**掠射角**看过去的（俯角 30~50°、铺 4 m 一张贴图），
             // 各向同性三线性会一路降到最粗的 mip，砖缝被平均成一整块纯色 ——
             // 玩家看到的就是"一块灰背景"，完全看不出是青砖地。16× 是本机
@@ -312,9 +316,8 @@ pub fn run() {
     )
     // 三步引导 + 改名字：两张"要打字"的界面都交给 egui 画（见 `egui_panels`）。
     // 自己用 Bevy UI 画的那版在这台机器上收不到 IME 事件，中文名打不进去。
-    .add_plugins(bevy_egui::EguiPlugin::default())
+    .add_harmony_egui_plugin()
     .init_resource::<onboard::Onboarding>()
-    .init_resource::<egui_panels::PanelArt>()
     .add_systems(Startup, init_player_name)
     .add_systems(OnEnter(AppState::Menu), onboard::maybe_begin)
     // 兜底：真进了牌局就把没收尾的引导收掉（P1-12）
@@ -324,12 +327,7 @@ pub fn run() {
     )
     // egui 的界面要挂在它自己的 pass 里（挂在 Update 里那个 schedule 不会被初始化，
     // 报 "schedule EguiPrimaryContextPass was not found"）
-    .add_systems(
-        bevy_egui::EguiPrimaryContextPass,
-        (egui_panels::setup_fonts, egui_panels::onboarding_ui)
-            .chain()
-            .run_if(in_state(AppState::Menu)),
-    )
+    .add_harmony_egui_systems()
     // 加载界面：空中翻滚的牌 + 黑场淡入淡出
     .add_systems(Update, (loading::animate_tile, loading::apply_fade))
     // 按键脚本：验收时替玩家按键。它要**跨状态**跑（菜单里验"方向键会不会偷动镜头"，
@@ -636,7 +634,9 @@ pub fn run() {
             .before(debug_layout::hotkeys)
             .before(settle::sync_settle),
     );
-    app.add_systems(Update, (seq_shot, icon::set_window_icon));
+    app.add_systems(Update, seq_shot);
+    #[cfg(not(target_env = "ohos"))]
+    app.add_systems(Update, icon::set_window_icon);
     if let Some(pipe) = video::FramePipe::from_env() {
         app.insert_resource(pipe);
         app.add_systems(Update, (video::request_frames, video::exit_when_done));
@@ -679,6 +679,63 @@ pub fn run() {
     }
 
     app.run();
+}
+
+/// Window/render configuration for the platform.
+fn render_plugin() -> RenderPlugin {
+    #[cfg(target_env = "ohos")]
+    {
+        use bevy::render::settings::{Backends, RenderCreation, WgpuSettings};
+        RenderPlugin {
+            render_creation: RenderCreation::Automatic(Box::new(WgpuSettings {
+                backends: Some(Backends::VULKAN),
+                ..default()
+            })),
+            synchronous_pipeline_compilation: true,
+            ..default()
+        }
+    }
+    #[cfg(not(target_env = "ohos"))]
+    {
+        RenderPlugin {
+            synchronous_pipeline_compilation: true,
+            ..default()
+        }
+    }
+}
+
+/// egui is desktop-only for now (the HarmonyOS build has no soft keyboard path).
+trait HarmonyPlatform {
+    fn add_harmony_egui_plugin(&mut self) -> &mut Self;
+    fn add_harmony_egui_systems(&mut self) -> &mut Self;
+}
+
+impl HarmonyPlatform for App {
+    #[cfg(not(target_env = "ohos"))]
+    fn add_harmony_egui_plugin(&mut self) -> &mut Self {
+        self.add_plugins(bevy_egui::EguiPlugin::default())
+            .init_resource::<egui_panels::PanelArt>()
+    }
+
+    #[cfg(target_env = "ohos")]
+    fn add_harmony_egui_plugin(&mut self) -> &mut Self {
+        self
+    }
+
+    #[cfg(not(target_env = "ohos"))]
+    fn add_harmony_egui_systems(&mut self) -> &mut Self {
+        self.add_systems(
+            bevy_egui::EguiPrimaryContextPass,
+            (egui_panels::setup_fonts, egui_panels::onboarding_ui)
+                .chain()
+                .run_if(in_state(AppState::Menu)),
+        )
+    }
+
+    #[cfg(target_env = "ohos")]
+    fn add_harmony_egui_systems(&mut self) -> &mut Self {
+        self
+    }
 }
 
 /// 做到哪一步了：**加载 → 主菜单 → 牌局**。

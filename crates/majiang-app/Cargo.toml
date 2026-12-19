@@ -15,13 +15,6 @@ path = "src/main.rs"
 [dependencies]
 majiang-core = { workspace = true }
 majiang-ai = { path = "../majiang-ai" }
-majiang-talk = { workspace = true }
-# 录音（按住 V 说话）。版本跟 rodio 带的那份一致，不新增依赖树
-cpal = "0.17"
-bevy = { workspace = true }
-# 窗口图标：Bevy 0.20 的 `Window` 没有 icon 字段，得自己去 winit 的窗口上设。
-# 版本跟 bevy_winit 依赖的一致（Cargo 会合并成同一份）。
-winit = "0.30"
 # 脚本镜头（`cine.rs`）的关键帧文件要 derive，所以连 serde 一起挂上
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -31,7 +24,58 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg"]
 qrcode = { version = "0.14", default-features = false }
 # 在海报上写"牌搭子"：直接拿游戏自己的字体光栅化，不引系统字体
 ab_glyph = "0.2"
+
+[target.'cfg(not(target_env = "ohos"))'.dependencies]
+majiang-talk = { workspace = true }
+# 录音（按住 V 说话）。版本跟 rodio 带的那份一致，不新增依赖树
+cpal = "0.17"
+bevy = { workspace = true }
+# 窗口图标：Bevy 0.20 的 `Window` 没有 icon 字段，得自己去 winit 的窗口上设。
+# 版本跟 bevy_winit 依赖的一致（Cargo 会合并成同一份）。
+winit = "0.30"
 bevy_egui = "0.43"
+
+# HarmonyOS 平板：没有 X11/Wayland/系统剪贴板/egui 软键盘；bevy_audio 由
+# third_party/bevy_audio 替换成无输出的占位实现（OHAudio 之后接），其余特性保持
+# 与桌面一致，避免渲染与玩法代码走不同分支。
+[target.'cfg(target_env = "ohos")'.dependencies]
+majiang-talk = { workspace = true }
+bevy = { version = "0.20", default-features = false, features = [
+    "bevy_asset",
+    "bevy_log",
+    "bevy_state",
+    "async_executor",
+    "multi_threaded",
+    "std",
+    "bevy_winit",
+    "bevy_window",
+    "bevy_input_focus",
+    "bevy_render",
+    "bevy_camera",
+    "bevy_core_pipeline",
+    "bevy_pbr",
+    "bevy_light",
+    "bevy_anti_alias",
+    "bevy_image",
+    "bevy_mesh",
+    "bevy_shader",
+    "bevy_material",
+    "bevy_color",
+    "bevy_post_process",
+    "ktx2",
+    "zstd_rust",
+    "tonemapping_luts",
+    "bevy_ui",
+    "bevy_ui_render",
+    "bevy_text",
+    "default_font",
+    "complex_script_segmentation",
+    "bevy_audio",
+    "vorbis",
+    "wav",
+    "png",
+    "jpeg",
+] }
 
 # Windows 的 exe 图标要在编译期嵌进资源段（见 build.rs）
 [target.'cfg(windows)'.build-dependencies]

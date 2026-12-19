@@ -1050,6 +1050,10 @@ impl MenuSettings {
 
     /// 牌搭子说话当前档：设置文件优先，其次 `MJ3D_TALK`，再不行「联网」。
     pub fn talk(&self) -> majiang_talk::Mode {
+        // HarmonyOS first cut: no networked AI talk / voice.
+        if cfg!(target_env = "ohos") {
+            return majiang_talk::Mode::Off;
+        }
         self.inner
             .talk
             .or_else(|| majiang_talk::Mode::parse(&crate::tuning::env_string("MJ3D_TALK")))

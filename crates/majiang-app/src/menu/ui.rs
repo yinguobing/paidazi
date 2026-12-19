@@ -254,7 +254,11 @@ pub fn menu_input(
         // 只在"还没名字"时才问：三步引导里已经填过的话，这里直接开。
         let fresh_start =
             matches!(act, MenuAct::NewGame) || (matches!(act, MenuAct::Start) && !has_session);
-        if fresh_start && crate::settings::player_name().is_none() {
+        // HarmonyOS first cut: no egui name panel, so never stop here.
+        if !cfg!(target_env = "ohos")
+            && fresh_start
+            && crate::settings::player_name().is_none()
+        {
             if let Some(o) = onboarding.as_mut() {
                 o.begin_name(Some(act));
             }

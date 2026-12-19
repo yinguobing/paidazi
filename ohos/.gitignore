@@ -19,3 +19,4 @@
 *.hap
 
 /rust/target
+/entry/src/main/resources/rawfile

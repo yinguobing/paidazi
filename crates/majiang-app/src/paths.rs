@@ -109,7 +109,7 @@ pub fn config() -> Option<PathBuf> {
         .map(app_dir)
 }
 
-#[cfg(not(windows))]
+#[cfg(all(not(windows), not(target_env = "ohos")))]
 pub fn config() -> Option<PathBuf> {
     #[cfg(test)]
     if let Some(dir) = test_config() {
@@ -128,9 +128,25 @@ pub fn data() -> Option<PathBuf> {
         .map(app_dir)
 }
 
-#[cfg(not(windows))]
+#[cfg(all(not(windows), not(target_env = "ohos")))]
 pub fn data() -> Option<PathBuf> {
     resolve("XDG_DATA_HOME", ".local/share").map(app_dir)
+}
+
+/// HarmonyOS: the app's private files directory (context.filesDir).
+#[cfg(target_env = "ohos")]
+pub fn files_dir() -> PathBuf {
+    PathBuf::from("/data/storage/el2/base/haps/entry/files")
+}
+
+#[cfg(target_env = "ohos")]
+pub fn config() -> Option<PathBuf> {
+    Some(files_dir())
+}
+
+#[cfg(target_env = "ohos")]
+pub fn data() -> Option<PathBuf> {
+    Some(files_dir().join("data"))
 }
 
 /// 家目录。Windows 用 `USERPROFILE`：Git Bash / MSYS 之类会塞一个 `/c/Users/...` 风格的

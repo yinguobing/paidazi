@@ -82,6 +82,19 @@ pub struct Start {
 ///
 /// 优先级：`MJ3D_WINDOW`（录屏要钉死比例）> 设置文件 > 按屏幕算。
 /// 全屏是设置文件 > `MJ3D_FULLSCREEN`。
+#[cfg(target_env = "ohos")]
+pub fn begin() -> Start {
+    // The XComponent surface is the whole screen; ArkUI owns the window.
+    FULLSCREEN.store(true, Ordering::Relaxed);
+    Start {
+        size: None,
+        pos: None,
+        auto_fit: false,
+        persist: false,
+    }
+}
+
+#[cfg(not(target_env = "ohos"))]
 pub fn begin() -> Start {
     let prefs = crate::settings::load();
     let t = crate::tuning::tuning();

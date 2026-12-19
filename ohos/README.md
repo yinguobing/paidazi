@@ -85,3 +85,41 @@ cd ../ && ./deploy-run.sh       # 打包、签名、安装、启动，打印日�
 `ohos/deploy-run.sh`：strip/copy `.so` → `hvigorw assembleHap` → `hdc install -r`
 → 唤醒/启动 → 流式抓 hilog 并过滤 `PaidaziNative`。截图用
 `hdc shell snapshot_display -f /data/local/tmp/x.jpeg` 再 `hdc file recv`。
+
+## 接上正式游戏（2026-12-19 下午）
+
+- `majiang-app` 现已编进 `paidazi-ohos` 并直接调用 `majiang_app::run()`。平板上的
+  已验证路径：资产首次解压（`ohos/entry/src/main/resources/rawfile/assets` →
+  `filesDir/assets`，ArkTS 逐文件读 rawfile）→ 加载 221 件素材 → 主菜单 →
+  点「开局」→ 建手牌层相机、洗牌、发牌 → 点手牌打出 → 三家 AI 继续行动。
+- 截图：`screenshots/main-menu.jpg`、`screenshots/table-play.jpg`。
+- 全屏：ArkTS 侧 `setWindowLayoutFullScreen(true)` + `setWindowSystemBarEnable([])`
+  + `setWindowKeepScreenOn(true)`；窗口面 2880×1920。
+- `crates/majiang-app` 的平台差异：
+  - `bevy` 用 target-specific 依赖：OHOS 去掉 x11/wayland/system_clipboard；
+    `tracing` 日志由宿主 `tracing_subscriber` 接管（Bevy `LogPlugin` 会报一句
+    “already set”，无碍）；
+  - **bevy_macro_utils 已 vendor 并修改**：derive 宏查找 `bevy` 只在 `[dependencies]`
+    里找，target-specific 表里找不到就生成 `::bevy_ecs` 路径导致编译器找不到；
+    补丁让它也扫描 `[target.*.dependencies]`；
+  - OHOS 去掉 `bevy_egui` / `cpal` / 直接 `winit`：引导名字面板跳过
+    （`onboard::maybe_begin` 和 `menu_input` 里的 `begin_name` 门都跳过），
+    `voice_in` 换成 `voice_in_stub.rs`（`Recorder` 永远 `ready=false`）；
+  - `talk` 强制 `Mode::Off`（菜单读数与 `Speech::new` 都强制），但 `majiang-talk`
+    依赖仍编译进去（ureq/rustls/ring 在 OHOS 目标上能编过）；
+  - `bevy_audio` vendor 后 OHOS 目标不启用 rodio 的 `playback`（不拉 cpal），
+    `AudioOutput` 为空、`audio_output_available` 恒 false —— **当前无声音**，
+    OHAudio 渲染器后续接；
+  - `paths.rs` 的 config/data 指向 `/data/storage/el2/base/haps/entry/files`；
+    `asset_root()` 指向其中的 `assets/`；`display::begin()` 在 OHOS 恒全屏、
+    不自动 fit 窗口；
+  - `render_plugin()` 在 OHOS 固定 `Backends::VULKAN` + 同步管线编译。
+- 精简 PBR 灯光漏了 `view.exposure` 会把牌桌整体曝白（第一次进牌局就是全白）；
+  已在 `lean_apply_pbr_lighting` 里按原函数补上 exposure 与 emissive 缩放，
+  并把 `diffuse_occlusion` 传给 ambient。
+- 触摸坐标：surface 像素与 Bevy 逻辑像素在 scale_factor=1 下一致；菜单命中框
+  实测 `Start 中心 (1440, 1162) 大小 630×69`，`uitest uiInput click 1440 1162`
+  能命中。
+- 已知待办：无声音（OHAudio 输出）、无 AI 说话、无软键盘/改名引导、
+  `AppExit` 未回传 ArkUI（退出应用后停在空 XComponent）、帧率/发热待测
+  （启动时首帧 shader 编译慢，菜单进入牌局有约 1–2 秒停顿）。

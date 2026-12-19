@@ -189,8 +189,13 @@ fn lean_apply_pbr_lighting(pbr_input: pbr_types::PbrInput) -> vec4<f32> {
         li.diffuse_color,
         functions::calculate_F0(base_color.rgb, metallic, pbr_input.material.reflectance),
         perceptual_roughness,
-        vec3<f32>(1.0),
+        pbr_input.diffuse_occlusion,
     );
-    color += pbr_input.material.emissive.rgb * base_color.a;
+    // The stock function folds exposure into the final color and scales
+    // emission by it too; without this the scene is blown out.
+    color *= view_bindings::view.exposure;
+    var emissive_light = pbr_input.material.emissive.rgb * base_color.a;
+    emissive_light *= mix(1.0, view_bindings::view.exposure, pbr_input.material.emissive.a);
+    color += emissive_light;
     return vec4<f32>(color, base_color.a);
 }
