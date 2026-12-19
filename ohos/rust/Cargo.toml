@@ -9,6 +9,7 @@ bevy_winit = { path = "../../third_party/bevy_winit" }
 accesskit_winit = { path = "../../third_party/accesskit_winit" }
 wgpu-hal = { path = "../../third_party/wgpu-hal" }
 bevy_pbr = { path = "../../third_party/bevy_pbr" }
+bevy_render = { path = "../../third_party/bevy_render" }
 bevy_audio = { path = "../../third_party/bevy_audio" }
 bevy_macro_utils = { path = "../../third_party/bevy_macro_utils" }
 

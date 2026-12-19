@@ -179,3 +179,17 @@ cluster storage buffer），于是尝试关掉这两项：
 
 结论：这两项改动都不能用。教训是优化后必须同时截图确认画面，不能只看 FPS 日志。
 当前基线仍是：2880×1920 约 6–8 fps、1440×960 约 12–13 fps，画面正常。
+
+## 性能优化（有效）：OHOS 走 Bevy 的 CPU 预处理 / CPU clustering
+
+上次 `PbrPlugin { use_gpu_instance_buffer_builder: false }` 会把 3D 画黑，是因为
+Bevy 的 `GpuPreprocessingSupport` 仍报告支持 GPU 预处理（见
+`bevy_render/src/batching/gpu_preprocessing.rs`）。正确做法是 vendor `bevy_render`
+并在 OHOS 上把 `GpuPreprocessingMode` 强制为 `None`，让 Bevy 完整走 CPU 预处理路径；
+同时 `bevy_pbr` 在 OHOS 上回退到 CPU clustering。两处都要截图验证画面：
+
+- 新增 `third_party/bevy_render`（0.20.1），`from_world` 里 `|| cfg!(target_env = "ohos")`
+  时返回 `GpuPreprocessingMode::None`；根与 `ohos/rust` 的 `[patch.crates-io]` 都加上。
+- `third_party/bevy_pbr/src/cluster/mod.rs`：OHOS 强制 CPU clustering。
+- 实测（1440×960，`MJ3D_FPS=1` 临时打开）：主菜单 12–13 → **~17–21 fps**，
+  牌局 12–13 → **~16–17 fps**；主菜单与牌局截图确认画面与之前一致。

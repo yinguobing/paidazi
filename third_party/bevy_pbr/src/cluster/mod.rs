@@ -76,7 +76,11 @@ pub(crate) fn make_global_cluster_settings(world: &World) -> GlobalClusterSettin
     // See <https://github.com/bevyengine/bevy/issues/23208> for Android issues
     //
     // GPU clustering doesn't work properly on iOS simulator. See https://github.com/bevyengine/bevy/issues/23428
-    let gpu_clustering_supported = !(cfg!(target_os = "android") || cfg!(target_abi = "sim"))
+    // HarmonyOS: GPU clustering allocates storage buffers every frame in the
+    // driver, which is expensive on CPU. CPU clustering avoids that and works.
+    let gpu_clustering_supported = !(cfg!(target_os = "android")
+        || cfg!(target_abi = "sim")
+        || cfg!(target_env = "ohos"))
         && adapter
             .get_downlevel_capabilities()
             .flags
