@@ -8,6 +8,7 @@ resolver = "3"
 bevy_winit = { path = "../../third_party/bevy_winit" }
 accesskit_winit = { path = "../../third_party/accesskit_winit" }
 wgpu-hal = { path = "../../third_party/wgpu-hal" }
+bevy_pbr = { path = "../../third_party/bevy_pbr" }
 
 [profile.release]
 strip = true

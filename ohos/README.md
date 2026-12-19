@@ -55,11 +55,14 @@ cd ../ && ./deploy-run.sh       # 打包、签名、安装、启动，打印日�
    `pbr_input_from_standard_material`、`lighting::{directional_light, point_light,
    spot_light}`、`ambient_light`、`main_pass_post_lighting_processing` 单独使用都能编译；
    完整 `apply_pbr_lighting` 会崩（疑似阴影采样/环境贴图/rect light 或组合复杂度）。
-   PoC 用 `LiteMaterial` 复用 StandardMaterial 的 bind group 与 specialization，
-   自己写了一个不含阴影的精简 PBR 灯光 shader（在 `engine.rs` 的 `LITE_SHADER`），
-   结果稳定运行。**下一步正式接 majiang-app 时，需要 vendor `bevy_pbr` 并把
-   `render/pbr.wesl` 的 `apply_pbr_lighting` 调用换掉（或替换成自定义材质），
-   才能让游戏里的 StandardMaterial 在平板上渲染。**
+   PoC 先用 `LiteMaterial` 复用 StandardMaterial 的 bind group 与 specialization，
+   写了一个不含阴影的精简 PBR 灯光 shader，稳定运行。随后 vendor 了 `bevy_pbr`，
+   把 `render/pbr.wesl` 里的 `apply_pbr_lighting(pbr_input)` 换成同文件的
+   `lean_apply_pbr_lighting`（保留 Bevy 的 `pbr_input_from_standard_material`、
+   `lighting::{directional_light, point_light, spot_light}`、`ambient_light`、
+   `main_pass_post_lighting_processing`、clearcoat 与 unlit 分支，去掉阴影 /
+   环境探针 / rect light）。**现在直接 spawn `StandardMaterial` 即可在平板上渲染**
+   （带 clearcoat 的立方体已实测通过），游戏代码里的 130 处 StandardMaterial 不用改。
 4. **GLES 后端不可行（至少 wgpu 30 + Bevy 0.20 原生）**：EGL 能拿到 OpenGL ES 3.2
    并渲染，但 wgpu-hal GLES 未报 `DownlevelFlags::VERTEX_STORAGE`，Bevy PBR 的
    layout 校验失败；mip generation 的 compute shader 还会撞上 Naga GLSL writer 对
