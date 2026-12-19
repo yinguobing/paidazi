@@ -311,4 +311,6 @@ winit 侧映射成 `WindowEvent::CursorLeft`，Bevy 清空光标位置，悬停�
 - `MJ3D_LITE_TILE_BODY=1`：牌身（象牙/墨绿/牌背）材质改 unlit，**牌面仍保持 PBR + 贴图**；
 - 单独关牌身（台呢木框仍 PBR）：22–25 fps，无收益；只关台呢木框：25–27 fps。
   两者一起开：牌局稳定 **~28 fps**（基线 ~24），画面台呢/木框偏平，牌面清晰度不变。
-- 已作为 OHOS 默认（宿主 engine.rs），桌面不受影响（不设 env 走原材质）。
+- 后续按用户要求收敛：**台呢/木框可以用 unlit（`MJ3D_LITE_TABLE=1` 保留），
+  牌身必须保留 PBR**（撤销 `MJ3D_LITE_TILE_BODY`）；牌局约 25–27 fps，牌身/牌面
+  保持原来的材质质感。

@@ -35,7 +35,6 @@ fn run() {
         std::env::set_var("MJ3D_IVORY_CC", "0");
         std::env::set_var("MJ3D_BODY_SURFACE", "0");
         std::env::set_var("MJ3D_LITE_TABLE", "1");
-        std::env::set_var("MJ3D_LITE_TILE_BODY", "1");
     }
     log::info!("Paidazi OHOS host: starting majiang-app");
     // The app takes over logging via Bevy's LogPlugin (disabled here? no: the

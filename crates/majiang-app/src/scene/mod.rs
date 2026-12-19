@@ -207,8 +207,6 @@ impl TileAssets {
         meshes: &mut Assets<Mesh>,
         materials: &mut Assets<StandardMaterial>,
     ) -> Self {
-        // OHOS lite: unlit tile bodies (ivory/green/back) but keep PBR faces.
-        let lite_table = std::env::var("MJ3D_LITE_TILE_BODY").is_ok();
         // 圆角牌身：amenoasa/mahjong_assets 的模型（CC BY 4.0，署名见 NOTICE），
         // 已按法线拆成 侧身 / 正面 / 背面，并旋转缩放到 26×36×20 mm、牌面朝 +z，
         // 再按 TILE_SCALE 放大成实际在桌上用的尺寸
@@ -260,13 +258,9 @@ impl TileAssets {
             perceptual_roughness: 1.0,
             clearcoat: env_f32("MJ3D_IVORY_CC", 0.45),
             clearcoat_perceptual_roughness: env_f32("MJ3D_IVORY_CCR", 0.18),
-            unlit: lite_table,
             ..default()
         };
-        if lite_table {
-            ivory_mat.clearcoat = 0.0;
-        }
-        if env_f32("MJ3D_BODY_SURFACE", 1.0) > 0.5 && !lite_table {
+        if env_f32("MJ3D_BODY_SURFACE", 1.0) > 0.5 {
             ivory_mat.normal_map_texture = Some(
                 asset_server
                     .load_builder()
@@ -316,8 +310,7 @@ impl TileAssets {
             emissive: LinearRgba::from(green_color) * 0.05,
             perceptual_roughness: 0.34,
             // 牌背是哑光塑料，清漆只留一点点，不然会被环境光洗成灰绿
-            clearcoat: if lite_table { 0.0 } else { 0.12 },
-            unlit: lite_table,
+            clearcoat: 0.12,
             ..default()
         });
 
@@ -332,52 +325,30 @@ impl TileAssets {
                 .load(path.to_string())
         };
         let back_albedo: Handle<Image> = asset_server.load("textures/tile_back_albedo.png");
-        let back = if lite_table {
-            materials.add(StandardMaterial {
-                base_color: Color::WHITE,
-                base_color_texture: Some(back_albedo.clone()),
-                perceptual_roughness: 1.0,
-                emissive: LinearRgba::from(green_color) * 0.05,
-                unlit: true,
-                ..default()
-            })
-        } else {
-            let back_normal = linear("textures/tile_back_normal.png");
-            let back_mr = linear("textures/tile_back_mr.png");
-            materials.add(StandardMaterial {
-                base_color: Color::WHITE,
-                base_color_texture: Some(back_albedo),
-                normal_map_texture: Some(back_normal),
-                metallic_roughness_texture: Some(back_mr),
-                // 贴图里已经是绝对粗糙度，这里必须是 1.0 让贴图说话
-                perceptual_roughness: 1.0,
-                // 哑光塑料 + 一点点清漆（跟去掉贴图之前那版一致：太亮会被环境光洗成灰绿）
-                clearcoat: 0.12,
-                // 原来那点自发光是拿来当"桌面反光"的，换成贴图以后保留同样的量
-                emissive: LinearRgba::from(green_color) * 0.05,
-                ..default()
-            })
-        };
-        let back_overlay = if lite_table {
-            materials.add(StandardMaterial {
-                base_color: Color::WHITE,
-                base_color_texture: Some(asset_server.load("textures/tile_back_albedo.png")),
-                perceptual_roughness: 1.0,
-                emissive: LinearRgba::from(green_color) * 0.9,
-                unlit: true,
-                ..default()
-            })
-        } else {
-            materials.add(StandardMaterial {
-                base_color: Color::WHITE,
-                base_color_texture: Some(asset_server.load("textures/tile_back_albedo.png")),
-                normal_map_texture: Some(linear("textures/tile_back_normal.png")),
-                metallic_roughness_texture: Some(linear("textures/tile_back_mr.png")),
-                perceptual_roughness: 1.0,
-                emissive: LinearRgba::from(green_color) * 0.9,
-                ..default()
-            })
-        };
+        let back_normal = linear("textures/tile_back_normal.png");
+        let back_mr = linear("textures/tile_back_mr.png");
+        let back = materials.add(StandardMaterial {
+            base_color: Color::WHITE,
+            base_color_texture: Some(back_albedo),
+            normal_map_texture: Some(back_normal),
+            metallic_roughness_texture: Some(back_mr),
+            // 贴图里已经是绝对粗糙度，这里必须是 1.0 让贴图说话
+            perceptual_roughness: 1.0,
+            // 哑光塑料 + 一点点清漆（跟去掉贴图之前那版一致：太亮会被环境光洗成灰绿）
+            clearcoat: 0.12,
+            // 原来那点自发光是拿来当"桌面反光"的，换成贴图以后保留同样的量
+            emissive: LinearRgba::from(green_color) * 0.05,
+            ..default()
+        });
+        let back_overlay = materials.add(StandardMaterial {
+            base_color: Color::WHITE,
+            base_color_texture: Some(asset_server.load("textures/tile_back_albedo.png")),
+            normal_map_texture: Some(linear("textures/tile_back_normal.png")),
+            metallic_roughness_texture: Some(linear("textures/tile_back_mr.png")),
+            perceptual_roughness: 1.0,
+            emissive: LinearRgba::from(green_color) * 0.9,
+            ..default()
+        });
 
         let faces: Vec<_> = FACE_FILES
             .iter()
@@ -421,7 +392,6 @@ impl TileAssets {
             base_color: green_color,
             emissive: LinearRgba::from(green_color) * 0.9,
             perceptual_roughness: 0.3,
-            unlit: lite_table,
             ..default()
         });
         // 手牌牌面 = 桌面牌牌面（**同一套材质**）。
