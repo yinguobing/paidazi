@@ -22,6 +22,7 @@ import package::render::{
 @if(!PREPASS_PIPELINE) import package::render::pbr_lighting as lighting;
 @if(!PREPASS_PIPELINE) import package::render::mesh_view_bindings as view_bindings;
 @if(!PREPASS_PIPELINE) import package::render::clustered_forward as clustering;
+@if(!PREPASS_PIPELINE && ENVIRONMENT_MAP) import package::light_probe::environment_map;
 @if(!PREPASS_PIPELINE) import package::render::pbr_ambient as ambient;
 
 @if(VISIBILITY_RANGE_DITHER)
@@ -163,7 +164,7 @@ fn lean_apply_pbr_lighting(pbr_input: pbr_types::PbrInput) -> vec4<f32> {
     ), pbr_input.world_position);
     let cluster_index = clustering::view_fragment_cluster_index(
         pbr_input.frag_coord.xy, view_z, pbr_input.is_orthographic);
-    let ranges = clustering::unpack_clusterable_object_index_ranges(cluster_index);
+    var ranges = clustering::unpack_clusterable_object_index_ranges(cluster_index);
 
     for (var i: u32 = ranges.first_point_light_index_offset;
             i < ranges.first_spot_light_index_offset; i = i + 1u) {
@@ -180,7 +181,18 @@ fn lean_apply_pbr_lighting(pbr_input: pbr_types::PbrInput) -> vec4<f32> {
         direct_light += lighting::directional_light(i, &li, true);
     }
 
-    var color = direct_light;
+    var indirect_light = vec3<f32>(0.0);
+    @if(ENVIRONMENT_MAP) {
+        let environment_light = environment_map::environment_map_light(
+            &li,
+            &ranges,
+            false,
+        );
+        indirect_light += environment_light.diffuse * pbr_input.diffuse_occlusion;
+        indirect_light += environment_light.specular * pbr_input.specular_occlusion;
+    }
+
+    var color = direct_light + indirect_light;
     color += ambient::ambient_light(
         pbr_input.world_position,
         pbr_input.N,

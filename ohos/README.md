@@ -134,7 +134,8 @@ cd ../ && ./deploy-run.sh       # 打包、签名、安装、启动，打印日�
   - 触摸坐标：XComponent 缩到 50% 并 scale 后，ArkUI 把屏幕点击换算到 surface
     像素（surface 1440×960、Bevy 窗口逻辑 1440×960），`uitest click 1440 1162`
     （屏幕坐标）仍命中 Start 中心 (720, 581)。
-- 视觉已知差异：`lean_apply_pbr_lighting` 暂时跳过了 ENVIRONMENT_MAP（环境光探针
-  / IBL）。牌局（方向光为主）看起来正常，但主菜单的壁画墙主要靠 IBL 照亮，
-  因此当前菜单背景偏暗、壁画几乎看不见；后续需在不触发驱动崩溃的前提下补回
-  environment map 或给菜单加近似环境光。
+- 视觉：`lean_apply_pbr_lighting` 已补回 ENVIRONMENT_MAP 间接光
+  （`environment_map::environment_map_light`，注意 `ranges` 必须是 `var` 才能取
+  指针 `&ranges`）；主菜单壁画恢复可见，且不触发 Maleoon 驱动崩溃。说明此前
+  `apply_pbr_lighting` 的崩溃点不在环境贴图、也不在直接光/ambient/后处理，
+  更可能在阴影/rect light 或这些分支的组合。
