@@ -191,19 +191,13 @@ pub(crate) fn split_body_z(mesh: &Mesh, cut: f32) -> (Mesh, Mesh) {
     (build(front, front_idx), build(back, back_idx))
 }
 
-
 /// Merge two tile meshes (already clipped halves of the body) into one mesh,
 /// giving every vertex of `a` / `b` a constant UV (into a tiny colour atlas).
-pub(crate) fn merge_with_const_uv(
-    a: &Mesh,
-    uv_a: [f32; 2],
-    b: &Mesh,
-    uv_b: [f32; 2],
-) -> Mesh {
+pub(crate) fn merge_with_const_uv(a: &Mesh, uv_a: [f32; 2], b: &Mesh, uv_b: [f32; 2]) -> Mesh {
     use bevy::mesh::VertexAttributeValues;
-    fn parts(mesh: &Mesh, uv: [f32; 2]) -> (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>) {
-        let Some(VertexAttributeValues::Float32x3(pos)) =
-            mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+    type MeshParts = (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>);
+    fn parts(mesh: &Mesh, uv: [f32; 2]) -> MeshParts {
+        let Some(VertexAttributeValues::Float32x3(pos)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION)
         else {
             panic!("牌身网格缺位置属性");
         };

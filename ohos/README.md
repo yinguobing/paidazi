@@ -330,3 +330,22 @@ winit 侧映射成 `WindowEvent::CursorLeft`，Bevy 清空光标位置，悬停�
   基本无差别（象牙/墨绿分界保留、牌背/牌面细节都在）。
 - 诊断对照：把每张牌硬砍到只剩 1 个子网格可到 32–49 fps，说明合批/减网格确实
   有效；下一步可继续合并牌背和牌面（图集）或静态牌墙。
+
+## 合并到主线前的桌面隔离（2026-12-19）
+
+OHOS 的取舍全部限制在 OHOS 路径，桌面默认行为不变：
+
+- `LEAN_PBR` 着色器开关只在 `cfg(target_env = "ohos")` 的 StandardMaterial 特化里注入；
+  桌面仍走 stock `apply_pbr_lighting`（阴影 / rect light / 环境探针都保留）。
+- `MJ3D_LITE_TABLE` / `MJ3D_MERGE_TILES` 等优化开关只由 OHOS 宿主
+  （`ohos/rust/paidazi-ohos/src/engine.rs`）默认设置；桌面不设就走原材质/原网格路径。
+- egui 引导/改名、AI 语音、窗口设置/图标、剪贴板、IME 等桌面功能保持原样；
+  OHOS 侧用 `cfg(target_env = "ohos")` 跳过或禁用。
+- wgpu-hal 的 Mali 空 binding layout workaround 仅 OHOS；描述符池恢复回移自上游
+  wgpu PR #10264（通用修复，桌面同样受益）。
+- winit-ohos 在非 OHOS 目标只是官方 winit 0.30 的外壳，桌面用回原版 winit。
+
+本地合并前闸门（0.16.2 基线）已跑过：`cargo fmt --all -- --check`、
+`python3 tools/env-audit.py --check`、`cargo check --workspace --all-targets`、
+`cargo clippy --workspace --lib --bins --tests -- -D warnings`、`cargo test --workspace`
+均通过；OHOS 构建通过且平板真机验证主菜单/牌局正常。

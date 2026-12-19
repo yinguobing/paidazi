@@ -15,15 +15,16 @@ import package::{
 @else
 import package::render::{
     forward_io::{VertexOutput, FragmentOutput},
-    pbr_functions::{main_pass_post_lighting_processing},
+    pbr_functions::main_pass_post_lighting_processing,
     pbr_types::STANDARD_MATERIAL_FLAGS_UNLIT_BIT,
 };
-@if(!PREPASS_PIPELINE) import package::render::pbr_functions as functions;
-@if(!PREPASS_PIPELINE) import package::render::pbr_lighting as lighting;
-@if(!PREPASS_PIPELINE) import package::render::mesh_view_bindings as view_bindings;
-@if(!PREPASS_PIPELINE) import package::render::clustered_forward as clustering;
-@if(!PREPASS_PIPELINE && ENVIRONMENT_MAP) import package::light_probe::environment_map;
-@if(!PREPASS_PIPELINE) import package::render::pbr_ambient as ambient;
+@if(!LEAN_PBR && !PREPASS_PIPELINE) import package::render::pbr_functions::apply_pbr_lighting;
+@if(LEAN_PBR && !PREPASS_PIPELINE) import package::render::pbr_functions as functions;
+@if(LEAN_PBR && !PREPASS_PIPELINE) import package::render::pbr_lighting as lighting;
+@if(LEAN_PBR && !PREPASS_PIPELINE) import package::render::mesh_view_bindings as view_bindings;
+@if(LEAN_PBR && !PREPASS_PIPELINE) import package::render::clustered_forward as clustering;
+@if(LEAN_PBR && !PREPASS_PIPELINE && ENVIRONMENT_MAP) import package::light_probe::environment_map;
+@if(LEAN_PBR && !PREPASS_PIPELINE) import package::render::pbr_ambient as ambient;
 
 @if(VISIBILITY_RANGE_DITHER)
 import package::render::pbr_functions::visibility_range_dither;
@@ -87,7 +88,8 @@ fn fragment(
     var out: FragmentOutput;
 @if(!PREPASS_PIPELINE)
     if (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u {
-        out.color = lean_apply_pbr_lighting(pbr_input);
+@if(LEAN_PBR) out.color = lean_apply_pbr_lighting(pbr_input);
+@if(!LEAN_PBR) out.color = apply_pbr_lighting(pbr_input);
     } else {
         out.color = pbr_input.material.base_color;
     }
@@ -122,7 +124,9 @@ fn fragment(
 // HarmonyOS / Maleoon workaround: the stock apply_pbr_lighting shader aborts the
 // Maleoon 910 Vulkan shader compiler. This lean version keeps the same lighting
 // functions and inputs, minus shadows / environment probes / rect lights.
-@if(!PREPASS_PIPELINE)
+// Only compiled when LEAN_PBR is defined (set on OHOS in StandardMaterial::specialize);
+// desktop keeps the stock apply_pbr_lighting.
+@if(LEAN_PBR && !PREPASS_PIPELINE)
 fn lean_apply_pbr_lighting(pbr_input: pbr_types::PbrInput) -> vec4<f32> {
     let base_color = pbr_input.material.base_color;
     let metallic = pbr_input.material.metallic;

@@ -1511,7 +1511,7 @@ impl crate::Device for super::Device {
         // pNext chain carries a dangling pBindingFlags. Emit the all-NULL
         // descriptor (the shape wgpu-hal itself uses for its internal empty
         // layout) to keep empty layouts driver-safe.
-        let vk_info = if desc.entries.is_empty() {
+        let vk_info = if desc.entries.is_empty() && cfg!(target_env = "ohos") {
             vk_info
         } else {
             vk_info

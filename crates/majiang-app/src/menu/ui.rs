@@ -255,10 +255,7 @@ pub fn menu_input(
         let fresh_start =
             matches!(act, MenuAct::NewGame) || (matches!(act, MenuAct::Start) && !has_session);
         // HarmonyOS first cut: no egui name panel, so never stop here.
-        if !cfg!(target_env = "ohos")
-            && fresh_start
-            && crate::settings::player_name().is_none()
-        {
+        if !cfg!(target_env = "ohos") && fresh_start && crate::settings::player_name().is_none() {
             if let Some(o) = onboarding.as_mut() {
                 o.begin_name(Some(act));
             }

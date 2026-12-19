@@ -1480,6 +1480,13 @@ impl Material for StandardMaterial {
         if let Some(fragment) = descriptor.fragment.as_mut() {
             let shader_defs = &mut fragment.shader_defs;
 
+            // OHOS/Maleoon: compile the lean lighting path instead of the stock
+            // apply_pbr_lighting (which crashes the Maleoon Vulkan shader compiler).
+            // Desktop keeps the stock path.
+            if cfg!(target_env = "ohos") {
+                shader_defs.push("LEAN_PBR".into());
+            }
+
             for (flags, shader_def) in [
                 (
                     StandardMaterialKey::NORMAL_MAP,

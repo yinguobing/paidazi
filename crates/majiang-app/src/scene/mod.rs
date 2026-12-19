@@ -1438,7 +1438,11 @@ fn spawn_table(
     let felt_material = materials.add(StandardMaterial {
         base_color: Color::srgb(0.095, 0.47, 0.34),
         base_color_texture: felt_diffuse.clone(),
-        normal_map_texture: if lite_table { None } else { felt_normal.clone() },
+        normal_map_texture: if lite_table {
+            None
+        } else {
+            felt_normal.clone()
+        },
         unlit: lite_table,
         // 4×4 铺分：一张 1k 绒布铺满 0.9 m 太糊，铺开以后纤维才看得见
         uv_transform: Affine2::from_scale_angle_translation(

@@ -316,7 +316,7 @@ pub fn run() {
     )
     // 三步引导 + 改名字：两张"要打字"的界面都交给 egui 画（见 `egui_panels`）。
     // 自己用 Bevy UI 画的那版在这台机器上收不到 IME 事件，中文名打不进去。
-.add_harmony_egui_plugin()
+    .add_harmony_egui_plugin()
     .init_resource::<onboard::Onboarding>()
     .add_systems(Startup, init_player_name)
     .add_systems(OnEnter(AppState::Menu), onboard::maybe_begin)
