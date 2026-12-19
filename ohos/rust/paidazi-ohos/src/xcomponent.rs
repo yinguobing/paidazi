@@ -484,10 +484,23 @@ unsafe extern "C" fn on_touch_event(component: *mut OH_NativeXComponent, window:
         TOUCH_UP => {
             ohos::send_event(OhosEvent::CursorMoved { x, y });
             release_touch_left();
+            clear_touch_hover();
         }
-        TOUCH_CANCEL => release_touch_left(),
+        TOUCH_CANCEL => {
+            release_touch_left();
+            clear_touch_hover();
+        }
         _ => {}
     }
+}
+
+/// Touch has no persistent hover. After the finger lifts, make the synthetic
+/// pointer leave the surface (winit `CursorLeft` -> Bevy clears
+/// `Window::cursor_position()`), otherwise the tile under the last touch
+/// position stays lifted forever (and follows whoever slides under it after
+/// the hand re-lays out).
+fn clear_touch_hover() {
+    ohos::send_event(OhosEvent::Hover(false));
 }
 
 fn release_touch_left() {

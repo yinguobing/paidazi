@@ -212,3 +212,11 @@ Bevy 的 `GpuPreprocessingSupport` 仍报告支持 GPU 预处理（见
   CPU clustering。
 - 再次提醒 profiling 需要：`CARGO_PROFILE_RELEASE_STRIP=false` 构建 +
   `entry/build-profile.json5` 里 `nativeLib.debugSymbol.strip=false`，跑完撤掉。
+
+## 触控悬停修复（2026-12-19）
+
+触屏点完手牌后，合成指针停在最后触点，`Window::cursor_position()` 一直有值，
+`update_hover` 会把该屏幕位置下的牌持续算作悬停、抬着不放。修法在宿主
+`xcomponent.rs`：`TOUCH_UP` / `TOUCH_CANCEL` 在松手后补发 `OhosEvent::Hover(false)`，
+winit 侧映射成 `WindowEvent::CursorLeft`，Bevy 清空光标位置，悬停随之消失；
+下一次按下仍会先发 `CursorMoved`，点牌/按钮不受影响。真鼠标悬停路径不动。
