@@ -76,12 +76,7 @@ pub(crate) fn make_global_cluster_settings(world: &World) -> GlobalClusterSettin
     // See <https://github.com/bevyengine/bevy/issues/23208> for Android issues
     //
     // GPU clustering doesn't work properly on iOS simulator. See https://github.com/bevyengine/bevy/issues/23428
-    // HarmonyOS first cut: GPU clustering rebuilds storage buffers every frame
-    // and the Maleoon driver's buffer/bind-group creation is very slow on CPU.
-    // CPU clustering is plenty for a mahjong table.
-    let gpu_clustering_supported = !(cfg!(target_os = "android")
-        || cfg!(target_abi = "sim")
-        || cfg!(target_env = "ohos"))
+    let gpu_clustering_supported = !(cfg!(target_os = "android") || cfg!(target_abi = "sim"))
         && adapter
             .get_downlevel_capabilities()
             .flags

@@ -164,18 +164,18 @@ cd ../ && ./deploy-run.sh       # 打包、签名、安装、启动，打印日�
     `DefaultPlugins` + 空场景的 Bevy 应用与游戏在平板上每帧的 submit 次数），
     或研究 Maleoon 驱动上 wgpu 的 command pool 回收/呈现路径。
 
-## 性能优化 1：OHOS 关闭 GPU clustering / GPU 预处理（2026-12-19）
+## 性能尝试 1（已回退）：关闭 GPU clustering / GPU 预处理
 
-hiperf 采样里 Compute Task Pool 的主要热点是：
+hiperf 采样里 Compute Task Pool 的热点有
 `prepare_preprocess_bind_groups`（每帧 `create_bin_unpacking_bind_group`）和
 `prepare_clusters_for_gpu_clustering`（每帧 `create_buffer_with_data` 写
-cluster storage buffer）—— 在 Maleoon 驱动上 CPU 侧创建 buffer/bind group 很贵。
+cluster storage buffer），于是尝试关掉这两项：
 
-改动：
-- `third_party/bevy_pbr/src/cluster/mod.rs`：`gpu_clustering_supported` 在
-  `target_env = "ohos"` 下为 false，走 Bevy 自带的 CPU clustering 回退；
-- `majiang-app` 的 `DefaultPlugins` 在 OHOS 上 `.set(PbrPlugin { use_gpu_instance_buffer_builder: false, .. })`。
+- `third_party/bevy_pbr/src/cluster/mod.rs`：`target_env = "ohos"` 下强制 CPU
+  clustering。画面正常，但主菜单仍 ~13 fps，**没有收益**，已回退；
+- `majiang-app` 的 `DefaultPlugins` 在 OHOS 上 `.set(PbrPlugin { use_gpu_instance_buffer_builder: false, .. })`：
+  **3D 网格完全不画**（牌桌黑成一片，只剩 UI 文字、玩家名、东南西北），这时
+  测到的 20–28 fps 只是空场景的假提升，已回退。
 
-实测（1440×960，`MJ3D_FPS=1` 临时打开）：
-- 主菜单 12–13 fps → **22–28 fps**；
-- 牌局 12–13 fps → **20–22 fps**（开局、发牌、AI 行动正常）。
+结论：这两项改动都不能用。教训是优化后必须同时截图确认画面，不能只看 FPS 日志。
+当前基线仍是：2880×1920 约 6–8 fps、1440×960 约 12–13 fps，画面正常。
