@@ -139,3 +139,27 @@ cd ../ && ./deploy-run.sh       # 打包、签名、安装、启动，打印日�
   指针 `&ranges`）；主菜单壁画恢复可见，且不触发 Maleoon 驱动崩溃。说明此前
   `apply_pbr_lighting` 的崩溃点不在环境贴图、也不在直接光/ambient/后处理，
   更可能在阴影/rect light 或这些分支的组合。
+
+## CPU 剖析（2026-12-19 下午，hiperf）
+
+- 设备上有 `/system/bin/hiperf`。`hiperf record -p <pid> -e sw-cpu-clock:u -s dwarf -d 5 -f 200 -o /data/local/tmp/x.perf`，再 `hiperf report -i ... -s` 能拿到带 DWARF 调用栈的采样。
+- **关键前提**：hvigor 打包时 `DoNativeStrip` 会把 `.so` 的符号剥掉（HAP 里只有 88 MB），采样只剩地址。要解析函数名，需在 `entry/build-profile.json5` 的 `buildOption` 里加
+  `"nativeLib": { "debugSymbol": { "strip": false } }`，并让 Rust 产物也带符号（`CARGO_PROFILE_RELEASE_STRIP=false` 重新构建，得到 ~166 MB 的 `.so`）。profile 完记得把两者撤掉。
+- 采样结果（1440×960、主菜单）：
+  - Render thread ~32% 采样：其中 82% 在 `wgpu::Queue::submit`，66% 落在
+    `wgpu_core::Device::maintain` → 释放 `EncoderInFlight` →
+    `CommandEncoder::reset_all` → `vulkan.hvgr_v200.so+0x200230` 的 `ioctl`；
+  - 4 个 Compute Task Pool 线程合计 ~52%：主要是 Bevy ECS 调度器、
+    `async_executor`、task pool 的 pop/sleep/steal 等睡眠与调度开销，没有单个游戏系统热点；
+  - musl `ioctl` 16%、`0xb8b3c`（futex 等待）8%、memcpy/pthread_mutex 若干；
+  - 采样中没有任何一个游戏系统函数超过 1%。结论：不是某个系统慢，而是
+    **每帧的引擎/驱动固定开销**（wgpu 提交后回收 command encoder 的驱动 ioctl
+    + Bevy 多线程调度 + 主世界系统）把帧压到 ~12 fps。
+- 对照实验（未改代码，只加环境变量）：
+  - `MJ3D_NO_DOF=1`（菜单跳过景深/辉光）+ `MJ3D_NO_PANO=1`（牌局跳过全景背景）：
+    菜单 13 fps、牌局 12–13 fps，和不开差不多；
+  - 分辨率 2880×1920 → 1440×960 → 960×640：6–8 → 12 → 12–13 fps；
+  - 这说明降低画面负载不解决问题，固定开销在驱动/引擎每帧路径上。下一步可以
+    试着减少每帧的渲染 pass/command encoder 轮次（例如对比一个只挂
+    `DefaultPlugins` + 空场景的 Bevy 应用与游戏在平板上每帧的 submit 次数），
+    或研究 Maleoon 驱动上 wgpu 的 command pool 回收/呈现路径。
