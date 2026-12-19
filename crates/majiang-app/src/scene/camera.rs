@@ -63,6 +63,10 @@ pub(crate) fn spawn_cameras(
         // 0.18 m 约等于真人的两耳间距，桌面大小也匹配。
         SpatialListener::new(0.18),
     ));
+    // egui 的"主上下文"（三步引导 / 改名字）必须挂在画窗口的主相机上（0.16.2）。
+    // OHOS 没有 bevy_egui，也不需要它。
+    #[cfg(not(target_env = "ohos"))]
+    camera_entity.insert(bevy_egui::PrimaryEguiContext);
     // OHOS lite: drop the IBL env map entirely (saves shader work); menu
     // lighting is darker without it, see host defaults.
     if std::env::var("MJ3D_NO_IBL").is_err() {
