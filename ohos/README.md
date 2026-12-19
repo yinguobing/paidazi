@@ -303,3 +303,12 @@ winit 侧映射成 `WindowEvent::CursorLeft`，Bevy 清空光标位置，悬停�
 - 截图：`screenshots/phone-menu.jpg`、`screenshots/phone-play.jpg`。
 - 说明：mobile 的界面缩放沿用 0.75 下限，手机上菜单/牌局可用；合上翻盖的外屏
   小屏模式未测试。
+
+## 牌桌/牌身简化着色（2026-12-19 晚）
+
+按"减少逐像素 PBR 着色"的方向试验：
+- `MJ3D_LITE_TABLE=1`：台呢、木框/桌沿材质改 unlit（去掉台呢法线贴图和木料清漆）；
+- `MJ3D_LITE_TILE_BODY=1`：牌身（象牙/墨绿/牌背）材质改 unlit，**牌面仍保持 PBR + 贴图**；
+- 单独关牌身（台呢木框仍 PBR）：22–25 fps，无收益；只关台呢木框：25–27 fps。
+  两者一起开：牌局稳定 **~28 fps**（基线 ~24），画面台呢/木框偏平，牌面清晰度不变。
+- 已作为 OHOS 默认（宿主 engine.rs），桌面不受影响（不设 env 走原材质）。
