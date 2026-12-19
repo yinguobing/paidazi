@@ -1,0 +1,15 @@
+[workspace]
+members = ["paidazi-ohos"]
+resolver = "3"
+
+# The HarmonyOS port: these crates carry the OHOS-specific Vulkan surface,
+# the winit-compatible XComponent shim, and the matching Bevy window backend.
+[patch.crates-io]
+bevy_winit = { path = "../../third_party/bevy_winit" }
+accesskit_winit = { path = "../../third_party/accesskit_winit" }
+wgpu-hal = { path = "../../third_party/wgpu-hal" }
+
+[profile.release]
+strip = true
+lto = false
+codegen-units = 16

@@ -1,0 +1,84 @@
+# 牌搭子（Paidazi）HarmonyOS 平板原生 PoC
+
+目标设备：MatePad Pro 13.2（PCE-W40，HarmonyOS 7.0 / API 26，Maleoon 910）。
+本目录是 Bevy 0.20 在 OpenHarmony 上的最小可运行宿主与验证工程，**尚未接上
+majiang-app 的牌局**，当前只验证了渲染栈与输入链路。
+
+## 目录
+
+- `third_party/winit-ohos/`：来自 HRA20K 的 winit 0.30.13 兼容 shim（XComponent
+  surface + OHOS 输入事件），为 Bevy 补齐了键盘枚举、ModifiersKeyState、
+  VideoModeHandle、WindowButtons、Window 属性方法、dpi 转换与 WindowEvent: Clone。
+- `third_party/bevy_winit/`：bevy_winit 0.20.1 副本，winit / accesskit_winit 改为
+  指向本地 path 依赖（非 OHOS 目标仍是官方 winit 的 facade）。
+- `third_party/wgpu-hal/`：wgpu-hal 30.0.2 副本，加入 OHOS Vulkan 的
+  `VK_OHOS_surface` 创建（`create_surface_ohos`）与 Maleoon 空 descriptor layout
+  workaround（从 HRA 的 wgpu-hal 31.0.1 回移）。
+- `ohos/rust/paidazi-ohos/`：NAPI + XComponent cdylib，ArkUI 加载
+  `libpaidazi_ohos.so` 后把 surface 交给 winit shim，Bevy 跑在独立线程。
+- `ohos/entry/...`：最小 ArkTS 壳（XComponent + 把 `paidazi.log` 镜像到 hilog
+  以便 hdc 读取）。
+
+## 构建
+
+```sh
+cd ohos/rust && ./build-ohos.sh build -p paidazi-ohos --release
+cd ../ && ./deploy-run.sh       # 打包、签名、安装、启动，打印日志
+```
+
+`build-ohos.sh` 使用 OHOS NDK 的 clang 作 linker 与 CC/CXX。首次签名用
+`DEVECO_CLI_CLT_PATH=~/harmonyos/command-line-tools devecocli signature generate
+--product default`（生成 gitignored 的 `build-profile.json5`）。HAP 用
+`hvigorw assembleHap ... -p buildMode=debug` 构建，`hdc install -r` 安装，
+`hdc shell aa start -a EntryAbility -b com.yinguobing.paidazi` 启动。
+设备锁屏时 `aa start` 报 10106102。
+
+## 已跑通（2026-12-19）
+
+- 设备上 Bevy 0.20 + wgpu 30（Vulkan，Maleoon 910 B312）稳定渲染，UI 文字、
+  清屏和 3D mesh（透视相机 + 自转立方体）都出画面；约 45+ fps。
+- XComponent 触摸/鼠标事件经 shim 合成 winit 的 CursorMoved/MouseInput。
+- Mesh 管线、GPU clustering、mip generation、SSAO、后处理等 compute/graphics
+  pipeline 都能在 Vulkan 上创建成功。
+
+## 关键结论（继续移植前必读）
+
+1. **Android 式 `target_os` 判断**：OHOS 的 `target_os = "linux"`，必须用
+   `target_env = "ohos"` 区分，否则 winit/wgpu/Bevy 会走 X11/Wayland。
+2. **Native log 读取**：本机 hilog 上应用域 INFO 不显示；同时 hdc 无法直接读应用
+   沙箱。宿主日志写 `files/paidazi.log`，ArkTS 每 300ms 读增量并用 `hilog.error`
+   镜像（tag `PaidaziNative`），这样 `hdc shell hilog` 才能看到。Rust 端用
+   `tracing_subscriber` 把 Bevy/wgpu 日志也写入同一文件；Bevy `LogPlugin` 关闭。
+3. **Bevy 的 StandardMaterial PBR 片段着色器会让 Maleoon 驱动 shader 编译器线程
+   (`OS_BiShengGPU`) SIGABRT**：崩溃发生在 `vkCreateGraphicsPipelines` 编译
+   `pbr_opaque_mesh_pipeline` 时，触发点在 `apply_pbr_lighting` 内。已二分确认
+   `pbr_input_from_standard_material`、`lighting::{directional_light, point_light,
+   spot_light}`、`ambient_light`、`main_pass_post_lighting_processing` 单独使用都能编译；
+   完整 `apply_pbr_lighting` 会崩（疑似阴影采样/环境贴图/rect light 或组合复杂度）。
+   PoC 用 `LiteMaterial` 复用 StandardMaterial 的 bind group 与 specialization，
+   自己写了一个不含阴影的精简 PBR 灯光 shader（在 `engine.rs` 的 `LITE_SHADER`），
+   结果稳定运行。**下一步正式接 majiang-app 时，需要 vendor `bevy_pbr` 并把
+   `render/pbr.wesl` 的 `apply_pbr_lighting` 调用换掉（或替换成自定义材质），
+   才能让游戏里的 StandardMaterial 在平板上渲染。**
+4. **GLES 后端不可行（至少 wgpu 30 + Bevy 0.20 原生）**：EGL 能拿到 OpenGL ES 3.2
+   并渲染，但 wgpu-hal GLES 未报 `DownlevelFlags::VERTEX_STORAGE`，Bevy PBR 的
+   layout 校验失败；mip generation 的 compute shader 还会撞上 Naga GLSL writer 对
+   `texture_storage_2d` 访问限定符的报错；且 Bevy 的 WebGL2 降级路径是
+   `cfg(target_arch = "wasm32")` 专属。Vulkan 是正确路线。
+5. **窗口**：本机 ArkTS `mainWindow.maximize(...immersive...)` 报
+   `The device is not supported`（平板模式），所以状态栏和底部 dock 还露着；
+   需要改 ArkTS 侧 `setWindowLayoutFullScreen(true)` / 系统栏控制来实现沉浸全屏。
+   Aspect：XComponent surface 实测 2880×1786（扣除状态栏），scale factor 为 1。
+6. `Camera` 的 `warn_on_no_render_graph` 警告是 on_add hook 在 required component
+   插入顺序上的误报，显式给相机加 `CameraRenderGraph::new(Core3d)` 后行为正常。
+7. `DefaultPlugins` 里 `bevy_pbr::PbrPlugin` 默认会创建大量 pipeline（clustering、
+   mip generation、SSAO 等），Vulkan 上都没问题；只有 StandardMaterial 的
+   forward PBR fragment 会崩。
+8. 触摸坐标：shim 的物理像素坐标与 Bevy 的窗口逻辑尺寸目前一致（scale factor=1）。
+   接入正式游戏后要再验证 `UiScale` 与逻辑/物理尺寸（wasm 版踩过 dpr 坑）。
+
+## 验证脚本
+
+`ohos/deploy-run.sh`：strip/copy `.so` → `hvigorw assembleHap` → `hdc install -r`
+→ 唤醒/启动 → 流式抓 hilog 并过滤 `PaidaziNative`。截图用
+`hdc shell snapshot_display -f /data/local/tmp/x.jpeg` 再 `hdc file recv`。
