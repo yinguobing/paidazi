@@ -191,6 +191,54 @@ pub(crate) fn split_body_z(mesh: &Mesh, cut: f32) -> (Mesh, Mesh) {
     (build(front, front_idx), build(back, back_idx))
 }
 
+
+/// Merge two tile meshes (already clipped halves of the body) into one mesh,
+/// giving every vertex of `a` / `b` a constant UV (into a tiny colour atlas).
+pub(crate) fn merge_with_const_uv(
+    a: &Mesh,
+    uv_a: [f32; 2],
+    b: &Mesh,
+    uv_b: [f32; 2],
+) -> Mesh {
+    use bevy::mesh::VertexAttributeValues;
+    fn parts(mesh: &Mesh, uv: [f32; 2]) -> (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>) {
+        let Some(VertexAttributeValues::Float32x3(pos)) =
+            mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!("牌身网格缺位置属性");
+        };
+        let n = match mesh.attribute(Mesh::ATTRIBUTE_NORMAL) {
+            Some(VertexAttributeValues::Float32x3(v)) => v.clone(),
+            _ => vec![[0.0, 0.0, 1.0]; pos.len()],
+        };
+        let idx = match mesh.indices() {
+            Some(bevy::mesh::Indices::U32(v)) => v.clone(),
+            _ => panic!("牌身网格缺 U32 索引"),
+        };
+        (pos.clone(), n, vec![uv; pos.len()], idx)
+    }
+    let (pa, na, ua, ia) = parts(a, uv_a);
+    let (pb, nb, ub, ib) = parts(b, uv_b);
+    let base = pa.len() as u32;
+    let mut pos = pa;
+    pos.extend(pb);
+    let mut nor = na;
+    nor.extend(nb);
+    let mut uvs = ua;
+    uvs.extend(ub);
+    let mut idx = ia;
+    idx.extend(ib.into_iter().map(|i| i + base));
+    let mut mesh = Mesh::new(
+        bevy::mesh::PrimitiveTopology::TriangleList,
+        bevy::asset::RenderAssetUsages::default(),
+    );
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, nor);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh.insert_indices(bevy::mesh::Indices::U32(idx));
+    mesh
+}
+
 /// 把已经烘好的牌身网格等比放大到 `TILE_SCALE`。
 ///
 /// 牌"变大"必须是物理尺寸变大 —— 网格放大 1.2 倍，桌子、相机、视口全都不动，

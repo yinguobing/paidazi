@@ -176,6 +176,9 @@ pub struct TileAssets {
     pub marker: Handle<StandardMaterial>,
     pub body_front_mesh: Handle<Mesh>,
     pub body_back_mesh: Handle<Mesh>,
+    /// Merged tile body (ivory + green halves in one mesh, small colour/MR atlas).
+    pub body_merged_mesh: Handle<Mesh>,
+    pub body_merged_material: Handle<StandardMaterial>,
     pub face_mesh: Handle<Mesh>,
     pub back_mesh: Handle<Mesh>,
     pub ivory: Handle<StandardMaterial>,
@@ -206,6 +209,7 @@ impl TileAssets {
         asset_server: &AssetServer,
         meshes: &mut Assets<Mesh>,
         materials: &mut Assets<StandardMaterial>,
+        images: &mut Assets<Image>,
     ) -> Self {
         // 圆角牌身：amenoasa/mahjong_assets 的模型（CC BY 4.0，署名见 NOTICE），
         // 已按法线拆成 侧身 / 正面 / 背面，并旋转缩放到 26×36×20 mm、牌面朝 +z，
@@ -217,6 +221,62 @@ impl TileAssets {
         // 所以分界在 z = -T/6。
         let cut = -TILE_T / 6.0;
         let (body_front, body_back) = split_body_z(&body_scaled, cut);
+        // Merged body: the two halves stay exactly as clipped (hard ivory/green
+        // boundary) but live in one mesh driven by one material. Colour and
+        // roughness come from an 8x8 atlas: left half ivory, right half green.
+        const ATLAS: u32 = 8;
+        let mut albedo = vec![0u8; (ATLAS * ATLAS * 4) as usize];
+        let mut mr = vec![0u8; (ATLAS * ATLAS * 4) as usize];
+        for y in 0..ATLAS {
+            for x in 0..ATLAS {
+                let (rgb, rough) = if x < ATLAS / 2 {
+                    ([230u8, 230u8, 222u8], 255u8)
+                } else {
+                    ([23u8, 71u8, 51u8], 87u8)
+                };
+                let i = ((y * ATLAS + x) * 4) as usize;
+                albedo[i] = rgb[0];
+                albedo[i + 1] = rgb[1];
+                albedo[i + 2] = rgb[2];
+                albedo[i + 3] = 255;
+                mr[i] = 255;
+                mr[i + 1] = rough;
+                mr[i + 2] = 0;
+                mr[i + 3] = 255;
+            }
+        }
+        let extent = Extent3d {
+            width: ATLAS,
+            height: ATLAS,
+            depth_or_array_layers: 1,
+        };
+        let albedo_tex = images.add(Image::new(
+            extent,
+            TextureDimension::D2,
+            albedo,
+            TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::default(),
+        ));
+        let mr_tex = images.add(Image::new(
+            extent,
+            TextureDimension::D2,
+            mr,
+            // 数据贴图（粗糙度）不能走 sRGB
+            TextureFormat::Rgba8Unorm,
+            RenderAssetUsages::default(),
+        ));
+        let body_merged_material = materials.add(StandardMaterial {
+            base_color_texture: Some(albedo_tex),
+            metallic_roughness_texture: Some(mr_tex),
+            perceptual_roughness: 1.0,
+            ..default()
+        });
+        let body_merged_mesh = meshes.add(merge_with_const_uv(
+            &body_front,
+            [0.25, 0.5],
+            &body_back,
+            [0.75, 0.5],
+        ));
         let body_front_mesh = meshes.add(body_front);
         let body_back_mesh = meshes.add(body_back);
         let raw_face = crate::tile_mesh::face_mesh();
@@ -485,6 +545,8 @@ impl TileAssets {
             marker,
             body_front_mesh,
             body_back_mesh,
+            body_merged_mesh,
+            body_merged_material,
             face_mesh,
             back_mesh,
             outline_mesh,
@@ -799,6 +861,10 @@ pub fn spawn_tile(
     // 手牌的影子投到台呢正中（画面里一块莫名其妙的暗矩形）。这一层只给正交相机看，
     // 本来就不该参与桌面阴影。阴影标记要打在真正带网格的子实体上。
     let casts_shadow = spec.layer.casts_shadow();
+    // OHOS merge mode: one body mesh (constant-UV atlas) instead of front +
+    // green-side meshes; face-down tiles skip their invisible face mesh.
+    let merge_tiles = std::env::var("MJ3D_MERGE_TILES").is_ok();
+    let show_face = !tuning().no_face && (!merge_tiles || spec.face_up);
     entity.with_children(move |p| {
         let body_material = if spec.layer == Layer::HandOverlay {
             assets.ivory_overlay.clone()
@@ -813,27 +879,38 @@ pub fn spawn_tile(
         //     Transform::default(),
         // ));
         // ink.insert(NotShadowCaster);
-        // 前半段（象牙）
-        let mut front = p.spawn((
-            Mesh3d(assets.body_front_mesh.clone()),
-            MeshMaterial3d(body_material),
-            layers.clone(),
-        ));
-        if !casts_shadow {
-            front.insert(NotShadowCaster);
-        }
-        // 后半段（深绿）—— 侧看牌身能看到 2/3 象牙 + 1/3 绿的分界
-        let mut back_shell = p.spawn((
-            Mesh3d(assets.body_back_mesh.clone()),
-            MeshMaterial3d(if spec.layer == Layer::HandOverlay {
-                assets.green_overlay.clone()
-            } else {
-                assets.green.clone()
-            }),
-            layers.clone(),
-        ));
-        if !casts_shadow {
-            back_shell.insert(NotShadowCaster);
+        if merge_tiles {
+            let mut body = p.spawn((
+                Mesh3d(assets.body_merged_mesh.clone()),
+                MeshMaterial3d(assets.body_merged_material.clone()),
+                layers.clone(),
+            ));
+            if !casts_shadow {
+                body.insert(NotShadowCaster);
+            }
+        } else {
+            // 前半段（象牙）
+            let mut front = p.spawn((
+                Mesh3d(assets.body_front_mesh.clone()),
+                MeshMaterial3d(body_material),
+                layers.clone(),
+            ));
+            if !casts_shadow {
+                front.insert(NotShadowCaster);
+            }
+            // 后半段（深绿）—— 侧看牌身能看到 2/3 象牙 + 1/3 绿的分界
+            let mut back_shell = p.spawn((
+                Mesh3d(assets.body_back_mesh.clone()),
+                MeshMaterial3d(if spec.layer == Layer::HandOverlay {
+                    assets.green_overlay.clone()
+                } else {
+                    assets.green.clone()
+                }),
+                layers.clone(),
+            ));
+            if !casts_shadow {
+                back_shell.insert(NotShadowCaster);
+            }
         }
         let back_material = if spec.layer == Layer::HandOverlay {
             assets.back_overlay.clone()
@@ -862,7 +939,7 @@ pub fn spawn_tile(
         // （朝桌外），玩家视角（在 +z 这一侧往桌心看）看到的是后盖。只有把镜头
         // 绕到那一家身后，才会看到他们的牌面 —— 那本来就是我们在拍的东西。
         // 所以直接画牌面：两侧都封上，且两侧都是对的。
-        if !tuning().no_face {
+        if show_face {
             let mut face = p.spawn((
                 TileFace,
                 Mesh3d(assets.face_mesh.clone()),
@@ -940,7 +1017,7 @@ pub fn setup_table_scene(
 ) {
     // 素材先落地：IBL 立方图、牌面/牌身、台呢与木料贴图
     let env = EnvMaps::load(&mut images);
-    let assets = TileAssets::load(&asset_server, &mut meshes, &mut materials);
+    let assets = TileAssets::load(&asset_server, &mut meshes, &mut materials, &mut images);
     let maps = TableMaps::load(&mut images);
 
     // 然后是场景本身：屋子、桌子、两台相机、灯
@@ -1634,8 +1711,9 @@ pub fn setup_faces_scene(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     asset_server: Res<AssetServer>,
+    mut images: ResMut<Assets<Image>>,
 ) {
-    let assets = TileAssets::load(&asset_server, &mut meshes, &mut materials);
+    let assets = TileAssets::load(&asset_server, &mut meshes, &mut materials, &mut images);
 
     let single = std::env::var("MJ3D_SINGLE").is_ok();
     let cols = if single { 1 } else { 9 };
