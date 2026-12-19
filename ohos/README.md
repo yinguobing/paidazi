@@ -276,3 +276,14 @@ winit 侧映射成 `WindowEvent::CursorLeft`，Bevy 清空光标位置，悬停�
 - 四项目前默认：牌局 **~26 fps**、菜单 ~33 fps，画面正常。
   代码里仍保留 `MJ3D_NO_IBL` / `MJ3D_NO_TONEMAP` / `MJ3D_NO_FXAA` 开关，
   方便以后按取舍再调。
+
+## 放弃牌面篆刻细节（2026-12-19 晚）
+
+960×640 下牌面的筒子圆环被刻痕法线和金属粗糙度贴图的高频细节糊成一团。
+新增 `MJ3D_FLAT_FACES=1`（宿主默认开启）：
+- 牌面材质不再加载/采样 normal 与 MR 贴图（只保留 albedo + UV 留白），
+  perceptual_roughness 固定 0.6；
+- 牌背同样去掉 normal/MR（只留 albedo），视觉上的刻纹浮雕消失；
+- 牌身此前已用 `MJ3D_BODY_SURFACE=0` 去掉法线贴图、`MJ3D_IVORY_CC=0` 去清漆。
+实测：牌局 26 → 27（仅牌面）→ **28 fps**（牌面+牌背），窗口帧率；筒子/万的
+字形在 960×640 下明显更清楚。桌面默认不变（不设该 env 时仍走原材质）。
