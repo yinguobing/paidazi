@@ -349,3 +349,17 @@ OHOS 的取舍全部限制在 OHOS 路径，桌面默认行为不变：
 `python3 tools/env-audit.py --check`、`cargo check --workspace --all-targets`、
 `cargo clippy --workspace --lib --bins --tests -- -D warnings`、`cargo test --workspace`
 均通过；OHOS 构建通过且平板真机验证主菜单/牌局正常。
+
+## AGC 游戏类应用与 GamePerformance（2026-12-26）
+
+- AGC 项目「我在这里」（projectId `101653523863957466`）下已创建应用「牌搭子」：
+  packageName `com.yinguobing.paidazi`，appId `6917625475117241892`，**parentType=2（游戏）**。
+  用 `hmos-connect-api-cli-skill` 的内置 `connect-api-cli.js` + Service Account 查询/创建。
+- `paidazi-ohos` 新增 `game_performance.rs`：运行时 `dlopen` `libgame_performance(.z).so`，
+  调用 Game Service Kit 的 `HMS_GamePerformance_Init` / `UpdatePackageInfo` /
+  `UpdateConfigInfo` / `UpdateSceneInfo`，上报 60fps、CPU/GPU/DDR=high、importance=4、
+  key thread `paidazi-loop`；库不可用或返回错误只打日志，不阻塞游戏。
+  host 默认开启，`MJ3D_NO_GAMEPERF=1` 可关。
+- 实测（平板 960×640，gamePerformance init/report 成功）：
+  A/B 短测 fps 27–29（启用）对 26–33（禁用），**没有可测的帧率提升**；保留为系统调度/温控上报。
+- `AppScope/app.json5` 的 versionName 更新为 `0.16.2`。

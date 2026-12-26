@@ -38,6 +38,9 @@ fn run() {
         std::env::set_var("MJ3D_MERGE_TILES", "1");
     }
     log::info!("Paidazi OHOS host: starting majiang-app");
+    // Tell Game Service Kit that this is a game and request the high resource
+    // tier for the gameplay scene. Optional; fails quietly when unavailable.
+    crate::game_performance::start();
     // The app takes over logging via Bevy's LogPlugin (disabled here? no: the
     // host keeps its own log subscriber) and runs the winit event loop.
     majiang_app::run();

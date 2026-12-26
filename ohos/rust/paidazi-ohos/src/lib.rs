@@ -6,6 +6,7 @@
 //! the UI thread.
 
 mod engine;
+mod game_performance;
 mod log;
 mod napi;
 mod xcomponent;
