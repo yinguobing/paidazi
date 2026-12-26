@@ -374,3 +374,19 @@ OHOS 的取舍全部限制在 OHOS 路径，桌面默认行为不变：
   - AutoVsync/Fifo：平均 28.5（27–32）
   - Mailbox：平均 28.7（26–31）
   差异在噪声内。PresentMode 不是当前瓶颈，保持默认 Fifo。
+
+## XEngine 自适应 VRS 探测（2026-12-26）
+
+- 设备 Syscap：`SystemCapability.Graphic.XEngine = true`（平板上用 `canIUse` 探测）。
+- 在 wgpu-hal 的 Vulkan adapter 初始化处临时探测（已撤回）：
+  - `VK_KHR_fragment_shading_rate = true`（68 个设备扩展）；
+  - `HMS_XEG_EnumerateDeviceExtensionProperties` 返回 2 个 XEngine 扩展：
+    `XEG_spatial_upscale v1`、`XEG_adaptive_vrs v1`。
+- 官方 demo（`xengine-samplecode-vulkan-demo-cpp`，Sponza 场景，包名临时改为
+  `com.yinguobing.paidazi` 复用调试签名）在平板实测（SP_daemon 12s）：
+  - VRS 关：fps 平均 22.8（22–24），GPU 负载 86.6%，GPU 频率 742MHz；
+  - VRS 开：fps 平均 26.2（25–27，+15%），GPU 负载 96.2%，GPU 频率 742MHz。
+- 结论：设备和驱动支持 XEngine 自适应 VRS；但 wgpu 30.0.2 没有任何 VRS 支持，
+  要接进游戏需改 wgpu-hal/core 与 bevy_render（着色率附件、pipeline、render graph、
+  XEngine dispatch）。demo 是重 GPU 场景，我们台呢/木框/背景已 unlit，实际收益预计更小，
+  是否投入需再评估。演示与探测代码均已撤回，平板恢复游戏构建。
