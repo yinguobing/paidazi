@@ -11,6 +11,13 @@
     icon-128.rgba                 原始像素（Bevy 装窗口图标要 RGBA 字节，
                                   这样运行时不用带 PNG 解码器）
 
+如果当前目录有 `ohos/`，顺手生成鸿蒙桌面图标：
+    ohos/AppScope/resources/base/media/foreground.png  墨绿台呢底上的"中"字牌（透明底）
+    ohos/AppScope/resources/base/media/background.png  墨绿台呢（满幅不透明）
+    ohos/entry/src/main/resources/base/media/…         同上副本
+    ohos/entry/src/main/resources/base/media/startIcon.png  启动页小图标
+分层图标前景必须留在中心安全区里，所以牌比桌面版小一圈，见 build_ohos_*。
+
 用法：
     uv run --with pillow python tools/gen-icon.py
 """
@@ -95,6 +102,109 @@ def build() -> Image.Image:
     return canvas
 
 
+OHOS_PLATE = 560            # 前景牌边长，留在中心安全区（约 2/3 画幅）内
+OHOS_RADIUS = 84
+OHOS_BACK_OFFSET = 16
+
+
+def build_ohos_foreground() -> Image.Image:
+    """鸿蒙分层图标的前景：透明底，一块"中"字牌。
+
+    系统会把前景和背景一起裁成桌面形状，所以内容要收紧：牌面 + 错位的牌背
+    连同投影都留在中心安全区附近，避免被圆角/圆形裁掉。
+    """
+    canvas = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    left = (S - OHOS_PLATE - OHOS_BACK_OFFSET) // 2
+
+    shadow = rounded(OHOS_PLATE, OHOS_RADIUS, (0, 0, 0, 60)).filter(
+        ImageFilter.GaussianBlur(14)
+    )
+    canvas.alpha_composite(shadow, (left, left + 14))
+
+    canvas.alpha_composite(
+        rounded(OHOS_PLATE, OHOS_RADIUS, BACK),
+        (left + OHOS_BACK_OFFSET, left + OHOS_BACK_OFFSET),
+    )
+
+    face = rounded(OHOS_PLATE, OHOS_RADIUS, IVORY)
+    ImageDraw.Draw(face).rounded_rectangle(
+        [3, 3, OHOS_PLATE - 4, OHOS_PLATE - 4], radius=OHOS_RADIUS - 2,
+        outline=(214, 205, 184, 255), width=3,
+    )
+    canvas.alpha_composite(face, (left, left))
+
+    g = glyph()
+    target = int(OHOS_PLATE * 0.58)
+    scale = target / g.width
+    g = g.resize((target, int(g.height * scale)), Image.LANCZOS)
+    gx = left + (OHOS_PLATE - g.width) // 2
+    gy = left + int((OHOS_PLATE - g.height) / 2) - 8
+    canvas.alpha_composite(g, (gx, gy))
+    return canvas
+
+
+def build_ohos_background() -> Image.Image:
+    """鸿蒙分层图标的背景：墨绿台呢，中心略亮、四周压暗。"""
+    top = (34, 92, 66)
+    bottom = (18, 57, 41)
+    img = Image.new("RGB", (S, S))
+    px = img.load()
+    cx = cy = (S - 1) / 2
+    for y in range(S):
+        ty = y / (S - 1)
+        base_r = top[0] + (bottom[0] - top[0]) * ty
+        base_g = top[1] + (bottom[1] - top[1]) * ty
+        base_b = top[2] + (bottom[2] - top[2]) * ty
+        for x in range(S):
+            dx = (x - cx) / cx
+            dy = (y - cy) / cy
+            d = min(1.0, (dx * dx + dy * dy) ** 0.5)
+            light = 1.12 - 0.28 * d  # 中心提亮 12%，边缘压暗 16%
+            px[x, y] = (
+                min(255, int(base_r * light)),
+                min(255, int(base_g * light)),
+                min(255, int(base_b * light)),
+            )
+    return img
+
+
+def write_ohos_icons() -> None:
+    """写鸿蒙工程的桌面图标和启动页图标；仓库里没有 ohos/ 就跳过。"""
+    ohos = ROOT / "ohos"
+    if not ohos.is_dir():
+        return
+    fg = build_ohos_foreground()
+    bg = build_ohos_background()
+
+    media_dirs = [
+        ohos / "AppScope" / "resources" / "base" / "media",
+        ohos / "entry" / "src" / "main" / "resources" / "base" / "media",
+    ]
+    for media in media_dirs:
+        if not media.is_dir():
+            continue
+        fg.save(media / "foreground.png")
+        bg.save(media / "background.png")
+
+    # 启动页图标：把牌裁到只剩一圈小边距，144×144 透明底。
+    bbox = fg.getchannel("A").getbbox()
+    if bbox:
+        pad = 10
+        box = (
+            max(0, bbox[0] - pad),
+            max(0, bbox[1] - pad),
+            min(S, bbox[2] + pad),
+            min(S, bbox[3] + pad),
+        )
+        side = max(box[2] - box[0], box[3] - box[1])
+        crop = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+        crop.alpha_composite(fg.crop(box), ((side - (box[2] - box[0])) // 2,
+                                           (side - (box[3] - box[1])) // 2))
+        crop.resize((144, 144), Image.LANCZOS).save(
+            ohos / "entry" / "src" / "main" / "resources" / "base" / "media" / "startIcon.png"
+        )
+
+
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     master = build()
@@ -115,6 +225,7 @@ def main() -> None:
     (OUT / "icon-128.rgba").write_bytes(
         master.resize((128, 128), Image.LANCZOS).tobytes("raw", "RGBA")
     )
+    write_ohos_icons()
     for p in sorted(OUT.iterdir()):
         print(f"  {p.name:16s} {p.stat().st_size / 1024:7.1f} KB")
 
