@@ -865,7 +865,7 @@ impl FpsMeter {
     }
 
     pub fn steady_fps(&self) -> Option<f64> {
-        (self.steady_time > 0.1).then(|| self.steady_frames as f64 / self.steady_time)
+        (self.steady_time > 0.1).then_some(self.steady_frames as f64 / self.steady_time)
     }
 }
 
