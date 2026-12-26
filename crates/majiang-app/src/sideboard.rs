@@ -61,6 +61,13 @@ pub fn numbers(game: &Game, series: &Series) -> (u32, u32) {
 #[derive(Component)]
 pub struct SideBoard;
 
+/// 主菜单要收起来的"桌上陈设"（侧托板、座位上的私人物品……）。
+///
+/// 用同一个标记让 `menu::sync_sideboard` 只认一种查询，不必每加一件东西
+/// 就改一次 `Or<(...)>`。
+#[derive(Component)]
+pub struct TableDressing;
+
 /// 局牌用的材质与贴图。
 #[derive(Resource)]
 pub struct Plaque {
@@ -121,6 +128,7 @@ pub fn spawn(
         commands
             .spawn((
                 SideBoard,
+                TableDressing,
                 Mesh3d(meshes.add(Cuboid::new(TRAY_PROTRUDE, TRAY_THICK, TRAY_LEN))),
                 MeshMaterial3d(wood.clone()),
                 Transform::from_xyz(tray_x, tray_top - TRAY_THICK / 2.0, TRAY_Z + board_z(i)),

@@ -960,6 +960,8 @@ pub fn setup_table_scene(
         &maps,
         &asset_server,
     );
+    // 三个 AI 座位上的私人物品（墨镜/奶茶/旧书那一组）
+    crate::seat_props::spawn(&mut commands, &mut meshes, &mut materials, &asset_server);
     // 结算牌（番牌 / 荒庄牌）：牌面在这里挂上句柄，摆不摆由 `settle::sync_settle` 决定
     crate::settle::spawn(&mut commands, &asset_server, &mut materials);
     crate::settle::spawn_totals(&mut commands, &asset_server, &mut meshes, &mut materials);

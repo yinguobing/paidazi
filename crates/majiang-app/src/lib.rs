@@ -46,6 +46,7 @@ pub mod replay;
 pub mod resume;
 pub mod rounds;
 pub mod scene;
+pub mod seat_props;
 pub mod session;
 pub mod settings;
 pub mod settle;

@@ -156,7 +156,7 @@ python3 tools/env-audit.py --check   # 只检查是否过期（可以挂进 CI�
 | 变量 | 默认 | 读的地方（前两处） | 标记 |
 |---|---|---|---|
 | `MJ3D_AI_DELAY_MS` | — | tuning.rs:421 |  |
-| `MJ3D_AMBIENT` | 见代码 | lib.rs:208 |  |
+| `MJ3D_AMBIENT` | 见代码 | lib.rs:209 |  |
 | `MJ3D_AMB_LAYERS` | — | ambience.rs:86, tuning.rs:408 |  |
 | `MJ3D_AMB_VOL` | — | tuning.rs:417 |  |
 | `MJ3D_ANIM_SCALE` | 见代码 | play.rs:283, tuning.rs:413 +1 |  |
@@ -164,13 +164,13 @@ python3 tools/env-audit.py --check   # 只检查是否过期（可以挂进 CI�
 | `MJ3D_ASSETS` | — | tuning.rs:412 |  |
 | `MJ3D_AUTOPLAY` | — | tuning.rs:368 |  |
 | `MJ3D_AUTOSTART` | — | pick-reel.rs:180, tuning.rs:345 |  |
-| `MJ3D_A_` | — | （只有注释）scene/mod.rs:1520 | ⚠ 死变量 |
+| `MJ3D_A_` | — | （只有注释）scene/mod.rs:1522 | ⚠ 死变量 |
 | `MJ3D_BLOOM` | — | （只有注释）menu/room.rs:133 | ⚠ 死变量 |
 | `MJ3D_BODY_SURFACE` | 1.0 | scene/mod.rs:263 |  |
 | `MJ3D_CAM_AT` | — | cine.rs:93 |  |
-| `MJ3D_CAM_BACK` | 0.32 | scene/mod.rs:2299 |  |
+| `MJ3D_CAM_BACK` | 0.32 | scene/mod.rs:2301 |  |
 | `MJ3D_CAM_FOLLOW` | 见代码 | cine.rs:308 |  |
-| `MJ3D_CAM_HEIGHT` | 1.03 | scene/mod.rs:2298 |  |
+| `MJ3D_CAM_HEIGHT` | 1.03 | scene/mod.rs:2300 |  |
 | `MJ3D_CAM_PATH` | 见代码 | cine.rs:81 |  |
 | `MJ3D_CAM_WAIT` | — | cine.rs:94 |  |
 | `MJ3D_CHIPS` | — | chips.rs:252 |  |
@@ -191,16 +191,16 @@ python3 tools/env-audit.py --check   # 只检查是否过期（可以挂进 CI�
 | `MJ3D_DICE` | 见代码 | play.rs:291 |  |
 | `MJ3D_DICE_FILL` | 220.0 | dice_scene.rs:535 |  |
 | `MJ3D_DIFFICULTY` | 见代码 | tuning.rs:341 |  |
-| `MJ3D_DISCARD_COLS` | 见代码 | scene/mod.rs:1744 |  |
+| `MJ3D_DISCARD_COLS` | 见代码 | scene/mod.rs:1746 |  |
 | `MJ3D_DISCARD_HOLD` | 见代码 | motion.rs:42 |  |
 | `MJ3D_DOF_STOP` | 5.6 | scene/camera.rs:124 |  |
 | `MJ3D_DRAW_DEMO` | — | tuning.rs:339 |  |
 | `MJ3D_DRAW_PAUSE_MS` | — | tuning.rs:422 |  |
 | `MJ3D_FACE_TINT` | — | （只有注释）scene/mod.rs:403 | ⚠ 死变量 |
 | `MJ3D_FAST` | — | tuning.rs:423 |  |
-| `MJ3D_FELT_DIR` | — | scene/mod.rs:1040 |  |
-| `MJ3D_FELT_MAPS` | — | scene/mod.rs:1028 |  |
-| `MJ3D_FELT_TEST` | 见代码 | scene/mod.rs:1052 |  |
+| `MJ3D_FELT_DIR` | — | scene/mod.rs:1042 |  |
+| `MJ3D_FELT_MAPS` | — | scene/mod.rs:1030 |  |
+| `MJ3D_FELT_TEST` | 见代码 | scene/mod.rs:1054 |  |
 | `MJ3D_FELT_UV` | FELT_UV_SCALE | scene/mesh.rs:45 |  |
 | `MJ3D_FILL` | t.fill | scene/light.rs:311 |  |
 | `MJ3D_FIREFLY_FORCE` | — | tuning.rs:401 |  |
@@ -237,10 +237,10 @@ python3 tools/env-audit.py --check   # 只检查是否过期（可以挂进 CI�
 | `MJ3D_IVORY_CCR` | 0.18 | scene/mod.rs:260 |  |
 | `MJ3D_KELVIN` | 6000.0 | scene/mesh.rs:10 |  |
 | `MJ3D_KEY` | t.key | scene/light.rs:307, scene/light.rs:459 |  |
-| `MJ3D_KEY_X` | — | （只有注释）scene/mod.rs:1520 | ⚠ 死变量 |
+| `MJ3D_KEY_X` | — | （只有注释）scene/mod.rs:1522 | ⚠ 死变量 |
 | `MJ3D_KONG_AT` | 见代码 | play.rs:414 |  |
 | `MJ3D_KONG_AT_START` | — | tuning.rs:371 |  |
-| `MJ3D_K_` | — | 家族前缀，动态拼接：scene/mod.rs:1529 | 家族 |
+| `MJ3D_K_` | — | 家族前缀，动态拼接：scene/mod.rs:1531 | 家族 |
 | `MJ3D_LAMP_BIAS` | t.lamp_bias | scene/light.rs:305 |  |
 | `MJ3D_LAMP_CONTACT` | 见代码 | scene/light.rs:372 |  |
 | `MJ3D_LAMP_DX` | 0.0 | menu/room.rs:403 |  |
@@ -251,17 +251,17 @@ python3 tools/env-audit.py --check   # 只检查是否过期（可以挂进 CI�
 | `MJ3D_LAMP_OUTER` | t.lamp_outer | scene/light.rs:304 |  |
 | `MJ3D_LAMP_SHADOW` | 见代码 | scene/light.rs:365 |  |
 | `MJ3D_LAMP_SWEEP` | — | menu/lamp.rs:124 |  |
-| `MJ3D_LAMP_Y` | — | （只有注释）scene/mod.rs:1520 | ⚠ 死变量 |
+| `MJ3D_LAMP_Y` | — | （只有注释）scene/mod.rs:1522 | ⚠ 死变量 |
 | `MJ3D_LANTERN` | t.lantern | scene/light.rs:300, scene/light.rs:458 |  |
 | `MJ3D_LANTERN_KELVIN` | t.lantern_kelvin | scene/light.rs:301 |  |
 | `MJ3D_LANTERN_RANGE` | t.lantern_range | scene/light.rs:302 |  |
 | `MJ3D_LANTORN` | — | scene/light.rs:472 | 测试夹具 |
 | `MJ3D_LAYOUT_DEBUG` | 见代码 | debug_layout.rs:124, debug_layout.rs:225 |  |
 | `MJ3D_LAYOUT_STRESS` | 见代码 | debug_layout.rs:24 |  |
-| `MJ3D_LIGHT_TUNE` | — | scene/mod.rs:1506 |  |
+| `MJ3D_LIGHT_TUNE` | — | scene/mod.rs:1508 |  |
 | `MJ3D_LOAD_HOLD` | — | tuning.rs:419 |  |
 | `MJ3D_LOAD_STILL` | 见代码 | tuning.rs:420 |  |
-| `MJ3D_L_` | — | 家族前缀，动态拼接：scene/mod.rs:1514 | 家族 |
+| `MJ3D_L_` | — | 家族前缀，动态拼接：scene/mod.rs:1516 | 家族 |
 | `MJ3D_MBLUR` | 1.25 | scene/camera.rs:137 |  |
 | `MJ3D_MENU_BACK` | 见代码 | tuning.rs:351 |  |
 | `MJ3D_MENU_BLOOM` | 0.14 | menu/mod.rs:365 |  |
@@ -289,23 +289,23 @@ python3 tools/env-audit.py --check   # 只检查是否过期（可以挂进 CI�
 | `MJ3D_NO_FACE` | — | tuning.rs:370 |  |
 | `MJ3D_NO_HAND` | — | scene/camera.rs:146 |  |
 | `MJ3D_NO_KEY_SHADOW` | 见代码 | scene/light.rs:398 |  |
-| `MJ3D_NO_PANO` | 见代码 | scene/mod.rs:1279 |  |
+| `MJ3D_NO_PANO` | 见代码 | scene/mod.rs:1281 |  |
 | `MJ3D_NO_PROPS` | — | tuning.rs:399 |  |
 | `MJ3D_NO_SSAO` | 见代码 | scene/camera.rs:90 |  |
 | `MJ3D_NO_VOICE` | — | tuning.rs:406 |  |
-| `MJ3D_OVERHEAD` | — | scene/mod.rs:2300 |  |
-| `MJ3D_PANO_PITCH` | 0.0 | scene/mod.rs:2273 |  |
-| `MJ3D_PANO_ROLL` | 0.0 | scene/mod.rs:2274 |  |
-| `MJ3D_PANO_YAW` | 0.0 | scene/mod.rs:2272 |  |
-| `MJ3D_PEEK` | — | scene/mod.rs:2306, tuning.rs:340 |  |
+| `MJ3D_OVERHEAD` | — | scene/mod.rs:2302 |  |
+| `MJ3D_PANO_PITCH` | 0.0 | scene/mod.rs:2275 |  |
+| `MJ3D_PANO_ROLL` | 0.0 | scene/mod.rs:2276 |  |
+| `MJ3D_PANO_YAW` | 0.0 | scene/mod.rs:2274 |  |
+| `MJ3D_PEEK` | — | scene/mod.rs:2308, tuning.rs:340 |  |
 | `MJ3D_PEEK_AFTER` | 见代码 | tuning.rs:365 |  |
-| `MJ3D_PEEK_AT` | 见代码 | scene/mod.rs:2301, tuning.rs:364 |  |
+| `MJ3D_PEEK_AT` | 见代码 | scene/mod.rs:2303, tuning.rs:364 |  |
 | `MJ3D_PIPE` | — | video.rs:53 |  |
 | `MJ3D_PIPE_ENCODER` | 见代码 | video.rs:97 |  |
 | `MJ3D_PIPE_FPS` | 见代码 | video.rs:94 |  |
 | `MJ3D_PIPE_FRAMES` | 见代码 | video.rs:54, video.rs:68 |  |
 | `MJ3D_PIPE_SKIP` | 见代码 | video.rs:58, video.rs:68 |  |
-| `MJ3D_PITCH` | 55.0 | scene/mod.rs:2297 |  |
+| `MJ3D_PITCH` | 55.0 | scene/mod.rs:2299 |  |
 | `MJ3D_PLATE_DEBUG` | 见代码 | mechanism.rs:967, mechanism.rs:994 |  |
 | `MJ3D_PLATE_FLIP` | 见代码 | mechanism.rs:45 |  |
 | `MJ3D_PLATE_NO_HOLE` | — | mechanism.rs:480 |  |
@@ -328,25 +328,25 @@ python3 tools/env-audit.py --check   # 只检查是否过期（可以挂进 CI�
 | `MJ3D_RENAME_TEST` | 见代码 | devhooks.rs:22 |  |
 | `MJ3D_REPLAY` | — | pick-reel.rs:180, tuning.rs:402 |  |
 | `MJ3D_ROUND` | 见代码 | tuning.rs:335 |  |
-| `MJ3D_RUG_BRIGHT` | 0.62 | scene/mod.rs:1166, scene/mod.rs:1167 +1 |  |
+| `MJ3D_RUG_BRIGHT` | 0.62 | scene/mod.rs:1168, scene/mod.rs:1169 +1 |  |
 | `MJ3D_RULE` | 见代码 | tuning.rs:317 |  |
 | `MJ3D_SAY` | 见代码 | talk/mod.rs:1206 |  |
-| `MJ3D_SCENE` | 见代码 | lib.rs:723 |  |
+| `MJ3D_SCENE` | 见代码 | lib.rs:724 |  |
 | `MJ3D_SCRIPT_KEY` | — | tuning.rs:363 |  |
 | `MJ3D_SEED` | 见代码 | play.rs:261, play.rs:592 +1 |  |
-| `MJ3D_SEQ_DIR` | 见代码 | lib.rs:1010 |  |
-| `MJ3D_SEQ_FROM` | 见代码 | lib.rs:1013 |  |
-| `MJ3D_SEQ_N` | 见代码 | lib.rs:1017 |  |
+| `MJ3D_SEQ_DIR` | 见代码 | lib.rs:1011 |  |
+| `MJ3D_SEQ_FROM` | 见代码 | lib.rs:1014 |  |
+| `MJ3D_SEQ_N` | 见代码 | lib.rs:1018 |  |
 | `MJ3D_SETTLE_VIEW` | 见代码 | settle.rs:729 |  |
 | `MJ3D_SFX_VOL` | — | tuning.rs:416 |  |
 | `MJ3D_SHADOW_BIAS` | t.shadow_bias | scene/light.rs:308 |  |
 | `MJ3D_SHADOW_NORMAL` | t.shadow_normal | scene/light.rs:309 |  |
 | `MJ3D_SHARE_FAKE` | — | share_ui.rs:100 |  |
 | `MJ3D_SHARE_OPEN` | 见代码 | share_ui.rs:648 |  |
-| `MJ3D_SHOT` | 见代码 | shadow_probe.rs:156, lib.rs:822 |  |
-| `MJ3D_SHOT_END` | 见代码 | lib.rs:831 |  |
-| `MJ3D_SHOT_FRAMES` | 见代码 | lib.rs:823 |  |
-| `MJ3D_SINGLE` | — | scene/mod.rs:1636 |  |
+| `MJ3D_SHOT` | 见代码 | shadow_probe.rs:156, lib.rs:823 |  |
+| `MJ3D_SHOT_END` | 见代码 | lib.rs:832 |  |
+| `MJ3D_SHOT_FRAMES` | 见代码 | lib.rs:824 |  |
+| `MJ3D_SINGLE` | — | scene/mod.rs:1638 |  |
 | `MJ3D_SLIDE_MS` | — | tuning.rs:414 |  |
 | `MJ3D_SSAO_R` | 0.075 | scene/camera.rs:92 |  |
 | `MJ3D_SSAO_T` | 0.012 | scene/camera.rs:93 |  |
@@ -368,7 +368,7 @@ python3 tools/env-audit.py --check   # 只检查是否过期（可以挂进 CI�
 | `MJ3D_WINDOW_POS` | — | tuning.rs:392 |  |
 | `MJ3D_WIND_FRAME` | — | （只有注释）tuning.rs:189 | ⚠ 死变量 |
 | `MJ3D_WIND_FRAME_OFF` | — | tuning.rs:400 |  |
-| `MJ3D_WOOD` | 见代码 | scene/mod.rs:1065 |  |
+| `MJ3D_WOOD` | 见代码 | scene/mod.rs:1067 |  |
 
 共 **214** 个：代码里真的读的 206 个，只在注释里出现的 6 个，另有 “家族” 与 “测试夹具” 各若干（不是能设的旋钮）。“默认”一栏取自 `env_*(...)` 的第二参数；写 `见代码` 的是手写 `std::env::var`、默认值在下一行。
 <!-- END:env-table -->

@@ -230,3 +230,14 @@ Bevy 侧只开了 `vorbis` 解码，所以统一用 OGG：换 mp3 要么开 `mp3
 `assets/textures/table_wood.jpg` 是 `tools/gen-textures.py` 程序化生成的：
 Poly Haven 那张 veneer 对比度太低，铺到 1 m 长的桌沿上被光照一压就成一块塑料棕。
 自己画"低频扰动的年轮 + 细纤维 + 深色筋"，缩到桌沿尺度也看得出是木头。
+
+## 座位私人物品（自绘）
+
+`assets/textures/props/{book_cover,phone_screen,taxi_tag}.png`，`tools/gen-seat-props.py`
+生成；物件用 Bevy 基本体在 `seat_props.rs` 里拼，贴图只有三张：
+
+- `book_cover.png`：深蓝布面 + 签条「古文观止」+ 朱印「陈」
+- `phone_screen.png`：手机聊天界面，联系人「二姨夫」
+- `taxi_tag.png`：老炮车钥匙上的「出租」黄牌
+
+文字全部用仓库已带的两套 OFL 字体；没有用真实 App 界面或真实品牌。

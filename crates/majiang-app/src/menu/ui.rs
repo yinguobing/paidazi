@@ -694,10 +694,10 @@ pub struct Flash {
     until: f64,
 }
 
-/// 桌沿/名牌那些东西在主菜单里该收起来（还没开局）
+/// 桌沿/名牌/座位上的私人物品在主菜单里该收起来（还没开局）
 pub fn sync_sideboard(
     state: Res<State<crate::AppState>>,
-    mut boards: Query<&mut Visibility, With<crate::sideboard::SideBoard>>,
+    mut boards: Query<&mut Visibility, With<crate::sideboard::TableDressing>>,
 ) {
     let want = if *state.get() == crate::AppState::Menu {
         Visibility::Hidden

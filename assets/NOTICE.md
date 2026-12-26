@@ -207,3 +207,10 @@
 - 处理：`python3 tools/fetch-mural.py <分段> <输出> 2.67` —— 裁成 2048×766 的横条，
   比例正好是墙面（10 × 3.75 m），贴上去 1:1 铺一次，不拉伸也不重复
 - 授权同上：**Public domain**
+
+## 座位上的三组私人物品（本项目自绘）
+
+`textures/props/{book_cover,phone_screen,taxi_tag}.png` 由 `tools/gen-seat-props.py`
+用 Pillow 画出：陈老师的《古文观止》书封、苏苏的手机聊天屏、老炮的出租车牌挂坠。
+物件本体的几何形状是 `seat_props.rs` 里用 Bevy 基本体拼的，没有引入外部模型或图片。
+图上文字用的是仓库里已有的 OFL 字体（朱雀仿宋 / 思源黑体），授权见上面的「字体」一节。
