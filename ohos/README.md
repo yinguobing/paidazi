@@ -363,3 +363,14 @@ OHOS 的取舍全部限制在 OHOS 路径，桌面默认行为不变：
 - 实测（平板 960×640，gamePerformance init/report 成功）：
   A/B 短测 fps 27–29（启用）对 26–33（禁用），**没有可测的帧率提升**；保留为系统调度/温控上报。
 - `AppScope/app.json5` 的 versionName 更新为 `0.16.2`。
+
+## PresentMode 对照（2026-12-26）
+
+- 临时加 `MJ3D_PRESENT_MODE` 做对照，测完已撤回（默认仍是 AutoVsync → Fifo）。
+- OHOS Vulkan surface 的实际支持：Fifo 默认可用；Mailbox 可用（请求时无回退日志）；
+  Immediate 不可用（`PresentMode Immediate requested but not available. Falling back to Fifo`）；
+  driver 日志另有 `VulkanSwapchainLayer: NativeWindow Not Support Shared Mode`（共享呈现模式不支持，不影响运行）。
+- 自动出牌同条件 A/B（45 秒采集窗口帧率）：
+  - AutoVsync/Fifo：平均 28.5（27–32）
+  - Mailbox：平均 28.7（26–31）
+  差异在噪声内。PresentMode 不是当前瓶颈，保持默认 Fifo。
